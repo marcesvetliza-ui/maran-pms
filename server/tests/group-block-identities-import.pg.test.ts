@@ -144,6 +144,7 @@ describe.skipIf(!enabled)(
           "DELETE FROM reservation_changelog WHERE reservation_id IN(SELECT id FROM reservations WHERE room_type_id=$1)",
           [f.type],
         );
+        await pool.query("DELETE FROM cancelled_reservation_logs WHERE reservation_id IN(SELECT id FROM reservations WHERE room_type_id=$1)", [f.type]);
         await pool.query(
           "DELETE FROM payments WHERE reservation_id IN(SELECT id FROM reservations WHERE room_type_id=$1)",
           [f.type],
@@ -434,8 +435,12 @@ describe.skipIf(!enabled)(
         "INSERT INTO group_reservation_links(group_id,reservation_id,block_id) VALUES($1,$2,$3)",
         [f.group, other, otherBlock],
       );
+      const review = await request(`/api/group-blocks/${f.block}/delete-preview`);
+      expect(review.body.canDelete, JSON.stringify(review.body)).toBe(true);
       const result = await fetch(base + `/api/group-blocks/${f.block}`, {
         method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fingerprint: review.body.fingerprint, reason: "Release reviewed empty slot", confirmed: true }),
       });
       expect(result.status, await result.text()).toBe(204);
       expect(

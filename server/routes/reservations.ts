@@ -1823,8 +1823,8 @@ export function registerReservationsRoutes(app: Express) {
         { entityType: "reservation", entityId: req.params.id }
       );
       res.json({ success: true });
-    } catch (error) {
-      res.status(500).json({ error: "Error al recuperar la reserva" });
+    } catch (error: any) {
+      res.status(error?.statusCode || 500).json(error?.response || { error: "Error al recuperar la reserva" });
     }
   });
 

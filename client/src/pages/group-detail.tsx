@@ -1,3 +1,4 @@
+import { GroupBlockDeleteDialog, GroupReservationRestoreDialog } from "@/components/group-block-lifecycle-dialogs";
 import { GroupRoomInvoiceDialog } from '@/components/group-room-invoice-dialog';
 import { RoomChargeHospitalityPreview,useRoomChargeHospitality } from "@/components/room-charge-hospitality";
 import { summarizeGroupBlocks,hasGroupPassenger } from '@shared/groupBlockAssignments';
@@ -913,6 +914,7 @@ export default function GroupDetailPage() {
   const [showAddBlockDialog, setShowAddBlockDialog] = useState(false);
   const [assigningBlock, setAssigningBlock] = useState<GroupRoomBlockWithDetails | null>(null);
   const [deleteBlockId, setDeleteBlockId] = useState<string | null>(null);
+  const [restoreReservationIds, setRestoreReservationIds] = useState<string[] | null>(null);
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false);
   const [invoiceData, setInvoiceData] = useState<any>(null);
   const [expandedGroupInvoiceId, setExpandedGroupInvoiceId] = useState<number | null>(null);
@@ -1331,18 +1333,6 @@ export default function GroupDetailPage() {
     },
     onError: (e: any) => {
       toast({ title: "Error al agregar cargo", description: parseApiError(e), variant: "destructive" });
-    },
-  });
-
-  const deleteBlockMutation = useMutation({
-    mutationFn: (blockId: string) => apiRequest("DELETE", `/api/group-blocks/${blockId}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
-      toast({ title: "Bloque eliminado" });
-      setDeleteBlockId(null);
-    },
-    onError: (e: any) => {
-      toast({ title: "Error al eliminar bloque", description: parseApiError(e), variant: "destructive" });
     },
   });
 
@@ -2519,6 +2509,8 @@ export default function GroupDetailPage() {
                         })()}
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center gap-1 flex-wrap">
+                            {res.status === "cancelled" && <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setRestoreReservationIds([res.id])} data-testid={`button-restore-group-reservation-${res.id}`}>Restaurar</Button>}
+
                             {!["checked_in", "checked_out", "cancelled"].includes(res.status) && (
                               <Button
                                 variant="outline"
@@ -2612,7 +2604,8 @@ export default function GroupDetailPage() {
                           Canceladas ({cancelledRes.length})
                         </button>
                         {showCancelledRes && (
-                          <div className="mt-2 opacity-60">
+                          <div className="mt-2 space-y-2">
+                            <Button variant="outline" size="sm" onClick={() => setRestoreReservationIds(cancelledRes.map(r => r.id))} data-testid="button-restore-cancelled-group-reservations">Restaurar reservas canceladas</Button>
                             {renderTable(cancelledRes)}
                           </div>
                         )}
@@ -3451,28 +3444,12 @@ export default function GroupDetailPage() {
         />
       )}
 
-      <Dialog open={!!deleteBlockId} onOpenChange={() => setDeleteBlockId(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Confirmar Eliminación</DialogTitle>
-            <DialogDescription>
-              ¿Está seguro que desea eliminar este bloque de habitaciones?
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteBlockId(null)}>
-              Cancelar
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => deleteBlockId && deleteBlockMutation.mutate(deleteBlockId)}
-              disabled={deleteBlockMutation.isPending}
-            >
-              {deleteBlockMutation.isPending ? "Eliminando..." : "Eliminar"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {deleteBlockId && <GroupBlockDeleteDialog key={deleteBlockId} blockId={deleteBlockId} onClose={() => setDeleteBlockId(null)} onDeleted={() => {
+        setDeleteBlockId(null); toast({ title: "Bloque eliminado; cancelación registrada en el historial" });
+      }} />}
+      {restoreReservationIds && <GroupReservationRestoreDialog groupId={groupId!} reservationIds={restoreReservationIds} onClose={() => setRestoreReservationIds(null)} onRestored={() => {
+        setRestoreReservationIds(null); toast({ title: "Reservas restauradas con sus cupos y precios originales" });
+      }} />}
 
       {/* Group Invoice Dialog */}
       <Dialog open={showInvoiceDialog} onOpenChange={setShowInvoiceDialog}>
