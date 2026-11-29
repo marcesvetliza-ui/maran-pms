@@ -12,6 +12,7 @@ import {
   reservationChangelog,
   cancelledReservationLogs,
   auditLogs,
+  groups,
 } from "@shared/schema";
 import {
   compatibleGroupBlocks,
@@ -22,7 +23,12 @@ import {
   nightlyTotal,
   moneyCents,
 } from "@shared/nightlyPricing";
-import { isRoomAvailableForInterval } from "@shared/room-availability";
+import {
+  isRoomAvailableForInterval,
+  isOperationalInventoryRoom,
+} from "@shared/room-availability";
+import { roomAssignments } from "@shared/roomAssignments";
+import { evaluateGroupInventory } from "@shared/group-inventory";
 import { payloadHash } from "./billing/operationJournal";
 import {
   withFinancialScopeLock,
@@ -536,6 +542,97 @@ async function restorationState(groupId: string, input: GroupRestoreChoice) {
     checkIn: p.data.blockCheckInDate || group.checkInDate,
     checkOut: p.data.blockCheckOutDate || group.checkOutDate,
   }));
+  // A physically free room can still be committed to another group's quota.
+  // Forecast the complete restored structure without making preview writes.
+  const [inventoryGroups, inventoryBlocks, inventoryLinks] = await Promise.all([
+    db
+      .select({
+        id: groups.id,
+        name: groups.name,
+        status: groups.status,
+        checkInDate: groups.checkInDate,
+        checkOutDate: groups.checkOutDate,
+      })
+      .from(groups),
+    db.select().from(groupRoomBlocks),
+    db.select().from(groupReservationLinks),
+  ]);
+  const plannedIds = new Set(
+    [...plans.values()].map((p) => p.id).filter(Boolean),
+  );
+  const forecastBlocks = [
+    ...inventoryBlocks.filter((b) => !plannedIds.has(b.id)),
+    ...[...plans.values()].map((p) => ({
+      ...p.data,
+      quantity: Math.max(Number(p.data.quantity), p.members.size),
+    })),
+  ];
+  const groupByReservation = new Map(
+    inventoryLinks.map((l) => [l.reservationId, l.groupId]),
+  );
+  const restoredRooms = new Map(rows.map((r) => [r.id, r.roomId]));
+  const physicalTypes = new Map(
+    rooms.map((room) => [room.id, room.roomTypeId]),
+  );
+  const forecastReservations = allReservations.flatMap((r) => {
+    const candidate = restoredRooms.has(r.id)
+      ? {
+          ...r,
+          status: "confirmed",
+          roomId: restoredRooms.get(r.id) || r.roomId,
+        }
+      : r;
+    return roomAssignments(candidate).map((span) => ({
+      ...candidate,
+      roomId: span.roomId,
+      physicalRoomTypeId: physicalTypes.get(span.roomId) || span.roomTypeId,
+      checkInDate: span.from,
+      checkOutDate: span.to,
+      groupId: groupByReservation.get(r.id) || null,
+    }));
+  });
+  const inventoryConflicts = [...plans.values()]
+    .map((p) => {
+      const checkIn = p.data.blockCheckInDate || group.checkInDate;
+      const checkOut = p.data.blockCheckOutDate || group.checkOutDate;
+      const capacityRooms = rooms.filter(
+        (room) =>
+          room.roomTypeId === p.data.roomTypeId &&
+          isOperationalInventoryRoom(room) &&
+          !["maintenance", "oos"].includes(room.status),
+      );
+      const capacity = Object.fromEntries(
+        calendarNights(checkIn, checkOut).map((date) => [
+          date,
+          capacityRooms.filter(
+            (room) =>
+              !normalizedMaintenance.some(
+                (m) =>
+                  m.roomId === room.id &&
+                  m.blockFrom <= date &&
+                  date < m.blockTo,
+              ),
+          ).length,
+        ]),
+      );
+      return evaluateGroupInventory({
+        roomTypeId: p.data.roomTypeId,
+        checkIn,
+        checkOut,
+        operationalInventory: capacityRooms.length,
+        operationalInventoryByDate: capacity,
+        groups: inventoryGroups,
+        blocks: forecastBlocks,
+        reservations: forecastReservations,
+        contextGroupId: groupId,
+        candidateUnits: 0,
+      });
+    })
+    .filter(Boolean);
+  if (inventoryConflicts.length)
+    blockers.push(
+      "La recuperación supera el inventario o los cupos comprometidos con otros grupos. Revisá la disponibilidad antes de restaurar.",
+    );
   const preview: GroupRestorePreview = {
     fingerprint: payloadHash({
       group: {
@@ -551,6 +648,7 @@ async function restorationState(groupId: string, input: GroupRestoreChoice) {
       releases,
       rows,
       blocksPlan: blocks,
+      inventoryConflicts,
     }),
     canRestore: !blockers.length,
     blockers: [...new Set(blockers)],

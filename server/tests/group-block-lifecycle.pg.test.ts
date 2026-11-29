@@ -707,6 +707,37 @@ suite("Reviewed group block cancellation and restoration", () => {
       expect(response.body.code).toBe("GROUP_BLOCK_PREVIEW_STALE");
       expect(await f.rows()).toEqual(before);
     }));
+  it("detects unassigned quotas of another group before offering restoration, without preview writes", async () =>
+    fixture(
+      async (f) => {
+        const otherGroup = randomUUID();
+        try {
+          await pool!.query(
+            "INSERT INTO groups(id,group_code,name,status,check_in_date,check_out_date,created_at) VALUES($1::text,$1::text,'Other quota','confirmed','2031-03-10','2031-03-12',now())",
+            [otherGroup],
+          );
+          await pool!.query(
+            "INSERT INTO group_room_blocks(group_id,room_type_id,quantity,agreed_rate) VALUES($1,$2,3,50)",
+            [otherGroup, f.type],
+          );
+          const before = await f.rows(),
+            p = await f.preview();
+          expect(p.body.canRestore).toBe(false);
+          expect(p.body.blockers.join(" ")).toMatch(/cupos comprometidos/);
+          expect(await f.rows()).toEqual(before);
+          expect(await f.blocks()).toHaveLength(0);
+          expect((await f.restore(p.body)).status).toBe(409);
+          expect(await f.rows()).toEqual(before);
+          expect(await f.blocks()).toHaveLength(0);
+        } finally {
+          await pool!.query("DELETE FROM group_room_blocks WHERE group_id=$1", [
+            otherGroup,
+          ]);
+          await pool!.query("DELETE FROM groups WHERE id=$1", [otherGroup]);
+        }
+      },
+      { blocks: false },
+    ));
   it("rolls back deletion, cancellation logs and block links when its audit fails", async () =>
     fixture(async (f) => {
       await pool!.query(

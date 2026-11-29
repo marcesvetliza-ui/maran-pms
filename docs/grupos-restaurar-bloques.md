@@ -27,7 +27,8 @@ eliminación dejó sin bloque otros cupos activos del grupo, el resumen informa
 su vinculación; esas reservas activas conservan todos sus datos.
 
 La restauración verifica nuevamente disponibilidad, mantenimiento e inventario
-al confirmar. Se detiene ante estadías pasadas, contratos inconsistentes,
+en la vista previa y al confirmar, incluidos los cupos sin asignar de otros
+grupos. Se detiene ante estadías pasadas, contratos inconsistentes,
 historial de habitación o servicios especiales, vínculos ambiguos, cupos ya
 reemplazados o actividad financiera que requiera conciliación. Si falla, no
 guarda una recuperación parcial. Se puede recuperar una selección menor desde
