@@ -1,3 +1,4 @@
+import { assertGroupRestoreReviewed } from "./groupReservationRestoreGuard";
 import { assertRoomBatchPayment } from './groupRoomInvoiceBatch';
 import { voidReservationPaymentWithLedger } from "./reservationPaymentVoid";
 import { restaurantTablePlacement } from '@shared/restaurant-layout';
@@ -1339,6 +1340,7 @@ export class DatabaseStorage implements IStorage {
       if (existing.status === 'cancelled' && reservation.status && reservation.status !== 'cancelled') {
         const released = await db.execute(sql`SELECT replacement_id FROM group_assignment_releases WHERE reservation_id=${id}`);
         if (released.rows.length) throw Object.assign(new Error('Esta asignación ya fue liberada y tiene un cupo de reemplazo en el grupo. Asigná el pasajero en ese cupo; el historial cancelado se conserva.'), { statusCode: 409 });
+        await assertGroupRestoreReviewed(id);
       }
       await guardGroupGuestReplacement(existing, reservation.guestId);
       delete (reservation as any).roomHistory;

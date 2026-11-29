@@ -223,6 +223,23 @@ describe("Pago Grupal dialog entry-point modes", () => {
     expect(panel).toHaveTextContent("30,00");
   });
 
+  it("offers individual and bulk restoration from cancelled group slots without restoring on entry", async () => {
+    const reservation = { ...GROUP_FIXTURE.reservations[0], id: "cancelled-slot", reservationCode: "ORIGINAL-403", status: "cancelled", guest: { codigo: `GROUP-${GROUP_ID}` } };
+    groupFixtureForTest = { ...GROUP_FIXTURE, reservations: [reservation, { ...reservation, id: "cancelled-slot-2", reservationCode: "ORIGINAL-702" }] };
+    apiRequestMock.mockResolvedValue(jsonResponse({ fingerprint: "b".repeat(64), canRestore: false, blockers: ["Revisión de disponibilidad"], recoveredActiveSlots: 0, rows: [], blocks: [] }));
+    const user = userEvent.setup(); renderPage();
+    await user.click(await screen.findByTestId("tab-reservations"));
+    await user.click(await screen.findByTestId("button-toggle-cancelled-res"));
+    expect(screen.getByTestId("button-restore-group-reservation-cancelled-slot")).toBeInTheDocument();
+    await user.click(screen.getByTestId("button-restore-group-reservation-cancelled-slot"));
+    expect(await screen.findByRole("heading", { name: "Restaurar reservas del grupo" })).toBeInTheDocument();
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/restore-preview`, { reservationIds: ["cancelled-slot"], roomReassignments: {} }));
+    await user.click(screen.getByRole("button", { name: "Volver" }));
+    await user.click(screen.getByTestId("button-restore-cancelled-group-reservations"));
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/restore-preview`, { reservationIds: ["cancelled-slot", "cancelled-slot-2"], roomReassignments: {} }));
+    expect(apiRequestMock.mock.calls.filter(([, url]) => String(url).endsWith("/restore-reservations"))).toHaveLength(0);
+  });
+
   it("uses the nightly editor from Groups and saves only schedules through the legacy route", async () => {
     groupFixtureForTest = { ...GROUP_FIXTURE, reservations: [{ ...GROUP_FIXTURE.reservations[0],
       pricingScheme: "nightly_v1", finalRatePerNight: "92500.00", totalRoomAmount: "185000.00", pricingRevision: 0,

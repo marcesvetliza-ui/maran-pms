@@ -1,3 +1,4 @@
+import { registerGroupBlockLifecycleRoutes } from "./group-block-lifecycle";
 import { registerGroupRoomInvoiceBatchRoutes } from './group-room-invoice-batches';
 import { parseGroupCreditAdvanceConfirmation } from "@shared/groupCreditAdvance";
 import { associateReservationBlock } from '../groupBlockAssignments';
@@ -360,6 +361,7 @@ async function getOrCreatePlaceholderGuest(groupId: string, groupName: string) {
 }
 
 export function registerGroupsRoutes(app: Express) {
+  registerGroupBlockLifecycleRoutes(app);
   registerGroupRoomInvoiceBatchRoutes(app);
   registerGroupOccupantRoutes(app);
   registerGroupAssignmentReleaseRoutes(app);
@@ -786,66 +788,6 @@ export function registerGroupsRoutes(app: Express) {
       res.json(block);
     } catch (error: any) {
       res.status(error?.statusCode || 500).json(error?.response || { error: "Error updating group block" });
-    }
-  });
-
-  app.delete("/api/group-blocks/:id", async (req, res) => {
-    try {
-      // Get block info before deletion to cancel its placeholder reservations
-      const [block] = await db.select().from(groupRoomBlocks).where(eq(groupRoomBlocks.id, req.params.id));
-      if (!block) return res.status(404).json({ error: "Group block not found" });
-      await assertGroupStructureCanChange(block.groupId);
-
-      const deleted = await withLodgingInventoryMutationLock(() => withDatabaseTransaction(async () => {
-        const tx = db;
-        // Re-read membership and passengers after the same group/inventory locks
-        // used by assignment and imports; stale block identities cannot cancel a stay.
-        await tx.execute(sql`SELECT id FROM groups WHERE id = ${block.groupId} FOR UPDATE`);
-        const group = await storage.getGroup(block.groupId);
-        const currentBlock = group?.blocks.find(candidate => candidate.id === block.id);
-        if (!group || !currentBlock) return false;
-        const allocation = summarizeGroupBlocks(group).byBlock[block.id];
-        if (allocation.reviewReservationIds.length) throw Object.assign(new Error('Identificá las asignaciones de este bloque antes de eliminarlo.'), { statusCode: 409 });
-        const ids = new Set(allocation.reservations.map(reservation => reservation.id));
-        const reservationsToCancel = group.reservations.filter(reservation => ids.has(reservation.id));
-        if (reservationsToCancel.some(reservation => !['tentative','pending','confirmed'].includes(reservation.status) || reservation.guestId && reservation.guest?.codigo !== `GROUP-${block.groupId}`)) {
-          throw Object.assign(new Error('El bloque tiene reservas con pasajero o salidas realizadas. Conservá su historial y revisá sus asignaciones.'), { statusCode: 409 });
-        }
-        const activity = await tx.execute(sql`
-          SELECT (
-            EXISTS (SELECT 1 FROM group_payments WHERE group_id = ${block.groupId})
-            OR EXISTS (SELECT 1 FROM sales_invoices WHERE group_id = ${block.groupId})
-          ) AS has_financial_activity
-        `);
-        if ((activity.rows[0] as any)?.has_financial_activity) {
-          throw Object.assign(
-            new Error("No se puede modificar el bloqueo ni desasignar habitaciones: el grupo ya tiene cobros o comprobantes fiscales registrados."),
-            { statusCode: 409 },
-          );
-        }
-        for (const reservation of reservationsToCancel) {
-          const financial = await tx.execute(sql`SELECT (
-            EXISTS(SELECT 1 FROM payments WHERE reservation_id=${reservation.id})
-            OR EXISTS(SELECT 1 FROM sales_invoices WHERE reserva_id=${reservation.id})
-            OR EXISTS(SELECT 1 FROM charges WHERE reservation_id=${reservation.id})
-            OR EXISTS(SELECT 1 FROM account_movements WHERE reservation_id=${reservation.id})
-          ) AS activity`);
-          if ((financial.rows[0] as any)?.activity || reservation.voucherId || reservation.voucherCode || Number(reservation.earlyCheckInCharge||0) || Number(reservation.lateCheckOutCharge||0)) {
-            throw Object.assign(new Error('El cupo tiene movimientos o servicios. Revisá su cuenta antes de eliminar el bloque.'), {statusCode:409});
-          }
-          await tx.update(reservationsTable).set({ status: "cancelled" }).where(eq(reservationsTable.id, reservation.id));
-          if (reservation.roomId) {
-            await tx.update(roomsTable).set({ status: "available" }).where(eq(roomsTable.id, reservation.roomId));
-          }
-        }
-        await tx.update(groupReservationLinks).set({blockId:null}).where(eq(groupReservationLinks.blockId,block.id));
-        const result = await tx.delete(groupRoomBlocks).where(eq(groupRoomBlocks.id, req.params.id));
-        return (result.rowCount ?? 0) > 0;
-      }));
-      if (!deleted) return res.status(404).json({ error: "Group block not found" });
-      res.status(204).send();
-    } catch (error: any) {
-      res.status(error?.statusCode || 500).json({ error: error?.message || "Error deleting group block" });
     }
   });
 
