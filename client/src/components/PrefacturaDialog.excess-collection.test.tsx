@@ -28,7 +28,7 @@ beforeEach(()=>{
    }
    if(path==='/api/billing/invoices'){const invoice={id:506,reservaId:id,estado:'emitida',tipo_comprobante:'cierre_habitacion',monto_total:body.items.reduce((s:number,i:any)=>s+i.subtotal,0),source_charge_ids:body.sourceChargeIds,source_charge_amounts:body.sourceChargeAmounts,items:body.items};invoices.push(invoice);return json(invoice);}
    if(path==='/api/payments'){const previous=payments.find(p=>p.paymentRequestId===body.paymentRequestId);if(previous)return json(previous);const payment={...body,id:body.paymentRequestId,invoiceRef:body.invoiceData?JSON.stringify(body.invoiceData):null};payments.push(payment);return json(payment);}
-   if(path.endsWith('/check-out-to-account')){checkout=true;payments.push({amount:body.expectedBalance,method:'cuenta_corriente'});if(loseDepartureResponse){loseDepartureResponse=false;throw Error('Respuesta perdida después de cerrar');}return json({success:true});}
+   if(path.endsWith('/check-out-to-account')){checkout=true;if(!payments.some(p=>p.paymentRequestId===body.operationId))payments.push({amount:body.expectedBalance,method:'cuenta_corriente',paymentRequestId:body.operationId});if(loseDepartureResponse){loseDepartureResponse=false;throw Error('Respuesta perdida después de cerrar');}return json({success:true});}
    if(path.endsWith('/check-out')){checkout=true;return json({success:true});}
    return json({});
   }
@@ -73,11 +73,11 @@ describe('Aviso sin bloqueo cuando el cobro supera el comprobante',()=>{
   loseDepartureResponse=true;const user=userEvent.setup();renderDialog('checkout');
   await waitFor(()=>expect(screen.getByTestId('input-payment-amount-0')).toHaveValue(471600));
   await user.clear(screen.getByTestId('input-payment-amount-0'));await user.type(screen.getByTestId('input-payment-amount-0'),'235800');
-  await user.click(screen.getByTestId('button-registrar-emitir'));await user.click(await screen.findByTestId('confirm-collection-difference'));
+  await user.click(screen.getByTestId('button-registrar-emitir'));await user.click(await screen.findByTestId('confirm-account-checkout'));
   await waitFor(()=>expect(checkout).toBe(true));
   const retry=await screen.findByTestId('button-retry-prefactura');await waitFor(()=>expect(retry).toBeEnabled());
   await user.click(retry);await waitFor(()=>expect(closed).toHaveBeenCalled());
-  expect(invoices).toHaveLength(1);expect(payments).toHaveLength(2);expect(writes.filter(w=>w.path.endsWith('/check-out-to-account'))).toHaveLength(1);
+  expect(invoices).toHaveLength(1);expect(payments).toHaveLength(2);const transfers=writes.filter(w=>w.path.endsWith('/check-out-to-account'));expect(transfers).toHaveLength(2);expect(transfers[0].body).toEqual(transfers[1].body);
  });
 
  it('recupera el intento de la 506 sin emitir ni cobrar antes de confirmar',async()=>{
@@ -97,9 +97,10 @@ describe('Aviso sin bloqueo cuando el cobro supera el comprobante',()=>{
   await waitFor(()=>expect(screen.getByTestId('input-payment-amount-0')).toHaveValue(471600));
   await user.clear(screen.getByTestId('input-payment-amount-0'));await user.type(screen.getByTestId('input-payment-amount-0'),'235800');
   await user.click(screen.getByTestId('button-registrar-emitir'));
-  expect(await screen.findByRole('heading',{name:'Revisar cobro y comprobante'})).toBeInTheDocument();expect(writes).toEqual([]);
-  expect(screen.getByText(/pasará a la cuenta corriente/)).toHaveTextContent('235.800');
-  await user.click(screen.getByTestId('confirm-collection-difference'));
+  expect(await screen.findByRole('heading',{name:'Check-out con deuda en cuenta corriente'})).toBeInTheDocument();
+  expect(invoices).toHaveLength(1);expect(payments).toHaveLength(1);expect(checkout).toBe(false);
+  expect(screen.getByTestId('checkout-outstanding-balance')).toHaveTextContent('235.800');
+  await user.click(screen.getByTestId('confirm-account-checkout'));
   await waitFor(()=>expect(checkout).toBe(true));
   const transfer=writes.find(w=>w.path.endsWith('/check-out-to-account'))!;
   expect(transfer.body).toMatchObject({entityType:'guest',entityId:guestId,expectedBalance:'235800.00'});

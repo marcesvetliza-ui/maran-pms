@@ -36,6 +36,7 @@ import { payments, spaPayments, eventPayments, cashMovements, cashShifts } from 
 import { stayNotes, hospitalityAlerts, guestPreferences } from "@shared/schema";
 import { requireAuth, requireRole, requirePermission, hashPassword } from "./auth";
 import { permissionsForRole, hasPermission } from "./permissions";
+import { registerDashboardOnlineAssignments } from "./dashboardOnlineAssignments";
 
 // Etapa 3 del ABM de usuarios: resourceKey propios para los pocos endpoints
 // de este archivo cuyo requireRole([...]) no coincidía con ningún
@@ -490,6 +491,7 @@ export async function registerRoutes(
   });
 
   // Dashboard
+  registerDashboardOnlineAssignments(app,pool);
   app.get("/api/dashboard/stats", async (req, res) => {
     try {
       const stats = await storage.getDashboardStats();

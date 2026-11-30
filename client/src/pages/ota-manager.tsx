@@ -19,12 +19,12 @@ const PRODUCTION='https://app.channex.io/api/v1';
 export default function OtaManager(){
  const {data:access,isLoading,error:accessError}=useChannexAccess();const client=useQueryClient();
  const [feedback,setFeedback]=useState('');
- const [tab,setTab]=useState('');
+ const [tab,setTab]=useState(()=>new URLSearchParams(window.location.search).get('tab')==='reservas'?'reservas':'');
  const [workspace,setWorkspace]=useState<'calendario'|'mapeos'|'cotizacion'|'tarifas'>('mapeos');
- const [selected,setSelected]=useState(''),[label,setLabel]=useState('Maran'),[property,setProperty]=useState(''),[key,setKey]=useState('');
+ const [selected,setSelected]=useState(()=>new URLSearchParams(window.location.search).get('connection')||''),[label,setLabel]=useState('Maran'),[property,setProperty]=useState(''),[key,setKey]=useState('');
  const {data:runtime}=useQuery<any>({queryKey:['/api/channex/runtime'],enabled:!!access?.config});
  const {data:connections=[],error:connectionsError}=useQuery<any[]>({queryKey:['/api/channex/connections'],enabled:!!access?.entry});
- const id=selected||connections[0]?.id||'',connection=connections.find(row=>row.id===id);
+ const id=connections.some(row=>row.id===selected)?selected:connections[0]?.id||'',connection=connections.find(row=>row.id===id);
  const {data:rooms=[]}=useQuery<any[]>({queryKey:['/api/room-types'],enabled:!!access?.config});
  const {data:plans=[]}=useQuery<any[]>({queryKey:['/api/rate-plans'],enabled:!!access?.config});
  const {data:roomOptions=[]}=useQuery<any[]>({queryKey:[`/api/channex/connections/${id}/room-options`],enabled:!!id&&!!access?.config});

@@ -102,3 +102,16 @@ it('opens the operational inbox first even for an administrator, keeping setup c
  expect(await screen.findByRole('tab',{name:'Reservas recibidas'})).toHaveAttribute('aria-selected','true');await screen.findByRole('table',{name:'Reservas recibidas de canales OTAs'});
  expect(screen.queryByRole('button',{name:'Habilitar recepción'})).not.toBeInTheDocument();expect(screen.queryByLabelText('Clave API de producción')).not.toBeInTheDocument();
 });
+
+
+it('opens the requested dashboard property and inbox without changing its configuration',async()=>{
+ window.history.replaceState({},'','/ota-channels?tab=reservas&connection=conn&search=123456');created=true;
+ try{
+  render(<QueryClientProvider client={queryClient}><OtaManager/></QueryClientProvider>);
+  expect(await screen.findByRole('tab',{name:'Reservas recibidas'})).toHaveAttribute('aria-selected','true');
+  await screen.findByRole('table',{name:'Reservas recibidas de canales OTAs'});
+  expect(screen.getByLabelText('Propiedad de Channex')).toHaveValue('conn');
+  expect(screen.getByLabelText('Buscar por huésped o referencia')).toHaveValue('123456');
+  expect((fetch as any).mock.calls.every(([,options]:any)=>!options?.method||options.method==='GET')).toBe(true);
+ }finally{window.history.replaceState({},'','/');}
+});

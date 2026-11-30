@@ -21,6 +21,11 @@ describe('automatic recovery requires a verified original room and operation',()
     expect(automaticPrefacturaAction('9001','operation-9001',{...status,stage:'blocked',safeToCorrect:true})).toBeNull();
     expect(automaticPrefacturaAction('9001','operation-9001',{...status,stage:'blocked',safeToCorrect:true,canRetryNumberConflict:true})).toBe('resume');
   });
+  it('verifies a rejected authorization automatically only with the server guard and original intent',()=>{
+    expect(automaticPrefacturaAction('9001','operation-9001',{...status,stage:'rejected',canVerifyRejection:true})).toBe('correct');
+    expect(automaticPrefacturaAction('9001','operation-9001',{...status,stage:'rejected',canVerifyRejection:false})).toBeNull();
+    expect(automaticPrefacturaAction('9001','operation-9001',{...status,stage:'rejected',canVerifyRejection:true,paymentConflicts:['payment-9001']})).toBeNull();
+  });
   it('returns a verified unsent group collection to editing instead of retrying its missing advance choice',()=>{
     const value={...status,safeToCorrect:true,preflightCorrection:{code:'GROUP_ADVANCE_CHOICE_REQUIRED',message:'Elegí el origen del pago.'}};
     expect(automaticPrefacturaAction('9001','operation-9001',value)).toBe('correct');
