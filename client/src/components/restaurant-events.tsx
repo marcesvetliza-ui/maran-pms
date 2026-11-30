@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CalendarDays,
   ChevronLeft,
+  ChevronDown,
   Plus,
   Users,
   UtensilsCrossed,
@@ -25,6 +26,10 @@ import {
 import { apiRequest, parseApiError } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { getArgentinaToday, toArgentinaDateStr } from "@/lib/utils";
+import {
+  RestaurantEventProductSelect,
+  type RestaurantEventProduct,
+} from "./restaurant-event-product-select";
 
 type Row = Record<string, any>;
 const root = "/api/restaurant/events";
@@ -87,8 +92,9 @@ export function RestaurantEvents({
     [reason, setReason] = useState("");
   const [product, setProduct] = useState(""),
     [audience, setAudience] = useState("all"),
-    [quantity, setQuantity] = useState("1"),
-    [menuSearch, setMenuSearch] = useState("");
+    [quantity, setQuantity] = useState("1");
+  const [cancelledOpen, setCancelledOpen] = useState(false);
+  const cancelledListId = useId();
   const { user } = useAuth();
   type Pending = {
     signature: string;
@@ -120,7 +126,7 @@ export function RestaurantEvents({
       return r.json();
     },
   });
-  const catalog = useQuery<{ areas: Row[]; items: Row[] }>({
+  const catalog = useQuery<{ areas: Row[]; items: RestaurantEventProduct[] }>({
     queryKey: [root, "catalog"],
     queryFn: async () => {
       const r = await apiRequest("GET", root + "/catalog");
@@ -265,7 +271,8 @@ export function RestaurantEvents({
     }
     setSelected(booking || null);
     setMode(value);
-    if (value === "event")
+    if (value === "event") {
+      setProduct("");
       setEvent(
         booking
           ? {
@@ -282,6 +289,7 @@ export function RestaurantEvents({
             }
           : emptyEvent(),
       );
+    }
     if (value === "booking") setGuest(emptyBooking());
     if (value === "advance")
       setAdvance({
@@ -344,6 +352,12 @@ export function RestaurantEvents({
       mutation.isPending ||
       retryDocument.isPending ||
       retryFinalDocument.isPending;
+  const activeBookings = bookings.filter((b) => b.status !== "cancelled");
+  const cancelledBookings = bookings.filter((b) => b.status === "cancelled");
+  const capacityBelowBookings =
+    mode === "event" &&
+    !!selected &&
+    Number(event.capacity) < Number(e?.persons || 0);
   const error = events.error || catalog.error || detail.error;
   return (
     <section className="space-y-5" data-testid="restaurant-events">
@@ -369,6 +383,7 @@ export function RestaurantEvents({
                 variant="secondary"
                 onClick={() => {
                   setEventId("");
+                  setCancelledOpen(false);
                   setSelected(null);
                 }}
               >
@@ -445,7 +460,10 @@ export function RestaurantEvents({
           {events.data?.map((ev) => (
             <button
               key={ev.id}
-              onClick={() => setEventId(ev.id)}
+              onClick={() => {
+                setEventId(ev.id);
+                setCancelledOpen(false);
+              }}
               className="rounded-2xl border bg-card p-5 text-left shadow-sm transition hover:border-blue-400 hover:shadow-md"
             >
               <div className="flex items-start justify-between gap-3">
@@ -516,7 +534,7 @@ export function RestaurantEvents({
             </p>
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
-            {bookings.map((b) => (
+            {activeBookings.map((b) => (
               <article
                 key={b.reservation_id}
                 className="rounded-2xl border bg-card p-5 shadow-sm"
@@ -578,52 +596,11 @@ export function RestaurantEvents({
                     </dd>
                   </div>
                 </dl>
-                {b.payments.length > 0 && (
-                  <details className="mt-3 text-sm">
-                    <summary className="cursor-pointer text-blue-700 dark:text-blue-300">
-                      Ver {b.payments.length} anticipos y comprobantes
-                    </summary>
-                    <ul className="mt-2 space-y-2">
-                      {b.payments.map((p: Row) => (
-                        <li key={p.id} className="rounded-xl bg-muted/40 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span>
-                              {day(p.date)} · {p.method} · {peso(p.amount)}
-                            </span>
-                            {p.documentStatus === "pending" ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => retryDocument.mutate(p.id)}
-                              >
-                                Completar comprobante
-                              </Button>
-                            ) : p.invoiceId ? (
-                              <a
-                                className="text-blue-700 underline dark:text-blue-300"
-                                target="_blank"
-                                rel="noreferrer"
-                                href={
-                                  "/api/billing/invoices/" +
-                                  p.invoiceId +
-                                  "/pdf"
-                                }
-                              >
-                                Comprobante
-                              </a>
-                            ) : (
-                              <span>Revisar registro previo</span>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {p.receipt}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
+                <BookingPayments
+                  booking={b}
+                  busy={busy}
+                  onRetry={(id) => retryDocument.mutate(id)}
+                />
                 <div className="mt-4 flex flex-wrap gap-2">
                   {b.status === "confirmed" && (
                     <>
@@ -732,13 +709,60 @@ export function RestaurantEvents({
                 </div>
               </article>
             ))}
-            {!bookings.length && (
+            {!activeBookings.length && (
               <p className="rounded-2xl border border-dashed p-7 text-muted-foreground">
-                Este evento todavía no tiene reservas. Podés tomarlas sin
+                Este evento no tiene reservas activas. Podés tomarlas sin
                 asignar mesas.
               </p>
             )}
           </div>
+          {cancelledBookings.length > 0 && (
+            <section className="border-t pt-4" aria-label="Reservas canceladas">
+              <button
+                type="button"
+                aria-expanded={cancelledOpen}
+                aria-controls={cancelledListId}
+                onClick={() => setCancelledOpen(!cancelledOpen)}
+                className="flex items-center gap-2 text-sm font-semibold text-muted-foreground"
+              >
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${cancelledOpen ? "rotate-180" : ""}`}
+                />
+                Reservas canceladas ({cancelledBookings.length})
+              </button>
+              {cancelledOpen && (
+                <ul id={cancelledListId} className="mt-3 divide-y">
+                  {cancelledBookings.map((b) => (
+                    <li key={b.reservation_id} className="py-4 text-sm">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="font-medium">{b.guestName}</h3>
+                        <span className="text-xs text-muted-foreground">
+                          Cancelada
+                        </span>
+                      </div>
+                      <p className="mt-1 text-muted-foreground">
+                        {b.phone} · {b.adults} adultos · {b.children} niños
+                      </p>
+                      <p className="mt-2">
+                        Contratado: {peso(b.contracted_total)} · Anticipos
+                        conservados: {peso(b.advances)}
+                      </p>
+                      {b.notes && (
+                        <p className="mt-2 whitespace-pre-line text-muted-foreground">
+                          {b.notes}
+                        </p>
+                      )}
+                      <BookingPayments
+                        booking={b}
+                        busy={busy}
+                        onRetry={(id) => retryDocument.mutate(id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
         </>
       )}
       <Dialog
@@ -852,6 +876,8 @@ export function RestaurantEvents({
                     <Input
                       type="number"
                       min="1"
+                      max="2000"
+                      step="1"
                       value={event.capacity}
                       onChange={(x) =>
                         setEvent({ ...event, capacity: x.target.value })
@@ -859,6 +885,16 @@ export function RestaurantEvents({
                     />
                   </Field>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  El cupo se ajusta para este evento según su armado. La
+                  capacidad del salón es una referencia inicial.
+                </p>
+                {capacityBelowBookings && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Ya hay {e?.persons} comensales confirmados. El cupo no puede
+                    quedar por debajo de esa cantidad.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Precio por adulto">
                     <Input
@@ -888,34 +924,12 @@ export function RestaurantEvents({
                     registrar su consumo de stock. Las cantidades son por
                     persona.
                   </p>
-                  <Input
-                    aria-label="Buscar producto incluido"
-                    placeholder="Buscar plato o bebida…"
-                    value={menuSearch}
-                    onChange={(x) => setMenuSearch(x.target.value)}
-                  />
                   <Field label="Producto">
-                    <select
-                      className={selectClass}
+                    <RestaurantEventProductSelect
+                      items={items}
                       value={product}
-                      onChange={(x) => setProduct(x.target.value)}
-                    >
-                      <option value="">Elegir producto</option>
-                      {items
-                        .filter(
-                          (i) =>
-                            i.isActive !== "false" &&
-                            i.isAvailable !== "false" &&
-                            i.name
-                              .toLowerCase()
-                              .includes(menuSearch.toLowerCase()),
-                        )
-                        .map((i) => (
-                          <option key={i.id} value={i.id}>
-                            {i.name}
-                          </option>
-                        ))}
-                    </select>
+                      onChange={setProduct}
+                    />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Para">
@@ -955,7 +969,6 @@ export function RestaurantEvents({
                         ],
                       });
                       setProduct("");
-                      setMenuSearch("");
                     }}
                   >
                     Agregar al menú
@@ -1234,7 +1247,11 @@ export function RestaurantEvents({
             </Button>
             <Button
               onClick={submit}
-              disabled={busy || (mode === "cancel" && reason.trim().length < 5)}
+              disabled={
+                busy ||
+                capacityBelowBookings ||
+                (mode === "cancel" && reason.trim().length < 5)
+              }
             >
               {busy
                 ? "Guardando…"
@@ -1272,5 +1289,57 @@ function Field({
       <Label htmlFor={id}>{label}</Label>
       {isValidElement(child) ? cloneElement(child, { id }) : children}
     </div>
+  );
+}
+
+function BookingPayments({
+  booking: b,
+  busy,
+  onRetry,
+}: {
+  booking: Row;
+  busy: boolean;
+  onRetry: (id: string) => void;
+}) {
+  if (!b.payments.length) return null;
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer text-blue-700 dark:text-blue-300">
+        Ver {b.payments.length} anticipos y comprobantes
+      </summary>
+      <ul className="mt-2 space-y-2">
+        {b.payments.map((p: Row) => (
+          <li key={p.id} className="rounded-xl bg-muted/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {day(p.date)} · {p.method} · {peso(p.amount)}
+              </span>
+              {p.documentStatus === "pending" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => onRetry(p.id)}
+                >
+                  Completar comprobante
+                </Button>
+              ) : p.invoiceId ? (
+                <a
+                  className="text-blue-700 underline dark:text-blue-300"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={"/api/billing/invoices/" + p.invoiceId + "/pdf"}
+                >
+                  Comprobante
+                </a>
+              ) : (
+                <span>Revisar registro previo</span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{p.receipt}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

@@ -138,6 +138,21 @@ async function assigned(id: string, ids = [table1.id]) {
     actor,
   );
 }
+function eventChanges(capacity: number) {
+  return {
+    operationId: op(),
+    name: "Synthetic Navidad",
+    description: "Cena y bebida incluidas",
+    areaId: area.id,
+    date: today,
+    time: "20:00",
+    endTime: "23:59",
+    capacity,
+    adultPrice: "100.01",
+    childPrice: "50.00",
+    menu: [{ menuItemId: product.id, audience: "all" as const, quantity: 1 }],
+  };
+}
 describe.skipIf(!url)(
   "Evento restaurant · real PostgreSQL, cash, kitchen and stock",
   () => {
@@ -382,6 +397,82 @@ describe.skipIf(!url)(
       const result = await Promise.allSettled([reserve(e), reserve(e)]);
       expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect((await service.restaurantEventDetail(e)).event.persons).toBe(3);
+    });
+    it("uses the salon capacity as a reference while saving an independent capacity for each event", async () => {
+      const id = await event({ capacity: 80 });
+      expect((await service.restaurantEventDetail(id)).event.capacity).toBe(80);
+      expect((await storage.getEvent(id)).attendees).toBe(80);
+      expect((await storage.getRestaurantArea(area.id)).capacity).toBe(30);
+      const next = await event();
+      expect((await service.restaurantEventDetail(next)).event.capacity).toBe(
+        20,
+      );
+    });
+    it("edits event capacity above the salon reference without changing agreed reservations, tables, advances or cash", async () => {
+      const id = await event(),
+        reservation = await reserve(id);
+      await assigned(reservation);
+      await advance(reservation, "20.00");
+      const before = (await service.restaurantEventDetail(id)).bookings;
+      const cashBefore = (
+        await pool.query(
+          "SELECT to_jsonb(c) AS value FROM cash_movements c WHERE source_id IN(SELECT id FROM restaurant_reservation_advances WHERE reservation_id=$1)",
+          [reservation],
+        )
+      ).rows;
+      expect(cashBefore).toHaveLength(1);
+      await service.updateRestaurantEvent(id, eventChanges(80), actor);
+      const after = await service.restaurantEventDetail(id);
+      expect(after.event.capacity).toBe(80);
+      expect(after.bookings).toEqual(before);
+      expect((await storage.getRestaurantArea(area.id)).capacity).toBe(30);
+      expect(
+        (
+          await pool.query(
+            "SELECT to_jsonb(c) AS value FROM cash_movements c WHERE source_id IN(SELECT id FROM restaurant_reservation_advances WHERE reservation_id=$1)",
+            [reservation],
+          )
+        ).rows,
+      ).toEqual(cashBefore);
+      await assigned(reservation, []);
+    });
+    it("rejects a capacity below confirmed guests atomically and lets cancelled reservations free their places", async () => {
+      const id = await event({ capacity: 3 }),
+        reservation = await reserve(id),
+        input = eventChanges(2);
+      await expect(
+        service.updateRestaurantEvent(id, input, actor),
+      ).rejects.toThrow("3 comensales confirmados");
+      expect((await service.restaurantEventDetail(id)).event.capacity).toBe(3);
+      expect(
+        (
+          await pool.query(
+            "SELECT id FROM restaurant_event_operations WHERE id=$1",
+            [input.operationId],
+          )
+        ).rows,
+      ).toHaveLength(0);
+      await service.cancelRestaurantEventBooking(
+        reservation,
+        op(),
+        "Cambio de planes",
+        actor,
+      );
+      await service.updateRestaurantEvent(id, eventChanges(1), actor);
+      const detail = await service.restaurantEventDetail(id);
+      expect(detail.event).toMatchObject({ capacity: 1, persons: 0 });
+      expect(detail.bookings[0].status).toBe("cancelled");
+    });
+    it("serializes a capacity reduction against a new booking without leaving the event over its saved capacity", async () => {
+      const id = await event({ capacity: 6 });
+      await reserve(id);
+      const results = await Promise.allSettled([
+        service.updateRestaurantEvent(id, eventChanges(3), actor),
+        reserve(id),
+      ]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const detail = await service.restaurantEventDetail(id);
+      expect(detail.event.persons).toBeLessThanOrEqual(detail.event.capacity);
     });
     it("accumulates two advances, posts once in the receiving shift and is idempotent", async () => {
       const e = await event(),

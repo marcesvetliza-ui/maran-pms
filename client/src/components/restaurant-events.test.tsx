@@ -17,6 +17,9 @@ const notices = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: notices }) }));
 let requests: any[],
   failWrite: boolean,
+  currentBookings: any[],
+  currentEvent: any,
+  catalogItems: any[],
   client: QueryClient,
   onOpenOrder: (id: string) => Promise<void>;
 const e = {
@@ -70,6 +73,22 @@ const booking = {
 beforeEach(() => {
   requests = [];
   failWrite = false;
+  currentBookings = [booking];
+  currentEvent = {
+    ...e,
+    event_id: e.id,
+    menu: [{ menuItemId: "product", audience: "all", quantity: 1 }],
+  };
+  catalogItems = [
+    { id: "product", name: "Menú de prueba", isActive: "true" },
+    { id: "chicken", name: "Pollo al limón", isActive: "true" },
+    {
+      id: "unavailable",
+      name: "Pollo sin disponibilidad",
+      isAvailable: "false",
+    },
+    { id: "inactive", name: "Pollo inactivo", isActive: "false" },
+  ];
   notices.mockClear();
   sessionStorage.clear();
   onOpenOrder = vi.fn().mockResolvedValue(undefined);
@@ -90,7 +109,11 @@ beforeEach(() => {
         requests.push({ url, body });
         if (failWrite) return result({ error: "Resultado desconocido" }, 504);
         return result(
-          url.endsWith("/start") ? { orderId: "order" } : { id: "booking" },
+          url.endsWith("/start")
+            ? { orderId: "order" }
+            : url === "/api/restaurant/events/event"
+              ? { id: "event" }
+              : { id: "booking" },
         );
       }
       if (url.endsWith("/catalog"))
@@ -98,12 +121,12 @@ beforeEach(() => {
           areas: [
             { id: "area", name: "Salón", capacity: 40, isActive: "true" },
           ],
-          items: [{ id: "product", name: "Menú de prueba", isActive: "true" }],
+          items: catalogItems,
         });
       if (url === "/api/restaurant/events/event")
         return result({
-          event: e,
-          bookings: [booking],
+          event: currentEvent,
+          bookings: currentBookings,
           tables: [
             { id: "one", number: "1", capacity: 4 },
             { id: "two", number: "2", capacity: 4 },
@@ -212,4 +235,162 @@ it("retains an ambiguous collection attempt across a reload and retries the orig
       sessionStorage.getItem("restaurant-event-pending:synthetic-user"),
     ).toBeNull(),
   );
+});
+
+it("moves cancelled reservations below the active cards and preserves their advance and document history", async () => {
+  currentBookings = [
+    booking,
+    {
+      ...booking,
+      reservation_id: "cancelled",
+      guestName: "Familia Cancelada",
+      status: "cancelled",
+      notes: "Canceló por cambio de fecha",
+    },
+  ];
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  expect(screen.queryByText("Familia Cancelada")).not.toBeInTheDocument();
+  const toggle = screen.getByRole("button", {
+    name: "Reservas canceladas (1)",
+  });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  const cancelled = screen.getByText("Familia Cancelada").closest("li")!;
+  expect(cancelled.closest("article")).toBeNull();
+  expect(cancelled).toHaveTextContent("Anticipos conservados");
+  expect(cancelled).toHaveTextContent("Canceló por cambio de fecha");
+  await user.click(
+    within(cancelled).getByText("Ver 2 anticipos y comprobantes"),
+  );
+  expect(
+    within(cancelled).getAllByRole("link", { name: "Comprobante" }),
+  ).toHaveLength(2);
+  expect(
+    within(cancelled).queryByRole("button", { name: "Iniciar servicio" }),
+  ).not.toBeInTheDocument();
+  expect(requests).toHaveLength(0);
+  await user.click(toggle);
+  expect(screen.queryByText("Familia Cancelada")).not.toBeInTheDocument();
+});
+
+it("keeps pending advance documents recoverable on cancelled reservations without collecting again", async () => {
+  currentBookings = [
+    {
+      ...booking,
+      status: "cancelled",
+      payments: [
+        { ...booking.payments[0], documentStatus: "pending", invoiceId: null },
+      ],
+    },
+  ];
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  await screen.findByRole("button", { name: "Reservas canceladas (1)" });
+  await user.click(
+    screen.getByRole("button", { name: "Reservas canceladas (1)" }),
+  );
+  await user.click(screen.getByText("Ver 1 anticipos y comprobantes"));
+  await user.click(
+    screen.getByRole("button", { name: "Completar comprobante" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toEqual({
+    url: "/api/restaurant/events/advances/a/document",
+    body: {},
+  });
+  expect(
+    screen.queryByRole("button", { name: "Agregar anticipo" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps cancelled reservations accessible when there are no active bookings", async () => {
+  currentBookings = [{ ...booking, status: "cancelled" }];
+  currentEvent.persons = 0;
+  currentEvent.bookingCount = 0;
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  expect(
+    await screen.findByText(/Este evento no tiene reservas activas/),
+  ).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "Reservas canceladas (1)" }),
+  );
+  expect(screen.getByText("Familia Prueba")).toBeInTheDocument();
+});
+
+it("searches dishes inside the selector without case or accent sensitivity and keeps their catalog identity and portion", async () => {
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar evento" }));
+  await user.click(screen.getByRole("combobox", { name: "Producto" }));
+  await user.type(screen.getByLabelText("Buscar plato o bebida"), "LIMON");
+  expect(
+    screen.getByRole("option", { name: "Pollo al limón" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("option", { name: "Menú de prueba" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "Pollo al limón" }));
+  await user.click(screen.getByRole("button", { name: "Agregar al menú" }));
+  expect(
+    screen.getByText(/Pollo al limón · 1 por persona/),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body.menu).toEqual([
+    { menuItemId: "product", audience: "all", quantity: 1 },
+    { menuItemId: "chicken", audience: "all", quantity: 1 },
+  ]);
+});
+
+it("keeps unavailable dishes out of search and supports keyboard selection and an empty result", async () => {
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar evento" }));
+  await user.click(screen.getByRole("combobox", { name: "Producto" }));
+  const search = screen.getByLabelText("Buscar plato o bebida");
+  await user.type(search, "pollo");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await user.clear(search);
+  await user.type(search, "inexistente");
+  expect(
+    await screen.findByText("No hay platos o bebidas que coincidan."),
+  ).toBeInTheDocument();
+  await user.clear(search);
+  await user.type(search, "pollo");
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(screen.getByRole("combobox", { name: "Producto" })).toHaveTextContent(
+    "Pollo al limón",
+  );
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(requests).toHaveLength(0);
+});
+
+it("saves an event-specific capacity above the salon reference and warns before reducing it below confirmed guests", async () => {
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar evento" }));
+  const input = screen.getByLabelText("Cupo de personas");
+  await user.clear(input);
+  await user.type(input, "5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "6 comensales confirmados",
+  );
+  expect(screen.getByRole("button", { name: "Guardar evento" })).toBeDisabled();
+  expect(requests).toHaveLength(0);
+  await user.clear(input);
+  await user.type(input, "80");
+  await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toMatchObject({
+    url: "/api/restaurant/events/event",
+    body: { capacity: 80, areaId: "area", adultPrice: "100", childPrice: "50" },
+  });
 });
