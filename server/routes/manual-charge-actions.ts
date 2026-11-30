@@ -37,13 +37,15 @@ function actionError(statusCode: number, message: string, code?: string): Manual
   return Object.assign(new Error(message), { statusCode, code });
 }
 
-function cents(value: unknown): bigint | null {
+// Existing Restaurant imputations can legitimately be zero. New amounts still
+// require positive money unless the caller explicitly reads a stored snapshot.
+function cents(value: unknown, allowZero = false): bigint | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const text = String(value).trim();
   if (!/^\d{1,8}(?:\.\d{1,2})?$/.test(text)) return null;
   const [whole, fraction = ""] = text.split(".");
   const result = BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
-  return result > 0n && result <= MONEY_LIMIT_CENTS ? result : null;
+  return result >= (allowZero ? 0n : 1n) && result <= MONEY_LIMIT_CENTS ? result : null;
 }
 
 function money(centsValue: bigint): string {
@@ -81,8 +83,8 @@ function parseExpected(body: any): { description: string; amount: bigint } {
   if (typeof body?.expectedDescription !== "string" || !body.expectedDescription.trim()) {
     throw actionError(400, "La descripción esperada es requerida.");
   }
-  const amount = cents(body?.expectedAmount);
-  if (!amount) throw actionError(400, "El importe esperado no es válido.");
+  const amount = cents(body?.expectedAmount, true);
+  if (amount === null) throw actionError(400, "El importe esperado no es válido.");
   return { description: body.expectedDescription, amount };
 }
 
@@ -400,7 +402,7 @@ async function mutateManualCharge(
 
       const charge = await getCharge(client, reservationId, chargeId);
       if (!charge) throw actionError(404, "Cargo no encontrado en esta reserva.");
-      if (charge.description !== expected.description || cents(charge.amount) !== expected.amount) {
+      if (charge.description !== expected.description || cents(charge.amount, true) !== expected.amount) {
         throw actionError(409, "El extra cambió desde que se abrió. Actualizá la pantalla e intentá nuevamente.", "stale_snapshot");
       }
 

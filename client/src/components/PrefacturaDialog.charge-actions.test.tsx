@@ -53,6 +53,13 @@ it('retains the reason and balance when the server rejects cancellation',async()
  expect(screen.getByLabelText('Motivo obligatorio')).toHaveValue('Revisar cargo');expect(voided).toBe(false);
  expect(screen.getByTestId('prefactura-charge-void-error')).toHaveTextContent('El cargo ya tiene un comprobante asociado.');
 });
+it('sends the zero amount unchanged when annulling a Restaurant imputation',async()=>{
+ charge={...charge,amount:'0.00'};const user=await open();await user.click(await screen.findByTestId('button-void-prefactura-charge-restaurant-charge'));
+ await user.type(screen.getByLabelText('Motivo obligatorio'),'Pedido de importe cero duplicado');await user.click(screen.getByRole('button',{name:'Confirmar anulación'}));
+ await waitFor(()=>expect(voided).toBe(true));
+ const calls=(fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url,init])=>String(url).endsWith('/anular')&&init?.method==='PATCH');
+ expect(calls).toHaveLength(1);expect(JSON.parse(String(calls[0][1]?.body))).toMatchObject({expectedAmount:'0.00',expectedDescription:charge.description,motivoAnulacion:'Pedido de importe cero duplicado'});
+});
 it('provides a working description-only pencil for restaurant sources without changing the original consumption',async()=>{
  const user=await open();await user.click(await screen.findByTestId('button-edit-charge-description-restaurant-charge'));
  expect(screen.getByDisplayValue(charge.description)).toBeInTheDocument();
