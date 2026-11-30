@@ -11,10 +11,11 @@ export const inboxQuerySchema = z.object({
 export type InboxFilters = Pick<z.infer<typeof inboxQuerySchema>,'search'|'channel'|'dateType'|'from'|'to'>;
 // Order by the channel timestamp, not receipt order. A delayed stale revision
 // must never replace the current state of a booking in the operating inbox.
+export const latestInboundRevisionOrder = "(v.status='stale'), COALESCE(v.inserted_at,v.created_at) DESC, v.created_at DESC, v.revision_id DESC";
 const latest = `WITH ranked AS (
  SELECT v.*, row_number() OVER (
   PARTITION BY (booking_id IS NULL), COALESCE(booking_id,revision_id)
-  ORDER BY (status='stale'), COALESCE(inserted_at,created_at) DESC, created_at DESC, revision_id DESC
+  ORDER BY ${latestInboundRevisionOrder}
  ) AS position, count(*) OVER (PARTITION BY (booking_id IS NULL),COALESCE(booking_id,revision_id))::int AS revision_count
  FROM channex_inbound_revisions v WHERE connection_id=$1
 ), latest AS (
