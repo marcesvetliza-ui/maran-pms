@@ -137,7 +137,10 @@ it("shows the event date, accumulated advances and the remaining menu balance", 
   expect(screen.getByText(/400,00/)).toBeInTheDocument();
   await user.click(screen.getByText("Ver 2 anticipos y comprobantes"));
   expect(screen.getByText("ER-1")).toBeInTheDocument();
-  expect(screen.getByText(/30\/11\/2026/)).toBeInTheDocument();
+  // The event and other payments may share this calendar date. Verify the
+  // first receipt's Argentina date without depending on today's date.
+  const firstAdvance = screen.getByText("ER-1").closest("li")!;
+  expect(within(firstAdvance).getByText(/30\/11\/2026/)).toBeInTheDocument();
   expect(screen.getByText("ER-2")).toBeInTheDocument();
   expect(requests).toHaveLength(0);
 });
