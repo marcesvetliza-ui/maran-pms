@@ -38,13 +38,13 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
       payments:[{id:'agency-lodging',amount:'147000.00',method:'cuenta_corriente',status:'active',invoiceRef:JSON.stringify({id:1784})},{id:'old-departure',amount:'7500.00',method:'cuenta_corriente',status:'active'}],totalPayments:154500,totalCharges:71500,grandTotal:218500,balance:64000,financialSummary:{operationalFolioBalance:64000}};
     const {fetchMock,onCheckoutComplete}=setup(false,false,{folio:current,invoices:[{id:1784,tipo_comprobante:'FA',estado:'emitida',monto_total:'147000.00',source_charge_ids:['accommodation:2026-11-12'],source_charge_amounts:{'accommodation:2026-11-12':147000}}],status:{operationId,stage:'authorized',financiallyComplete:true,departureReopened:true}});
     await waitFor(()=>expect(sessionStorage.getItem(`prefactura-pending:${id}`)).toBeNull());
-    expect(screen.getByTestId('checkout-outstanding-balance')).toHaveTextContent('$64.000,00');
+    expect(screen.queryByTestId('checkout-outstanding-balance')).not.toBeInTheDocument();
     expect(screen.queryByTestId('button-retry-prefactura')).not.toBeInTheDocument();
     expect(sessionStorage.getItem(`reservation-settlement-operation:${id}`)).not.toBe(operationId);
     expect(fetchMock.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
-    const user=userEvent.setup();await user.click(screen.getByTestId('button-checkout-balance-to-account'));
-    expect(screen.getByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$64.000,00');
-    await user.click(screen.getByTestId('confirm-account-checkout'));
+    const user=userEvent.setup();await user.click(screen.getByTestId('button-review-checkout'));
+    expect(await screen.findByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$64.000,00');
+    await user.click(await screen.findByTestId('confirm-account-checkout'));
     await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledTimes(1));
     const writes=fetchMock.mock.calls.filter(([,o])=>o?.method==='POST');expect(writes).toHaveLength(1);
     expect(String(writes[0][0])).toContain('/check-out-to-account');const body=JSON.parse(String(writes[0][1]?.body));
@@ -52,13 +52,13 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
   });
   it('shows the full $70,000 transfer, asks for confirmation, and closes without another invoice',async()=>{
     const {fetchMock,onCheckoutComplete}=setup();const user=userEvent.setup();
-    const button=await screen.findByRole('button',{name:'Cerrar y pasar a Cuenta Corriente'});
+    const button=await screen.findByRole('button',{name:'Hacer check-out'});
     await waitFor(()=>expect(button).toBeEnabled());
     expect(screen.getByTestId('new-charge-required')).toHaveTextContent('$70.000,00');
     await user.click(button);
-    expect(screen.getByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$70.000,00');
+    expect(await screen.findByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$70.000,00');
     expect(fetchMock.mock.calls.filter(([u,o])=>o?.method==='POST')).toHaveLength(0);
-    await user.click(screen.getByTestId('confirm-account-checkout'));
+    await user.click(await screen.findByTestId('confirm-account-checkout'));
     await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledTimes(1));
     const writes=fetchMock.mock.calls.filter(([u,o])=>o?.method==='POST');
     expect(writes).toHaveLength(1);expect(String(writes[0][0])).toContain('/check-out-to-account');
@@ -66,8 +66,8 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
   });
   it('retries a lost response with the same account, amount and operation id',async()=>{
     const {fetchMock,onCheckoutComplete}=setup(true);const user=userEvent.setup();
-    await user.click(await screen.findByRole('button',{name:'Cerrar y pasar a Cuenta Corriente'}));
-    await user.click(screen.getByTestId('confirm-account-checkout'));
+    await user.click(await screen.findByRole('button',{name:'Hacer check-out'}));
+    await user.click(await screen.findByTestId('confirm-account-checkout'));
     await screen.findByText('Response lost after commit');
     await user.click(screen.getByTestId('button-retry-prefactura'));
     await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledTimes(1));
@@ -75,10 +75,10 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
   });
   it('allows a fresh confirmation when the server explicitly applied nothing',async()=>{
     const {onCheckoutComplete}=setup(true,true);const user=userEvent.setup();
-    await user.click(await screen.findByRole('button',{name:'Cerrar y pasar a Cuenta Corriente'}));await user.click(screen.getByTestId('confirm-account-checkout'));
+    await user.click(await screen.findByRole('button',{name:'Hacer check-out'}));await user.click(await screen.findByTestId('confirm-account-checkout'));
     await screen.findByText('El saldo cambió');expect(onCheckoutComplete).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(`prefactura-pending:${id}`)).toBeNull();
-    expect(screen.getByRole('button',{name:'Cerrar y pasar a Cuenta Corriente'})).toBeEnabled();
+    expect(screen.getByRole('button',{name:'Hacer check-out'})).toBeEnabled();
   });
   it('recovers a checkout saved by the previous version without changing its operation or account',async()=>{
     const request={operationId:crypto.randomUUID(),entityType:'guest',entityId:'account-guest',entityName:'Original guest account',expectedBalance:'70000.00'};
@@ -103,15 +103,15 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
     const originalJson=JSON.stringify(original);sessionStorage.setItem(`prefactura-pending:${id}`,originalJson);
     const current={...folio,roomTotal:201000,charges:[{id:'late',description:'Late Check-out 19:00',amount:'0.01',category:'otros',status:'active',date:'2026-11-14'}],payments:[{id:'original-paid',amount:'201000.00',method:'transferencia',status:'active',invoiceRef:JSON.stringify({id:1591})}],totalPayments:201000,grandTotal:201000.01,balance:0.010000000009313226,financialSummary:{operationalFolioBalance:0.01}};
     const {fetchMock,onCheckoutComplete}=setup(lost,false,{settledAfterLoss:lost,folio:current,reservation:{...reservation,companyId:'debt-company'},invoices:[{id:1591,tipo_comprobante:'FB',estado:'emitida',monto_total:'201000.00',source_charge_ids:['accommodation:2026-11-14'],source_charge_amounts:{'accommodation:2026-11-14':201000}}],status:{stage:'authorized',paymentConflicts:[original.payments[0].paymentRequestId],paymentConflictMessage:'El cobro original fue modificado. Requiere conciliación.'}});
-    const user=userEvent.setup();const banner=await screen.findByTestId('checkout-outstanding-balance');expect(banner).toHaveTextContent('$0,01');
+    const user=userEvent.setup();await screen.findByTestId('button-review-checkout');expect(screen.queryByTestId('checkout-outstanding-balance')).not.toBeInTheDocument();
     expect(screen.queryByTestId('checkout-settled-confirmation')).not.toBeInTheDocument();
     await screen.findByText('El cobro original fue modificado. Requiere conciliación.');
     expect(screen.getByTestId('button-retry-prefactura')).toBeDisabled();
-    await user.selectOptions(screen.getByLabelText('Cuenta corriente para el saldo'),'company:debt-company');
-    await user.click(screen.getByTestId('button-checkout-balance-to-account'));
-    expect(screen.getByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$0,01');
+    await user.click(screen.getByTestId('button-review-checkout'));
+    await user.selectOptions(await screen.findByLabelText('Cuenta corriente para el saldo'),'company:debt-company');
+    expect(await screen.findByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$0,01');
     expect(fetchMock.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
-    await user.click(screen.getByTestId('confirm-account-checkout'));
+    await user.click(await screen.findByTestId('confirm-account-checkout'));
     if(lost){await screen.findByText('Response lost after commit');expect(screen.getByTestId('button-retry-prefactura')).toBeEnabled();await user.click(screen.getByTestId('button-retry-prefactura'));}
     await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledTimes(1));
     const writes=fetchMock.mock.calls.filter(([,o])=>o?.method==='POST');expect(writes).toHaveLength(lost?2:1);
