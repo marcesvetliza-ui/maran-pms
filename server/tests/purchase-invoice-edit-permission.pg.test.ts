@@ -2,29 +2,33 @@ import express from "express";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION as permission } from "@shared/purchase-invoice-edit";
+import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION as permission, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 
 const url = process.env.DATABASE_URL || "";
 const enabled = !!url && (process.env.CI === "true" || process.env.ALLOW_DESTRUCTIVE_PG_TESTS === "true");
 if (enabled && (!["localhost", "127.0.0.1"].includes(new URL(url).hostname) || !/test/i.test(new URL(url).pathname))) throw Error("Disposable local test database required");
 let db: any, pool: any, server: any, base: string, account: number, savedGrants: any[];
 const actor = `purchase-permission-test-${randomUUID()}`;
-const fixtures: Array<{ id?: number; supplier: number }> = [];
+const fixtures: Array<{ id?: number; supplier: number; item?: string; warehouse?: string }> = [];
 async function request(method: string, path: string, body?: any, role = "resp_administracion", authenticated = true) {
   const response = await fetch(base + path, { method, headers: { "content-type": "application/json", "x-test-role": role, "x-test-auth": authenticated ? "yes" : "no" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: response.status === 204 ? null : await response.json() as any };
 }
-async function fixture(paid = 100) {
+async function fixture(paid = 100, withStock = false) {
   const suffix = randomUUID();
   const supplier = (await pool.query("INSERT INTO accounting_suppliers(razon_social,cuit,condicion_iva) VALUES($1,$2,'Responsable Inscripto') RETURNING id", [`Synthetic ${suffix}`, `30${suffix.replaceAll('-', '').slice(0, 9)}`])).rows[0].id;
-  const entry: { id?: number; supplier: number } = { supplier }; fixtures.push(entry);
-  const created = await request("POST", "/api/purchase-invoices", { tipoComprobante: "FACT-A", supplierId: supplier, puntoVenta: "1", numeroComprobante: `${Math.floor(Math.random() * 99999999) + 1}`, fechaEmision: "2026-11-18", periodo: "11/2026", condicionPago: "cuenta_corriente", montoNeto: "100", cuentaContableId: account }, "admin");
+  const entry: { id?: number; supplier: number; item?: string; warehouse?: string } = { supplier }; fixtures.push(entry);
+  if (withStock) {
+    entry.item = (await pool.query("INSERT INTO inventory_items(name,unit,cost_price) VALUES('Purchase correction item','unidad',50) RETURNING id")).rows[0].id;
+    entry.warehouse = (await pool.query("INSERT INTO inventory_warehouses(name) VALUES('Purchase correction warehouse') RETURNING id")).rows[0].id;
+  }
+  const created = await request("POST", "/api/purchase-invoices", { tipoComprobante: "FACT-A", supplierId: supplier, puntoVenta: "1", numeroComprobante: `${Math.floor(Math.random() * 99999999) + 1}`, fechaEmision: "2026-11-18", periodo: "11/2026", condicionPago: "cuenta_corriente", montoNeto: "100", cuentaContableId: account, ...(withStock ? {stockItems:[{itemId:entry.item,warehouseId:entry.warehouse,quantity:2,unitCost:50,vatRate:"21"}]} : {}) }, "admin");
   expect(created.status, JSON.stringify(created.body)).toBe(201); entry.id = Number(created.body.id);
   if (paid) {
     const payment = await request("POST", "/api/payment-orders", { supplierId: supplier, facturaIds: [entry.id], montoParcial: paid < 100 ? paid : undefined, formaPago: "transferencia", fecha: "2026-11-18" });
     expect(payment.status, JSON.stringify(payment.body)).toBe(201);
   }
-  return entry as { id: number; supplier: number };
+  return entry as { id: number; supplier: number; item?: string; warehouse?: string };
 }
 async function settlements(id: number) {
   const ops = (await pool.query("SELECT po.* FROM payment_orders po JOIN payment_order_items i ON i.payment_order_id=po.id WHERE i.invoice_id=$1 ORDER BY po.id", [id])).rows;
@@ -69,13 +73,61 @@ describe.skipIf(!enabled)("Purchase invoice exceptional edit permission · real 
         await pool.query("DELETE FROM accounting_entry_lines WHERE entry_id=ANY($1::int[])", [entryIds]);
         await pool.query("DELETE FROM accounting_entries WHERE id=ANY($1::int[])", [entryIds]);
         await pool.query("DELETE FROM iibb_retentions WHERE invoice_id=$1", [f.id]);
+        await pool.query("DELETE FROM stock_movements WHERE source_type='source_stock_reversal' AND source_id IN(SELECT id FROM inventory_source_reversals WHERE source_type='purchase_invoice' AND source_id=$1)", [String(f.id)]);
+        await pool.query("DELETE FROM inventory_source_reversals WHERE source_type='purchase_invoice' AND source_id=$1", [String(f.id)]);
+        await pool.query("DELETE FROM stock_movements WHERE source_type='purchase_invoice' AND source_id=$1", [String(f.id)]);
+        await pool.query("DELETE FROM purchase_invoice_lines WHERE invoice_id=$1", [f.id]);
+        await pool.query("DELETE FROM accounting_entry_lines WHERE entry_id IN(SELECT id FROM accounting_entries WHERE origen_tipo='purchase_invoice_annulment' AND origen_id=$1)", [f.id]);
+        await pool.query("DELETE FROM accounting_entries WHERE origen_tipo='purchase_invoice_annulment' AND origen_id=$1", [f.id]);
         await pool.query("DELETE FROM purchase_invoices WHERE id=$1", [f.id]);
+        if(f.item){
+          await pool.query("DELETE FROM inventory_item_suppliers WHERE item_id=$1",[f.item]);
+          await pool.query("DELETE FROM item_price_history WHERE item_id=$1",[f.item]);
+          await pool.query("DELETE FROM warehouse_stock WHERE item_id=$1",[f.item]);
+          await pool.query("DELETE FROM inventory_items WHERE id=$1",[f.item]);
+          await pool.query("DELETE FROM inventory_warehouses WHERE id=$1",[f.warehouse]);
+        }
       }
     }
     for (const supplier of new Set(fixtures.map(f => f.supplier)))
       await pool.query("DELETE FROM accounting_suppliers WHERE id=$1", [supplier]);
     await pool.query("DELETE FROM audit_logs WHERE user_id=$1", [actor]);
     await pool?.end();
+  });
+  it("checks the dedicated stock permission on direct HTTP edits and preserves real supplier payments", async()=>{
+    const f=await fixture(0,true), detail=(await request("GET",`/api/purchase-invoices/${f.id}`)).body;
+    const row=detail.articleLines[0], data={montoNeto:"100",cuentaContableId:account,reason:"Corrección de cantidades",stockAction:"adjust",expectedPurchaseVersion:detail.metadata_version,
+      stockItems:[{originalLineId:row.id,itemId:f.item,warehouseId:f.warehouse,quantity:3,unitCost:50,unit:"unidad",vatRate:"21"}]};
+    for(const role of ["admin","manager","resp_deposito"])expect((await request("PATCH",`/api/purchase-invoices/${f.id}`,data,role)).status).toBe(403);
+    const updated=await request("PATCH",`/api/purchase-invoices/${f.id}`,data);expect(updated.status,JSON.stringify(updated.body)).toBe(200);
+    expect(Number((await pool.query("SELECT current_stock FROM inventory_items WHERE id=$1",[f.item])).rows[0].current_stock)).toBe(3);
+    expect((await request("PATCH",`/api/purchase-invoices/${f.id}`,data)).status).toBe(409);
+    const paid=await fixture(50,true), before=await settlements(paid.id), snapshot=(await request("GET",`/api/purchase-invoices/${paid.id}`)).body;
+    const result=await request("PATCH",`/api/purchase-invoices/${paid.id}`,{...data,stockAction:"keep",expectedPurchaseVersion:snapshot.metadata_version,
+      stockItems:[{...data.stockItems[0],originalLineId:snapshot.articleLines[0].id,itemId:paid.item,warehouseId:paid.warehouse,quantity:7}]});
+    expect(result.status,JSON.stringify(result.body)).toBe(200);expect(await settlements(paid.id)).toEqual(before);
+    expect(Number(result.body.saldo_pendiente)).toBe(50);
+    expect(Number((await pool.query("SELECT current_stock FROM inventory_items WHERE id=$1",[paid.item])).rows[0].current_stock)).toBe(2);
+    const refreshed=(await request("GET",`/api/purchase-invoices/${paid.id}`)).body;
+    const rejected=await request("PATCH",`/api/purchase-invoices/${paid.id}`,{...data,montoNeto:"40",expectedPurchaseVersion:refreshed.metadata_version,
+      stockItems:[{...data.stockItems[0],originalLineId:refreshed.articleLines[0].id,itemId:paid.item,warehouseId:paid.warehouse,quantity:1}]});
+    expect(rejected.status).toBe(409);expect(await settlements(paid.id)).toEqual(before);
+    const afterFailure=(await request("GET",`/api/purchase-invoices/${paid.id}`)).body;
+    expect(Number(afterFailure.articleLines[0].quantity)).toBe(7);expect(Number(afterFailure.monto_total)).toBe(100);
+    expect(Number((await pool.query("SELECT current_stock FROM inventory_items WHERE id=$1",[paid.item])).rows[0].current_stock)).toBe(2);
+  });
+  it("annuls once under concurrent HTTP retries and appends a balanced accounting reversal",async()=>{
+    const f=await fixture(0,true),snapshot=(await request("GET",`/api/purchase-invoices/${f.id}`)).body;
+    const body={stockAction:"reverse",reason:"Factura ingresada por error",expectedPurchaseVersion:snapshot.metadata_version};
+    const denied=await request("DELETE",`/api/purchase-invoices/${f.id}`,body,"resp_deposito");expect(denied.status).toBe(403);
+    const results=await Promise.all([request("DELETE",`/api/purchase-invoices/${f.id}`,body),request("DELETE",`/api/purchase-invoices/${f.id}`,body)]);
+    expect(results.map(r=>r.status)).toEqual([200,200]);
+    expect(Number((await pool.query("SELECT current_stock FROM inventory_items WHERE id=$1",[f.item])).rows[0].current_stock)).toBe(0);
+    const reversal=(await pool.query("SELECT id FROM accounting_entries WHERE origen_tipo='purchase_invoice_annulment' AND origen_id=$1",[f.id])).rows;
+    expect(reversal).toHaveLength(1);
+    const totals=(await pool.query("SELECT account_id,sum(debe-haber) AS amount FROM accounting_entry_lines WHERE entry_id=ANY($1::int[]) GROUP BY account_id",[[snapshot.asiento_id,reversal[0].id]])).rows;
+    expect(totals.every((row:any)=>Number(row.amount)===0)).toBe(true);
+    expect((await pool.query("SELECT id FROM inventory_source_reversals WHERE source_type='purchase_invoice' AND source_id=$1",[String(f.id)])).rows).toHaveLength(1);
   });
   it("seeds the exception only for the administration lead and does not restore a revoked grant on restart", async () => {
     expect(savedGrants.map(r => r.role)).toEqual(["resp_administracion"]);

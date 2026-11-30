@@ -16,7 +16,8 @@ import { getCashDayReport } from "./cash-day-report";
 import { enrichCashDocumentEvidence } from "./cash-document-evidence";
 import { assertPurchaseInvoiceNotDuplicate } from "./purchase-invoice-duplicates";
 import { purchaseDocumentAfterEdit } from "./purchase-invoice-document";
-import { canEditPurchaseInvoice, purchaseInvoiceBalanceAfterEdit, PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
+import { annulPurchaseInvoice, correctPurchaseInvoiceStock } from "./purchase-invoice-corrections";
+import { PURCHASE_INVOICE_STOCK_PERMISSION, canEditPurchaseInvoice, purchaseInvoiceBalanceAfterEdit, PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
 import { requireCashView, cashShiftAccess } from "./cash-user-access";
 import { canViewCash, canOperateCash } from "@shared/cash-user-access";
 import {breakfastEligibility, inHouseEligibility, validCalendarDate} from "./stayEligibility";
@@ -2667,7 +2668,9 @@ export async function registerRoutes(
       const articleLines = await db.execute(sql`
         SELECT l.*,w.name AS warehouse_name FROM purchase_invoice_lines l LEFT JOIN inventory_warehouses w ON w.id=l.warehouse_id WHERE l.invoice_id = ${id} ORDER BY l.line_number
       `);
-      res.json({ ...result.rows[0], asientoLines: entry.rows, ordenesPago: ordenesPago.rows, articleLines: articleLines.rows });
+      const stockImpact = (await db.execute(sql`SELECT EXISTS(SELECT 1 FROM stock_movements WHERE source_type='purchase_invoice' AND source_id=${String(id)})
+        AND NOT EXISTS(SELECT 1 FROM inventory_source_reversals WHERE source_type='purchase_invoice' AND source_id=${String(id)} AND completed_at IS NOT NULL) AS active`)).rows[0];
+      res.json({ ...result.rows[0], asientoLines: entry.rows, ordenesPago: ordenesPago.rows, articleLines: articleLines.rows, stockImpact });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -3070,10 +3073,14 @@ export async function registerRoutes(
         return res.status(400).json({ error: "El total del comprobante debe ser mayor a $0,00." });
       }
       const updatedInvoice = await db.transaction(async (tx) => {
-        const locked=(await tx.execute(sql`SELECT * FROM purchase_invoices WHERE id=${id} FOR UPDATE`)).rows[0] as any;
+        const locked=(await tx.execute(sql`SELECT *,updated_at::text AS metadata_version FROM purchase_invoices WHERE id=${id} FOR UPDATE`)).rows[0] as any;
         if(!locked||!canEditPurchaseInvoice(locked.estado, locked.estado !== "pendiente" && !!req.user?.role && hasPermission(req.user.role, PURCHASE_INVOICE_EDIT_ALL_PERMISSION)))throw Object.assign(new Error('El comprobante cambió de estado; actualizá la pantalla antes de editarlo'),{statusCode:409});
         if(locked.descuento&&req.body.descuentoTipo===undefined)throw Object.assign(new Error('Actualizá la pantalla para conservar el descuento del comprobante'),{statusCode:409});
         if(locked.envio&&req.body.envioImporte===undefined)throw Object.assign(new Error('Actualizá la pantalla para conservar el envío'),{statusCode:409});
+        if (req.body.stockItems !== undefined) {
+          if (!req.user?.role || !hasPermission(req.user.role, PURCHASE_INVOICE_STOCK_PERMISSION)) throw Object.assign(new Error("Necesitás el permiso de Administración para corregir artículos y stock."), {statusCode:403});
+          await correctPurchaseInvoiceStock(tx, locked, req.body, {id:req.user?.id,name:req.user?.fullName||req.user?.username});
+        }
         const document = purchaseDocumentAfterEdit(locked, req.body);
         if (document.identityChanged && locked.estado !== "anulado") {
           await assertPurchaseInvoiceNotDuplicate(tx, {
@@ -3221,22 +3228,12 @@ export async function registerRoutes(
 
   app.delete("/api/purchase-invoices/:id", requireAuth, requirePermission(PURCHASE_INVOICES_WRITE_RESOURCE_KEY), async (req, res) => {
     try {
-      const id = parseInt(req.params.id);
-      const changed = await db.transaction(async (tx) => {
-        const invoice = await tx.execute(sql`SELECT id FROM purchase_invoices WHERE id = ${id} FOR UPDATE`);
-        if (!invoice.rows.length) return false;
-        const movements = await tx.execute(sql`
-          SELECT id FROM stock_movements
-          WHERE source_type = 'purchase_invoice' AND source_id = ${String(id)} AND NOT EXISTS(SELECT 1 FROM inventory_source_reversals r WHERE r.source_type='purchase_invoice' AND r.source_id=${String(id)} AND r.completed_at IS NOT NULL) LIMIT 1
-        `);
-        if (movements.rows.length) {
-          throw Object.assign(new Error("Este comprobante ingresó artículos al stock. La anulación requiere revertir primero esos movimientos."), { statusCode: 409 });
-        }
-        await tx.execute(sql`UPDATE purchase_invoices SET estado = 'anulado' WHERE id = ${id}`);
-        return true;
-      });
-      if (!changed) return res.status(404).json({ error: "Comprobante no encontrado" });
-      res.json({ ok: true });
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({error:"Comprobante inválido"});
+      const result = await db.transaction(tx => annulPurchaseInvoice(tx, id, req.body || {},
+        {id:req.user?.id,name:req.user?.fullName||req.user?.username},
+        !!req.user?.role && hasPermission(req.user.role, PURCHASE_INVOICE_STOCK_PERMISSION)));
+      res.json(result);
     } catch (e: any) {
       res.status(e.statusCode || 500).json({ error: e.message });
     }
