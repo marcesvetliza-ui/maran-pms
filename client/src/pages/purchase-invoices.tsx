@@ -7,7 +7,8 @@ import { iibbRateFromAmount } from '@shared/iibbRate';
 import {matchesPurchaseReport,validatePurchaseReportFilters} from "@shared/purchase-invoice-report";
 import { isPurchaseRemito, purchaseDocumentLabel } from "@shared/purchase-remito";
 import { useAuth } from "@/App";
-import { canCorrectPurchaseInvoiceMetadata, canEditPurchaseInvoice, PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
+import { PurchaseInvoiceStockCorrection, type PurchaseStockDecision } from "@/components/purchase-invoice-stock-correction";
+import { PURCHASE_INVOICE_STOCK_PERMISSION, canCorrectPurchaseInvoiceMetadata, canEditPurchaseInvoice, PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
 import { matchesIssuer } from "@/lib/issuer-search";
 import { isActiveWarehouse } from "@/lib/inventory-warehouse";
 import { formatDisplayDate } from "@shared/date-display";
@@ -532,6 +533,11 @@ export function InvoiceDialog({
     });
   };
 
+  const { hasPermission: invoicePermission } = useAuth();
+  const canCorrectStock = !!invoicePermission?.(PURCHASE_INVOICE_STOCK_PERMISSION);
+  const [stockCorrectionEnabled, setStockCorrectionEnabled] = useState(false);
+  const [stockDecision, setStockDecision] = useState<PurchaseStockDecision>({valid:false});
+  useEffect(() => { setStockCorrectionEnabled(false); setStockDecision({valid:false}); }, [open, editingInvoice?.id]);
   const isEditing = !!editingInvoice;
   const isSettledInvoiceEdit = isEditing && !isPurchaseRemito(editingInvoice?.tipoComprobante) && ["pagado", "parcial"].includes(editingInvoice?.estado || "");
   const isEditingRemito = isEditing && isPurchaseRemito(editingInvoice?.tipoComprobante);
@@ -650,7 +656,7 @@ export function InvoiceDialog({
 
   const { data: existingInvItems = [] } = useQuery<any[]>({
     queryKey: ["/api/inventory/items"],
-    enabled: open && (unifiedLayout || step === 4),
+    enabled: open && (unifiedLayout || step === 4 || stockCorrectionEnabled),
   });
 
   const selectExistingInvItem = (i: number, id: string) => {
@@ -961,7 +967,7 @@ export function InvoiceDialog({
     mutationFn: ({ invoiceId, data }: { invoiceId: number; view: number; data: any }) => apiRequest("PATCH", `/api/purchase-invoices/${invoiceId}`, data),
     onSuccess: (_response, _variables, context) => {
       queryClient.invalidateQueries({ queryKey: ["/api/purchase-invoices"] });
-      if (isEditingRemito) queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" &&
+      if (isEditingRemito || stockCorrectionEnabled) queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" &&
         (q.queryKey[0].startsWith("/api/inventory/") || q.queryKey[0].startsWith("/api/accounting-suppliers")) });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
@@ -987,11 +993,14 @@ export function InvoiceDialog({
       return;
     }
     if (isEditing) {
+      if (stockCorrectionEnabled && !stockDecision.valid) {
+        toast({title:"Revisá los artículos, la decisión de stock y el motivo antes de guardar.",variant:"destructive"}); return;
+      }
       if (isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError || !form.numeroComprobante.trim())) {
         toast({ title: "Revisá los datos y artículos del remito antes de guardar.", variant: "destructive" });
         return;
       }
-      patchMut.mutate({ invoiceId: editingInvoice!.id, view: editView.current.version, data: { ...form, ...(isEditingRemito ? {
+      patchMut.mutate({ invoiceId: editingInvoice!.id, view: editView.current.version, data: { ...form, ...(stockCorrectionEnabled ? stockDecision.body : {}), ...(isEditingRemito ? {
         expectedRemitoVersion: Number(remitoSnapshot.special_details?.remitoEditVersion ?? 0),
         ...(remitoDraft?.stockItems !== undefined ? { stockItems: remitoDraft.stockItems } : {}),
       } : {}), formaPagoInformativa: /^NC-[ABCM]$/.test(form.tipoComprobante) ? form.formaPagoInformativa : null, cuentaContableId: form.cuentaContableId ? parseInt(form.cuentaContableId) : null } });
@@ -1119,6 +1128,12 @@ export function InvoiceDialog({
             {remitoLoadError ? <p role="alert">No se pudo cargar el remito. Cerrá la ventana y volvé a intentar.</p> : loadingRemito ? <p>Cargando remito…</p> : (storedRemito?.articleLines || []).map((row: any) => <p key={row.id}>{row.item_name}: {row.quantity} × ${fmt(row.unit_price)}</p>)}
             <p>Valor de los artículos: ${fmt(storedSubtotal)}</p>
             {sourceRemito && <p>Pagos registrados: ${fmt((storedRemito?.ordenesPago || []).reduce((sum: number, row: any) => sum + Number(row.importe_cancelado), 0))}. El nuevo saldo se calcula al confirmar.</p>}
+          </div>}
+
+          {isEditing && /^FACT-[ABCM]$/.test(form.tipoComprobante) && editingInvoice?.estado !== "anulado" && canCorrectStock && <div className="space-y-3">
+            <Button type="button" variant="outline" onClick={() => {setStockCorrectionEnabled(!stockCorrectionEnabled);setStockDecision({valid:false});}}>{stockCorrectionEnabled ? "Cancelar corrección de artículos" : "Corregir artículos y stock"}</Button>
+            {stockCorrectionEnabled && <PurchaseInvoiceStockCorrection key={editingInvoice!.id} invoiceId={editingInvoice!.id} expectedVersion={editingInvoice?.metadataVersion}
+              mode="edit" items={existingInvItems} warehouses={invWarehouses} onChange={setStockDecision} />}
           </div>}
 
           {unifiedLayout ? (
@@ -2195,7 +2210,7 @@ export function InvoiceDialog({
           <Button variant="ghost" onClick={resetDialog}>Cancelar</Button>
           <Button
             onClick={handleSubmit}
-            disabled={isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
+            disabled={stockCorrectionEnabled && !stockDecision.valid || isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
             data-testid="btn-submit-invoice"
           >
             {(createMut.isPending || patchMut.isPending) && <span className="h-4 w-4 mr-2 animate-spin border-2 border-current border-t-transparent rounded-full inline-block" />}
@@ -2216,7 +2231,7 @@ export function InvoiceDialog({
             ) : (
               <Button
                 onClick={handleSubmit}
-                disabled={isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
+                disabled={stockCorrectionEnabled && !stockDecision.valid || isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
                 data-testid="btn-submit-invoice"
               >
                 {(createMut.isPending || patchMut.isPending) && <span className="h-4 w-4 mr-2 animate-spin border-2 border-current border-t-transparent rounded-full inline-block" />}
@@ -3022,6 +3037,8 @@ export default function PurchaseInvoices() {
   const { hasPermission } = useAuth();
   const canWrite = hasPermission?.("api:purchase-invoices:write") ?? false;
   const canEditAll = hasPermission?.(PURCHASE_INVOICE_EDIT_ALL_PERMISSION) ?? false;
+  const canCorrectStock = hasPermission?.(PURCHASE_INVOICE_STOCK_PERMISSION) ?? false;
+  const [annulDecision,setAnnulDecision] = useState<PurchaseStockDecision>({valid:false});
   const [tab, setTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("tab") || "comprobantes";
@@ -3086,13 +3103,14 @@ export default function PurchaseInvoices() {
   const [clearAllOpen, setClearAllOpen] = useState(false);
 
   const anularMut = useMutation({
-    mutationFn: (id: number) => apiRequest("DELETE", `/api/purchase-invoices/${id}`),
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/purchase-invoices/${id}`, canCorrectStock ? annulDecision.body : undefined),
     onMutate: () => setAnularError(""),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/purchase-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
+      queryClient.invalidateQueries({predicate:q=> typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/inventory/")});
       setAnularId(null);
       setAnularError("");
       toast({ title: "Comprobante anulado" });
@@ -3328,8 +3346,8 @@ export default function PurchaseInvoices() {
                                 </>
                               )}
                               {isPurchaseRemito(inv.tipoComprobante) && inv.estado !== "anulado" && <Button variant="ghost" size="sm" title="Cargar factura del remito" data-testid={`btn-invoice-remito-${inv.id}`} onClick={() => setSourceRemito(inv)}>Cargar factura</Button>}
-                              {(inv.estado === "pendiente" || inv.estado === "registrado") && (
-                                <Button variant="ghost" size="icon" onClick={() => { setAnularError(""); setAnularId(inv.id); }}
+                              {canWrite && (inv.estado === "pendiente" || inv.estado === "registrado" || canCorrectStock && inv.estado !== "anulado") && (
+                                <Button variant="ghost" size="icon" onClick={() => { setAnularError(""); setAnnulDecision({valid:false}); setAnularId(inv.id); }}
                                   title="Anular" data-testid={`btn-anular-invoice-${inv.id}`}>
                                   <Trash2 className="h-4 w-4 text-destructive" />
                                 </Button>
@@ -3426,16 +3444,17 @@ export default function PurchaseInvoices() {
       <InvoiceDetailDialog invoice={detailInvoice} accounts={accounts} onClose={() => setDetailInvoice(null)} />
 
       <AlertDialog open={!!anularId} onOpenChange={open => { if (!open && !anularMut.isPending) { setAnularId(null); setAnularError(""); } }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>¿Anular comprobante?</AlertDialogTitle>
             <AlertDialogDescription>El comprobante quedará marcado como anulado. Esta acción no se puede revertir.</AlertDialogDescription>
           </AlertDialogHeader>
+          {anularId && canCorrectStock && <PurchaseInvoiceStockCorrection key={anularId} invoiceId={anularId} mode="annul" onChange={setAnnulDecision} />}
           {anularError && <p role="alert" className="text-sm text-destructive" data-testid="purchase-annulment-error">{anularError}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={anularMut.isPending}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              disabled={anularMut.isPending}
+              disabled={anularMut.isPending || canCorrectStock && !annulDecision.valid}
               onClick={event => { event.preventDefault(); if (anularId && !anularMut.isPending) anularMut.mutate(anularId); }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               data-testid="btn-confirm-anular"

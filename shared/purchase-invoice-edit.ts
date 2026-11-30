@@ -1,6 +1,7 @@
 export function canCorrectPurchaseInvoiceMetadata(type:string,state:string):boolean {
   return /^(FACT|NC|ND)-[ABCM]$/.test(type) && ['pagado','parcial'].includes(state);
 }
+export const PURCHASE_INVOICE_STOCK_PERMISSION = "api:purchase-invoices:stock-corrections";
 export const PURCHASE_INVOICE_EDIT_ALL_PERMISSION = "api:purchase-invoices:edit-all";
 
 /** The caller must also have the ordinary purchase write permission. */

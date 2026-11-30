@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 const {toast}=vi.hoisted(()=>({toast:vi.fn()}));
 vi.mock("@/hooks/use-toast",()=>({useToast:()=>({toast,toasts:[],dismiss:vi.fn()})}));
-vi.mock("@/App",()=>({useAuth:()=>({user:{role:"admin"}})}));
+vi.mock("@/App",()=>({useAuth:()=>({user:{role:"admin"},hasPermission:(key:string)=>key==="api:purchase-invoices:write"})}));
 import PurchaseInvoices from "./purchase-invoices";
 let estado:string, status:number, error:string, pending:Promise<Response>|null;
 const json=(body:unknown,code=200)=>new Response(JSON.stringify(body),{status:code,headers:{"content-type":"application/json"}});

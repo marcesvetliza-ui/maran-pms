@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
+import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 
 /**
  * Etapa 1 del ABM de usuarios: role_permissions reemplaza los arrays de
@@ -318,4 +318,12 @@ describe("retired quick-reservation permission",()=>{
     expect(RESOURCE_KEY_LABELS['sidebar:/new-reservation']).toBeUndefined();
     await expect(grantPermission('admin','sidebar:/new-reservation')).rejects.toThrow('desactivado');
   });
+});
+
+it("restricts purchase stock corrections to the administration lead and respects revocation",()=>{
+ expect(API_RESOURCE_PERMISSIONS[PURCHASE_INVOICE_STOCK_PERMISSION]).toEqual(["resp_administracion"]);
+ setRolePermissionsCacheForTests([{role:"resp_administracion",resourceKey:PURCHASE_INVOICE_STOCK_PERMISSION}]);
+ expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(true);
+ for(const role of ["admin","manager","resp_deposito","reception"])expect(hasPermission(role,PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
+ setRolePermissionsCacheForTests([]);expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
 });
