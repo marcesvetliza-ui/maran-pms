@@ -95,6 +95,8 @@ export function RestaurantEvents({
     [quantity, setQuantity] = useState("1");
   const [cancelledOpen, setCancelledOpen] = useState(false);
   const cancelledListId = useId();
+  const [loadingBooking, setLoadingBooking] = useState(false);
+  const bookingRead = useRef(false);
   const { user } = useAuth();
   type Pending = {
     signature: string;
@@ -261,13 +263,38 @@ export function RestaurantEvents({
         variant: "destructive",
       }),
   });
-  const open = (value: typeof mode, booking?: Row) => {
+  const open = async (value: typeof mode, booking?: Row) => {
+    if (bookingRead.current) return;
     if (operation.current) {
       toast({
         title: "Hay un intento pendiente",
         description: "Verificalo antes de registrar otra operación.",
       });
       return;
+    }
+    if (value === "booking" && booking) {
+      bookingRead.current = true;
+      setLoadingBooking(true);
+      try {
+        const result = await detail.refetch();
+        if (result.error) throw result.error;
+        const current = result.data?.bookings.find(
+          (b) => b.reservation_id === booking!.reservation_id,
+        );
+        if (!current)
+          throw Error("No se encontró la reserva. Actualizá el evento.");
+        booking = current;
+      } catch (error) {
+        toast({
+          title: "No se pudo abrir la reserva",
+          description: parseApiError(error),
+          variant: "destructive",
+        });
+        return;
+      } finally {
+        bookingRead.current = false;
+        setLoadingBooking(false);
+      }
     }
     setSelected(booking || null);
     setMode(value);
@@ -290,7 +317,19 @@ export function RestaurantEvents({
           : emptyEvent(),
       );
     }
-    if (value === "booking") setGuest(emptyBooking());
+    if (value === "booking")
+      setGuest(
+        booking
+          ? {
+              guestName: booking.guestName || "",
+              guestPhone: booking.phone || "",
+              guestEmail: booking.email || "",
+              adults: String(booking.adults),
+              children: String(booking.children),
+              notes: booking.notes || "",
+            }
+          : emptyBooking(),
+      );
     if (value === "advance")
       setAdvance({
         amount: "",
@@ -318,10 +357,13 @@ export function RestaurantEvents({
       });
     if (mode === "booking")
       mutation.mutate({
-        method: "POST",
-        path: "/" + eventId + "/bookings",
+        method: selected ? "PATCH" : "POST",
+        path: selected
+          ? "/bookings/" + selected.reservation_id
+          : "/" + eventId + "/bookings",
         data: {
           ...guest,
+          ...(selected ? { expectedVersion: selected.editVersion } : {}),
           adults: Number(guest.adults),
           children: Number(guest.children),
         },
@@ -351,13 +393,40 @@ export function RestaurantEvents({
     busy =
       mutation.isPending ||
       retryDocument.isPending ||
-      retryFinalDocument.isPending;
+      retryFinalDocument.isPending ||
+      loadingBooking;
   const activeBookings = bookings.filter((b) => b.status !== "cancelled");
   const cancelledBookings = bookings.filter((b) => b.status === "cancelled");
   const capacityBelowBookings =
     mode === "event" &&
     !!selected &&
     Number(event.capacity) < Number(e?.persons || 0);
+  const canEditGuestCount =
+    !selected ||
+    (selected.status === "confirmed" &&
+      !selected.orderId &&
+      e?.status === "confirmed" &&
+      (e.endDate || e.date) >= getArgentinaToday());
+  const guestCountChanged =
+    !!selected &&
+    (Number(guest.adults) !== selected.adults ||
+      Number(guest.children) !== selected.children);
+  const bookingTotal =
+    selected && !guestCountChanged
+      ? Number(selected.contracted_total)
+      : Number(guest.adults) *
+          Number(selected?.adult_price ?? e?.adult_price ?? 0) +
+        Number(guest.children) *
+          Number(selected?.child_price ?? e?.child_price ?? 0);
+  const bookingCredit =
+    canEditGuestCount && guestCountChanged
+      ? Math.max(0, Number(selected?.advances || 0) - bookingTotal)
+      : 0;
+  const assignedCapacity =
+    selected?.tables?.reduce(
+      (sum: number, t: Row) => sum + Number(t.capacity || 0),
+      0,
+    ) || 0;
   const error = events.error || catalog.error || detail.error;
   return (
     <section className="space-y-5" data-testid="restaurant-events">
@@ -381,6 +450,7 @@ export function RestaurantEvents({
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="secondary"
+                disabled={loadingBooking}
                 onClick={() => {
                   setEventId("");
                   setCancelledOpen(false);
@@ -393,13 +463,13 @@ export function RestaurantEvents({
               <Button
                 variant="secondary"
                 onClick={() => open("event", e)}
-                disabled={!e}
+                disabled={loadingBooking || !e}
               >
                 Editar evento
               </Button>
               <Button
                 onClick={() => open("booking")}
-                disabled={!e || e.status !== "confirmed"}
+                disabled={loadingBooking || !e || e.status !== "confirmed"}
                 className="bg-white text-blue-950 hover:bg-sky-50"
               >
                 <Plus className="mr-1 h-4 w-4" />
@@ -417,6 +487,7 @@ export function RestaurantEvents({
           )}
         </div>
       </div>
+      {loadingBooking && <p role="status">Actualizando datos de la reserva…</p>}
       {pending && (
         <div
           role="status"
@@ -601,7 +672,32 @@ export function RestaurantEvents({
                   busy={busy}
                   onRetry={(id) => retryDocument.mutate(id)}
                 />
+                {b.status === "confirmed" &&
+                  b.tables.length > 0 &&
+                  b.tables.reduce(
+                    (sum: number, t: Row) => sum + Number(t.capacity || 0),
+                    0,
+                  ) <
+                    b.adults + b.children && (
+                    <p
+                      role="status"
+                      className="mt-3 text-sm text-amber-700 dark:text-amber-300"
+                    >
+                      Revisá las mesas: su capacidad no alcanza para los
+                      comensales actuales.
+                    </p>
+                  )}
                 <div className="mt-4 flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => open("booking", b)}
+                  >
+                    {b.status === "confirmed"
+                      ? "Editar reserva"
+                      : "Corregir datos"}
+                  </Button>
                   {b.status === "confirmed" && (
                     <>
                       <Button
@@ -752,6 +848,16 @@ export function RestaurantEvents({
                           {b.notes}
                         </p>
                       )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="mt-2"
+                        disabled={busy}
+                        onClick={() => open("booking", b)}
+                      >
+                        Corregir datos
+                      </Button>
                       <BookingPayments
                         booking={b}
                         busy={busy}
@@ -779,7 +885,9 @@ export function RestaurantEvents({
                   event: selected?.event_id
                     ? "Editar evento restaurant"
                     : "Crear evento restaurant",
-                  booking: "Nueva reserva",
+                  booking: selected?.reservation_id
+                    ? "Editar reserva"
+                    : "Nueva reserva",
                   advance: "Registrar anticipo",
                   tables: "Asignar mesas",
                   cancel: "Cancelar reserva",
@@ -1038,6 +1146,7 @@ export function RestaurantEvents({
                     <Input
                       type="number"
                       min="0"
+                      disabled={!canEditGuestCount}
                       value={guest.adults}
                       onChange={(x) =>
                         setGuest({ ...guest, adults: x.target.value })
@@ -1048,6 +1157,7 @@ export function RestaurantEvents({
                     <Input
                       type="number"
                       min="0"
+                      disabled={!canEditGuestCount}
                       value={guest.children}
                       onChange={(x) =>
                         setGuest({ ...guest, children: x.target.value })
@@ -1064,16 +1174,51 @@ export function RestaurantEvents({
                   />
                 </Field>
                 <p className="rounded-xl bg-blue-50 p-4 font-semibold text-blue-950 dark:bg-blue-950 dark:text-blue-100">
-                  Total contratado:{" "}
-                  {peso(
-                    Number(guest.adults) * Number(e?.adult_price) +
-                      Number(guest.children) * Number(e?.child_price),
-                  )}
+                  Total contratado: {peso(bookingTotal)}
                 </p>
-                <p className="text-sm text-muted-foreground">
-                  Se guarda sin mesa asignada. Después podés elegir una o varias
-                  mesas.
-                </p>
+                {selected ? (
+                  <div className="space-y-2 text-sm">
+                    <p className="text-muted-foreground">
+                      Se conservan las tarifas y el menú acordados, los
+                      anticipos y los comprobantes anteriores.
+                    </p>
+                    {!canEditGuestCount && (
+                      <p role="status" className="text-muted-foreground">
+                        En esta reserva solo se corrigen datos de contacto y
+                        observaciones. La reserva conserva su estado; las
+                        comandas y comprobantes mantienen sus datos originales.
+                      </p>
+                    )}
+                    {canEditGuestCount &&
+                      assignedCapacity > 0 &&
+                      Number(guest.adults) + Number(guest.children) >
+                        assignedCapacity && (
+                        <p
+                          role="status"
+                          className="text-amber-700 dark:text-amber-300"
+                        >
+                          Las mesas asignadas tienen lugar para{" "}
+                          {assignedCapacity} personas. Revisá su asignación
+                          antes de iniciar el servicio.
+                        </p>
+                      )}
+                    {bookingCredit > 0 && (
+                      <p
+                        role="status"
+                        className="rounded-xl border border-amber-300 p-3 text-amber-800 dark:text-amber-200"
+                      >
+                        Los anticipos superan el nuevo total en{" "}
+                        {peso(bookingCredit)}. Ese saldo a favor se conserva
+                        para su revisión; este cambio no genera una devolución.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Se guarda sin mesa asignada. Después podés elegir una o
+                    varias mesas.
+                  </p>
+                )}
               </>
             )}
             {mode === "advance" && (
@@ -1258,7 +1403,9 @@ export function RestaurantEvents({
                 : mode === "advance"
                   ? "Registrar anticipo"
                   : mode === "booking"
-                    ? "Crear reserva"
+                    ? selected
+                      ? "Guardar cambios"
+                      : "Crear reserva"
                     : mode === "event"
                       ? selected?.event_id
                         ? "Guardar evento"

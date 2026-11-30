@@ -7,6 +7,7 @@ import { storage } from "./db-storage";
 import {
   restaurantEventInput,
   eventBookingInput,
+  eventBookingEditInput,
   eventAdvanceInput,
   eventAssignmentInput,
 } from "@shared/restaurant-events";
@@ -100,6 +101,19 @@ export function registerRestaurantEventsRoutes(app: Express) {
         await service.createRestaurantEventBooking(
           req.params.id,
           eventBookingInput.parse(req.body),
+          req.user!.id,
+        ),
+      );
+    } catch (e) {
+      error(res, e);
+    }
+  });
+  app.patch(prefix + "/bookings/:id", ...access, async (req, res) => {
+    try {
+      res.json(
+        await service.updateRestaurantEventBooking(
+          req.params.id,
+          eventBookingEditInput.parse(req.body),
           req.user!.id,
         ),
       );

@@ -15,6 +15,7 @@ vi.mock("@/App", () => ({
 }));
 const notices = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: notices }) }));
+let delayedDetail: Promise<Response> | null;
 let requests: any[],
   failWrite: boolean,
   currentBookings: any[],
@@ -43,6 +44,10 @@ const booking = {
   reservation_id: "booking",
   guestName: "Familia Prueba",
   phone: "123456",
+  email: "",
+  adult_price: "100",
+  child_price: "50",
+  editVersion: "a".repeat(64),
   adults: 5,
   children: 1,
   status: "confirmed",
@@ -72,6 +77,7 @@ const booking = {
 };
 beforeEach(() => {
   requests = [];
+  delayedDetail = null;
   failWrite = false;
   currentBookings = [booking];
   currentEvent = {
@@ -123,6 +129,7 @@ beforeEach(() => {
           ],
           items: catalogItems,
         });
+      if (url === "/api/restaurant/events/event" && delayedDetail) return delayedDetail;
       if (url === "/api/restaurant/events/event")
         return result({
           event: currentEvent,
@@ -393,4 +400,241 @@ it("saves an event-specific capacity above the salon reference and warns before 
     url: "/api/restaurant/events/event",
     body: { capacity: 80, areaId: "area", adultPrice: "100", childPrice: "50" },
   });
+});
+
+it("edits an existing booking with frozen prices and its original version without creating another reservation", async () => {
+  const user = userEvent.setup();
+  currentEvent.adult_price = "999";
+  currentEvent.child_price = "600";
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByLabelText("Titular")).toHaveValue(
+    "Familia Prueba",
+  );
+  expect(within(dialog).getByText(/Total contratado:/)).toHaveTextContent(
+    "550",
+  );
+  const name = within(dialog).getByLabelText("Titular"),
+    adults = within(dialog).getByLabelText("Adultos");
+  await user.clear(name);
+  await user.type(name, "Nombre corregido");
+  await user.clear(adults);
+  await user.type(adults, "3");
+  await user.type(within(dialog).getByLabelText("Email"), "nuevo@example.com");
+  await user.type(
+    within(dialog).getByLabelText("Observaciones / necesidades alimentarias"),
+    "Sin gluten",
+  );
+  expect(within(dialog).getByText(/Total contratado:/)).toHaveTextContent(
+    "350",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toMatchObject({
+    url: "/api/restaurant/events/bookings/booking",
+    body: {
+      guestName: "Nombre corregido",
+      guestEmail: "nuevo@example.com",
+      guestPhone: "123456",
+      adults: 3,
+      children: 1,
+      notes: "Sin gluten",
+      expectedVersion: booking.editVersion,
+    },
+  });
+  expect(requests[0].body).not.toHaveProperty("adultPrice");
+  expect(requests[0].body).not.toHaveProperty("amount");
+});
+it("refreshes the booking before editing so a cached card cannot overwrite another correction", async () => {
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  currentBookings = [
+    {
+      ...booking,
+      guestName: "Nombre actualizado",
+      adults: 3,
+      children: 0,
+      contracted_total: "300",
+      editVersion: "b".repeat(64),
+    },
+  ];
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByLabelText("Titular")).toHaveValue(
+    "Nombre actualizado",
+  );
+  expect(within(dialog).getByLabelText("Adultos")).toHaveValue(3);
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body.expectedVersion).toBe("b".repeat(64));
+});
+it("shows excess advances after reducing diners without changing or refunding the original collection", async () => {
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  const dialog = await screen.findByRole("dialog");
+  for (const [label, value] of [
+    ["Adultos", "1"],
+    ["Niños", "0"],
+  ]) {
+    const input = within(dialog).getByLabelText(label);
+    await user.clear(input);
+    await user.type(input, value);
+  }
+  expect(within(dialog).getByRole("status")).toHaveTextContent("saldo a favor");
+  expect(within(dialog).getByRole("status")).toHaveTextContent("50,00");
+  expect(within(dialog).getByRole("status")).toHaveTextContent(
+    "no genera una devolución",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body).toMatchObject({ adults: 1, children: 0 });
+  expect(requests[0].body).not.toHaveProperty("payments");
+});
+it("keeps assigned tables and warns when additional diners require more seats", async () => {
+  currentBookings = [
+    {
+      ...booking,
+      adults: 3,
+      children: 0,
+      contracted_total: "300",
+      tables: [{ id: "one", number: "1", capacity: 4 }],
+    },
+  ];
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  const dialog = await screen.findByRole("dialog"),
+    input = within(dialog).getByLabelText("Adultos");
+  await user.clear(input);
+  await user.type(input, "5");
+  expect(within(dialog).getByRole("status")).toHaveTextContent(
+    "lugar para 4 personas",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body).not.toHaveProperty("tableIds");
+});
+it("corrects cancelled booking data while keeping diner counts locked and the reservation cancelled", async () => {
+  currentBookings = [{ ...booking, status: "cancelled" }];
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Reservas canceladas (1)" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Corregir datos" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByLabelText("Adultos")).toBeDisabled();
+  expect(within(dialog).getByLabelText("Niños")).toBeDisabled();
+  expect(within(dialog).getByRole("status")).toHaveTextContent(
+    "conserva su estado",
+  );
+  const phone = within(dialog).getByLabelText("Teléfono");
+  await user.clear(phone);
+  await user.type(phone, "987654");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body).toMatchObject({
+    guestPhone: "987654",
+    adults: 5,
+    children: 1,
+  });
+  expect(requests[0].body).not.toHaveProperty("status");
+});
+it("corrects contact data after service started without editing its diners or opening another service", async () => {
+  currentBookings = [
+    { ...booking, status: "check_in", orderId: "existing-service" },
+  ];
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Corregir datos" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByLabelText("Adultos")).toBeDisabled();
+  await user.type(
+    within(dialog).getByLabelText("Observaciones / necesidades alimentarias"),
+    "Contacto actualizado",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(onOpenOrder).not.toHaveBeenCalled();
+  expect(requests[0].body.adults).toBe(5);
+});
+it("recovers an ambiguous edit using the same operation and frozen payload after reopening the page", async () => {
+  const user = userEvent.setup(),
+    view = show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  const dialog = await screen.findByRole("dialog"),
+    adults = within(dialog).getByLabelText("Adultos");
+  await user.clear(adults);
+  await user.type(adults, "3");
+  failWrite = true;
+  await user.click(
+    within(dialog).getByRole("button", { name: "Guardar cambios" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  const first = requests[0];
+  await waitFor(() =>
+    expect(
+      sessionStorage.getItem("restaurant-event-pending:synthetic-user"),
+    ).not.toBeNull(),
+  );
+  view.unmount();
+  client.clear();
+  failWrite = false;
+  show();
+  await user.click(
+    await screen.findByRole("button", { name: "Verificar intento pendiente" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]).toEqual(first);
+});
+
+it("waits for the current booking and keeps the old form closed if that read fails", async () => {
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  let resolve!: (r: Response) => void;
+  delayedDetail = new Promise<Response>((r) => {
+    resolve = r;
+  });
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  expect(
+    await screen.findByText("Actualizando datos de la reserva…"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Eventos" })).toBeDisabled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  resolve(
+    new Response(JSON.stringify({ error: "No se pudo leer la reserva" }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+  await waitFor(() =>
+    expect(notices).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "No se pudo abrir la reserva" }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Eventos" })).toBeEnabled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(requests).toHaveLength(0);
 });
