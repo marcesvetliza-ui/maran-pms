@@ -67,12 +67,13 @@ const op = () => {
   operations.push(id);
   return id;
 };
-async function request(method: string, path: string, data?: any, auth = true) {
+async function request(method: string, path: string, data?: any, auth = true, role = "admin") {
   const r = await fetch(base + path, {
     method,
     headers: {
       "Content-Type": "application/json",
       "x-test-auth": auth ? "yes" : "no",
+      "x-test-role": role,
     },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
@@ -135,6 +136,35 @@ async function assigned(id: string, ids = [table1.id]) {
   return service.assignRestaurantEventTables(
     id,
     { operationId: op(), tableIds: ids },
+    actor,
+  );
+}
+async function savedBooking(id: string) {
+  const eventId = (
+    await pool.query(
+      "SELECT event_id FROM restaurant_event_bookings WHERE reservation_id=$1",
+      [id],
+    )
+  ).rows[0].event_id;
+  return (await service.restaurantEventDetail(eventId)).bookings.find(
+    (b) => b.reservation_id === id,
+  )!;
+}
+async function edit(id: string, changes: any = {}, operationId = op()) {
+  const b = await savedBooking(id);
+  return service.updateRestaurantEventBooking(
+    id,
+    {
+      operationId,
+      expectedVersion: b.editVersion,
+      guestName: b.guestName,
+      guestPhone: b.phone,
+      guestEmail: b.email || "",
+      adults: b.adults,
+      children: b.children,
+      notes: b.notes || "",
+      ...changes,
+    },
     actor,
   );
 }
@@ -230,7 +260,7 @@ describe.skipIf(!url)(
       const app = express();
       app.use(express.json());
       app.use((req: any, _res, next) => {
-        req.user = { id: actor, username: actor, role: "admin" };
+        req.user = { id: actor, username: actor, role: req.headers["x-test-role"] || "admin" };
         req.isAuthenticated = () => req.headers["x-test-auth"] !== "no";
         next();
       });
@@ -373,6 +403,214 @@ describe.skipIf(!url)(
         if (previousEnvironment === undefined) delete process.env.NODE_ENV;
         else process.env.NODE_ENV = previousEnvironment;
       }
+    });
+    it("edits contact and diners at the originally agreed prices while preserving advances and documents", async () => {
+      const e = await event(),
+        id = await reserve(e);
+      await advance(id, "50.00");
+      const before = await savedBooking(id),
+        invoices = fixture.requests.length;
+      await service.updateRestaurantEvent(
+        e,
+        { ...eventChanges(20), adultPrice: "999.00", childPrice: "600.00" },
+        actor,
+      );
+      await edit(id, {
+        guestName: "Nombre corregido",
+        guestPhone: "987654",
+        guestEmail: "nuevo@example.com",
+        notes: "Sin gluten",
+        adults: 4,
+      });
+      const after = await savedBooking(id);
+      expect(after).toMatchObject({
+        guestName: "Nombre corregido",
+        phone: "987654",
+        email: "nuevo@example.com",
+        notes: "Sin gluten",
+        adults: 4,
+        children: 1,
+        adult_price: "100.01",
+        child_price: "50.00",
+        contracted_total: "450.04",
+      });
+      expect(after.menu).toEqual(before.menu);
+      expect(after.payments).toEqual(before.payments);
+      expect(fixture.requests).toHaveLength(invoices);
+      expect((await service.restaurantEventDetail(e)).event.persons).toBe(5);
+      expect((await storage.getTableReservation(id)).partySize).toBe(5);
+      expect(
+        (
+          await pool.query(
+            "SELECT details FROM audit_logs WHERE entity_id=$1 AND description='Evento restaurant · reserva editada'",
+            [id],
+          )
+        ).rows,
+      ).toHaveLength(1);
+    });
+    it("enforces auth, payload validation and the restaurant permission on the booking edit endpoint", async () => {
+      const e = await event(),
+        id = await reserve(e),
+        b = await savedBooking(id),
+        payload = {
+          operationId: op(),
+          expectedVersion: b.editVersion,
+          guestName: b.guestName,
+          guestPhone: b.phone,
+          guestEmail: "",
+          notes: "",
+          adults: 3,
+          children: 1,
+        };
+      expect(
+        (
+          await request(
+            "PATCH",
+            "/api/restaurant/events/bookings/" + id,
+            payload,
+            false,
+          )
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await request(
+            "PATCH",
+            "/api/restaurant/events/bookings/" + id,
+            payload,
+            true,
+            "maintenance",
+          )
+        ).status,
+      ).toBe(403);
+      for (const data of [
+        { ...payload, adults: -1 },
+        { ...payload, adults: 0, children: 0 },
+        { ...payload, adultPrice: "1.00" },
+        { ...payload, expectedVersion: undefined },
+      ])
+        expect(
+          (await request("PATCH", "/api/restaurant/events/bookings/" + id, data))
+            .status,
+        ).toBe(400);
+      expect(
+        (await request("PATCH", "/api/restaurant/events/bookings/" + id, payload))
+          .status,
+      ).toBe(200);
+      expect((await savedBooking(id)).adults).toBe(3);
+    });
+    it("keeps retries idempotent and rejects an edit made from a stale view", async () => {
+      const e = await event(),
+        id = await reserve(e),
+        before = await savedBooking(id),
+        operation = op(),
+        change = { adults: 3, expectedVersion: before.editVersion };
+      const first = await edit(id, change, operation);
+      expect(await edit(id, change, operation)).toEqual(first);
+      await expect(
+        edit(id, {
+          guestName: "Otra corrección",
+          expectedVersion: before.editVersion,
+        }),
+      ).rejects.toThrow("reserva cambió");
+      expect((await savedBooking(id)).adults).toBe(3);
+      expect(
+        (
+          await pool.query(
+            "SELECT id FROM restaurant_event_operations WHERE id=$1",
+            [operation],
+          )
+        ).rows,
+      ).toHaveLength(1);
+    });
+    it("serializes an increase against a new booking without exceeding the event capacity", async () => {
+      const e = await event({ capacity: 4 }),
+        id = await reserve(e, { adults: 2, children: 0 });
+      const results = await Promise.allSettled([
+        edit(id, { adults: 3 }),
+        reserve(e, { adults: 2, children: 0 }),
+      ]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(
+        (await service.restaurantEventDetail(e)).event.persons,
+      ).toBeLessThanOrEqual(4);
+    });
+    it("prevents two operators from overwriting each other's booking edits", async () => {
+      const e = await event(),
+        id = await reserve(e),
+        b = await savedBooking(id);
+      const results = await Promise.allSettled([
+        edit(id, {
+          guestName: "Primera corrección",
+          expectedVersion: b.editVersion,
+        }),
+        edit(id, {
+          guestName: "Segunda corrección",
+          expectedVersion: b.editVersion,
+        }),
+      ]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    });
+    it("preserves assigned tables and reports when increased diners need more seats", async () => {
+      const e = await event(),
+        id = await reserve(e);
+      await assigned(id);
+      const before = (await savedBooking(id)).tables;
+      expect(await edit(id, { adults: 5, children: 0 })).toMatchObject({
+        tablesNeedReview: true,
+      });
+      expect((await savedBooking(id)).tables).toEqual(before);
+      await expect(
+        service.startRestaurantEventService(id, op(), actor),
+      ).rejects.toThrow("capacidad de las mesas");
+      await assigned(id, []);
+    });
+    it("allows corrections on cancelled reservations without restoring their capacity or changing their contracted diners", async () => {
+      const e = await event(),
+        id = await reserve(e);
+      await advance(id, "20.00");
+      await service.cancelRestaurantEventBooking(
+        id,
+        op(),
+        "Cambio de fecha",
+        actor,
+      );
+      const before = await savedBooking(id);
+      await edit(id, { guestName: "Contacto corregido", guestPhone: "654321" });
+      const after = await savedBooking(id);
+      expect(after.status).toBe("cancelled");
+      expect(after.adults).toBe(before.adults);
+      expect(after.contracted_total).toBe(before.contracted_total);
+      expect(after.payments).toEqual(before.payments);
+      expect((await service.restaurantEventDetail(e)).event.persons).toBe(0);
+      await expect(edit(id, { adults: 4 })).rejects.toThrow("antes de iniciar");
+    });
+    it("checks the booking's frozen menu when adding a different diner category", async () => {
+      const e = await event({
+          menu: [{ menuItemId: product.id, audience: "adult", quantity: 1 }],
+        }),
+        id = await reserve(e, { adults: 1, children: 0 });
+      await service.updateRestaurantEvent(e, eventChanges(20), actor);
+      await expect(edit(id, { children: 1 })).rejects.toThrow("menú acordado");
+      expect((await savedBooking(id)).children).toBe(0);
+    });
+    it("rolls back both the reservation and its contracted total when the edit audit fails", async () => {
+      const e = await event(),
+        id = await reserve(e),
+        before = await savedBooking(id),
+        spy = vi
+          .spyOn(storage, "createAuditLog")
+          .mockRejectedValueOnce(Error("Synthetic edit audit failure"));
+      try {
+        await expect(
+          edit(id, { guestName: "No persistir", adults: 3 }),
+        ).rejects.toThrow("audit");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await savedBooking(id)).toEqual(before);
+      expect((await storage.getTableReservation(id)).partySize).toBe(3);
     });
     it("creates a canonical table_event and a reservation with no table, preserving the agreed menu price", async () => {
       const e = await event(),
@@ -1023,6 +1261,48 @@ describe.skipIf(!url)(
       expect(opened.body).toMatchObject({covers:2,orderLabel:'Existing reservation'});
       expect((await pool.query('SELECT amount,applied_to_order_id FROM restaurant_reservation_advances WHERE reservation_id=$1',[existing.id])).rows).toEqual([{amount:'75.00',applied_to_order_id:null}]);
       await storage.updateRestaurantOrder(opened.body.id,{status:'closed'});
+    });
+    it("preserves excess advances after a diner reduction and leaves the unused credit available during service", async () => {
+      const e = await event(),
+        id = await reserve(e),
+        a = await advance(id, "200.00");
+      await service.completeEventAdvanceDocument(a.id);
+      const before = await savedBooking(id);
+      expect(await edit(id, { adults: 1, children: 0 })).toMatchObject({
+        contractedTotal: "100.01",
+        advanceCredit: "99.99",
+      });
+      expect((await savedBooking(id)).payments).toEqual(before.payments);
+      const table = await storage.createRestaurantTable({
+        tableNumber: "CREDIT",
+        areaId: area.id,
+        capacity: 4,
+        status: "available",
+      });
+      await assigned(id, [table.id]);
+      const order = await service.startRestaurantEventService(id, op(), actor),
+        beforeService = await savedBooking(id);
+      expect(
+        (await service.restaurantEventOrderContext(order.orderId))?.availableCredit,
+      ).toBe("200.00");
+      await expect(edit(id, { adults: 2 })).rejects.toThrow("antes de iniciar");
+      await edit(id, { guestName: "Corrección durante servicio" });
+      expect((await savedBooking(id)).contracted_total).toBe(
+        beforeService.contracted_total,
+      );
+      const { withDatabaseTransaction } = await import("../db");
+      await withDatabaseTransaction(() =>
+        service.applyRestaurantEventCredit(
+          order.orderId,
+          "100.01",
+          "100.01",
+          actor,
+        ),
+      );
+      expect(
+        (await service.restaurantEventOrderContext(order.orderId))?.availableCredit,
+      ).toBe("99.99");
+      expect((await storage.getRestaurantOrder(order.orderId)).covers).toBe(1);
     });
   },
 );

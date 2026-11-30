@@ -74,6 +74,14 @@ export const eventBookingInput = z
   })
   .strict()
   .refine((x) => x.adults + x.children > 0, "Indicá los comensales");
+export const eventBookingEditInput = eventBookingInput
+  .innerType()
+  .extend({
+    expectedVersion: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/, "Volvé a abrir la reserva antes de editarla"),
+  })
+  .refine((x) => x.adults + x.children > 0, "Indicá los comensales");
 export const eventAdvanceInput = z
   .object({
     operationId: z.string().uuid(),
@@ -111,3 +119,5 @@ export type RestaurantEventInput = z.infer<typeof restaurantEventInput>;
 export type EventBookingInput = z.infer<typeof eventBookingInput>;
 export type EventAdvanceInput = z.infer<typeof eventAdvanceInput>;
 export type EventAssignmentInput = z.infer<typeof eventAssignmentInput>;
+
+export type EventBookingEditInput = z.infer<typeof eventBookingEditInput>;
