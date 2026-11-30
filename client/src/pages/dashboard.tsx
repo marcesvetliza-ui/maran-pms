@@ -36,6 +36,7 @@ import type { ReservationWithDetails, RoomWithType } from "@shared/schema";
 import { useState as useLocalState } from "react";
 import { useHousekeepingDay as useHotelDay } from '@/hooks/use-housekeeping-day';
 import { inHousePax } from '@shared/inHousePax';
+import {DashboardOnlineAssignments} from '@/components/dashboard-online-assignments';
 
 type DashboardStats = {
   totalRooms: number;
@@ -393,6 +394,8 @@ export default function Dashboard() {
         <h1 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h1>
         <p className="text-muted-foreground capitalize">{today}</p>
       </div>
+
+      <DashboardOnlineAssignments/>
 
       {/* Stats Grid */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">

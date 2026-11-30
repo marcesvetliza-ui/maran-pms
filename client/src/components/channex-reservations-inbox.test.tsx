@@ -8,13 +8,18 @@ vi.mock('@/lib/queryClient',()=>({apiRequest:vi.fn()}));
 const revision={revision_id:'r3',booking_id:'booking',booking_status:'cancelled',status:'review',review_code:'LOCAL_FINANCIAL_HISTORY',acked_at:'2026-11-16T12:00:00Z',created_at:'2026-11-16T12:00:00Z',inserted_at:'2026-11-16T12:00:00Z',channel:'Booking.com',reference:'123456',guest_name:'Ana Perez',arrival:'2026-12-01',departure:'2026-12-02',amount:'145.00',currency:'USD'};
 const booking={...revision,revision_count:3,inbox_view:'cancelled',reservations:[{id:'pms',code:'RES123',roomNumber:'307',category:'Premium',status:'confirmed',checkInDate:'2026-12-01',checkOutDate:'2026-12-02'}]};
 function mount(canRetry=true){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const onRetry=vi.fn();render(<QueryClientProvider client={client}><ChannexReservationsInbox connectionId="conn" canRetry={canRetry} pending={false} onRetry={onRetry}/></QueryClientProvider>);return onRetry;}
-afterEach(()=>{cleanup();vi.resetAllMocks();});
+afterEach(()=>{cleanup();vi.resetAllMocks();window.history.replaceState({},'','/');});
 function mock(detailBooking:unknown=booking){vi.mocked(apiRequest).mockImplementation(async(_method,url)=>{
  const path=String(url);
  const data=path.includes('/booking-detail/')?{notes:'Llegada después de las 22 hs',notesStatus:'available',settlements:[{reservation_id:'pms',source_currency:'USD',source_total:'145.00',exchange_rate:'1545.000000',settlement_currency:'ARS',settlement_total:'224025.00',created_at:'2026-11-16T12:00:00Z'}]}:
  path.includes('/history/')?{total:3,revisions:[revision,{...revision,revision_id:'r2',status:'applied',booking_status:'modified'},{...revision,revision_id:'r1',status:'applied',booking_status:'new'}]}:
  {counts:{all:26,attention:1,new:24,modified:0,cancelled:2},channels:['Booking.com','Expedia'],bookings:path.includes('view=modified')?[]:[detailBooking],page:1,pageSize:25};
  return new Response(JSON.stringify(data),{status:200});});}
+it('opens a dashboard reference as an initial read-only search without assigning or retrying',async()=>{
+ window.history.replaceState({},'','/ota-channels?tab=reservas&connection=conn&search=123456');mock();mount();
+ await screen.findByText('Ana Perez');expect(screen.getByLabelText('Buscar por huésped o referencia')).toHaveValue('123456');
+ expect(vi.mocked(apiRequest).mock.calls[0][1]).toContain('search=123456');expect(vi.mocked(apiRequest).mock.calls.every(([method])=>method==='GET')).toBe(true);
+});
 it('shows a table, separates cancellation from application state and loads audited details only when opened',async()=>{
  mock();const onRetry=mount();const user=userEvent.setup();await screen.findByText('Ana Perez');
  expect(screen.getByRole('table',{name:'Reservas recibidas de canales OTAs'})).toBeInTheDocument();expect(screen.getAllByRole('columnheader')).toHaveLength(8);

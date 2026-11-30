@@ -137,7 +137,8 @@ export function ChannexReservationsInbox({connectionId,canRetry,pending,onRetry}
  const [view,setView]=useState<View>('all'),[page,setPage]=useState(1),[selected,setSelected]=useState<Booking|null>(null);
  const [assignOpen,setAssignOpen]=useState(false);
  const openDetail=(r:Booking,assign=false)=>{setAssignOpen(assign);setSelected(r);};
- const [draft,setDraft]=useState<Filters>(emptyFilters),[filters,setFilters]=useState<Filters>(emptyFilters);
+ const initialFilters=()=>({...emptyFilters,search:(new URLSearchParams(window.location.search).get('search')||'').trim().slice(0,120)});
+ const [draft,setDraft]=useState<Filters>(initialFilters),[filters,setFilters]=useState<Filters>(initialFilters);
  const params=new URLSearchParams({view,page:String(page),search:filters.search,channel:filters.channel,dateType:filters.dateType});
  if(filters.from)params.set('from',filters.from);if(filters.to)params.set('to',filters.to);
  const invalidDates=!!draft.from&&!!draft.to&&draft.from>draft.to;
