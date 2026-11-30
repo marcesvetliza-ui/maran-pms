@@ -60,6 +60,15 @@ suite("Estabilidad de facturación de Recepción con PostgreSQL y ARCA simulado"
     expect((await pool!.query("SELECT id FROM invoice_counters WHERE punto_venta=$1", [f.point])).rows).toHaveLength(0);
   }));
 
+  it('reports an orphan pending authorization before departure without changing it or contacting ARCA',async()=>fixture(async f=>{
+    await pool!.query("INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,estado,reserva_id,items) VALUES('FB',$1,1,CURRENT_DATE,'Prueba','Consumidor Final',100,100,'autorizacion_pendiente',$2,'[]')",[f.point,f.reservation]);
+    const before=(await pool!.query('SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE reserva_id=$1',[f.reservation])).rows;
+    const found=await request(`/api/billing/reservations/${f.reservation}/pending-operation`);
+    expect(found).toMatchObject({status:200,body:{pending:null,authorizationPending:true}});
+    expect((await pool!.query('SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE reserva_id=$1',[f.reservation])).rows).toEqual(before);
+    expect(mocks.token).not.toHaveBeenCalled();expect(mocks.authorize).not.toHaveBeenCalled();expect(mocks.consult).not.toHaveBeenCalled();
+  }));
+
   it("una numeración ocupada por datos ficticios se explica sin borrar ni autorizar", async () => fixture(async f => {
     await pool!.query("INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,modo_ficticio) VALUES('FB',$1,1,'2026-11-03','Prueba','Consumidor Final',0,100,true)", [f.point]);
     await expect(emitirFactura(f.data)).rejects.toMatchObject({ code: "BILLING_NUMBER_CONFLICT", authorizationRequested: false });

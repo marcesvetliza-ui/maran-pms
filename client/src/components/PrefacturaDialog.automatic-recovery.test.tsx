@@ -7,7 +7,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.sessionStorage.clear(
 
 function setup({ local = true, cc = true, stage = 'prepared', invoice = null as any, acknowledged = false,
   failure = false, blocked = false, changed = false, losePaymentOnce = false,
-  preflight = false, method = 'transferencia', invoiceResponse = undefined as Promise<Response> | undefined } = {}) {
+  preflight = false, method = 'transferencia', verifyRejection = false, verificationFindsCae = false,
+  standaloneDebt = false, invoiceResponse = undefined as Promise<Response> | undefined } = {}) {
   const id = 'fixture-room-a', operationId = 'original-fixture-room-a-operation';
   const payment = { reservationId: id, amount: '12100.00', method, date: '2026-01-02',
     reference: 'original-reference', notes: null, paymentRequestId: 'original-payment-id' };
@@ -26,12 +27,16 @@ function setup({ local = true, cc = true, stage = 'prepared', invoice = null as 
     if (path.endsWith('/reception-status')) {
       statusReads++;
       return Response.json({ operationId, stage: blocked ? 'blocked' : invoiceIssued ? 'authorized' : stage, safeToCorrect: stage === 'prepared' || blocked,
+        canVerifyRejection: verifyRejection && !invoiceIssued,
         ...(preflight ? {preflightCorrection:{code:'GROUP_ADVANCE_CHOICE_REQUIRED',message:'Confirmá que este pago se recibió por separado del grupo.'}} : {}),
-        attempt: losePaymentOnce && invoiceIssued ? { ...attempt, invoice: { id:9001,reservaId:id }, acknowledgedPaymentIds: paymentCommitted ? [payment.paymentRequestId] : [] } : attempt,
+        attempt: (losePaymentOnce || verificationFindsCae) && invoiceIssued ? { ...attempt, invoice: { id:9001,reservaId:id }, acknowledgedPaymentIds: paymentCommitted ? [payment.paymentRequestId] : [] } : attempt,
         ...(changed && statusReads > 1 ? { paymentConflicts: [payment.paymentRequestId], paymentConflictMessage: 'El pago requiere conciliación.' } : {}) });
     }
     if (options?.method === 'POST') {
-      if (path.endsWith('/correct-reception')) { corrected = true; return Response.json({ corrected: true, request: invoiceRequest }); }
+      if (path.endsWith('/correct-reception')) {
+        if(verificationFindsCae){invoiceIssued=true;return Response.json({recovered:true});}
+        corrected = true; return Response.json({ corrected: true, request: invoiceRequest });
+      }
       if (failure) return Response.json({ error: 'ARCA no disponible' }, { status: 503 });
       if (path === '/api/billing/invoices') { invoiceIssued=true; return invoiceResponse || Response.json({ id: 9001, tipoComprobante: 'FA', puntoVenta: 5, numero: 9001, montoTotal: '12100.00', reservaId: id }); }
       if (path === '/api/payments') {
@@ -39,14 +44,15 @@ function setup({ local = true, cc = true, stage = 'prepared', invoice = null as 
         return Response.json({ id: 'saved-payment' });
       }
       if (path.endsWith('/check-out')) { closed = true; return Response.json({ status: 'checked_out' }); }
+      if (path.endsWith('/check-out-to-account')) { closed = true; return Response.json({success:true}); }
       throw Error(`Unexpected POST ${path}`);
     }
     if (path.endsWith('/pending-operation')) return Response.json({ pending: closed || corrected ? null : { operationId, attempt } });
     if (path.endsWith('/group-account')) return Response.json({groupId:'synthetic-group',unassigned:preflight?30000:0,reviewReceipts:[],groupCoverage:{},advances:[]});
     if (path === `/api/reservations/${id}`) return Response.json({ id, status: closed ? 'checked_out' : 'checked_in' });
-    if (path.endsWith('/folio')) return Response.json({ groupId: 'synthetic-group', reservationCode: 'RES204', guestName: 'Persona Fixture', roomNumber: '9001', nights: 1,
+    if (path.endsWith('/folio')) return Response.json({ groupId: standaloneDebt ? undefined : 'synthetic-group', reservationCode: 'RES204', guestName: 'Persona Fixture', roomNumber: '9001', nights: 1,
       roomRate: '10000', roomTotal: 10000, charges: [{ id: 'parking', description: 'Cochera', amount: 2100 }],
-      payments: [], grandTotal: 12100, totalCharges: 2100, totalPayments: closed ? 12100 : 0, balance: closed ? 0 : 12100 });
+      payments: [], grandTotal: standaloneDebt?12140:12100, totalCharges: 2100, totalPayments: closed ? 12100 : 0, balance: closed ? 0 : standaloneDebt&&invoiceIssued?40:12100 });
     if (path === '/api/billing/config') return Response.json({ puntoVenta: 5, arcaAmbiente: 'ficticio' });
     return Response.json([]);
   });
@@ -71,6 +77,27 @@ it('uses the acknowledged invoice/payment instead of issuing or collecting again
   const f = setup({ cc: false, stage: 'authorized', acknowledged: true, invoice: { id: 9001, reservaId: 'fixture-room-a' } });
   await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
   expect(f.writes().map(([url]) => String(url))).toEqual(['/api/reservations/fixture-room-a/check-out']);
+});
+
+it.each([false,true])('verifies a rejected authorization without asking reception (ARCA finds CAE: %s)',async verificationFindsCae=>{
+  const f=setup({stage:'rejected',verifyRejection:true,verificationFindsCae});
+  if(verificationFindsCae) await waitFor(()=>expect(f.close).toHaveBeenCalledOnce());
+  else await waitFor(()=>expect(sessionStorage.getItem('prefactura-pending:fixture-room-a')).toBeNull());
+  expect(f.writes().filter(([u])=>String(u).endsWith('/correct-reception'))).toHaveLength(1);
+  expect(f.writes().some(([u])=>String(u)==='/api/billing/invoices'||String(u)==='/api/payments')).toBe(false);
+  expect(screen.queryByRole('button',{name:'Completar operación pendiente'})).not.toBeInTheDocument();
+});
+
+it('finishes the original fiscal recovery and asks before transferring the actual residual debt',async()=>{
+  const f=setup({standaloneDebt:true});
+  expect(await screen.findByTestId('checkout-outstanding-balance')).toHaveTextContent('$40,00');
+  expect(f.writes().map(([u])=>String(u))).toEqual(['/api/billing/invoices']);
+  expect(f.close).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('confirm-account-checkout'));
+  await waitFor(()=>expect(f.close).toHaveBeenCalledOnce());
+  expect(f.writes().filter(([u])=>String(u)==='/api/billing/invoices')).toHaveLength(1);
+  const transfer=f.writes().find(([u])=>String(u).endsWith('/check-out-to-account'))!;
+  expect(JSON.parse(String(transfer[1]?.body))).toMatchObject({expectedBalance:'40.00',entityId:'guest'});
 });
 
 it('rechecks cached evidence and stops if the original payment now conflicts', async () => {

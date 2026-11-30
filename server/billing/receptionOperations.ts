@@ -178,7 +178,11 @@ export function registerReceptionOperationRoutes(app: Express) {
         }
         return null;
       })();
-      res.json({ pending: result });
+      // Emitted-invoice lists intentionally exclude drafts. Expose the live
+      // authorization guard separately so departure never offers a transfer
+      // that the write endpoint already knows must be rejected.
+      const authorization = await db.execute(sql`SELECT id FROM sales_invoices WHERE reserva_id=${req.params.reservationId} AND estado='autorizacion_pendiente' LIMIT 1`);
+      res.json({ pending: result, authorizationPending: authorization.rows.length > 0 });
     } catch { res.status(503).json({ error: "No se pudo consultar el intento pendiente. Conservá la pantalla y volvé a intentar." }); }
   });
 
