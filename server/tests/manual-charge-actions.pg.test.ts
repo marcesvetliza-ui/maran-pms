@@ -167,6 +167,70 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     return Promise.all(queries.map(async sql => (await testPool.query(sql)).rows));
   }
 
+  async function zeroRestaurantFixture(legacy = false) {
+    const f = await restaurantFixture(legacy);
+    await testPool.query("UPDATE charges SET amount=0 WHERE id=$1", [f.chargeId]);
+    if (!legacy) await testPool.query("UPDATE folio_movements SET amount=0 WHERE id=$1", [f.movementId]);
+    await testPool.query("UPDATE folios SET total_charges=0,balance=0 WHERE id=$1", [f.folioId]);
+    return f;
+  }
+  const zeroEditBody = { ...bodyFor({ amount: "0.00" }), description: "Consumo Justo corregido", amount: "42000.00" };
+
+  it.each([false, true])('offers and corrects a zero Restaurant imputation without changing its source sale or payments (legacy=%s)', async legacy => {
+    const f=await zeroRestaurantFixture(legacy), before=await restaurantSnapshot();
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`);
+    expect(actions.body.charges[0]).toMatchObject({id:f.chargeId,amount:'0.00',eligible:true,canEdit:true,roomOnly:true});
+    const result=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody);
+    expect(result.status,JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toMatchObject({id:f.chargeId,amount:'42000.00',description:zeroEditBody.description});
+    expect(await restaurantSnapshot()).toEqual(before);
+    const movements=(await testPool.query('SELECT amount::text,description FROM folio_movements WHERE source_id=$1',[f.chargeId])).rows;
+    expect(movements).toEqual(legacy?[]:[{amount:'42000.00',description:zeroEditBody.description}]);
+    expect((await testPool.query('SELECT total_charges::text,total_payments::text,balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0]).toEqual({total_charges:legacy?'0.00':'42000.00',total_payments:'0.00',balance:legacy?'0.00':'42000.00'});
+    const audit=(await testPool.query('SELECT details FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows;
+    expect(audit).toHaveLength(1);expect(JSON.parse(audit[0].details).before.charge.amount).toBe('0.00');
+  });
+  it.each([false,true])('annuls a zero Restaurant imputation exactly once and preserves all totals and money (legacy=%s)',async legacy=>{
+    const f=await zeroRestaurantFixture(legacy),before=await restaurantSnapshot();
+    const results=await Promise.all([voidRestaurant(f,'reception',{expectedAmount:'0.00'}),voidRestaurant(f,'jefe_recepcion',{expectedAmount:0})]);
+    for(const result of results)expect(result.status,JSON.stringify(result.body)).toBe(200);
+    expect((await testPool.query('SELECT status,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'anulado',amount:'0.00'});
+    expect(await restaurantSnapshot()).toEqual(before);
+    const reversals=(await testPool.query("SELECT amount::text FROM folio_movements WHERE source_type='restaurant_room_charge_void' AND source_id=$1",[f.chargeId])).rows;
+    expect(reversals).toEqual(legacy?[]:[{amount:'0.00'}]);
+    expect((await testPool.query('SELECT total_charges::text,total_payments::text,balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0]).toEqual({total_charges:'0.00',total_payments:'0.00',balance:'0.00'});
+    expect((await testPool.query('SELECT id FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows).toHaveLength(1);
+  });
+  it.each(['edit','void'])('rejects an obsolete zero snapshot during %s',async operation=>{
+    const f=await zeroRestaurantFixture();await testPool.query('UPDATE charges SET amount=1 WHERE id=$1',[f.chargeId]);
+    const result=operation==='edit'?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody):await voidRestaurant(f,'reception',{expectedAmount:'0.00'});
+    expect(result.status).toBe(409);expect(result.body.error).toMatch(/cambió/);
+    expect((await testPool.query('SELECT status,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'active',amount:'1.00'});
+  });
+  it.each(['edit','void'])('protects fiscal history of a zero charge during %s',async operation=>{
+    const f=await zeroRestaurantFixture();await testPool.query("INSERT INTO sales_invoices(reserva_id,estado,source_charge_ids,source_charge_amounts) VALUES($1,'emitida',$2,$3)",[f.reservationId,JSON.stringify([f.chargeId]),JSON.stringify({[f.chargeId]:0})]);const before=await restaurantSnapshot();
+    const result=operation==='edit'?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody):await voidRestaurant(f,'reception',{expectedAmount:'0.00'});
+    expect(result.status).toBe(409);expect(result.body.error).toMatch(/fiscal|comprobante|factura/);
+    expect((await testPool.query('SELECT status,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'active',amount:'0.00'});expect(await restaurantSnapshot()).toEqual(before);
+  });
+  it.each([-1,'-0.01','NaN','Infinity','','0.001','100000000.00'])('rejects an invalid expected amount %j instead of treating it as zero',async expectedAmount=>{
+    const f=await zeroRestaurantFixture();expect((await voidRestaurant(f,'reception',{expectedAmount})).status).toBe(400);expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');
+  });
+  it.each(['0.00','-1.00'])('keeps invalid replacement amount %s blocked when correcting a zero charge',async amount=>{
+    const f=await zeroRestaurantFixture();expect((await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...zeroEditBody,amount})).status).toBe(400);expect((await testPool.query('SELECT amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0].amount).toBe('0.00');
+  });
+  it('corrects an unfactured zero imputation when the existing paid invoice only covers other concepts',async()=>{
+    const f=await zeroRestaurantFixture();await testPool.query("INSERT INTO sales_invoices(tipo_comprobante,reserva_id,estado,monto_total,source_charge_ids,source_charge_amounts) VALUES('FA',$1,'emitida',867500,$2,$3)",[f.reservationId,JSON.stringify(['accommodation:2026-11-26','charge-unit:parking:1']),JSON.stringify({'accommodation:2026-11-26':830000,'charge-unit:parking:1':37500})]);
+    const fiscal=(await testPool.query('SELECT * FROM sales_invoices ORDER BY id')).rows,before=await restaurantSnapshot();
+    const result=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody);
+    expect(result.status,JSON.stringify(result.body)).toBe(200);expect(await restaurantSnapshot()).toEqual(before);expect((await testPool.query('SELECT * FROM sales_invoices ORDER BY id')).rows).toEqual(fiscal);
+  });
+  it('refuses a zero charge whose linked folio movement has a different value',async()=>{
+    const f=await zeroRestaurantFixture();await testPool.query('UPDATE folio_movements SET amount=1 WHERE id=$1',[f.movementId]);const before=await restaurantSnapshot();
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`);expect(actions.body.charges[0].eligible).toBe(false);
+    expect((await voidRestaurant(f,'reception',{expectedAmount:'0.00'})).status).toBe(409);expect(await restaurantSnapshot()).toEqual(before);expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');
+  });
+
   it.each(['reception','jefe_recepcion','manager','admin'])('%s edits Restaurant room charges while retaining the originating sale',async role=>{
     const f=await restaurantFixture(),before=await restaurantSnapshot();
     const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`,undefined,{'x-test-role':role});

@@ -39,7 +39,7 @@ export async function anularRestaurantRoomCharge(
 
       const charge = await support.getCharge(client, reservationId, chargeId);
       if (!charge) throw support.actionError(404, "Cargo no encontrado en esta reserva.");
-      if (charge.description !== expected.description || support.cents(charge.amount) !== expected.amount) {
+      if (charge.description !== expected.description || support.cents(charge.amount, true) !== expected.amount) {
         throw support.actionError(409, "El cargo cambió desde que se abrió. Actualizá la pantalla.", "stale_snapshot");
       }
       const hospitality=await hospitalityChargeFacts(client,chargeId);
@@ -104,8 +104,8 @@ export async function anularRestaurantRoomCharge(
 
 /** Verifies the room imputation without touching the Restaurant sale. */
 export async function inspectRestaurantRoomCharge(client: import('pg').PoolClient, reservationId: string, charge: NonNullable<Awaited<ReturnType<typeof support.getCharge>>>, allowReversed = false) {
-  if (charge.category !== 'restaurant' || charge.status !== 'active' || ((charge.is_recurring || charge.unit_amount != null) && !await hospitalityChargeFacts(client,charge.id)) || !support.cents(charge.amount)) throw support.actionError(409,'Solo se pueden corregir cargos activos de Restaurante sin cálculo recurrente.');
-  const chargeId = charge.id, expected = {amount:support.cents(charge.amount)!};
+  if (charge.category !== 'restaurant' || charge.status !== 'active' || ((charge.is_recurring || charge.unit_amount != null) && !await hospitalityChargeFacts(client,charge.id)) || support.cents(charge.amount, true) === null) throw support.actionError(409,'Solo se pueden corregir cargos activos de Restaurante sin cálculo recurrente.');
+  const chargeId = charge.id, expected = {amount:support.cents(charge.amount, true)!};
       const group = await client.query(
         'SELECT gl.group_id,g.status FROM group_reservation_links gl LEFT JOIN groups g ON g.id=gl.group_id WHERE gl.reservation_id=$1',
         [reservationId],
@@ -142,7 +142,7 @@ export async function inspectRestaurantRoomCharge(client: import('pg').PoolClien
       if (linked.rows.length > 1 || (movement && (
         movement.type !== "charge" || movement.source_type !== "charge"
         || movement.entity_type !== "reservation" || movement.entity_id !== reservationId
-        || support.cents(movement.amount) !== expected.amount
+        || support.cents(movement.amount, true) !== expected.amount
         || movement.description !== charge.description || movement.voided_movement_id
       ))) {
         throw support.actionError(409, "Los movimientos vinculados al cargo requieren revisión.", "source_conflict");
@@ -184,7 +184,7 @@ export async function editRestaurantRoomCharge(reservationId:string, chargeId:st
       if(folios.rows.length>1 || folios.rows.some(f=>f.status!=='open'||f.closed_at))throw support.actionError(409,'El folio requiere revisión antes de editar cargos.');
       const charge=await support.getCharge(client,reservationId,chargeId);
       if(!charge)throw support.actionError(404,'Cargo no encontrado en esta reserva.');
-      if(charge.description!==expected.description || support.cents(charge.amount)!==expected.amount)throw support.actionError(409,'El cargo cambió desde que se abrió. Actualizá la pantalla.','stale_snapshot');
+      if(charge.description!==expected.description || support.cents(charge.amount, true)!==expected.amount)throw support.actionError(409,'El cargo cambió desde que se abrió. Actualizá la pantalla.','stale_snapshot');
       const movement=await inspectRestaurantRoomCharge(client,reservationId,charge,true);
       const hospitalityUnitPrice=await hospitalityChargeUnitPrice(client,chargeId,amount,actor);
       const hospitalityUnits=await hospitalityChargeEditUnits(client,chargeId,body);

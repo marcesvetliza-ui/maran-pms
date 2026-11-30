@@ -73,6 +73,15 @@ it.each(['folio','checkout'] as const)('edits a Restaurant imputation from %s wi
  await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
  await waitFor(()=>expect(charge.amount).toBe('1500'));
 });
+it.each(['folio','checkout'] as const)('corrects a zero Restaurant amount from %s while preserving the zero confirmation snapshot',async view=>{
+ charge={...charge,category:'restaurant',description:'Restaurante - Pedido ORD-CERO',amount:'0.00',roomOnly:true};
+ const user=await open(view);expect(screen.getByLabelText('Importe total')).toHaveValue('0.00');
+ await user.clear(screen.getByLabelText('Importe total'));await user.type(screen.getByLabelText('Importe total'),'42000');
+ await user.type(screen.getByLabelText('Motivo del cambio'),'Importe confirmado contra ticket');await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
+ await waitFor(()=>expect(charge.amount).toBe('42000'));
+ const patch=(fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url,init])=>String(url).endsWith('/manual-charges/parking')&&init?.method==='PATCH');
+ expect(JSON.parse(String(patch?.[1]?.body))).toEqual({description:'Restaurante - Pedido ORD-CERO',amount:'42000',motivo:'Importe confirmado contra ticket',expectedDescription:'Restaurante - Pedido ORD-CERO',expectedAmount:'0.00'});
+});
 
 it('permite corregir la cantidad vendida de un cargo con incluidos conservando la revisión original',async()=>{
  charge={...charge,category:'restaurant',description:'Media pensión',hospitalityUnits:4,isRecurring:false};
