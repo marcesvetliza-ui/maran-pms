@@ -106,8 +106,6 @@ export async function createRestaurantEvent(
         fail("Elegí hoy o una fecha futura.");
       const area = await storage.getRestaurantArea(input.areaId);
       if (!area || area.isActive !== "true") fail("Elegí un salón activo.");
-      if (input.capacity > area.capacity)
-        fail("El cupo supera la capacidad configurada del salón.");
       for (const line of input.menu) {
         const item = await storage.getMenuItem(line.menuItemId);
         if (!item || item.isActive === "false" || item.isAvailable === "false")
@@ -170,13 +168,11 @@ export async function updateRestaurantEvent(
           "El evento ya tiene reservas. Conservamos su fecha, horario y salón.",
         );
       const area = await storage.getRestaurantArea(input.areaId);
-      if (
-        !area ||
-        area.isActive !== "true" ||
-        input.capacity > area.capacity ||
-        input.capacity < event.persons
-      )
-        fail("Revisá el cupo y la capacidad del salón.");
+      if (!area || area.isActive !== "true") fail("Elegí un salón activo.");
+      if (input.capacity < event.persons)
+        fail(
+          `Ya hay ${event.persons} comensales confirmados. El cupo no puede quedar por debajo de esa cantidad.`,
+        );
       for (const line of input.menu) {
         const item = await storage.getMenuItem(line.menuItemId);
         if (!item || item.isActive === "false" || item.isAvailable === "false")
