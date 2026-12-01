@@ -1,3 +1,5 @@
+import { OtaRoomDetailsSummary } from './ota-room-details';
+import { displayOtaOccupancy } from '@shared/otaBookingRequest';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, apiRequestWithGroupInventoryWarning } from '@/lib/queryClient';
@@ -53,6 +55,8 @@ export function ChannexManualAssignment({connectionId, revisionId, onAssigned}: 
         return <fieldset key={remote.key} className="rounded border p-3 space-y-3 min-w-0" disabled={pending}>
           <legend className="px-1 font-medium">Habitación {index+1} · {remote.occupancy} huésped(es)</legend>
           <p>Categoría del canal: <strong>{remote.category}</strong>{remote.mappedCategory&&` · Correspondencia en PMS: ${remote.mappedCategory}`}</p>
+          {remote.occupancyDetail&&<p>{displayOtaOccupancy(remote.occupancyDetail)}</p>}
+          <OtaRoomDetailsSummary details={remote.otaRoomDetails} bedsOnly/>
           {remote.ratePlanMissing && <p className="text-amber-700 dark:text-amber-400">El canal no identificó el plan tarifario. La asignación es excepcional y conserva el importe recibido.</p>}
           {remote.sourceNetAmount && remote.sourceVatAmount && <p>Tarifa base: {money(q.data!.currency,remote.sourceNetAmount)} + IVA informado: {money(q.data!.currency,remote.sourceVatAmount)}. Total del canal: {money(q.data!.currency,remote.sourceTotal)}.</p>}
           <div className="grid gap-3 sm:grid-cols-2">

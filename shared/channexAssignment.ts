@@ -1,3 +1,5 @@
+import type { OtaRoomDetails } from './otaRoomDetails';
+import type { OtaOccupancy } from './otaBookingRequest';
 export type InboundAssignmentRoom = {
   id: string; number: string; categoryId: string; category: string;
   capacity: number; floor: number | null;
@@ -10,7 +12,7 @@ export type InboundAssignmentOptions = {
   canOverrideScope: boolean;
   rooms: {
     key: string; category: string; mappedCategory: string | null;
-    occupancy: number; sourceTotal: string; sourceNetAmount?: string; sourceVatAmount?: string; ratePlanMissing?: boolean; choices: InboundAssignmentRoom[];
+    occupancy: number; occupancyDetail?:OtaOccupancy|null; otaRoomDetails?:OtaRoomDetails|null; sourceTotal: string; sourceNetAmount?: string; sourceVatAmount?: string; ratePlanMissing?: boolean; choices: InboundAssignmentRoom[];
   }[];
 };
 export type InboundAssignmentRequest = {

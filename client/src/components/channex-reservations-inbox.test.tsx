@@ -72,3 +72,121 @@ it('shows the local guest and the original per-room guest and shared bed request
  const dialog=await screen.findByRole('dialog');expect(within(dialog).getByText('Huésped: Guest Beta')).toBeInTheDocument();expect(within(dialog).getByText(/2 camas individuales/)).toBeInTheDocument();expect(within(dialog).getByText(/confirmá con recepción/i)).toBeInTheDocument();
  expect(vi.mocked(apiRequest).mock.calls.every(([method])=>method==='GET')).toBe(true);
 });
+
+it("shows received guests, bed request and invoice notes before opening assignment, including read-only reception", async () => {
+  const waiting = {
+    ...booking,
+    booking_status: "new",
+    status: "review",
+    review_code: "MANUAL_ASSIGNMENT_REQUIRED",
+    reservations: [],
+  };
+  const request = {
+    occupancy: { adults: 1, children: 1, infants: 0, total: 2 },
+    rooms: [
+      {
+        key: "room",
+        category: "Ejecutiva",
+        occupancy: { adults: 1, children: 1, infants: 0, total: 2 },
+        details: {
+          version: 1,
+          bookerName: "Ana Perez",
+          guestNames: ["Other Guest"],
+          guestSource: "room",
+          guestStatus: "imported",
+          bedRequest: { text: "BED PREFERENCE: 2 singoli", scope: "room" },
+          importedBedNotes: null,
+        },
+      },
+    ],
+  };
+  vi.mocked(apiRequest).mockImplementation(
+    async (_method, url) =>
+      new Response(
+        JSON.stringify(
+          String(url).includes("/booking-detail/")
+            ? {
+                notes: "Enviar factura por email para Example SA.",
+                notesStatus: "available",
+                settlements: [],
+                request,
+              }
+            : {
+                counts: {
+                  all: 1,
+                  new: 1,
+                  modified: 0,
+                  cancelled: 0,
+                  attention: 1,
+                },
+                channels: ["Booking.com"],
+                bookings: [waiting],
+                page: 1,
+                pageSize: 25,
+              },
+        ),
+      ),
+  );
+  mount(false);
+  await screen.findByText("Ana Perez");
+  await userEvent.click(
+    screen.getByRole("button", { name: /Ver detalle de Ana Perez/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText("Enviar factura por email para Example SA.");
+  expect(
+    within(dialog).getByRole("region", { name: "Resumen de la reserva" }),
+  ).toHaveTextContent("2 huéspedes · 1 adulto · 1 niño");
+  const rooms = within(dialog).getByRole("region", {
+    name: "Habitaciones solicitadas en el canal",
+  });
+  expect(rooms).toHaveTextContent("Ejecutiva");
+  expect(rooms).toHaveTextContent("Other Guest");
+  expect(rooms).toHaveTextContent("2 camas individuales");
+  expect(
+    rooms.compareDocumentPosition(
+      within(dialog).getByText("Habitaciones en el PMS"),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    within(dialog).queryByRole("button", {
+      name: "Confirmar asignación al PMS",
+    }),
+  ).not.toBeInTheDocument();
+  expect(
+    vi
+      .mocked(apiRequest)
+      .mock.calls.every(
+        ([method, url]) =>
+          method === "GET" && !String(url).includes("/assignment-options/"),
+      ),
+  ).toBe(true);
+});
+
+it("does not turn a failed detail lookup into a claim that the channel sent no guests or notes", async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_method, url) => {
+    if (String(url).includes("/booking-detail/")) throw new Error("offline");
+    return new Response(
+      JSON.stringify({
+        counts: { all: 1, new: 1, attention: 0 },
+        channels: ["Booking.com"],
+        bookings: [booking],
+        page: 1,
+        pageSize: 25,
+      }),
+    );
+  });
+  mount();
+  await screen.findByText("Ana Perez");
+  await userEvent.click(
+    screen.getByRole("button", { name: /Ver detalle de Ana Perez/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText("No se pudo consultar");
+  expect(
+    within(dialog).queryByText("Cantidad no informada por el canal"),
+  ).not.toBeInTheDocument();
+  expect(
+    within(dialog).queryByText(/El canal no incluyó observaciones/),
+  ).not.toBeInTheDocument();
+});

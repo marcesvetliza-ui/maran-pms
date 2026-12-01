@@ -1,3 +1,5 @@
+import { channelBookingRequest } from './bookingRequest';
+import { readBookingNotes } from './bookingPrivate';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import { db, withDatabaseTransaction } from '../db';
@@ -85,6 +87,9 @@ export async function assignmentContext(connectionId: string, revisionId: string
     ORDER BY rt.name,r.room_number`)).rows as any[];
   const configurationHash = revisionHash({ floor: config.floor, roomIds: config.room_ids,
     currency: config.currency, rate, maps });
+  let privateNotes:string|null=null;
+  if(source.private_notes_encrypted){try{privateNotes=readBookingNotes(source.private_notes_encrypted,connectionId,source.revision_id).notes;}catch{/* Bed notes remain optional; never block an assignment on private-note availability. */}}
+  const request=channelBookingRequest(source.payload,new Map(maps.map(m=>[m.channex_room_type_id,m.channex_room_type_title])),privateNotes);
   const options: InboundAssignmentOptions = {
     revisionId, payloadHash: source.payload_hash, configurationHash,
     reviewCode: source.review_code, arrival: booking.arrival!, departure: booking.departure!,
@@ -108,6 +113,7 @@ export async function assignmentContext(connectionId: string, revisionId: string
       }).filter(r => canOverrideScope || !r.scopeOverride);
       return { key: remote.key, category: typeMap?.channex_room_type_title || 'Categoría del canal sin identificar',
         mappedCategory: typeMap?.category || null, occupancy: remote.occupancy,
+        occupancyDetail:request.rooms.find(r=>r.key===remote.key)?.occupancy,otaRoomDetails:request.rooms.find(r=>r.key===remote.key)?.details,
         sourceTotal: amountString(remote.totalCents),
         ...(remote.sourceVatCents > 0 ? { sourceNetAmount: amountString(remote.sourceNetCents), sourceVatAmount: amountString(remote.sourceVatCents) } : {}),
         ...(remote.remotePlan === null ? { ratePlanMissing: true } : {}), choices };
