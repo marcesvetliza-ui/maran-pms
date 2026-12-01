@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { explainArcaRejection } from "@shared/arcaRejection";
 import {fiscalDocumentCode} from '../../shared/fiscal-document-types';
 import { assertBillingPoint, BillingPreflightError, fiscalRecipientError } from "./preflight";
 import { beginBillingOperation, billingOperationStage, billingOperationNumber, operationForInvoice, operationSnapshot, payloadHash, type BillingOperation, type FiscalIdentity } from "./operationJournal";
@@ -393,7 +394,14 @@ export async function emitirFactura(data: NewInvoiceData): Promise<typeof salesI
     let operation: BillingOperation | undefined;
     if (data.recoveryInvoiceId) {
       operation = await operationForInvoice(database, data.recoveryInvoiceId);
-      if (operation?.stage === "rejected" || operation?.stage === "corrected") throw Object.assign(new Error("ARCA rechazó este intento. Verificá el rechazo y corregí los datos antes de preparar una nueva emisión."), {statusCode:409,code:"BILLING_CORRECTION_REQUIRED"});
+      if (operation?.stage === "rejected" || operation?.stage === "corrected") {
+        const draft = (await database.execute(sql`SELECT reconciliation_error FROM sales_invoices WHERE id=${data.recoveryInvoiceId}`)).rows[0] as any;
+        const detail = explainArcaRejection(draft?.reconciliation_error, operation.fiscal_identity.environment);
+        throw Object.assign(new Error(detail
+          ? `${detail.original} ${detail.explanation}`
+          : "ARCA rechazó este intento. Verificá el rechazo antes de preparar una nueva emisión."),
+        { statusCode: 409, code: "BILLING_CORRECTION_REQUIRED" });
+      }
       if (operation && payloadHash(operation.fiscal_identity) !== payloadHash(identity)) throw Object.assign(new Error("El ambiente, emisor o punto de venta cambió desde la emisión original. Conservamos el intento sin reenviarlo."), { statusCode: 409, code: "BILLING_IDENTITY_CHANGED" });
     } else {
       operation = await beginBillingOperation(database, data, identity);

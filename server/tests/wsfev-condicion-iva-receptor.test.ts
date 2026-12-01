@@ -76,15 +76,31 @@ describe("WSFEv1 FECAESolicitar — CondicionIVAReceptorId", () => {
     expect(request.body as string).toContain("<ar:CondicionIVAReceptorId>5</ar:CondicionIVAReceptorId>");
   });
 
-  it.each(["30545515926", "30716219867"])("sends B/CUIT %s/exempt 4 while retaining 21 percent accommodation VAT", async clienteCuit => {
+  it.each([
+    ["30545515926", "homologacion"], ["30716219867", "homologacion"],
+    ["30716944138", "homologacion"], ["30716944138", "produccion"],
+  ] as const)("sends B/CUIT %s/exempt 4 in %s while retaining 21 percent accommodation VAT", async (clienteCuit, environment) => {
     mockArcaSuccess();
-    await feCAESolicitar({ ...baseRequest, tipo: "FB", clienteCuit, clienteCondicionIva: "Exento", montoTotal: 121, montoNeto: 100, montoNeto21: 100, montoIva21: 21, montoNoGravado: 0 }, "homologacion");
+    await feCAESolicitar({ ...baseRequest, tipo: "FB", clienteCuit, clienteCondicionIva: "Exento", montoTotal: 121, montoNeto: 100, montoNeto21: 100, montoIva21: 21, montoNoGravado: 0 }, environment);
     const body = String((global.fetch as any).mock.calls[0][1].body);
+    expect(String((global.fetch as any).mock.calls[0][0])).toContain(environment === "homologacion" ? "wswhomo.afip.gov.ar" : "servicios1.afip.gov.ar");
     expect(body).toContain("<ar:CbteTipo>6</ar:CbteTipo>");
     expect(body).toContain("<ar:CondicionIVAReceptorId>4</ar:CondicionIVAReceptorId>");
     expect(body).toContain("<ar:DocTipo>80</ar:DocTipo>");
     expect(body).toContain(`<ar:DocNro>${clienteCuit}</ar:DocNro>`);
     expect(body).toContain("<ar:ImpIVA>21.00</ar:ImpIVA>");
+  });
+
+  it("preserves an actual 10015 rejection for an exempt CUIT without retrying as an unidentified consumer", async () => {
+    const rejection = authorizationFixture(1,15).replaceAll('<Resultado>A</Resultado>','<Resultado>R</Resultado>')
+      .replace('<CAE>12345678901234</CAE>','').replace('<CAEFchVto>20261025</CAEFchVto>','')
+      .replace('</FECAEDetResponse>','<Observaciones><Obs><Code>10015</Code><Msg>DocNro 30716944138 no se encuentra registrado en los padrones de AFIP</Msg></Obs></Observaciones></FECAEDetResponse>');
+    global.fetch = vi.fn(async () => new Response(rejection,{status:200})) as any;
+    await expect(feCAESolicitar({...baseRequest,clienteCuit:'30716944138',clienteCondicionIva:'Exento'},'homologacion')).rejects.toMatchObject({code:'ARCA_AUTHORIZATION_REJECTED',message:expect.stringContaining('10015')});
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const body=String((global.fetch as any).mock.calls[0][1].body);
+    expect(body).toContain('<ar:DocTipo>80</ar:DocTipo>');expect(body).toContain('<ar:DocNro>30716944138</ar:DocNro>');
+    expect(body).toContain('<ar:CondicionIVAReceptorId>4</ar:CondicionIVAReceptorId>');
   });
 
   it("mapea Responsable Inscripto a 1 en una Factura A", async () => {

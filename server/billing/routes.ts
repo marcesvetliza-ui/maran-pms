@@ -1,4 +1,5 @@
 import { assertClosedStayInvoiceRequest } from "./closedStayInvoice";
+import { registerAdvanceInvoiceReviewRoute } from "./registeredAdvanceInvoiceReview";
 import { assertNewGroupCollectionPreflight } from './groupCollectionPreflight';
 import { assertRoomBatchInvoice } from '../groupRoomInvoiceBatch';
 import { groupRoomAdvanceInvoicePreview } from './groupRoomAdvanceInvoice';
@@ -1204,6 +1205,7 @@ export function registerBillingRoutes(app: Express) {
 
   // POST /api/billing/invoices
   registerReceptionOperationRoutes(app);
+  registerAdvanceInvoiceReviewRoute(app);
   registerCashCardRectificationRoutes(app);
 
   app.get('/api/reservations/:id/payments/:paymentId/invoice-preview', requireAuth, requirePermission('sidebar:/reservations'), async (req, res) => {

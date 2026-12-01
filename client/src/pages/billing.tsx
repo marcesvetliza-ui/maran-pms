@@ -1,4 +1,6 @@
 import { BillingCatalogPicker, defaultCatalogArea, type CatalogArea, type SaleCatalogOption, type SaleCatalogGroup } from "@/components/billing-catalog-picker";
+import { useRegisteredAdvanceInvoiceRecovery } from "@/hooks/use-registered-advance-invoice-recovery";
+import { RegisteredAdvanceInvoiceStatus } from "@/components/registered-advance-invoice-status";
 import type { ChargeType } from "@shared/schema";
 import { isSelectableGuest } from "@shared/guest-selection";
 import {billingPointOptions} from "@shared/billing-point-of-sale";
@@ -1507,11 +1509,28 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     };
   };
 
+  const advanceRecovery = useRegisteredAdvanceInvoiceRecovery(open, reservationId, paymentId);
+  const recoveredAdvanceRef = useRef<string | null>(null);
+  useEffect(() => {
+    const invoice = advanceRecovery.linkedInvoice;
+    if (!open || !invoice || advanceRecovery.busy || initializedOperationRef.current !== dialogOperationKey) return;
+    const key = `${dialogOperationKey}:${invoice.id}`;
+    if (recoveredAdvanceRef.current === key) return;
+    recoveredAdvanceRef.current = key;
+    queryClient.invalidateQueries({ queryKey: ["/api/payments"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
+    toast({ title: "Factura recuperada", description: "Se vinculó el comprobante existente al anticipo, sin volver a emitir ni cobrar." });
+    onSuccess?.(invoice);
+    onClose(); resetForm();
+  }, [advanceRecovery.linkedInvoice, advanceRecovery.busy, open, dialogOperationKey]);
+
   const mutation = useMutation({
     mutationFn: (body: any) => apiRequest("POST", "/api/billing/invoices", body),
-    onSuccess: async (res: any) => {
+    onMutate: () => dialogOperationKey,
+    onSuccess: async (res: any, _body, scope) => {
       const data = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
+      if (scope !== initializedOperationRef.current) return;
       queryClient.invalidateQueries({ queryKey: ["/api/account-movements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/billing/group-cash-information/pending"] });
       const groupCashInformationError = groupId && data.cashMovementError;
@@ -1691,8 +1710,10 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
         onClose(); resetForm();
       }
     },
-    onError: async (e: any) => {
+    onError: async (e: any, _body, scope) => {
+      if (scope !== initializedOperationRef.current) return;
       toast({ title: "Error", description: parseApiError(e), variant: "destructive" });
+      if (paymentId && reservationId) advanceRecovery.refresh();
       if (requireLinkedRecipient) await queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
     },
   });
@@ -1879,6 +1900,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   }
 
   function handleSubmit() {
+    if (advanceRecovery.blocksEmission) return;
     const errs = validateForm();
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -1890,6 +1912,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   }
 
   function handleConfirmEmit(saveRecipientProfile = false) {
+    if (advanceRecovery.blocksEmission) return;
     const resolvedGroupId = groupId || groupPaymentGroupId;
     const finalizedPaymentBody = groupPaymentDraft ? finalizedGroupPaymentBody({ items }) : null;
     if (groupPaymentDraft) {
@@ -2002,6 +2025,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
       onOpenChange={o => { if (!o) handleClose(); }}
       title={linkPending ? ((groupId || groupPaymentGroupId) ? "Vinculando factura al folio del grupo…" : "Vinculando factura al pago…") : linkError ? "Factura emitida — vínculo pendiente" : showConfirm ? "Revisar y confirmar" : "Emitir comprobante"}
     >
+        <RegisteredAdvanceInvoiceStatus recovery={advanceRecovery} />
 
         {linkPending ? (
           <div className="space-y-4 py-2">
@@ -2235,7 +2259,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                   }
                   handleConfirmEmit(recipientHasChanges());
                 }}
-                disabled={mutation.isPending}
+                disabled={mutation.isPending || advanceRecovery.blocksEmission}
                 data-testid="btn-confirmar-emitir"
               >
                 {mutation.isPending
@@ -2429,9 +2453,9 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
               )}
               {fieldErrors.razonSocial && <p className="text-xs text-red-500">{fieldErrors.razonSocial}</p>}
             </div>
-            {isFA ? (
+            {isFA || condicionIva.trim().toLowerCase() === "exento" ? (
               <div className="space-y-1">
-                <Label className="text-xs">CUIT *</Label>
+                <Label className="text-xs">{isFA ? "CUIT *" : "CUIT del receptor"}</Label>
                 <Input readOnly={requireLinkedRecipient && !!selectedEntityInfo} value={cuit} onChange={e => { const d = e.target.value.replace(/\D/g, "").slice(0, 11); const f = d.length <= 2 ? d : d.length <= 10 ? `${d.slice(0,2)}-${d.slice(2)}` : `${d.slice(0,2)}-${d.slice(2,10)}-${d[10]}`; setCuit(f); if (fieldErrors.cuit) setFieldErrors(p => ({ ...p, cuit: "" })); }} placeholder="XX-XXXXXXXX-X" data-testid="input-cuit" className={fieldErrors.cuit ? "border-red-500" : ""} />
                 {fieldErrors.cuit && <p className="text-xs text-red-500">{fieldErrors.cuit}</p>}
                 {initialValues?.documentType && dni && <p className="text-[11px] text-muted-foreground">{initialValues.documentType}: {dni}</p>}
@@ -2713,7 +2737,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
 
         <DialogFooter>
           <Button variant="outline" onClick={handleClose} data-testid="button-invoice-cancel">Cancelar</Button>
-          <Button onClick={handleSubmit} disabled={mutation.isPending || faNeedsCuit} data-testid="btn-emitir-confirmar">
+          <Button onClick={handleSubmit} disabled={mutation.isPending || faNeedsCuit || advanceRecovery.blocksEmission} data-testid="btn-emitir-confirmar">
             {skipReview ? "Emitir comprobante" : "Revisar →"}
           </Button>
         </DialogFooter>
