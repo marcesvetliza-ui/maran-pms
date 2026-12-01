@@ -1,3 +1,4 @@
+import { formatDisplayDateTime } from '@shared/date-display';
 import type { ReactNode } from "react";
 import { CalendarDays, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,11 +32,12 @@ export function ReservationFolioHeader({ reservation, status, onClose, onEditSta
       <div className="wf-stay-range">
         <div><span>INGRESO</span><strong>{formatDateAR(reservation.checkInDate)}</strong>{reservation.earlyCheckInTime && <small>{reservation.earlyCheckInTime} hs</small>}</div>
         <div className="wf-date-arrow" aria-hidden="true">→</div>
-        <div><span>EGRESO</span><strong>{formatDateAR(reservation.checkOutDate)}</strong>{reservation.lateCheckOutTime && <small>{reservation.lateCheckOutTime} hs</small>}</div>
+        <div><span>{reservation.status === "checked_out" ? "EGRESO CONTRATADO" : "EGRESO"}</span><strong>{formatDateAR(reservation.checkOutDate)}</strong>{reservation.lateCheckOutTime && <small>{reservation.lateCheckOutTime} hs</small>}</div>
         <div className="wf-night-count"><strong>{reservation.nights}</strong><span>{Number(reservation.nights) === 1 ? "noche" : "noches"}</span></div>
       </div>
       {onEditStay && <Button variant="outline" className="wf-edit-stay" onClick={onEditStay}><Pencil size={14}/>Modificar estadía</Button>}
     </section>
+    {reservation.status === "checked_out" && reservation.checkedOutAt && <p className="text-sm text-muted-foreground">Salida registrada: {formatDisplayDateTime(reservation.checkedOutAt)} · Se conserva el alojamiento contratado.</p>}
     <DialogDescription className="sr-only">Detalle de la reserva {reservation.reservationCode}: datos del huésped, folio e historial.</DialogDescription>
   </DialogHeader>;
 }

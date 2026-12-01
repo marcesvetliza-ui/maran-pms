@@ -135,6 +135,11 @@ describe("Planning uses the shared detail and preserves operational actions", ()
     expect(detail.mock.lastCall?.[0].allowCancel).toBe(true);
     expect(api).not.toHaveBeenCalled();
   });
+  it('allows checkout of an occupied stay even when its contracted departure is several days away',async()=>{
+    reservation.status='checked_in';reservation.checkOutDate='2099-12-31';mount();
+    await userEvent.click(await screen.findByTestId('button-checkout-quick'));
+    expect(checkout).toHaveBeenCalledTimes(1);expect(api).not.toHaveBeenCalled();
+  });
   it.each(['confirmed','checked_in'])('requires a written reason before cancelling %s from Planning', async status => {
     reservation.status = status;
     mount();
