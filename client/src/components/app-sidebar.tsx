@@ -1,3 +1,4 @@
+import { HR_ACCESS } from "@shared/hr";
 import { canReadReviews } from "@shared/survey-sectors";
 import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
 import {useChannexAccess} from '@/hooks/use-channex-access';
@@ -154,6 +155,7 @@ const menuSections = [
     titulo: "Operaciones",
     items: [
       { label: "Housekeeping",  icon: Brush,   href: "/housekeeping", resourceKey: "sidebar:/housekeeping" },
+      { label: "Recursos Humanos", icon: Users, href: "/rrhh", resourceKey: HR_ACCESS.view },
       { label: "Mantenimiento", icon: Wrench,  href: "/maintenance",  resourceKey: "sidebar:/maintenance" },
       { label: "Inventario",    icon: Package, href: "/inventory",    resourceKey: "sidebar:/inventory" },
       { label: "Recetas y Costos", icon: ChefHat, href: "/restaurant/recetas", resourceKey: "sidebar:/restaurant/recetas" },

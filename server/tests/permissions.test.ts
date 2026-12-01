@@ -1,3 +1,4 @@
+import { HR_ACCESS } from "@shared/hr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 
@@ -121,8 +122,14 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 53 resourceKey activos del sidebar, incluida la planilla de Housekeeping", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(53);
+  it("tiene los 54 resourceKey activos del sidebar, incluidos Housekeeping y RRHH", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(54);
+  });
+  it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
+    expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);
+    for (const key of Object.values(HR_ACCESS).filter(key => key !== HR_ACCESS.view)) {
+      expect(API_RESOURCE_PERMISSIONS[key]).toEqual(["admin"]);
+    }
   });
   it("habilita la planilla operativa a Housekeeping y Recepción sin otorgarla a roles ajenos",()=>{
     expect(INITIAL_ROLE_PERMISSIONS['sidebar:/housekeeping-daily-report']).toEqual(expect.arrayContaining(['housekeeping','ama_de_llaves','reception']));

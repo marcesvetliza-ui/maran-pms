@@ -121,7 +121,7 @@ app.use((req, res, next) => {
 
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
+    if (!/^\/api\/hr(?:\/|$)/i.test(path)) capturedJsonResponse = bodyJson;
     return originalResJson.apply(res, [bodyJson, ...args]);
   };
 
@@ -362,6 +362,12 @@ app.use((req, res, next) => {
       log("Backup scheduler iniciado (03:00 ARG)");
     } catch (err: any) {
       logger.warn("[startup] Backup scheduler: " + err.message);
+    }
+    try {
+      const { setupHrBackupScheduler } = await import("./hr/backup");
+      httpServer.once("close", setupHrBackupScheduler());
+    } catch {
+      logger.warn("[startup] Respaldo privado de RRHH no disponible; los demás módulos continúan operativos.");
     }
   })().catch((err) => logger.error("Background startup error", err));
 })();

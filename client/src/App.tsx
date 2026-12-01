@@ -1,3 +1,4 @@
+import { HR_ACCESS } from "@shared/hr";
 import {useSessionPermissions} from "@/hooks/use-session-permissions";
 import { useVerifiedSession } from "@/hooks/use-verified-session";
 import { useRadixScrollLockCleanup } from "@/hooks/use-radix-scroll-lock-cleanup";
@@ -35,6 +36,7 @@ const ChannexPage = lazy(() => import("@/pages/ota-manager"));
 const GroupsPage = lazy(() => import("@/pages/groups"));
 const GroupDetailPage = lazy(() => import("@/pages/group-detail"));
 const ReviewsPage = lazy(() => import("@/pages/reviews"));
+const HrPage = lazy(() => import("@/pages/rrhh"));
 const HousekeepingPage = lazy(() => import("@/pages/housekeeping"));
 const RestaurantPage = lazy(() => import("@/pages/restaurant"));
 const InventoryPage = lazy(() => import("@/pages/inventory"));
@@ -251,6 +253,7 @@ function Router() {
         <Route path="/ota-channels" component={ChannexPage} />
         <Route path="/channex" component={ChannexPage} />
         <Route path="/reviews" component={ReviewsPage} />
+        <Route path="/rrhh">{() => <PermissionRoute component={HrPage} resourceKey={HR_ACCESS.view} />}</Route>
         <Route path="/housekeeping" component={HousekeepingPage} />
         <Route path="/presupuestos" component={PresupuestosPage} />
         <Route path="/config/presupuestos" component={ConfigPresupuestosPage} />
