@@ -2443,7 +2443,7 @@ export default function GroupDetailPage() {
                         key={res.id} 
                         data-testid={`row-reservation-${res.id}`}
                         className="group/row cursor-pointer hover:bg-accent"
-                        onClick={() => window.open(`/reservations?view=${res.id}`, '_blank')}
+                        onClick={() => navigate(`/reservations?view=${res.id}`)}
                       >
                         <TableCell className="font-mono text-sm">{res.reservationCode}</TableCell>
                         <TableCell>
@@ -2570,9 +2570,9 @@ export default function GroupDetailPage() {
                               </Button>
                             )}
                             <Button variant="ghost" size="icon" className="h-7 w-7"
-                              onClick={() => window.open(`/reservations?view=${res.id}`, '_blank')}
+                              onClick={() => navigate(`/reservations?view=${res.id}`)}
                               data-testid={`button-view-reservation-${res.id}`}
-                              title="Ver detalle de reserva (nueva pestaña)"
+                              title="Ver detalle de reserva"
                             >
                               <ExternalLink className="h-3 w-3" />
                             </Button>
@@ -3223,7 +3223,7 @@ export default function GroupDetailPage() {
                                   size="sm"
                                   variant="outline"
                                   className="text-xs border-cyan-400 text-cyan-700 hover:bg-cyan-50 dark:border-cyan-600 dark:text-cyan-400 dark:hover:bg-cyan-950"
-                                  onClick={() => window.open(`/reservations?view=${r.reservationId}`, '_blank')}
+                                  onClick={() => navigate(`/reservations?view=${r.reservationId}`)}
                                 >
                                   <ExternalLink className="h-3 w-3 mr-1" />
                                   Ver reserva completa

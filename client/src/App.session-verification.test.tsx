@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/app-sidebar", () => ({ AppSidebar: () => {
@@ -15,7 +16,18 @@ vi.mock("@/pages/reservations", () => ({ default: function Reservations() {
 } }));
 vi.mock("@/components/help-chat", () => ({ default: () => null }));
 vi.mock("@/components/group-fiscal-collection-watcher", () => ({ default: () => null }));
+vi.mock("@/pages/group-detail", () => ({ default: function GroupDetail() {
+  return <GroupBlocksTable group={{
+    id: "session-navigation", checkInDate: "2026-12-02", checkOutDate: "2026-12-03",
+    blocks: [{ id: "premium-block", roomTypeId: "premium", quantity: 1,
+      roomType: { name: "Premium", code: "PREM" } }],
+    reservations: [{ id: "reservation-401", groupBlockId: "premium-block", roomTypeId: "premium",
+      checkInDate: "2026-12-02", checkOutDate: "2026-12-03", status: "confirmed",
+      guest: { codigo: "GROUP-session-navigation" }, room: { roomNumber: "401" } }],
+  } as any} onAssign={vi.fn()} onDelete={vi.fn()} onSaved={vi.fn()} />;
+} }));
 import App, { useAuth } from "./App";
+import { GroupBlocksTable } from "./components/group-blocks-table";
 import { apiRequest, queryClient } from "./lib/queryClient";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog";
 
@@ -50,6 +62,37 @@ beforeEach(() => {
 afterEach(() => { cleanup(); queryClient.clear(); localStorage.clear(); vi.unstubAllGlobals(); Channel.instances.clear(); });
 
 describe("authentication handling in the mounted application", () => {
+  it.each(["click", "keyboard"])("opens a group room in the current session via %s, preserving the user and point of sale", async method => {
+    history.replaceState({}, "", "/groups/session-navigation");
+    localStorage.setItem("maranPosNumero", "21");
+    localStorage.setItem("maranPosNombre", "Recepción");
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const fetch = install(async () => json(identity));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Habitaciones y pasajeros del bloque 1" }));
+    const link = screen.getByRole("link", { name: "Hab. 401 · Sin pasajero" });
+    expect(link).not.toHaveAttribute("target", "_blank");
+    if (method === "keyboard") {
+      link.focus();
+      await user.keyboard("{Enter}");
+    } else {
+      await user.click(link);
+    }
+    expect(await screen.findByLabelText("Reserva sin guardar")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/reservations");
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("reservation-401");
+    expect(screen.queryByTestId("card-login")).not.toBeInTheDocument();
+    expect(screen.getByTestId("text-current-user")).toHaveTextContent(identity.fullName);
+    expect(sessionStorage.getItem("maranTabActive")).toBe("1");
+    expect(localStorage.getItem("maranPosId")).toBe("test-pos");
+    expect(localStorage.getItem("maranPosNumero")).toBe("21");
+    expect(localStorage.getItem("maranPosNombre")).toBe("Recepción");
+    expect(open).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/me")).toHaveLength(1);
+    expect(fetch.mock.calls.some(([url, options]) => url === "/api/auth/logout" || options?.method === "POST")).toBe(false);
+  });
   it("recovers an initial permissions outage without logging out or replaying any business operation", async () => {
     let reads = 0;
     const fetch = install(async () => json(identity), undefined,
