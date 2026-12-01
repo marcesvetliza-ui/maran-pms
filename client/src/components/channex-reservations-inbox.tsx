@@ -1,3 +1,6 @@
+import { OtaRequestedRooms } from './ota-requested-rooms';
+import { displayOtaOccupancy } from '@shared/otaBookingRequest';
+import type { OtaBookingRequest } from '@shared/otaBookingRequest';
 import { OtaRoomDetailsSummary } from "./ota-room-details";
 import { useState } from 'react';
 import { Input } from './ui/input';
@@ -55,7 +58,7 @@ const emptyFilters:Filters={search:'',channel:'',dateType:'received',from:'',to:
 const guest=(r:Booking)=>r.guest_name || r.reservations[0]?.guestName || 'Huésped no informado';
 const canAssign=(r:Booking)=>!r.reservations.length&&r.booking_status!=='cancelled'&&['pending','review'].includes(r.status)&&!['INVALID_REVISION','WRONG_PROPERTY','REVISION_ID_COLLISION','MASKED_GUEST_DATA'].includes(r.review_code||'');
 const pmsLink=(id:string)=>`/reservations?view=${encodeURIComponent(id)}&returnTo=%2Fota-channels`;
-type Detail={notes:string|null;notesStatus:string;settlements:{reservation_id:string;source_currency:string;source_total:string;exchange_rate:string;settlement_currency:string;settlement_total:string;created_at:string}[]};
+type Detail={request?:OtaBookingRequest|null;notes:string|null;notesStatus:string;settlements:{reservation_id:string;source_currency:string;source_total:string;exchange_rate:string;settlement_currency:string;settlement_total:string;created_at:string}[]};
 const stayLabels:Record<string,string>={confirmed:'Reservada',checked_in:'Alojada',checked_out:'Finalizada',cancelled:'Cancelada',no_show:'No se presentó',web_checkin:'Pre check-in'};
 function stayLabel(status:string){return stayLabels[status]||'Estado no informado';}
 function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOpen,onAssigned}:{connectionId:string;booking:Booking;canRetry:boolean;pending:boolean;onRetry:(id:string)=>void;assignOpen:boolean;onAssigned:()=>void}){
@@ -74,10 +77,11 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
        <span className="font-medium break-all">{r.reference?`Reserva ${r.reference}`:'Referencia no informada'}</span>
        {r.booking_status==='cancelled'?<Badge variant="destructive">Cancelada en el canal</Badge>:sameStatus?<Badge variant="secondary">{stayLabel(sameStatus)} en PMS</Badge>:<Badge variant="secondary">{canAssign(r)?'Pendiente de asignación':r.reservations.length?'Vinculada al PMS':'Sin vincular en PMS'}</Badge>}
      </div>
-     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
        <div className="rounded-lg border bg-muted/20 p-4"><dt className="flex items-center gap-2 text-muted-foreground"><CalendarDays className="h-4 w-4"/>Ingreso</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{formatDisplayDate(arrival)}</dd></div>
        <div className="rounded-lg border bg-muted/20 p-4"><dt className="text-muted-foreground">Salida</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{formatDisplayDate(departure)}</dd>{nights!==null&&Number.isFinite(nights)&&nights>0&&<dd className="mt-1 text-xs text-muted-foreground">{nights} {nights===1?'noche':'noches'}</dd>}</div>
        <div className="col-span-2 rounded-lg border bg-primary/5 p-4 sm:col-span-1"><dt className="text-muted-foreground">Importe original del canal</dt><dd className="mt-2 text-lg font-semibold tabular-nums break-words">{amount(r)}</dd></div>
+       <div className="col-span-2 rounded-lg border bg-muted/20 p-4 sm:col-span-1"><dt className="text-muted-foreground">Huéspedes informados</dt><dd className="mt-2 font-semibold">{q.isLoading?'Consultando…':q.error?'No se pudo consultar':displayOtaOccupancy(q.data?.request?.occupancy)}</dd></div>
      </dl>
    </section>
 
@@ -86,6 +90,9 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
      <p>{reasons[r.review_code||'']||'Revisá la reserva y su configuración antes de continuar.'}</p>
      {canRetry&&!['INVALID_REVISION','WRONG_PROPERTY','REVISION_ID_COLLISION','MASKED_GUEST_DATA'].includes(r.review_code||'')&&<Button variant="outline" disabled={pending} onClick={()=>onRetry(r.revision_id)}>Reintentar revisión</Button>}
    </section>}
+
+   {!r.reservations.length&&q.data?.request&&<OtaRequestedRooms request={q.data.request}/>}
+   {q.data&&<section className="space-y-3 md:col-span-2" aria-labelledby="ota-notes-heading"><h3 id="ota-notes-heading" className="font-semibold">Observaciones del canal</h3><p className="text-xs text-muted-foreground">Observaciones recibidas junto con la reserva. El chat de Booking u otros canales no forma parte de estas observaciones.</p>{q.data.notesStatus==='available'?<p className="whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-4 leading-relaxed">{q.data.notes}</p>:<p className="text-muted-foreground">{q.data.notesStatus==='payment_omitted'?'Se omitió una observación que contenía información de pago.':q.data.notesStatus==='unavailable'?'Las observaciones guardadas no están disponibles en este momento.':'El canal no incluyó observaciones consultables en los datos guardados de esta reserva.'}</p>}</section>}
 
    <div className="grid gap-6 md:grid-cols-2">
    <section className="space-y-3" aria-labelledby="ota-rooms-heading">
@@ -111,7 +118,7 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
          <p className="text-xs text-muted-foreground">Cotización conservada: {s.settlement_currency} {new Intl.NumberFormat('es-AR',{maximumFractionDigits:6}).format(Number(s.exchange_rate))} por {s.source_currency}</p>
        </div>;})}</div><p className="text-xs text-muted-foreground">Importe registrado al recibir la reserva. Los movimientos posteriores y el saldo actual se consultan en el folio.</p></>:<p className="text-muted-foreground">No hay una conversión registrada para esta reserva. No se calcula con la cotización actual.</p>}
      </section>
-     <section className="space-y-3 md:col-span-2" aria-labelledby="ota-notes-heading"><h3 id="ota-notes-heading" className="font-semibold">Observaciones del canal</h3>{q.data.notesStatus==='available'?<p className="whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-4 leading-relaxed">{q.data.notes}</p>:<p className="text-muted-foreground">{q.data.notesStatus==='payment_omitted'?'Se omitió una observación que contenía información de pago.':q.data.notesStatus==='unavailable'?'Las observaciones guardadas no están disponibles en este momento.':'No hay observaciones del canal conservadas para esta reserva.'}</p>}</section>
+
    </>}
    </div>
 

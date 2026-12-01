@@ -56,3 +56,36 @@ it('shows declared VAT and the missing plan before requiring the exceptional ass
  expect(screen.getByRole('button',{name:'Confirmar asignación al PMS'})).toBeEnabled();
  expect(apiRequestWithGroupInventoryWarning).not.toHaveBeenCalled();
 });
+
+it("shows the requested beds and occupancy before choosing or submitting a physical room", async () => {
+  const received = {
+    ...options,
+    rooms: [
+      {
+        ...options.rooms[0],
+        occupancyDetail: { adults: 1, children: 1, infants: 0, total: 2 },
+        otaRoomDetails: {
+          version: 1,
+          bookerName: "Booker",
+          guestNames: ["Guest"],
+          guestSource: "room",
+          guestStatus: "imported",
+          bedRequest: { text: "BED PREFERENCE: 2 singoli", scope: "room" },
+          importedBedNotes: null,
+        },
+      },
+    ],
+  };
+  vi.mocked(apiRequest).mockResolvedValue(
+    new Response(JSON.stringify(received)),
+  );
+  mount();
+  expect(
+    await screen.findByText("2 huéspedes · 1 adulto · 1 niño"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/2 camas individuales/)).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Confirmar asignación al PMS" }),
+  ).toBeDisabled();
+  expect(apiRequestWithGroupInventoryWarning).not.toHaveBeenCalled();
+});

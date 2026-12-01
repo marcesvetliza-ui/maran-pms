@@ -137,6 +137,103 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
   const omittedDetail=await inboundBookingDetail(pool,f.id,omitted.id,{name:'Recepción prueba'});expect(omittedDetail).toMatchObject({notes:null,notesStatus:'payment_omitted'});
   await pool.query("DELETE FROM audit_logs WHERE entity_type='channex_booking_detail' AND entity_id=ANY($1::varchar[])",[[r.id,omitted.id]]);vi.unstubAllEnvs();
  });
+ it("reads exact-microsecond notes and requested occupancy/beds before assignment without changing the booking", async () => {
+   vi.stubEnv(
+     "CHANNEX_CREDENTIALS_ENCRYPTION_KEY",
+     "request-detail-test-key-".repeat(3),
+   );
+   const f = await fixture(1),
+     r = revision(
+       f.id,
+       `request-${f.id}`,
+       `request-new-${f.id}`,
+       "new",
+       "2026-11-30T14:51:16.542848Z",
+     ) as any;
+   r.attributes.notes =
+     "Enviar factura por email para Example SA.\nBED PREFERENCE: 1 doble";
+   r.attributes.rooms[0].occupancy = { adults: 1, children: 1, infants: 1 };
+   r.attributes.rooms[0].guests = [{ name: "Room", surname: "Guest" }];
+   await service.persistInboundRevision(pool, f.id, r);
+   const source = () =>
+     pool.query(
+       "SELECT payload,payload_hash,status,acked_at,private_notes_encrypted FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2",
+       [f.id, r.id],
+     );
+   const before = (await source()).rows[0];
+   // node-postgres Date has millisecond precision, while the provider timestamp does not.
+   const stamp = (
+     await pool.query(
+       "SELECT inserted_at,inserted_at::text AS exact FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2",
+       [f.id, r.id],
+     )
+   ).rows[0];
+   expect(stamp.inserted_at.toISOString()).toBe("2026-11-30T14:51:16.542Z");
+   expect(stamp.exact).toContain("542848");
+   const { getInboundAssignmentOptions } =
+     await import("../channex/manualAssignment");
+   const options = await getInboundAssignmentOptions(f.id, r.id, false);
+   expect(options.rooms[0]).toMatchObject({
+     occupancyDetail: { adults: 1, children: 1, infants: 1, total: 3 },
+     otaRoomDetails: {
+       bedRequest: { text: "BED PREFERENCE: 1 doble", scope: "room" },
+     },
+   });
+   expect(JSON.stringify(options)).not.toContain("Example SA");
+   expect(options.payloadHash).toBe(before.payload_hash);
+   const future = {
+     ...r,
+     id: `request-future-${f.id}`,
+     attributes: {
+       ...r.attributes,
+       inserted_at: "2026-11-30T14:51:16.542849Z",
+       notes: "Do not reveal a later revision",
+     },
+   };
+   await service.persistInboundRevision(pool, f.id, future);
+   const outbox = (
+     await pool.query(
+       "SELECT * FROM channex_ari_outbox WHERE connection_id=$1 ORDER BY id",
+       [f.id],
+     )
+   ).rows;
+   const detail = await inboundBookingDetail(pool, f.id, r.id, {
+     name: "Recepción prueba",
+   });
+   expect(detail).toMatchObject({
+     notes: r.attributes.notes,
+     notesStatus: "available",
+     settlements: [],
+     request: {
+       occupancy: { adults: 1, children: 1, infants: 1, total: 3 },
+       rooms: [
+         {
+           key: "remote-0",
+           category: "Test",
+           details: {
+             guestNames: ["Room Guest"],
+             bedRequest: { text: "BED PREFERENCE: 1 doble", scope: "room" },
+           },
+         },
+       ],
+     },
+   });
+   expect((await source()).rows[0]).toEqual(before);
+   expect(await linked(f)).toHaveLength(0);
+   expect(
+     (
+       await pool.query(
+         "SELECT * FROM channex_ari_outbox WHERE connection_id=$1 ORDER BY id",
+         [f.id],
+       )
+     ).rows,
+   ).toEqual(outbox);
+   await pool.query(
+     "DELETE FROM audit_logs WHERE entity_type='channex_booking_detail' AND entity_id=$1",
+     [r.id],
+   );
+   vi.unstubAllEnvs();
+ });
  it('assigns a split category only to its selected physical room and reviews when it is unavailable',async()=>{
   const f=await fixture(2);
   await pool.query('UPDATE channex_ari_settings SET enabled=false WHERE connection_id=$1',[f.id]);
