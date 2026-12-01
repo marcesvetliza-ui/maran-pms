@@ -4,6 +4,7 @@ import { hasFinancialScopeLock } from "../nightlyPricingGuard";
 import { operationOwner, operationSnapshot, payloadHash, type BillingOperation, type FiscalIdentity } from "./operationJournal";
 import { resolveFiscalRecipientDocument } from "./fiscalDocument";
 import type { FECAEResult } from "./wsfevClient";
+import { normalizeToSpanishPaymentMethod } from "../payment-method";
 
 type Database = Omit<typeof db, "$client">;
 type Lookup = (invoice: any, expected: { total: number; fecha: string; docTipo: number; docNro: string }) => Promise<FECAEResult | null>;
@@ -15,6 +16,16 @@ const saleTypes = new Set(["FA", "FB", "FC", "FM", "FMB", "FT"]);
 function provenDraft(invoice: any, operation: BillingOperation | undefined, identity: FiscalIdentity) {
   const stored = invoice?.fiscal_identity;
   const request = operationSnapshot(operation?.request_snapshot || {});
+  // The ordinary registered-advance route derives its fiscal source AFTER
+  // freezing the browser request. Reproduce only that exact server-owned
+  // payment claim; never rewrite the immutable journal or ignore other sources.
+  const totalCents = Array.isArray(request.items)
+    ? request.items.reduce((sum: number, item: any) => sum + Math.round(Number(item.subtotal) * 100), 0) : NaN;
+  const derivedAdvanceSource = invoice?.payment_id && request.paymentId === invoice.payment_id &&
+    request.reservaId === invoice.reserva_id && !invoice.group_id && !invoice.spa_account_id && !invoice.restaurant_order_id &&
+    request.sourceChargeIds === undefined && request.sourceChargeAmounts === undefined && Number.isSafeInteger(totalCents) && totalCents > 0;
+  const sourceIds = derivedAdvanceSource ? [`payment:${invoice.payment_id}`] : request.sourceChargeIds;
+  const sourceAmounts = derivedAdvanceSource ? { [`payment:${invoice.payment_id}`]: totalCents / 100 } : request.sourceChargeAmounts;
   // Older versions committed the draft before recording invoice_id. An exact
   // prepared journal/number match proves this crash preceded any sending stage.
   const unlinkedPreparation = operation?.stage === "prepared" && operation.invoice_id === null &&
@@ -41,14 +52,39 @@ function provenDraft(invoice: any, operation: BillingOperation | undefined, iden
     payloadHash(request.items) === payloadHash(invoice.items) &&
     String(request.cashFormaPago || "") === String(invoice.cash_forma_pago || "") &&
     payloadHash(request.cashFormaPagoDetalle ?? null) === payloadHash(invoice.cash_forma_pago_detalle ?? null) &&
-    payloadHash(request.sourceChargeIds ?? null) === payloadHash(invoice.source_charge_ids ?? null) &&
-    payloadHash(request.sourceChargeAmounts ?? null) === payloadHash(invoice.source_charge_amounts ?? null) &&
+    payloadHash(sourceIds ?? null) === payloadHash(invoice.source_charge_ids ?? null) &&
+    payloadHash(sourceAmounts ?? null) === payloadHash(invoice.source_charge_amounts ?? null) &&
     ["razonSocial", "cuit", "dni", "documentType", "condicionIva", "domicilio"].every((key, i) =>
       String(request.cliente?.[key] || "") === String(invoice[["cliente_razon_social", "cliente_cuit", "cliente_dni", "cliente_document_type", "cliente_condicion_iva", "cliente_domicilio"][i]] || ""));
 }
 
-async function hasLinks(tx: Pick<Database, "execute">, invoice: any) {
-  if (Number(invoice.monto_acreditado || 0) !== 0 || invoice.payment_id || invoice.group_payment_id ||
+/** The receipt predates the invoice. Its ownership claim is not a collection
+ * made by the rejected draft. Keep every monetary row untouched. */
+async function unpostedRegisteredAdvance(tx: Pick<Database, "execute">, invoice: any, operation: BillingOperation) {
+  const request = operation.request_snapshot;
+  if (!invoice.reserva_id || invoice.group_id || invoice.spa_account_id || invoice.restaurant_order_id ||
+      request.paymentId !== invoice.payment_id || request.reservaId !== invoice.reserva_id) return false;
+  const payment = (await tx.execute(sql`SELECT id,reservation_id,amount,method,status,invoice_ref,invoice_link_failed,group_payment_id
+    FROM payments WHERE id=${invoice.payment_id} FOR UPDATE NOWAIT`)).rows[0] as any;
+  const method = normalizeToSpanishPaymentMethod(payment?.method);
+  const cents = Math.round(Number(payment?.amount) * 100);
+  const detail = invoice.cash_forma_pago_detalle;
+  if (!payment || payment.reservation_id !== invoice.reserva_id || ![null, 'active'].includes(payment.status) ||
+      payment.invoice_ref || payment.invoice_link_failed || payment.group_payment_id ||
+      !Number.isSafeInteger(cents) || cents <= 0 || cents !== Math.round(Number(invoice.monto_total) * 100) ||
+      !['efectivo','transferencia','tarjeta_credito','tarjeta_debito','mercadopago'].includes(method) ||
+      method !== normalizeToSpanishPaymentMethod(invoice.cash_forma_pago) || !Array.isArray(detail) || detail.length !== 1 ||
+      normalizeToSpanishPaymentMethod(detail[0].method) !== method || Math.round(Number(detail[0].amount) * 100) !== cents) return false;
+  // Group receipts and funding-engine adoption have separate reconciliation
+  // rules. Do not reinterpret them as an ordinary reservation advance.
+  if ((await tx.execute(sql`SELECT 1 FROM group_reservation_links WHERE reservation_id=${invoice.reserva_id} LIMIT 1`)).rows.length) return false;
+  const registry = (await tx.execute(sql`SELECT to_regclass('payment_funding.scopes') AS name`)).rows[0] as any;
+  if (registry?.name && (await tx.execute(sql`SELECT 1 FROM payment_funding.scopes WHERE kind='reservation' AND id=${invoice.reserva_id}`)).rows.length) return false;
+  return true;
+}
+
+async function hasLinks(tx: Pick<Database, "execute">, invoice: any, operation: BillingOperation) {
+  if (Number(invoice.monto_acreditado || 0) !== 0 || invoice.payment_id && !await unpostedRegisteredAdvance(tx, invoice, operation) || invoice.group_payment_id ||
     invoice.group_payment_intent || invoice.center_settlement_status && invoice.center_settlement_status !== "pending" ||
     invoice.credit_reapplication_intent?.status === "completed" || invoice.credit_reapplication_intent?.settlement?.status === "completed") return true;
   if (invoice.folio_id) {
@@ -147,7 +183,7 @@ export async function recoverOccupiedFiscalNumber(database: Database, invoiceId:
     // "numbered" is committed before "submitting", which is itself committed
     // before any authorization call. All other crash states remain uncertain.
     if (!rejected && !impossibleNegativeTotal && !["numbered", "prepared"].includes(operation!.stage)) return review("El resultado sigue incierto. Recuperá la autorización del comprobante original.");
-    if (await hasLinks(tx, invoice)) return review("El intento original tiene vínculos económicos que requieren conciliación.");
+    if (await hasLinks(tx, invoice, operation!)) return review("El intento original tiene vínculos económicos que requieren conciliación.");
     const marker = (rejected || impossibleNegativeTotal) && invoice.center_settlement_area ? "ARCA_REJECTED_CENTER_CORRECTED"
       : rejected || impossibleNegativeTotal ? "BILLING_REJECTED_DRAFT_RETIRED" : "BILLING_UNSENT_DRAFT_RETIRED";
     await tx.execute(sql`UPDATE billing_operations SET request_snapshot=jsonb_set(request_snapshot,'{discardedDraft}',${JSON.stringify(invoice)}::jsonb),
