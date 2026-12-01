@@ -1,3 +1,4 @@
+import { HR_ACCESS } from "@shared/hr";
 import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 import { GROUP_CREDIT_ADVANCE_PERMISSION } from "@shared/groupCreditAdvance";
 import { CHANNEX_CAPABILITIES, CHANNEX_ROLE_DEFAULTS } from "@shared/channexAccess";
@@ -104,6 +105,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   ],
 
   // ── MÓDULO 4: Operaciones ───────────────────────────────────────────────
+  [HR_ACCESS.view]: ["admin"],
   "sidebar:/housekeeping": [
     "admin", "manager", "ama_de_llaves", "housekeeping", "reception",
     "responsable_area", "jefe_recepcion", "comercial",
@@ -193,6 +195,13 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [HR_ACCESS.edit]: ["admin"],
+  [HR_ACCESS.approve]: ["admin"],
+  [HR_ACCESS.export]: ["admin"],
+  [HR_ACCESS.confidential]: ["admin"],
+  [HR_ACCESS.global]: ["admin"],
+  [HR_ACCESS.configure]: ["admin"],
+
   ...Object.fromEntries(Object.entries(CHANNEX_ROLE_DEFAULTS).map(([key, roles]) => [`api:ota:${key}`, [...roles]])),
   "api:manuals:restricted": ["admin"],
   "api:hospitality:campaigns": ["admin", "manager", "jefe_recepcion", "comercial", "reception"],
@@ -351,6 +360,14 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
+  [HR_ACCESS.edit]: {label:"Editar RRHH", section:"Recursos Humanos"},
+  [HR_ACCESS.approve]: {label:"Aprobar solicitudes", section:"Recursos Humanos"},
+  [HR_ACCESS.export]: {label:"Exportar padrón", section:"Recursos Humanos"},
+  [HR_ACCESS.confidential]: {label:"Acceder a datos confidenciales", section:"Recursos Humanos"},
+  [HR_ACCESS.global]: {label:"Acceder a todos los colaboradores", section:"Recursos Humanos"},
+  [HR_ACCESS.configure]: {label:"Configurar RRHH y alcances", section:"Recursos Humanos"},
+
   ...Object.fromEntries(Object.entries(CHANNEX_CAPABILITIES).map(([key, label]) => [`api:ota:${key}`, { label, section: "Canales OTAs" }])),
   [ACCOMMODATION_PERMISSION]: { label: "Edición de folios de reservas", section: "API — Reservas" },
   "funding:read": { label: "Consultar financiación de Folio/SPA", section: "Financiación Folio/SPA" },

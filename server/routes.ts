@@ -83,6 +83,7 @@ import { registerGuestsRoutes } from "./routes/guests";
 import { registerReservationsRoutes } from "./routes/reservations";
 import { registerReservationWaitlistRoutes } from "./routes/reservationWaitlist";
 import { registerGroupsRoutes } from "./routes/groups";
+import { registerHrRoutes } from "./hr/routes";
 import { registerHousekeepingRoutes } from "./routes/housekeeping";
 import { registerRestaurantRoutes } from "./routes/restaurant";
 import { registerInventoryRoutes } from "./routes/inventory";
@@ -3696,6 +3697,7 @@ export async function registerRoutes(
   registerReservationWaitlistRoutes(app);
   registerGroupsRoutes(app);
   registerHousekeepingRoutes(app);
+  registerHrRoutes(app);
   registerRestaurantEventsRoutes(app);
   registerRestaurantRoutes(app);
   registerInventoryRoutes(app);

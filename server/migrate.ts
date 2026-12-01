@@ -5122,6 +5122,8 @@ WHERE status='limpia_ocupada' AND housekeeping_service_date IS NULL;`);
   await ensureHospitalityInclusionsSchema();
   const {ensureRestaurantEventsSchema}=await import('./restaurantEventsSchema');
   await ensureRestaurantEventsSchema();
+  const { ensureHrSchema } = await import("./hr/schema");
+  await ensureHrSchema();
   const {specialDatesTables} = await import("./hospitalitySpecialDatesSchema");
   for (const table of specialDatesTables)
     await db.execute(sql.raw(createTableWithoutRerunNotice(table.name, table.ddl)));
