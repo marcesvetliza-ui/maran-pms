@@ -21,15 +21,20 @@ export function RevertCheckout({ reservationId, onComplete }: { reservationId: s
       toast({ title: "Check-out revertido", description: "El huésped vuelve a estar alojado y la habitación queda ocupada." });
       setOpen(false); onComplete();
     }, onError: e => setError(parseApiError(e)) });
-  if (!allowed || !eligibility.data?.allowed) return null;
+  if (!allowed) return null;
   return <>
-    <Button type="button" size="sm" variant="outline" data-testid="button-undo-checkout" onClick={() => { setError(""); setOpen(true); }}>Revertir check-out</Button>
+    <Button type="button" size="sm" variant="outline" data-testid="button-undo-checkout" onClick={() => { setError(""); setOpen(true); void eligibility.refetch(); }}>Revertir check-out</Button>
     <AlertDialog open={open} onOpenChange={value => { if (!action.isPending) setOpen(value); }}><AlertDialogContent><AlertDialogHeader>
       <AlertDialogTitle>¿Revertir el check-out?</AlertDialogTitle>
-      <AlertDialogDescription>El huésped volverá a estar alojado y la habitación quedará ocupada. Se comprobará que esté disponible. Para cargar o facturar consumos sin retomar el alojamiento, usá Cuenta y facturación.</AlertDialogDescription>
-    </AlertDialogHeader>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}<AlertDialogFooter>
+      <AlertDialogDescription>El huésped volverá a estar alojado y la habitación quedará ocupada. Se comprobará que esté disponible. Se conservan las fechas, tarifas, facturas y cobros de la reserva. Para cargar o facturar consumos sin retomar el alojamiento, usá Cuenta y facturación.</AlertDialogDescription>
+    </AlertDialogHeader>
+    {eligibility.isFetching ? <p role="status">Verificando si se puede revertir esta salida…</p>
+      : eligibility.isError ? <p role="alert" className="text-sm text-destructive">{parseApiError(eligibility.error)}</p>
+      : eligibility.data && !eligibility.data.allowed && <p role="alert" className="text-sm text-destructive">{eligibility.data.reason}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}<AlertDialogFooter>
       <AlertDialogCancel disabled={action.isPending}>Cancelar</AlertDialogCancel>
-      <AlertDialogAction disabled={action.isPending} onClick={event => { event.preventDefault(); action.mutate(); }}>{action.isPending ? "Revirtiendo…" : "Confirmar reversión"}</AlertDialogAction>
+      {eligibility.isError && <Button type="button" variant="outline" onClick={() => eligibility.refetch()} disabled={eligibility.isFetching}>Volver a verificar</Button>}
+      <AlertDialogAction disabled={action.isPending || eligibility.isFetching || eligibility.isError || !eligibility.data?.allowed} onClick={event => { event.preventDefault(); action.mutate(); }}>{action.isPending ? "Revirtiendo…" : "Confirmar reversión"}</AlertDialogAction>
     </AlertDialogFooter></AlertDialogContent></AlertDialog>
   </>;
 }

@@ -67,6 +67,7 @@ describe.skipIf(!enabled)("financial work after departure is independent of curr
       await pool.query("DELETE FROM folio_movements WHERE folio_id IN(SELECT id FROM folios WHERE entity_id=$1)", [f.id]);
       await pool.query("DELETE FROM folios WHERE entity_id=$1", [f.id]);
       await pool.query("DELETE FROM group_invoices WHERE group_id=$1", [f.id]);
+      await pool.query("DELETE FROM group_room_blocks WHERE group_id=$1", [f.id]);
       await pool.query("DELETE FROM group_reservation_links WHERE group_id=$1", [f.id]);
       await pool.query("DELETE FROM groups WHERE id=$1", [f.id]);
       await pool.query("DELETE FROM reservations WHERE id IN($1,$2)", [f.id, f.other]);
@@ -143,6 +144,41 @@ describe.skipIf(!enabled)("financial work after departure is independent of curr
     expect((await request(`/api/reservations/${f.id}/undo-checkout`, {})).status).toBe(409);
     await pool.query("DELETE FROM reservations WHERE id=$1", [f.other]);
     expect((await request(`/api/reservations/${f.id}/undo-checkout`, {})).status).toBe(200);
+  });
+
+  it("corrects yesterday's group departure while the original stay is current, preserving its account and dates", async () => {
+    const f = await fixture();
+    await pool.query("DELETE FROM reservations WHERE id=$1", [f.other]);
+    await pool.query("UPDATE rooms SET status='dirty' WHERE id=$1", [f.room]);
+    await pool.query("UPDATE reservations SET check_out_date=(CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,checked_out_at=(NOW() AT TIME ZONE 'UTC')-INTERVAL '1 day' WHERE id=$1",[f.id]);
+    await pool.query("INSERT INTO groups(id,group_code,name,check_in_date,check_out_date,status,created_at) VALUES($1::text,$1::text,'Current group',(CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date-2,(CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,'confirmed',NOW())",[f.id]);
+    await pool.query("INSERT INTO group_reservation_links(group_id,reservation_id) VALUES($1,$1)",[f.id]);
+    await pool.query("INSERT INTO group_room_blocks(id,group_id,room_type_id,quantity) VALUES($1,$1,$2,1)",[f.id,f.type]);
+    const before = await snapshots(f);
+    const prices = (await pool.query('SELECT check_in_date,check_out_date,nights,total_room_amount,nightly_pricing,pricing_revision,room_history FROM reservations WHERE id=$1',[f.id])).rows;
+    const group = (await pool.query('SELECT * FROM groups WHERE id=$1',[f.id])).rows;
+    expect((await request(`/api/reservations/${f.id}/checkout-reversal`)).body).toMatchObject({allowed:true,window:'active_stay'});
+    const result = await request(`/api/reservations/${f.id}/undo-checkout`, {});
+    expect(result,JSON.stringify(result)).toMatchObject({status:200});
+    expect((await pool.query('SELECT status,checked_out_at FROM reservations WHERE id=$1',[f.id])).rows).toEqual([{status:'checked_in',checked_out_at:null}]);
+    expect((await pool.query('SELECT status FROM rooms WHERE id=$1',[f.room])).rows[0].status).toBe('occupied');
+    expect((await pool.query('SELECT check_in_date,check_out_date,nights,total_room_amount,nightly_pricing,pricing_revision,room_history FROM reservations WHERE id=$1',[f.id])).rows).toEqual(prices);
+    const after = await snapshots(f);
+    expect(after.oldInvoice).toEqual(before.oldInvoice);expect(after.oldPayment).toEqual(before.oldPayment);
+    expect((await pool.query('SELECT * FROM groups WHERE id=$1',[f.id])).rows).toEqual(group);
+    expect((await pool.query("SELECT descripcion FROM reservation_changelog WHERE reservation_id=$1 AND tipo='undo_checkout'",[f.id])).rows).toEqual([{descripcion:expect.stringContaining('estadía vigente')}]);
+    expect((await request(`/api/reservations/${f.id}/undo-checkout`, {})).status).toBe(409);
+  });
+
+  it("still refuses an occupied room after an overnight departure and requires real departure evidence", async () => {
+    const f = await fixture();
+    await pool.query("UPDATE reservations SET check_out_date=(CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,checked_out_at=(NOW() AT TIME ZONE 'UTC')-INTERVAL '1 day' WHERE id=$1",[f.id]);
+    const before = await snapshots(f);
+    expect((await request(`/api/reservations/${f.id}/checkout-reversal`)).body.allowed).toBe(true);
+    expect((await request(`/api/reservations/${f.id}/undo-checkout`,{})).status).toBe(409);
+    expect(await snapshots(f)).toEqual(before);
+    await pool.query('UPDATE reservations SET checked_out_at=NULL WHERE id=$1',[f.id]);
+    expect((await request(`/api/reservations/${f.id}/checkout-reversal`)).body).toMatchObject({allowed:false,reason:expect.stringContaining('acreditar')});
   });
 
   async function pendingRequest(f: any, grouped = false, partial = false) {
