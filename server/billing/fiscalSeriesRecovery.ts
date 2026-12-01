@@ -26,6 +26,13 @@ function provenDraft(invoice: any, operation: BillingOperation | undefined, iden
     request.sourceChargeIds === undefined && request.sourceChargeAmounts === undefined && Number.isSafeInteger(totalCents) && totalCents > 0;
   const sourceIds = derivedAdvanceSource ? [`payment:${invoice.payment_id}`] : request.sourceChargeIds;
   const sourceAmounts = derivedAdvanceSource ? { [`payment:${invoice.payment_id}`]: totalCents / 100 } : request.sourceChargeAmounts;
+  const method = derivedAdvanceSource ? normalizeToSpanishPaymentMethod(request.cashFormaPago) : request.cashFormaPago;
+  // The same route canonicalizes receipt methods and numeric amounts before
+  // persisting the invoice, while keeping the original request hash intact.
+  const detail = derivedAdvanceSource && Array.isArray(request.cashFormaPagoDetalle)
+    ? request.cashFormaPagoDetalle.map((row: any) => ({method: normalizeToSpanishPaymentMethod(row?.method), amount: Number(row?.amount)}))
+      .filter((row: any) => row.method && Number.isFinite(row.amount) && row.amount > 0)
+    : request.cashFormaPagoDetalle;
   // Older versions committed the draft before recording invoice_id. An exact
   // prepared journal/number match proves this crash preceded any sending stage.
   const unlinkedPreparation = operation?.stage === "prepared" && operation.invoice_id === null &&
@@ -50,8 +57,8 @@ function provenDraft(invoice: any, operation: BillingOperation | undefined, iden
     Number.isFinite(Number(invoice.monto_total)) &&
     request.items.reduce((sum: number, item: any) => sum + Math.round(Number(item.subtotal) * 100), 0) === Math.round(Number(invoice.monto_total) * 100) &&
     payloadHash(request.items) === payloadHash(invoice.items) &&
-    String(request.cashFormaPago || "") === String(invoice.cash_forma_pago || "") &&
-    payloadHash(request.cashFormaPagoDetalle ?? null) === payloadHash(invoice.cash_forma_pago_detalle ?? null) &&
+    String(method || "") === String(invoice.cash_forma_pago || "") &&
+    payloadHash(detail ?? null) === payloadHash(invoice.cash_forma_pago_detalle ?? null) &&
     payloadHash(sourceIds ?? null) === payloadHash(invoice.source_charge_ids ?? null) &&
     payloadHash(sourceAmounts ?? null) === payloadHash(invoice.source_charge_amounts ?? null) &&
     ["razonSocial", "cuit", "dni", "documentType", "condicionIva", "domicilio"].every((key, i) =>

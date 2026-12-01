@@ -118,6 +118,15 @@ suite("Recuperación segura de la serie después de un borrador retenido", () =>
     expect(mocks.authorize).toHaveBeenCalledTimes(1);
   },true,true));
 
+  it('recognizes the same receipt when the route normalized an English method and numeric amount',async()=>fixture(async f=>{
+    const {operationSnapshot,payloadHash}=await import('../billing/operationJournal');
+    const snapshot={...f.data.requestSnapshot,cashFormaPago:'transfer',cashFormaPagoDetalle:[{method:'transfer',amount:'146400.00'}]};
+    await pool!.query('UPDATE billing_operations SET request_snapshot=$2,payload_hash=$3 WHERE operation_id=$1',[f.oldOperation,JSON.stringify(snapshot),payloadHash(operationSnapshot(snapshot))]);
+    const payment=(await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows;
+    expect((await emit(f.next)).numero).toBe(254);
+    expect((await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows).toEqual(payment);
+  },true,true));
+
   it.each(['source-id','source-amount'])('does not accept a different derived advance source: %s',async kind=>fixture(async f=>{
     if(kind==='source-id')await pool!.query('UPDATE sales_invoices SET source_charge_ids=$2 WHERE id=$1',[f.invoice.id,JSON.stringify([`payment:${randomUUID()}`])]);
     else await pool!.query('UPDATE sales_invoices SET source_charge_amounts=$2 WHERE id=$1',[f.invoice.id,JSON.stringify({[`payment:${f.paymentId}`]:1})]);
