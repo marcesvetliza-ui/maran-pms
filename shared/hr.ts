@@ -9,6 +9,9 @@ export const HR_ACCESS = {
   global: "api:hr:global",
   configure: "api:hr:configure",
   backup: "api:hr:backup",
+  attendance: "api:hr:attendance",
+  attendanceWrite: "api:hr:attendance-write",
+  attendanceApprove: "api:hr:attendance-approve",
 } as const;
 
 export const sectors = ["Recepción", "Housekeeping", "Mantenimiento", "Restaurante", "Spa", "Administración", "Eventos", "Otros"] as const;

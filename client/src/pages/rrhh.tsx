@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
+import { HrDashboard, HrAttendance, EmployeeContracts } from "@/components/hr-operations";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest, handleSessionExpired } from "@/lib/queryClient";
@@ -254,7 +255,7 @@ function Links({ person, directory, edit, save, busy }: {
 const historyLabels: Record<string,string> = {
   ...employmentFields, sector: "Sector", modality: "Modalidad", hiredOn: "Ingreso", endedOn: "Baja",
   responsibleId: "Responsable", from: "Estado anterior", to: "Nuevo estado", state: "Estado", reason: "Motivo",
-  kind: "Tipo de vínculo", targetId: "Registro vinculado",
+  kind: "Tipo", targetId: "Registro vinculado", startsOn:"Inicio del contrato", endsOn:"Fin del contrato", previousKind:"Tipo anterior", previousStartsOn:"Inicio anterior", previousEndsOn:"Fin anterior", previousPosition:"Puesto anterior",
 };
 
 function History({ person, directory }: { person: Detail; directory?: Directory }) {
@@ -349,7 +350,7 @@ export default function HrPage() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const selected = new URLSearchParams(search).get("legajo");
-  const [tab, setTab] = useState("employees");
+  const [tab, setTab] = useState("dashboard");
   const [create, setCreate] = useState(false);
   const [draft, setDraft] = useState<Detail | null>(null);
   const [filters, setFilters] = useState("");
@@ -362,7 +363,7 @@ export default function HrPage() {
   const people = useHrQuery<Employee[]>("/employees" + filters, !selected && tab === "employees");
   const allPeople = useHrQuery<Employee[]>("/employees", !selected && tab === "setup" && canSetup);
   const person = useHrQuery<Detail>("/employees/" + selected, !!selected);
-  const pending = useHrQuery<{ notes: Pending[]; documents: Pending[] }>("/pending" + filters, !selected && tab === "pending");
+  const pending = useHrQuery<{ notes: Pending[]; documents: Pending[] }>("/pending" + filters, !selected && (tab === "pending" || tab === "dashboard"));
   const mutation = useMutation({
     mutationFn: async (action: Action) => apiRequest(action.method, base + action.path, action.body),
     onSuccess: async (result, action) => {
@@ -392,9 +393,10 @@ export default function HrPage() {
         </div>
         <Tabs defaultValue="data">
           <TabsList className="h-auto flex-wrap justify-start">
-            <TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger>
+            <TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="contracts">Contratos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger>
             <TabsTrigger value="docs">Documentación</TabsTrigger><TabsTrigger value="history">Historial</TabsTrigger><TabsTrigger value="links">Vínculos</TabsTrigger>
           </TabsList>
+          <TabsContent value="contracts"><EmployeeContracts id={record.id} busy={busy}/></TabsContent>
           <TabsContent value="data" forceMount className="data-[state=inactive]:hidden">
             {permissions.edit && <Button size="sm" variant="outline" className="mb-3" onClick={() => setDraft(editing ? null : structuredClone(record))}>{editing ? "Cancelar edición" : "Editar legajo"}</Button>}
             {editing && conflict && <p role="alert" className="mb-3 rounded-md border border-amber-400 p-3 text-sm">Otra persona actualizó este legajo. Conservamos tu borrador; cancelá la edición para consultar la versión actual antes de volver a guardar.</p>}
@@ -438,10 +440,13 @@ export default function HrPage() {
         <Button type="reset" size="sm" variant="outline" onClick={() => setFilters("")}>Limpiar</Button></div>
     </form>;
     content = <Tabs value={tab} onValueChange={setTab}>
-      <TabsList className="h-auto flex-wrap justify-start"><TabsTrigger value="employees">Colaboradores</TabsTrigger>
+      <TabsList className="h-auto flex-wrap justify-start"><TabsTrigger value="dashboard">Resumen del día</TabsTrigger><TabsTrigger value="employees">Colaboradores</TabsTrigger>
+        {can("attendance") && <TabsTrigger value="attendance">Asistencia y turnos</TabsTrigger>}
         <TabsTrigger value="pending">Pendientes</TabsTrigger>{canSetup && <TabsTrigger value="setup">Configuración</TabsTrigger>}
       </TabsList>
-      {tab !== "setup" && <div className="my-3">{filtersForm}</div>}
+      {["employees","pending"].includes(tab) && <div className="my-3">{filtersForm}</div>}
+      <TabsContent value="dashboard"><HrDashboard open={open} pending={pending.data}/></TabsContent>
+      {can("attendance") && <TabsContent value="attendance"><HrAttendance busy={busy}/></TabsContent>}
       <TabsContent value="employees" className="grid gap-3">
         <div className="flex flex-wrap gap-2">
           {permissions.edit && <Button size="sm" onClick={() => { mutation.reset(); setCreate(!create); }}>{create ? "Cancelar alta" : "Nuevo colaborador"}</Button>}
@@ -475,14 +480,15 @@ export default function HrPage() {
   }
   return <div className="mx-auto grid w-full max-w-6xl gap-3 p-4">
     <h1 className="text-2xl font-semibold">Recursos Humanos</h1>
-    <section aria-label="Respaldo privado de RRHH" className="rounded-md border p-3 text-sm">
+    <details aria-label="Respaldo privado de RRHH" open={!backup.data?.ready} className="rounded-md border px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">{backup.data?.ready ? "Respaldo privado verificado" : "Respaldo privado pendiente"}</summary>
       <p>{backup.data?.message ?? (backup.isError ? "No se pudo consultar el respaldo privado. Reintentá antes de guardar cambios." : "Verificando respaldo privado…")}</p>
       {backup.isError && <Button size="sm" variant="outline" onClick={() => void backup.refetch()}>Reintentar verificación</Button>}
       {backup.data?.lastVerifiedAt && <p className="text-muted-foreground">Última verificación: {formatDisplayDateTime(backup.data.lastVerifiedAt)}</p>}
       {can("backup") && can("global") && can("confidential") && <Button className="mt-2" size="sm" variant="outline"
         disabled={mutation.isPending || backup.isPending || !backup.data?.configured || backup.data?.running}
         onClick={() => save({method:"POST",path:"/backup/run",body:{}})}>Respaldar y verificar ahora</Button>}
-    </section>
+    </details>
     {status(backup.error)}
     {status(directory.error)}
     {status(mutation.error)}

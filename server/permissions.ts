@@ -202,6 +202,9 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   [HR_ACCESS.global]: ["admin"],
   [HR_ACCESS.configure]: ["admin"],
   [HR_ACCESS.backup]: ["admin"],
+  [HR_ACCESS.attendance]: ["admin"],
+  [HR_ACCESS.attendanceWrite]: ["admin"],
+  [HR_ACCESS.attendanceApprove]: ["admin"],
 
   ...Object.fromEntries(Object.entries(CHANNEX_ROLE_DEFAULTS).map(([key, roles]) => [`api:ota:${key}`, [...roles]])),
   "api:manuals:restricted": ["admin"],
@@ -369,6 +372,9 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   [HR_ACCESS.global]: {label:"Acceder a todos los colaboradores", section:"Recursos Humanos"},
   [HR_ACCESS.configure]: {label:"Configurar RRHH y alcances", section:"Recursos Humanos"},
   [HR_ACCESS.backup]: {label:"Ejecutar respaldo privado de RRHH", section:"Recursos Humanos"},
+  [HR_ACCESS.attendance]: {label:"Consultar presencia, turnos y fichadas", section:"Recursos Humanos"},
+  [HR_ACCESS.attendanceWrite]: {label:"Planificar turnos e importar o corregir fichadas", section:"Recursos Humanos"},
+  [HR_ACCESS.attendanceApprove]: {label:"Aprobar correcciones de asistencia", section:"Recursos Humanos"},
 
   ...Object.fromEntries(Object.entries(CHANNEX_CAPABILITIES).map(([key, label]) => [`api:ota:${key}`, { label, section: "Canales OTAs" }])),
   [ACCOMMODATION_PERMISSION]: { label: "Edición de folios de reservas", section: "API — Reservas" },

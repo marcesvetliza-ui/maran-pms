@@ -33,6 +33,7 @@ afterEach(() => {
 it("abre el legajo desde Pendientes y muestra el seguimiento documental sin adjuntos", async () => {
   permissions.add(HR_ACCESS.view);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/hr/dashboard")) return response({people:[],notes:[],contracts:[],shifts:[],attendance:[],attendanceVisible:false,generatedAt:new Date().toISOString()});
     if (url === "/api/hr/backup-status") return response({ready:true,message:"Respaldo verificado"});
     if (url === "/api/hr/directory") return response({ users: [], links: {}, currentUserId: "usuario-prueba" });
     if (url === "/api/hr/pending") return response({ notes: [], documents: [{
@@ -47,6 +48,7 @@ it("abre el legajo desde Pendientes y muestra el seguimiento documental sin adju
   }));
   const user = userEvent.setup();
   mount();
+  await user.click(screen.getByRole("tab", {name:"Colaboradores"}));
   expect(await screen.findByRole("button", { name: "Ejemplo, Pat" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Nuevo colaborador" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Pendientes" }));
@@ -62,7 +64,9 @@ it("da de alta con los campos mínimos y dirige al legajo creado", async () => {
   permissions.add(HR_ACCESS.view);
   permissions.add(HR_ACCESS.edit);
   const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.startsWith("/api/hr/dashboard")) return response({people:[],notes:[],contracts:[],shifts:[],attendance:[],attendanceVisible:false,generatedAt:new Date().toISOString()});
     if (url === "/api/hr/backup-status") return response({ready:true,message:"Respaldo verificado"});
+    if (url === "/api/hr/pending") return response({notes:[],documents:[]});
     if (url === "/api/hr/directory") return response({ users: [], links: {}, currentUserId: "usuario-prueba" });
     if (options?.method === "POST") return response(employee, 201);
     if (url.endsWith(employee.id)) return response({ ...employee, notes: [], documents: [], history: [], links: [] });
@@ -71,6 +75,7 @@ it("da de alta con los campos mínimos y dirige al legajo creado", async () => {
   vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup();
   mount();
+  await user.click(screen.getByRole("tab", {name:"Colaboradores"}));
   await user.click(await screen.findByRole("button", { name: "Nuevo colaborador" }));
   await user.type(screen.getByLabelText("Número de legajo"), "RR-001");
   await user.type(screen.getByLabelText("Nombre", { exact: true }), "Pat");

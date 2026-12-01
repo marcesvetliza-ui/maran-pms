@@ -11,9 +11,10 @@ import { requireAuth, requirePermission } from "../auth";
 import { db, withDatabaseTransaction } from "../db";
 import { hasPermission } from "../permissions";
 import { hrBackupStatus, runHrBackupNow } from "./backup";
+import { registerHrOperations, registerClockIngest } from "./operations";
 
 type Identity = NonNullable<Request["user"]>;
-type Context = { user: Identity; scope: HrScope | null };
+export type Context = { user: Identity; scope: HrScope | null };
 type Employee = {
   id: string; version: number; fileNumber: string; sector: EmployeeInput["sector"]; effectiveOn: string;
   endedOn: string | null; data: Omit<EmployeeInput, "fileNumber" | "sector" | "effectiveOn" | "endedOn" | "privateData" | "expectedVersion">;
@@ -23,20 +24,20 @@ type Note = { id: string; data: NoteInput; confidential: boolean; state: HrNoteS
 type Requirement = { id: string; data: RequirementInput; confidential: boolean; active: boolean };
 type Submission = { id: string; employeeId: string; requirementId: string; data: SubmissionInput };
 
-class HrError extends Error {
+export class HrError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 const missing = () => new HrError(404, "Registro no encontrado");
 const forbidden = () => new HrError(403, "No tenés permiso para esta acción");
 const uuid = (value: unknown) => z.string().uuid().parse(value);
-const json = (value: unknown) => sql`${JSON.stringify(value)}::jsonb`;
-const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
-const allowed = (user: Identity, permission: keyof typeof HR_ACCESS) => hasPermission(user.role, HR_ACCESS[permission]);
-const rows = async <T extends Record<string, unknown>>(query: SQL) => (await db.execute<T>(query)).rows;
+export const json = (value: unknown) => sql`${JSON.stringify(value)}::jsonb`;
+export const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+export const allowed = (user: Identity, permission: keyof typeof HR_ACCESS) => hasPermission(user.role, HR_ACCESS[permission]);
+export const rows = async <T extends Record<string, unknown>>(query: SQL) => (await db.execute<T>(query)).rows;
 const employeeColumns = sql`e.id, e.version, e.file_number AS "fileNumber", e.sector, e.effective_on AS "effectiveOn",
   e.ended_on AS "endedOn", e.data`;
 
-function scopeFilter(scope: HrScope | null) {
+export function scopeFilter(scope: HrScope | null) {
   if (!scope) return sql`true`;
   return sql`(e.id::text IN (SELECT jsonb_array_elements_text(${json(scope.employeeIds)}))
     OR e.sector IN (SELECT jsonb_array_elements_text(${json(scope.sectors)})))`;
@@ -73,7 +74,7 @@ function handler(action: (ctx: Context, req: Request, res: Response) => Promise<
   };
 }
 
-async function employee(ctx: Context, id: string, options: { lock?: boolean; privateData?: boolean } = {}) {
+export async function employee(ctx: Context, id: string, options: { lock?: boolean; privateData?: boolean } = {}) {
   const [record] = await rows<Employee>(sql`
     SELECT ${employeeColumns} ${options.privateData && allowed(ctx.user, "confidential") ? sql`, e.private_data AS "privateData"` : sql``}
     FROM hr_private.employees e WHERE e.id = ${id} AND ${scopeFilter(ctx.scope)} ${options.lock ? sql`FOR UPDATE OF e` : sql``}
@@ -82,7 +83,7 @@ async function employee(ctx: Context, id: string, options: { lock?: boolean; pri
   return record;
 }
 
-async function audit(ctx: Context, action: string, values: {
+export async function audit(ctx: Context, action: string, values: {
   employeeId?: string; subjectId?: string; effectiveOn?: string; confidential?: boolean; data?: unknown;
 } = {}) {
   await db.execute(sql`INSERT INTO hr_private.events (employee_id, actor_id, action, subject_id, effective_on, confidential, data)
@@ -220,6 +221,7 @@ function csvField(value: string | null | undefined) {
 
 export function registerHrRoutes(app: Express) {
   const base = "/api/hr";
+  registerClockIngest(app);
   const route = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS, action: Parameters<typeof handler>[0]) =>
     app[method](base + path, requirePermission(HR_ACCESS[permission]), handler(action));
   app.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, requireAuth, requirePermission(HR_ACCESS.view));
@@ -237,6 +239,8 @@ export function registerHrRoutes(app: Express) {
     }
     next();
   });
+
+  registerHrOperations(route);
 
   route("get", "/employees", "view", async (ctx, req, res) => { res.json(await listEmployees(ctx, req.query)); });
   route("get", "/employees/:id", "view", async (ctx, req, res) => { res.json(await detail(ctx, uuid(req.params.id))); });
