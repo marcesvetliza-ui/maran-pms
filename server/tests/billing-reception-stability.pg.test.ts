@@ -36,6 +36,26 @@ async function request(path: string, method = "GET") {
   const result = await originalFetch(base + path, { method, headers: { "Content-Type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) });
   return { status: result.status, body: await result.json() as any };
 }
+async function registeredAdvanceFixture(run: (f: any) => Promise<void>) {
+  await fixture(async f => {
+    const payment = randomUUID();
+    await pool!.query("INSERT INTO reservations(id,reservation_code,guest_id,room_type_id,room_id,check_in_date,check_out_date,status,created_at) VALUES($1::text,$1::text,$2,$3,$4,'2026-11-30','2026-12-02','checked_in',now())", [f.reservation, randomUUID(), randomUUID(), randomUUID()]);
+    await pool!.query("INSERT INTO payments(id,reservation_id,amount,method,date,status) VALUES($1,$2,100,'transferencia','2026-11-29','active')", [payment, f.reservation]);
+    const { creditOperationId, prefacturaRecovery, ...base } = f.request;
+    f.request = { ...base, paymentId: payment, cashFormaPago: 'transferencia', cashFormaPagoDetalle: [{ method: 'transferencia', amount: 100 }], cliente: { razonSocial: 'Exento de prueba', cuit: '30716944138', condicionIva: 'Exento' } };
+    f.data = { ...f.request, operationId: f.op, requestSnapshot: f.request };
+    f.payment = payment;
+    f.reviewPath = `/api/reservations/${f.reservation}/payments/${payment}/invoice-review`;
+    f.correctPath = `/api/billing/reservations/${f.reservation}/operations/${f.op}/correct-reception`;
+    f.beforePayment = (await pool!.query('SELECT to_jsonb(p) AS value FROM payments p WHERE id=$1', [payment])).rows;
+    f.beforeFinancial = (await pool!.query('SELECT (SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM account_movements) AS account,(SELECT count(*) FROM folio_movements) AS folio')).rows;
+    try { await run(f); }
+    finally {
+      await pool!.query('DELETE FROM payments WHERE id=$1', [payment]);
+      await pool!.query('DELETE FROM reservations WHERE id=$1', [f.reservation]);
+    }
+  });
+}
 suite("Estabilidad de facturación de Recepción con PostgreSQL y ARCA simulado", () => {
   beforeAll(async () => {
     await pool!.query(BILLING_OPERATION_SCHEMA_SQL);
@@ -43,7 +63,9 @@ suite("Estabilidad de facturación de Recepción con PostgreSQL y ARCA simulado"
     await pool!.query("CREATE UNIQUE INDEX IF NOT EXISTS sales_invoices_tipo_comprobante_punto_venta_numero_key ON sales_invoices(tipo_comprobante,punto_venta,numero)");
     ({ emitirFactura } = await import("../billing/invoiceService"));
     const { registerReceptionOperationRoutes } = await import("../billing/receptionOperations");
+    const { registerAdvanceInvoiceReviewRoute } = await import("../billing/registeredAdvanceInvoiceReview");
     const app = express(); app.use(express.json()); registerReceptionOperationRoutes(app);
+    registerAdvanceInvoiceReviewRoute(app);
     server = http.createServer(app); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     base = `http://127.0.0.1:${(server.address() as any).port}`;
   }, 60000);
@@ -52,6 +74,63 @@ suite("Estabilidad de facturación de Recepción con PostgreSQL y ARCA simulado"
     global.fetch = vi.fn(async (_url, init) => new Response(lastAuthorizedForRequest(0, init), { status: 200 })) as any;
   });
   afterAll(async () => { global.fetch = originalFetch; if (server) await new Promise<void>(resolve => server.close(() => resolve())); await pool?.end(); });
+
+  it('registered advance status is read-only and belongs to one reservation', async () => registeredAdvanceFixture(async f => {
+    expect(await request(f.reviewPath)).toMatchObject({status:200,body:{state:'ready',paymentId:f.payment,reservationId:f.reservation}});
+    expect((await request(`/api/reservations/${randomUUID()}/payments/${f.payment}/invoice-review`)).status).toBe(404);
+    expect(mocks.token).not.toHaveBeenCalled(); expect(mocks.authorize).not.toHaveBeenCalled();
+    expect((await pool!.query('SELECT to_jsonb(p) AS value FROM payments p WHERE id=$1',[f.payment])).rows).toEqual(f.beforePayment);
+  }));
+
+  it('retires a confirmed rejected registered-advance draft and retains the payment and original ARCA reason', async () => registeredAdvanceFixture(async f => {
+    mocks.authorize.mockRejectedValueOnce(Object.assign(new Error('10015: CUIT no registrado en los padrones de AFIP'), {code:'ARCA_AUTHORIZATION_REJECTED'}));
+    await expect(emitirFactura(f.data)).rejects.toThrow('10015');
+    const draft=(await pool!.query('SELECT id FROM sales_invoices WHERE payment_id=$1',[f.payment])).rows[0];
+    await expect(emitirFactura({...f.data,recoveryInvoiceId:draft.id})).rejects.toThrow('10015');
+    expect(await request(f.reviewPath)).toMatchObject({status:200,body:{state:'rejected',canVerifyRejection:true,rejection:{code:'10015',environment:'homologacion'}}});
+    for (let i=0;i<2;i++) expect(await request(f.correctPath,'POST')).toMatchObject({status:200,body:{corrected:true}});
+    expect(await request(f.reviewPath)).toMatchObject({status:200,body:{state:'ready',canVerifyRejection:false,rejection:{code:'10015',environment:'homologacion'}}});
+    expect(mocks.consult).toHaveBeenCalledTimes(1);expect(mocks.authorize).toHaveBeenCalledTimes(1);
+    expect((await pool!.query('SELECT to_jsonb(p) AS value FROM payments p WHERE id=$1',[f.payment])).rows).toEqual(f.beforePayment);
+    expect((await pool!.query('SELECT id FROM sales_invoices WHERE payment_id=$1',[f.payment])).rows).toHaveLength(0);
+    expect((await pool!.query('SELECT (SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM account_movements) AS account,(SELECT count(*) FROM folio_movements) AS folio')).rows).toEqual(f.beforeFinancial);
+    const journal=(await pool!.query('SELECT * FROM billing_operations WHERE operation_id=$1',[f.op])).rows[0];
+    expect(journal).toMatchObject({stage:'corrected',invoice_id:null,request_snapshot:{cliente:{cuit:'30716944138',condicionIva:'Exento'},discardedDraft:{payment_id:f.payment}}});
+  }));
+
+  it('recovers the same already authorized advance invoice without requesting a second CAE or changing the payment', async () => registeredAdvanceFixture(async f => {
+    mocks.authorize.mockRejectedValueOnce(Object.assign(new Error('10015: rechazo informado'),{code:'ARCA_AUTHORIZATION_REJECTED'}));
+    await expect(emitirFactura(f.data)).rejects.toThrow();
+    const invoice=(await pool!.query('SELECT id FROM sales_invoices WHERE payment_id=$1',[f.payment])).rows[0];
+    mocks.consult.mockResolvedValueOnce(authorization);
+    expect(await request(f.correctPath,'POST')).toMatchObject({status:200,body:{recovered:true}});
+    expect(await request(f.reviewPath)).toMatchObject({status:200,body:{state:'issued',invoice:{id:invoice.id,cae:authorization.cae}}});
+    expect(mocks.authorize).toHaveBeenCalledTimes(1);
+    expect((await pool!.query('SELECT to_jsonb(p) AS value FROM payments p WHERE id=$1',[f.payment])).rows).toEqual(f.beforePayment);
+    expect((await pool!.query('SELECT id FROM sales_invoices WHERE payment_id=$1',[f.payment])).rows).toHaveLength(1);
+  }));
+
+  it.each(['unavailable','identity','linked-payment'])('preserves the registered advance draft when verification is unsafe: %s', async condition => registeredAdvanceFixture(async f => {
+    mocks.authorize.mockRejectedValueOnce(Object.assign(new Error('10015: CUIT no registrado'),{code:'ARCA_AUTHORIZATION_REJECTED'}));
+    await expect(emitirFactura(f.data)).rejects.toThrow();
+    const invoice=(await pool!.query('SELECT id FROM sales_invoices WHERE payment_id=$1',[f.payment])).rows[0];
+    if(condition==='unavailable') mocks.consult.mockRejectedValueOnce(new Error('ARCA no responde'));
+    if(condition==='identity') mocks.environment='produccion';
+    if(condition==='linked-payment') await pool!.query('UPDATE payments SET invoice_ref=$1 WHERE id=$2',[JSON.stringify({id:invoice.id}),f.payment]);
+    const before=(await pool!.query('SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE id=$1',[invoice.id])).rows;
+    expect((await request(f.correctPath,'POST')).status).toBe(condition==='unavailable'?502:409);
+    expect((await pool!.query('SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE id=$1',[invoice.id])).rows).toEqual(before);
+    expect(mocks.authorize).toHaveBeenCalledTimes(1);
+  }));
+
+  it('does not permit a new claim after a payment changed or an uncertain response', async () => registeredAdvanceFixture(async f => {
+    mocks.authorize.mockRejectedValueOnce(new Error('Timeout'));
+    await expect(emitirFactura(f.data)).rejects.toThrow();
+    expect(await request(f.reviewPath)).toMatchObject({status:200,body:{state:'pending',canVerifyRejection:false}});
+    await pool!.query("UPDATE payments SET method='efectivo' WHERE id=$1",[f.payment]);
+    expect(await request(f.reviewPath)).toMatchObject({status:200,body:{state:'review',canVerifyRejection:false}});
+    expect(mocks.consult).not.toHaveBeenCalled();expect(mocks.authorize).toHaveBeenCalledTimes(1);
+  }));
 
   it("un punto inválido no pide token, número, borrador ni autorización", async () => fixture(async f => {
     await expect(emitirFactura({ ...f.data, puntoVentaOverride: f.point + 1 })).rejects.toMatchObject({ code: "BILLING_PREFLIGHT_REJECTED" });
