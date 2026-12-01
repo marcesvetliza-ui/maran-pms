@@ -9,14 +9,15 @@ const {PrefacturaDialog}=await import('./PrefacturaDialog');
 const id='departure-review-room';
 afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear();});
 
-function setup({mode='checkout' as 'checkout'|'billing',pendingOnClose=false,unrecoverable=false,orphanAuthorization=false}={}) {
-  let paid=0,retired=false,manualClose=false;
+function setup({mode='checkout' as 'checkout'|'billing',pendingOnClose=false,unrecoverable=false,orphanAuthorization=false,settledEarly=false}={}) {
+  let paid=settledEarly?100:0,retired=false,manualClose=false;
   const invoices:any[]=[];
   const operationId='original-departure-review';
   const invoiceRequest={reservaId:id,creditOperationId:operationId,tipoComprobante:'FB',cliente:{razonSocial:'Original Company'},items:[{descripcion:'Consumo',cantidad:1,precioUnitario:100}],sourceChargeIds:['consumption'],sourceChargeAmounts:{consumption:100},prefacturaRecovery:{version:2,payments:[],checkoutRequested:false}};
   const pending={operationId,stage:'rejected',canVerifyRejection:!unrecoverable,attempt:{invoiceRequest,invoice:null,payments:[],checkoutRequested:false}};
   const fetcher=vi.fn(async(url:any,options?:RequestInit)=>{
     const path=String(url),post=options?.method==='POST';
+    if(path.endsWith('/operational-checkout'))return Response.json(post?{success:true}:{reservationId:id,status:'checked_in',scheduledDeparture:settledEarly?'2099-12-05':'2026-11-30',departureDate:'2026-11-30',earlyDeparture:settledEarly,balance:(100-paid).toFixed(2),pendingFiscal:orphanAuthorization||(pendingOnClose&&manualClose&&!retired&&unrecoverable),groupId:null});
     if(path.endsWith('/pending-operation'))return Response.json({pending:pendingOnClose&&manualClose&&!retired?pending:null,authorizationPending:orphanAuthorization});
     if(path.endsWith('/reception-status'))return Response.json(pending);
     if(path.endsWith('/correct-reception')&&post){retired=true;return Response.json({corrected:true,request:invoiceRequest});}
@@ -38,7 +39,7 @@ function setup({mode='checkout' as 'checkout'|'billing',pendingOnClose=false,unr
   });
   vi.stubGlobal('fetch',fetcher);vi.stubGlobal('open',vi.fn());
   const onClose=vi.fn(),onCheckoutComplete=vi.fn();
-  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})}><PrefacturaDialog open onClose={onClose} reservationId={id} reservation={{id,guestId:'review-guest',status:'checked_in',guest:{firstName:'Guest',lastName:'Review',vatCondition:'consumidor_final'},room:{roomNumber:'201'}} as any} mode={mode} onCheckoutComplete={onCheckoutComplete}/></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})}><PrefacturaDialog open onClose={onClose} reservationId={id} reservation={{id,guestId:'review-guest',status:'checked_in',checkOutDate:settledEarly?'2099-12-05':undefined,guest:{firstName:'Guest',lastName:'Review',vatCondition:'consumidor_final'},room:{roomNumber:'201'}} as any} mode={mode} onCheckoutComplete={onCheckoutComplete}/></QueryClientProvider>);
   return {fetcher,onClose,onCheckoutComplete,manualClose:()=>{manualClose=true;},writes:()=>fetcher.mock.calls.filter(([,o])=>o?.method==='POST')};
 }
 
@@ -101,18 +102,23 @@ it('can go back after a partial collection and pay the rest without repeating it
   expect(f.writes().some(([u])=>String(u).endsWith('/check-out-to-account'))).toBe(false);
 });
 
-it('keeps an unverifiable fiscal result protected and does not offer an unusable transfer',async()=>{
-  const f=setup({pendingOnClose:true,unrecoverable:true});const user=userEvent.setup();
+it.each(['unrecoverable','orphan'] as const)('allows confirmed departure while preserving an unresolved fiscal operation (%s)',async kind=>{
+  const f=setup({pendingOnClose:kind==='unrecoverable',unrecoverable:kind==='unrecoverable',orphanAuthorization:kind==='orphan'});const user=userEvent.setup();
   const button=await screen.findByTestId('button-review-checkout');await waitFor(()=>expect(button).toBeEnabled());f.manualClose();await user.click(button);
-  await screen.findByText(/No se pudo resolver automáticamente la operación fiscal pendiente/);
-  expect(screen.queryByTestId('checkout-outstanding-balance')).not.toBeInTheDocument();
-  expect(f.writes()).toHaveLength(0);expect(f.onCheckoutComplete).not.toHaveBeenCalled();
+  const close=await screen.findByTestId('confirm-operational-checkout');await waitFor(()=>expect(close).toBeEnabled());
+  expect(screen.getByTestId('confirm-account-checkout')).toBeDisabled();
+  expect(screen.getByText(/Quedan comprobantes o conciliaciones fiscales pendientes/)).toBeInTheDocument();
+  expect(f.writes()).toHaveLength(0);await user.click(close);
+  await waitFor(()=>expect(f.onCheckoutComplete).toHaveBeenCalledOnce());
+  expect(f.writes().map(([u])=>String(u))).toEqual([`/api/reservations/${id}/operational-checkout`]);
 });
 
-it('does not offer a transfer for an orphan fiscal authorization hidden from emitted invoice lists',async()=>{
-  const f=setup({orphanAuthorization:true});const user=userEvent.setup();await user.click(await screen.findByTestId('button-review-checkout'));
-  await screen.findByText(/La autorización fiscal sigue pendiente después de la recuperación automática/);
-  expect(screen.queryByTestId('checkout-outstanding-balance')).not.toBeInTheDocument();expect(f.writes()).toHaveLength(0);
+it('confirms departure with a balance in the folio without collecting or creating a CC transfer',async()=>{
+  const f=setup();const user=userEvent.setup();await user.click(await screen.findByTestId('button-review-checkout'));
+  const close=await screen.findByTestId('confirm-operational-checkout');await waitFor(()=>expect(close).toBeEnabled());await user.click(close);
+  await waitFor(()=>expect(f.onCheckoutComplete).toHaveBeenCalledOnce());
+  expect(f.writes().map(([u])=>String(u))).toEqual([`/api/reservations/${id}/operational-checkout`]);
+  expect(JSON.parse(String(f.writes()[0][1]?.body))).toMatchObject({expectedBalance:'100.00',acknowledgeBalance:true});
 });
 
 it('records a partial payment without offering departure when reception leaves checkout unchecked',async()=>{
@@ -123,4 +129,12 @@ it('records a partial payment without offering departure when reception leaves c
   await waitFor(()=>expect(f.writes().filter(([u])=>String(u)==='/api/payments')).toHaveLength(1));
   expect(screen.queryByTestId('checkout-outstanding-balance')).not.toBeInTheDocument();
   expect(f.writes().some(([u])=>String(u).includes('/check-out'))).toBe(false);
+});
+
+it.each([false,true])('reviews an early, fully paid departure before closing without a new financial operation (fiscal unresolved: %s)',async pending=>{
+  const f=setup({settledEarly:true,pendingOnClose:pending,unrecoverable:pending});const user=userEvent.setup();
+  const button=await screen.findByTestId('button-checkout-without-issuance');await waitFor(()=>expect(button).toBeEnabled());f.manualClose();await user.click(button);
+  const confirm=await screen.findByTestId('confirm-operational-checkout');await waitFor(()=>expect(confirm).toBeEnabled());expect(screen.getByText(/Salida anticipada\. La salida programada/)).toBeInTheDocument();expect(f.writes()).toHaveLength(0);
+  await user.click(confirm);await waitFor(()=>expect(f.onCheckoutComplete).toHaveBeenCalledOnce());
+  expect(f.writes().map(([url])=>String(url))).toEqual([`/api/reservations/${id}/operational-checkout`]);expect(JSON.parse(String(f.writes()[0][1]?.body))).toMatchObject({expectedBalance:'0.00',acknowledgeEarlyDeparture:true});
 });

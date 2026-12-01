@@ -1,3 +1,4 @@
+import { OperationalCheckoutConfirmation } from './operational-checkout-confirmation';
 import { RoomChargeHospitalityPreview,useRoomChargeHospitality } from "@/components/room-charge-hospitality";
 import type { ChargeType } from "@shared/schema";
 import { CancelledCollectionCorrection } from "./cancelled-collection-correction";
@@ -537,6 +538,7 @@ export function PrefacturaDialog({
   const [standaloneAccountCheckout, setStandaloneAccountCheckout] = useState(false);
   const [checkoutReviewBalance, setCheckoutReviewBalance] = useState<number | null>(null);
   const continueDepartureAfterRecovery = useRef(false);
+  const forceOperationalDepartureReview = useRef(false);
 
   // Steps
   const readOnlyStay = postCheckoutOnly || closedStayOnly;
@@ -666,6 +668,7 @@ export function PrefacturaDialog({
   const [showPartialWarning, setShowPartialWarning] = useState(false);
   const [showCollectionWarning, setShowCollectionWarning] = useState(false);
   const [showAccountCheckoutWarning, setShowAccountCheckoutWarning] = useState(false);
+  const [operationalFiscalUnresolved,setOperationalFiscalUnresolved]=useState(false);
 
   // True when a folio re-fetch (after NC/ND/reversal) changed the balance while the
   // user already had multiple payment rows — we leave the rows untouched but surface
@@ -845,7 +848,7 @@ export function PrefacturaDialog({
       setHasPendingSubmission(!!submission.current!.pending(reservationId));
       setHasPendingAccountCheckout(!!accountSubmission.current!.pending(reservationId));
       setCheckoutAccountKey(''); setStandaloneAccountCheckout(false);
-      setCheckoutReviewBalance(null); continueDepartureAfterRecovery.current = false;
+      setCheckoutReviewBalance(null); setOperationalFiscalUnresolved(false); continueDepartureAfterRecovery.current = false; forceOperationalDepartureReview.current=false;
       setShowAccountCheckoutWarning(false);
       setStep(1);
       billingRecipientTouched.current = false;
@@ -1400,7 +1403,7 @@ export function PrefacturaDialog({
   const accountCheckoutAttempt = hasPendingAccountCheckout ? accountSubmission.current!.pending(reservationId)?.accountCheckout : undefined;
   const pendingDepartureRecovery = hasPendingSubmission && !!submission.current!.pending(reservationId)?.checkoutDebtAccount;
   const canCheckoutWithoutCollection = mode === "checkout" && !!folio && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents <= 0 && !accountCheckoutAttempt && !pendingDepartureRecovery;
-  const canTransferCheckout = mode === 'checkout' && !!folio && !folio.groupId && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents > 0;
+  const canTransferCheckout = mode === 'checkout' && !!folio && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents > 0;
   const accountCheckoutOnly = mode === "checkout" && doCheckout && !!folio && !folio.groupId &&
     saleCondition === "cuenta_corriente" && checkoutBalanceCents > 0 && allBillableItems.length === 0 &&
     (!hasPendingSubmission || !!accountCheckoutAttempt);
@@ -1414,8 +1417,10 @@ export function PrefacturaDialog({
   const accountCheckoutName = accountCheckoutAttempt?.entityName || checkoutAccount?.entityName || razonSocial || "la entidad elegida";
   const standaloneCheckoutReview = standaloneAccountCheckout || accountCheckoutOnly || !!accountCheckoutAttempt;
   const reviewedAccountName = standaloneCheckoutReview ? accountCheckoutName : razonSocial || "la entidad de facturación";
+  const showAccountTransferChoice = !standaloneCheckoutReview || (!folio?.groupId && accountCheckoutAmount > 0);
 
   async function requestBalanceCheckout() {
+    if(accountCheckoutAttempt)forceOperationalDepartureReview.current=true;
     if (!submission.current!.acquire()) return;
     const scope = viewScope.current.version;
     const assertActive = () => {
@@ -1428,6 +1433,7 @@ export function PrefacturaDialog({
       const discovered = await (await apiRequest('GET', `/api/billing/reservations/${reservationId}/pending-operation`)).json();
       assertActive();
       const pending = discovered.pending;
+      setOperationalFiscalUnresolved(discovered.authorizationPending===true);
       if (pending && !pending.financiallyComplete && !(pending.stage === 'authorized' && pending.paymentConflicts?.length)) {
         const action = automaticPrefacturaAction(reservationId, pending.operationId, pending);
         const local = submission.current!.pending(reservationId);
@@ -1441,6 +1447,7 @@ export function PrefacturaDialog({
         await queryClient.invalidateQueries({queryKey:["/api/billing/reservations",String(reservationId),pending.operationId,"reception-status"]});
         return;
       }
+      if(folio?.groupId){forceOperationalDepartureReview.current=false;setStandaloneAccountCheckout(true);setCheckoutReviewBalance(checkoutBalance);setShowAccountCheckoutWarning(true);return;}
       const result = await performConfirmedDeparture(null, assertActive);
       if (result) {
         await Promise.all(["/api/reservations", "/api/reservations/check-out", "/api/rooms", "/api/rooms/in-house", "/api/dashboard/departures", "/api/dashboard/stats", "/api/planning", "/api/housekeeping", "/api/folios"].map(key=>queryClient.invalidateQueries({queryKey:[key]})));
@@ -1448,7 +1455,7 @@ export function PrefacturaDialog({
         onCheckoutComplete?.(); onClose();
       }
     } catch (error) {
-      if (viewScope.current.open && viewScope.current.version === scope) setSubmitError(parseApiError(error));
+      if (viewScope.current.open && viewScope.current.version === scope) { setSubmitError(parseApiError(error)); forceOperationalDepartureReview.current=false; setOperationalFiscalUnresolved(true); setStandaloneAccountCheckout(true); setCheckoutReviewBalance(checkoutBalance); setShowAccountCheckoutWarning(true); }
     } finally {
       submission.current!.release();
       if (viewScope.current.open && viewScope.current.version === scope) setIsSubmitting(false);
@@ -1575,7 +1582,7 @@ export function PrefacturaDialog({
   async function performConfirmedDeparture(attempt?: PrefacturaAttempt | null, assertActive:()=>void = ()=>{}) {
     assertActive();
     const debt = attempt?.checkoutDebtAccount;
-    if (folio?.groupId && !debt) return apiRequest('POST', `/api/reservations/${reservationId}/check-out`, {});
+    if (folio?.groupId && !debt && !forceOperationalDepartureReview.current) return apiRequest('POST', `/api/reservations/${reservationId}/check-out`, {});
     // New departures decide from the persisted balance AFTER fiscal/payment
     // work. A positive balance is never permission to transfer it silently.
     if (!debt) {
@@ -1585,14 +1592,8 @@ export function PrefacturaDialog({
       const balance = Number(fresh.data.financialSummary?.operationalFolioBalance ?? fresh.data.balance);
       const cents = Math.round(balance * 100);
       if (!Number.isSafeInteger(cents)) throw new Error('No se pudo verificar el saldo antes del cierre.');
-      // A pending invoice without an original recoverable plan must still
-      // keep the protected server guard; never offer a knowingly blocked move.
-      const fiscal = await (await apiRequest('GET', `/api/billing/reservations/${reservationId}/pending-operation`)).json();
-      assertActive();
-      if (cents > 0 && fiscal.authorizationPending === true) {
-        throw new Error('La autorización fiscal sigue pendiente después de la recuperación automática. Se conserva para revisión; no se trasladó deuda ni se cerró la habitación.');
-      }
-      if (cents > 0) {
+      if (cents > 0 || forceOperationalDepartureReview.current) {
+        forceOperationalDepartureReview.current=false;
         setCheckoutReviewBalance(cents / 100); setStandaloneAccountCheckout(true);
         setShowAccountCheckoutWarning(true); setCheckoutFailed(false);
         return null;
@@ -1734,6 +1735,7 @@ export function PrefacturaDialog({
       } catch (error) {
         if (active()) {
           setAutomaticRecoveryError(parseApiError(error)); void refetchReceptionStatus();
+          if(continueDepartureAfterRecovery.current){continueDepartureAfterRecovery.current=false;forceOperationalDepartureReview.current=false;setOperationalFiscalUnresolved(true);setStandaloneAccountCheckout(true);setCheckoutReviewBalance(checkoutBalance);setShowAccountCheckoutWarning(true);}
           const retries = automaticRecoveryRetries.current.get(runKey) || 0;
           if (retries < 2 && /502|503|504|Failed to fetch|NetworkError|network|connection|fetch failed/i.test(String(error))) {
             automaticRecoveryRetries.current.set(runKey, retries + 1);
@@ -2456,7 +2458,7 @@ export function PrefacturaDialog({
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={checkoutOnly.isPending} onClick={handleClose}>Cancelar</Button>
               <Button variant="outline" onClick={()=>window.open(`/api/reservations/${reservationId}/folio/pdf`,"_blank")}>Imprimir resumen</Button>
-              <Button onClick={()=>checkoutOnly.mutate()} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : "Dar check-out"}</Button>
+              <Button onClick={()=>{if(reservation?.checkOutDate && reservation.checkOutDate>getLocalToday()){forceOperationalDepartureReview.current=true;void requestBalanceCheckout();}else checkoutOnly.mutate();}} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : "Dar check-out"}</Button>
             </div>
           </div>}
           {/* ── Prefactura (cargos + cobro en una sola pantalla) ──────────── */}
@@ -2505,7 +2507,7 @@ export function PrefacturaDialog({
                 </div>
               </div>
             )}
-            {mode === "checkout" && isEarlyCheckout && (
+            {(mode === "checkout" || doCheckout) && isEarlyCheckout && (
               <div className="flex items-start gap-3 rounded-lg border border-orange-300 bg-orange-50 dark:border-orange-800 dark:bg-orange-950/40 px-4 py-3">
                 <AlertCircle className="h-4 w-4 text-orange-600 mt-0.5 shrink-0" />
                 <p className="text-sm text-orange-800 dark:text-orange-300">Salida anticipada — la salida programada era {formatDateAR(reservationData?.checkOutDate)}.</p>
@@ -3163,8 +3165,8 @@ export function PrefacturaDialog({
               {!readOnlyStay && <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" onClick={() => setShowBulkTransfer(true)} disabled={folioLoading || !folio || totalSelected <= 0.01}>
                 <ArrowRightLeft className="h-4 w-4 mr-1" />Transferir a otra hab.
               </Button>}
-              {canCheckoutWithoutCollection && <Button onClick={()=>checkoutOnly.mutate()} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : <><LogOut className="h-4 w-4 mr-1" />Dar check-out</>}</Button>}
-              {canTransferCheckout && <Button variant="outline" onClick={()=>void requestBalanceCheckout()} disabled={isSubmitting || folioLoading || invoicesLoading || discoveringOperation || operationDiscoveryError || !!accountCheckoutAttempt} data-testid="button-review-checkout"><LogOut className="h-4 w-4 mr-1" />Hacer check-out</Button>}
+              {canCheckoutWithoutCollection && <Button onClick={()=>{if(reservation?.checkOutDate && reservation.checkOutDate>getLocalToday()){forceOperationalDepartureReview.current=true;void requestBalanceCheckout();}else checkoutOnly.mutate();}} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : <><LogOut className="h-4 w-4 mr-1" />Dar check-out</>}</Button>}
+              {(canTransferCheckout || (mode === "checkout" && !!accountCheckoutAttempt)) && <Button variant="outline" onClick={()=>void requestBalanceCheckout()} disabled={isSubmitting || folioLoading} data-testid="button-review-checkout"><LogOut className="h-4 w-4 mr-1" />Hacer check-out</Button>}
               {!hasPendingSubmission && alreadyPaidAndInvoiced && mode !== "checkout" && <Button variant="outline" onClick={handleClose}>Cerrar</Button>}
               {!alreadyPaidAndInvoiced && !canCheckoutWithoutCollection && !accountCheckoutOnly && (
                 <Button
@@ -3389,22 +3391,30 @@ export function PrefacturaDialog({
       />
 
       <Dialog open={showAccountCheckoutWarning} onOpenChange={open=>{setShowAccountCheckoutWarning(open);if(!open)setStandaloneAccountCheckout(false);}}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Check-out con deuda en cuenta corriente</DialogTitle></DialogHeader>
+        <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{standaloneCheckoutReview ? "Confirmar check-out" : "Check-out con deuda en cuenta corriente"}</DialogTitle><DialogDescription>Revisá el saldo y registrá la salida de la habitación.</DialogDescription></DialogHeader>
           <div data-testid="checkout-outstanding-balance" className="space-y-3">
-          <p className="text-sm">Quedan <strong>${fmtMoney(standaloneAccountCheckout || accountCheckoutOnly || accountCheckoutAttempt ? accountCheckoutAmount : selectedBalance)}</strong> pendientes. Podés volver a la cuenta para saldarlos o trasladarlos a Cuenta Corriente y cerrar la habitación.</p>
-          {standaloneCheckoutReview && <label className="block text-sm">Cuenta corriente para el saldo
+          {standaloneCheckoutReview && accountCheckoutAmount<=0 ? <p className="text-sm">Confirmá la salida conservando el alojamiento contratado y la cuenta existente.</p> : <p className="text-sm">Quedan <strong>${fmtMoney(standaloneAccountCheckout || accountCheckoutOnly || accountCheckoutAttempt ? accountCheckoutAmount : selectedBalance)}</strong> pendientes. Podés volver a la cuenta para saldarlos o confirmar la salida conservando el pendiente en el folio. El traslado a Cuenta Corriente es opcional.</p>}
+          {accountCheckoutAttempt&&<p role="status" className="text-sm">Un traslado previo a Cuenta Corriente sigue pendiente de verificar. Su seguimiento se conserva al registrar la salida.</p>}
+          {standaloneCheckoutReview && <OperationalCheckoutConfirmation key={String(reservationId)} reservationId={String(reservationId)} acquire={()=>submission.current!.acquire()} release={()=>submission.current!.release()} disabled={isSubmitting} fiscalWarning={operationalFiscalUnresolved} onFiscalReview={pending=>{if(pending)setOperationalFiscalUnresolved(true);}} onComplete={async()=>{
+            const scope=viewScope.current.version;
+            await Promise.all(["/api/reservations","/api/reservations/check-out","/api/dashboard/departures","/api/rooms","/api/rooms/in-house","/api/dashboard/stats","/api/planning","/api/housekeeping","/api/folios"].map(key=>queryClient.invalidateQueries({queryKey:[key]})));
+            if(!viewScope.current.open || viewScope.current.version!==scope)return;
+            setShowAccountCheckoutWarning(false);onCheckoutComplete?.();onClose();toast({title:"Check-out realizado",description:"La habitación quedó liberada y la cuenta conserva sus importes y pendientes."});
+          }}/>}
+          {standaloneCheckoutReview && showAccountTransferChoice && <label className="block text-sm">Cuenta corriente para el saldo (opcional)
             <select className="mt-1 block w-full rounded-md border bg-background p-2" aria-label="Cuenta corriente para el saldo" value={checkoutAccount ? `${checkoutAccount.entityType}:${checkoutAccount.entityId}` : ''} onChange={event=>setCheckoutAccountKey(event.target.value)} disabled={isSubmitting || !!accountCheckoutAttempt}>
               {!checkoutAccount && <option value="">Seleccioná una cuenta</option>}
               {checkoutAccounts.map(account=><option key={`${account.entityType}:${account.entityId}`} value={`${account.entityType}:${account.entityId}`}>{({guest:'Huésped',company:'Empresa',agency:'Agencia'})[account.entityType]} · {account.entityName}</option>)}
             </select>
           </label>}
-          <p className="text-sm">La deuda quedará a nombre de <strong>{reviewedAccountName}</strong> para cobrar después.</p>
+          {showAccountTransferChoice&&<p className="text-sm">Si elegís el traslado a Cuenta Corriente, la deuda quedará a nombre de <strong>{reviewedAccountName}</strong> para cobrar después.</p>}
           </div>
-          <p className="text-sm text-muted-foreground">{standaloneAccountCheckout || accountCheckoutOnly || accountCheckoutAttempt ? "Se registrará el traslado y se realizará el check-out sin emitir otra factura. La deuda seguirá pendiente en la cuenta corriente." : "Se registrará el cierre no fiscal y se realizará el check-out. Este traslado no es un cobro: la deuda seguirá pendiente en la cuenta corriente."}</p>
+          {!standaloneCheckoutReview&&<p className="text-sm text-muted-foreground">Se registrará el cierre no fiscal y se realizará el check-out. Este traslado no es un cobro: la deuda seguirá pendiente en la cuenta corriente.</p>}
+
           <DialogFooter>
             <Button variant="outline" onClick={() => {setShowAccountCheckoutWarning(false);setStandaloneAccountCheckout(false);}}>Volver a la cuenta</Button>
-            <Button disabled={isSubmitting || (!checkoutAccount && !accountCheckoutAttempt)} onClick={() => { setShowAccountCheckoutWarning(false); if(standaloneAccountCheckout || accountCheckoutAttempt)void doAccountCheckout();else void doSubmit(); }} data-testid="confirm-account-checkout">Confirmar traslado y check-out</Button>
+            {showAccountTransferChoice&&<Button variant={standaloneCheckoutReview?"outline":"default"} disabled={isSubmitting || (standaloneCheckoutReview && !!folio?.groupId) || (standaloneCheckoutReview && operationalFiscalUnresolved) || (!checkoutAccount && !accountCheckoutAttempt)} onClick={() => { setShowAccountCheckoutWarning(false); if(standaloneAccountCheckout || accountCheckoutAttempt)void doAccountCheckout();else void doSubmit(); }} data-testid="confirm-account-checkout">Confirmar traslado y check-out</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

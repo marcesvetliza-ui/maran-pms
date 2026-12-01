@@ -5,6 +5,7 @@ import { db, withDatabaseTransaction } from "./db";
 import { storage, getArgentinaToday } from "./db-storage";
 import { withLodgingInventoryMutationLock } from "./inventoryMutationLock";
 import { withFinancialScopeLock, withReservationFinancialLock } from "./nightlyPricingGuard";
+import { checkoutReversalWindow } from "@shared/checkoutReversalPolicy";
 
 const fail = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const day = (date: Date | string) => new Date(date).toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
@@ -29,8 +30,14 @@ export async function checkoutReversalEligibility(id: string) {
     });
     checkedOutAt = transition?.timestamp || null;
   }
-  const allowed = !!checkedOutAt && day(checkedOutAt) === getArgentinaToday();
-  return { allowed, reason: allowed ? null : "Solo se puede revertir una salida registrada hoy. Para consumos posteriores, usá Cuenta y facturación." };
+  const window = checkoutReversalWindow({
+    departureDate: checkedOutAt ? day(checkedOutAt) : null,
+    checkInDate: reservation.checkInDate, checkOutDate: reservation.checkOutDate,
+    today: getArgentinaToday(),
+  });
+  return { allowed: !!window, reason: window ? null : checkedOutAt
+    ? "La salida queda fuera del plazo de reversión: debe ser de hoy o pertenecer a una estadía original aún vigente. Para cargar o facturar consumos, usá Cuenta y facturación."
+    : "No se pudo acreditar cuándo se registró la salida. La reversión requiere revisar el historial; las fechas previstas no prueban un check-out.", window };
 }
 
 /** Physical reinstatement is distinct from financial work on an old account. */
@@ -53,10 +60,11 @@ export async function reverseCheckout(id: string, actor: { id?: string; username
         throw fail("La habitación ya tiene otra reserva u otro huésped. Para agregar o facturar consumos, usá Cuenta y facturación sin revertir el check-out.");
       }
       await storage.updateReservation(id, { status: "checked_in", checkedOutAt: null, lastModifiedBy: actor.username,
+        _inventoryContextGroupId: reservation.groupId || undefined,
         _inventoryOverrideTentativeGroupWarning: overrideGroupWarning } as any);
       await db.update(rooms).set({ status: "occupied" }).where(eq(rooms.id, room.id));
       await db.insert(reservationChangelog).values({ reservationId: id, operador: actor.username || "Sistema", tipo: "undo_checkout",
-        descripcion: "Check-out revertido: el huésped retoma el alojamiento y la habitación queda ocupada. Facturas y cobros conservados." });
+        descripcion: `Check-out revertido${eligibility.window === "active_stay" ? " de una salida anterior dentro de la estadía vigente" : ""}: el huésped retoma el alojamiento y la habitación queda ocupada. Fechas, tarifas, facturas y cobros conservados.` });
       return { success: true };
     }))));
 }

@@ -15,7 +15,7 @@ const originalFetch = global.fetch;
 const authorization = { cae: "71234567890123", caeFechaVto: new Date("2026-11-23T15:00:00Z") };
 let emit: typeof import("../billing/invoiceService").emitirFactura;
 
-async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'restaurant' | 'spa' | 'group' = false) {
+async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'restaurant' | 'spa' | 'group' = false, registeredAdvance = false) {
   mocks.point = 10000 + Math.floor(Math.random() * 70000);
   const point = mocks.point, oldOperation = randomUUID(), newOperation = randomUUID(), reservationId = randomUUID();
   const folioId = reservation === true ? randomUUID() : null;
@@ -23,7 +23,9 @@ async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'r
   if (reservation === 'restaurant') await pool!.query("INSERT INTO restaurant_orders(id,order_number,status,total,opened_at) VALUES($1::text,$1::text,'closed','146400',now())",[reservationId]);
   if (reservation === 'spa') await pool!.query("INSERT INTO spa_accounts(id,appointment_id,guest_name,status,total,opened_at) VALUES($1,$1,'Prueba','open','146400',now())",[reservationId]);
   if (reservation === 'group') await pool!.query("INSERT INTO groups(id,group_code,name,check_in_date,check_out_date,created_at) VALUES($1::text,$1::text,'Prueba','2026-11-23','2026-11-24',now())",[reservationId]);
-  const request = { tipoComprobante: "FB", cliente: { razonSocial: "Receptor sintético", cuit: "30717698130", condicionIva: "Consumidor Final" },
+  const paymentId = registeredAdvance ? randomUUID() : undefined;
+  if (paymentId) await pool!.query("INSERT INTO payments(id,reservation_id,amount,method,date,status) VALUES($1,$2,146400,'transferencia',CURRENT_DATE,'active')",[paymentId,reservationId]);
+  const request: any = { tipoComprobante: "FB", cliente: { razonSocial: "Receptor sintético", cuit: "30717698130", condicionIva: "Consumidor Final" },
     items: [{ descripcion: "Venta sintética", cantidad: 1, precioUnitario: 146400, alicuotaIva: "21", subtotalNeto: 120991.74, subtotal: 146400 }],
     puntoVentaOverride: point, ...(reservation === true ? { reservaId: reservationId, prefacturaRecovery: { version: 2, payments: [], checkoutRequested: false } }
       : reservation === 'restaurant' ? { restaurantOrderId: reservationId }
@@ -31,24 +33,32 @@ async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'r
       : reservation === 'group' ? { groupId: reservationId }
       : { recipientMode: "centro_comprobantes", cashArea: "recepcion" }),
     cashFormaPago: "efectivo", cashFormaPagoDetalle: [{ method: "efectivo", amount: 146400 }] };
+  if (paymentId) {
+    delete request.prefacturaRecovery;
+    Object.assign(request,{paymentId,cashFormaPago:'transferencia',cashFormaPagoDetalle:[{method:'transferencia',amount:146400}]});
+  }
   // The reservation route resolves folioId on the server, after freezing the
   // browser request. Reproduce that normal path, including the stored folio.
-  const data = { ...request, ...(folioId ? { folioId } : {}), ...(!reservation ? { centerSettlementArea: "recepcion" } : {}), operationId: oldOperation, requestSnapshot: request } as any;
+  const data = { ...request, ...(folioId ? { folioId } : {}), ...(paymentId ? { sourceChargeIds:[`payment:${paymentId}`],sourceChargeAmounts:{[`payment:${paymentId}`]:146400} } : {}), ...(!reservation ? { centerSettlementArea: "recepcion" } : {}), operationId: oldOperation, requestSnapshot: request } as any;
   mocks.authorize.mockRejectedValueOnce(Object.assign(new Error("ARCA 10015: receptor no registrado"), { code: "ARCA_AUTHORIZATION_REJECTED", statusCode: 400 }));
   try {
     await expect(emit(data)).rejects.toMatchObject({ code: "ARCA_AUTHORIZATION_REJECTED" });
     const invoice = (await pool!.query("SELECT * FROM sales_invoices WHERE punto_venta=$1", [point])).rows[0];
-    const { restaurantOrderId, spaAccountId, groupId, ...nextBase } = request as any;
+    const { restaurantOrderId, spaAccountId, groupId, paymentId: originalPayment, ...nextBase } = request as any;
     const nextRequest = { ...nextBase, reservaId: randomUUID(), cliente: { ...request.cliente, razonSocial: "Otra reserva sintética" },
       prefacturaRecovery: { version: 2, payments: [], checkoutRequested: false } };
     const next = { ...nextRequest, operationId: newOperation, requestSnapshot: nextRequest } as any;
-    await run({ point, invoice, oldOperation, newOperation, next, data, reservationId, folioId });
+    await run({ point, invoice, oldOperation, newOperation, next, data, reservationId, folioId, paymentId });
   } finally {
     const operations = (await pool!.query("SELECT operation_id FROM billing_operations WHERE fiscal_identity->>'pointOfSale'=$1", [String(point)])).rows.map(r => r.operation_id);
     await pool!.query("DELETE FROM audit_logs WHERE entity_type='billing_operation' AND entity_id=ANY($1)", [operations]);
     await pool!.query("DELETE FROM billing_operations WHERE fiscal_identity->>'pointOfSale'=$1", [String(point)]);
     await pool!.query("DELETE FROM sales_invoices WHERE punto_venta=$1", [point]);
     await pool!.query("DELETE FROM invoice_counters WHERE punto_venta=$1", [point]);
+    if(paymentId) {
+      await pool!.query("DELETE FROM cash_movements WHERE source_type='payment' AND source_id=$1",[paymentId]);
+      await pool!.query('DELETE FROM payments WHERE id=$1',[paymentId]);
+    }
     if (folioId) {
       await pool!.query("DELETE FROM folio_movements WHERE folio_id=$1", [folioId]);
       await pool!.query("DELETE FROM folios WHERE id=$1", [folioId]);
@@ -66,6 +76,111 @@ suite("Recuperación segura de la serie después de un borrador retenido", () =>
     global.fetch = vi.fn(async (_url, init) => new Response(lastAuthorizedForRequest(mocks.last, init), { status: 200 })) as any;
   });
   afterAll(async () => { global.fetch = originalFetch; await pool?.end(); });
+
+  it('another room can invoice after a rejected registered advance, retaining its receipt and immutable request', async () => fixture(async f => {
+    const {operationSnapshot,payloadHash}=await import('../billing/operationJournal');
+    await pool!.query("INSERT INTO cash_movements(area,source_type,source_id,payment_method,amount) VALUES('recepcion','payment',$1,'transferencia',146400)",[f.paymentId]);
+    await pool!.query("INSERT INTO folio_movements(folio_id,type,amount,description,source_type,source_id) VALUES($1,'payment',146400,'Anticipo ya recibido','payment',$2)",[f.folioId,f.paymentId]);
+    await pool!.query('UPDATE folios SET total_charges=146400,total_payments=146400,balance=0 WHERE id=$1',[f.folioId]);
+    const payment=(await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows;
+    const cash=(await pool!.query("SELECT * FROM cash_movements WHERE source_type='payment' AND source_id=$1",[f.paymentId])).rows;
+    const folio=(await pool!.query('SELECT * FROM folios WHERE id=$1',[f.folioId])).rows;
+    const movements=(await pool!.query('SELECT * FROM folio_movements WHERE folio_id=$1',[f.folioId])).rows;
+    const journal=(await pool!.query('SELECT * FROM billing_operations WHERE operation_id=$1',[f.oldOperation])).rows[0];
+    expect(journal.request_snapshot).not.toHaveProperty('sourceChargeIds');
+    expect(f.invoice.source_charge_ids).toEqual([`payment:${f.paymentId}`]);
+    const next=await emit(f.next);
+    expect(next.numero).toBe(254);expect(next.reservaId).toBe(f.next.reservaId);expect(next.id).not.toBe(f.invoice.id);
+    expect((await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows).toEqual(payment);
+    expect((await pool!.query("SELECT * FROM cash_movements WHERE source_type='payment' AND source_id=$1",[f.paymentId])).rows).toEqual(cash);
+    expect((await pool!.query('SELECT * FROM folios WHERE id=$1',[f.folioId])).rows).toEqual(folio);
+    expect((await pool!.query('SELECT * FROM folio_movements WHERE folio_id=$1',[f.folioId])).rows).toEqual(movements);
+    const archived=(await pool!.query('SELECT * FROM billing_operations WHERE operation_id=$1',[f.oldOperation])).rows[0];
+    expect(archived).toMatchObject({stage:'corrected',invoice_id:null,payload_hash:journal.payload_hash,request_snapshot:{discardedDraft:{id:f.invoice.id,payment_id:f.paymentId}}});
+    expect(payloadHash(operationSnapshot(archived.request_snapshot))).toBe(journal.payload_hash);
+    expect((await emit(f.next)).id).toBe(next.id);
+    expect(mocks.consult).toHaveBeenCalledTimes(1);expect(mocks.authorize).toHaveBeenCalledTimes(2);
+    expect((await pool!.query("SELECT id FROM cash_movements WHERE source_type='comprobante' AND source_id=$1",[String(f.invoice.id)])).rows).toHaveLength(0);
+  },true,true));
+
+  it.each(['amount','method','cancelled','linked','link-failed','wrong-reservation','missing'] as const)('does not retire a changed or linked registered advance: %s',async kind=>fixture(async f=>{
+    if(kind==='amount')await pool!.query('UPDATE payments SET amount=146401 WHERE id=$1',[f.paymentId]);
+    if(kind==='method')await pool!.query("UPDATE payments SET method='efectivo' WHERE id=$1",[f.paymentId]);
+    if(kind==='cancelled')await pool!.query("UPDATE payments SET status='anulado' WHERE id=$1",[f.paymentId]);
+    if(kind==='linked')await pool!.query('UPDATE payments SET invoice_ref=$2 WHERE id=$1',[f.paymentId,JSON.stringify({id:f.invoice.id})]);
+    if(kind==='link-failed')await pool!.query('UPDATE payments SET invoice_link_failed=true WHERE id=$1',[f.paymentId]);
+    if(kind==='wrong-reservation')await pool!.query('UPDATE payments SET reservation_id=$2 WHERE id=$1',[f.paymentId,randomUUID()]);
+    if(kind==='missing')await pool!.query('DELETE FROM payments WHERE id=$1',[f.paymentId]);
+    const before=(await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows;
+    await expect(emit(f.next)).rejects.toMatchObject({code:'BILLING_NUMBER_CONFLICT'});
+    expect((await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows).toEqual(before);
+    expect((await pool!.query('SELECT * FROM sales_invoices WHERE id=$1',[f.invoice.id])).rows[0]).toEqual(f.invoice);
+    expect(mocks.authorize).toHaveBeenCalledTimes(1);
+  },true,true));
+
+  it('recognizes the same receipt when the route normalized an English method and numeric amount',async()=>fixture(async f=>{
+    const {operationSnapshot,payloadHash}=await import('../billing/operationJournal');
+    const snapshot={...f.data.requestSnapshot,cashFormaPago:'transfer',cashFormaPagoDetalle:[{method:'transfer',amount:'146400.00'}]};
+    await pool!.query('UPDATE billing_operations SET request_snapshot=$2,payload_hash=$3 WHERE operation_id=$1',[f.oldOperation,JSON.stringify(snapshot),payloadHash(operationSnapshot(snapshot))]);
+    const payment=(await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows;
+    expect((await emit(f.next)).numero).toBe(254);
+    expect((await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows).toEqual(payment);
+  },true,true));
+
+  it.each(['source-id','source-amount'])('does not accept a different derived advance source: %s',async kind=>fixture(async f=>{
+    if(kind==='source-id')await pool!.query('UPDATE sales_invoices SET source_charge_ids=$2 WHERE id=$1',[f.invoice.id,JSON.stringify([`payment:${randomUUID()}`])]);
+    else await pool!.query('UPDATE sales_invoices SET source_charge_amounts=$2 WHERE id=$1',[f.invoice.id,JSON.stringify({[`payment:${f.paymentId}`]:1})]);
+    await expect(emit(f.next)).rejects.toMatchObject({code:'BILLING_NUMBER_CONFLICT'});
+    expect(mocks.consult).not.toHaveBeenCalled();expect(mocks.authorize).toHaveBeenCalledTimes(1);
+  },true,true));
+
+  it('recovers the authorized advance invoice for its original room and gives the next room a new number',async()=>fixture(async f=>{
+    const before=(await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows;
+    mocks.consult.mockImplementationOnce(async()=>{mocks.last=254;return authorization;});
+    const next=await emit(f.next);
+    expect(next.numero).toBe(255);expect(next.reservaId).toBe(f.next.reservaId);
+    expect((await pool!.query('SELECT id,estado,payment_id,reserva_id,cae FROM sales_invoices WHERE id=$1',[f.invoice.id])).rows[0]).toMatchObject({estado:'emitida',payment_id:f.paymentId,reserva_id:f.reservationId,cae:authorization.cae});
+    expect((await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows).toEqual(before);
+    expect(mocks.authorize).toHaveBeenCalledTimes(2);
+  },true,true));
+
+  it('preserves a registered advance during a lost verification response and automatically succeeds after recovery',async()=>fixture(async f=>{
+    mocks.consult.mockRejectedValueOnce(new Error('ARCA unavailable'));
+    await expect(emit(f.next)).rejects.toMatchObject({code:'BILLING_NUMBER_CONFLICT'});
+    expect((await pool!.query('SELECT * FROM sales_invoices WHERE id=$1',[f.invoice.id])).rows[0]).toEqual(f.invoice);
+    expect((await emit(f.next)).numero).toBe(254);
+  },true,true));
+
+  it('does not wait on a payment being edited while holding the fiscal series',async()=>fixture(async f=>{
+    const connection=await pool!.connect();
+    try {
+      await connection.query('BEGIN');await connection.query('SELECT id FROM payments WHERE id=$1 FOR UPDATE',[f.paymentId]);
+      await expect(emit(f.next)).rejects.toMatchObject({code:'BILLING_NUMBER_CONFLICT'});
+      expect((await pool!.query('SELECT id FROM sales_invoices WHERE id=$1',[f.invoice.id])).rows).toHaveLength(1);
+    } finally {await connection.query('ROLLBACK');connection.release();}
+    expect((await emit(f.next)).numero).toBe(254);
+  },true,true));
+
+  it('two rooms recover the same rejected advance once and receive different fiscal numbers',async()=>fixture(async f=>{
+    const originalPayment=(await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows;
+    mocks.authorize.mockImplementation(async(req)=>{mocks.last=req.numero;return authorization;});
+    const otherRequest={...f.next.requestSnapshot,reservaId:randomUUID()};
+    const other={...otherRequest,operationId:randomUUID(),requestSnapshot:otherRequest};
+    const attempts=[f.next,other];
+    const first=await Promise.allSettled(attempts.map(attempt=>emit(attempt as any)));
+    const results=[];
+    for(const [index,result] of first.entries()) {
+      if(result.status==='fulfilled')results.push(result.value);
+      else {
+        expect(result.reason).toMatchObject({statusCode:409});
+        results.push(await emit(attempts[index] as any));
+      }
+    }
+    expect(results.map(row=>row.numero).sort()).toEqual([254,255]);
+    expect(new Set(results.map(row=>row.id)).size).toBe(2);
+    expect(mocks.consult).toHaveBeenCalledTimes(1);expect(mocks.authorize).toHaveBeenCalledTimes(3);
+    expect((await pool!.query('SELECT * FROM payments WHERE id=$1',[f.paymentId])).rows).toEqual(originalPayment);
+  },true,true));
 
   it("libera la serie de otra habitación sin alterar la cuenta ni los cargos del folio original", async () => fixture(async f => {
     await pool!.query("UPDATE folios SET total_charges=146400,balance=146400 WHERE id=$1", [f.folioId]);

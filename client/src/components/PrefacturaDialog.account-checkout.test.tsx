@@ -15,6 +15,7 @@ function setup(failOnce=false,changedBalance=false,overrides:{folio?:any;reserva
   let failures=failOnce?1:0;let committed=false;
   const fetchMock=vi.fn(async(url:any,options?:RequestInit)=>{
     const path=String(url);const post=options?.method==='POST';let data:any=[];
+    if(path.endsWith('/operational-checkout'))return Response.json(post?{success:true}:{reservationId:id,status:'checked_in',scheduledDeparture:'2026-11-14',departureDate:'2026-11-14',earlyDeparture:false,balance:String((overrides.folio||folio).balance.toFixed(2)),pendingFiscal:false,groupId:null});
     if(path.endsWith('/check-out-to-account')&&post){if(failures-- >0){if(changedBalance)return new Response(JSON.stringify({error:'El saldo cambió',notApplied:true}),{status:409});committed=true;throw new Error('Response lost after commit');}data={success:true,amount:'70000.00'};}
     else if(path.endsWith('/folio')){data=overrides.folio || folio;if(committed && overrides.settledAfterLoss)data={...data,balance:0,financialSummary:{...data.financialSummary,operationalFolioBalance:0}};}
     else if(path.endsWith('/invoices'))data=overrides.invoices || [];
@@ -43,7 +44,7 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
     expect(sessionStorage.getItem(`reservation-settlement-operation:${id}`)).not.toBe(operationId);
     expect(fetchMock.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
     const user=userEvent.setup();await user.click(screen.getByTestId('button-review-checkout'));
-    expect(await screen.findByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$64.000,00');
+    expect(await screen.findByRole('dialog',{name:'Confirmar check-out'})).toHaveTextContent('$64.000,00');
     await user.click(await screen.findByTestId('confirm-account-checkout'));
     await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledTimes(1));
     const writes=fetchMock.mock.calls.filter(([,o])=>o?.method==='POST');expect(writes).toHaveLength(1);
@@ -56,7 +57,7 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
     await waitFor(()=>expect(button).toBeEnabled());
     expect(screen.getByTestId('new-charge-required')).toHaveTextContent('$70.000,00');
     await user.click(button);
-    expect(await screen.findByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$70.000,00');
+    expect(await screen.findByRole('dialog',{name:'Confirmar check-out'})).toHaveTextContent('$70.000,00');
     expect(fetchMock.mock.calls.filter(([u,o])=>o?.method==='POST')).toHaveLength(0);
     await user.click(await screen.findByTestId('confirm-account-checkout'));
     await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledTimes(1));
@@ -90,6 +91,13 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
     expect(JSON.parse(String(writes[0][1]?.body))).toEqual(request);
     expect(sessionStorage.getItem(`prefactura-pending:${id}`)).toBeNull();expect(sessionStorage.getItem(`prefactura-account-checkout:${id}`)).toBeNull();
   });
+  it('can confirm operational departure while keeping an older uncertain account-transfer request for review',async()=>{
+    const request={operationId:crypto.randomUUID(),entityType:'guest',entityId:'account-guest',entityName:'Original account',expectedBalance:'70000.00'};
+    const original=JSON.stringify({ownerReservationId:id,invoiceRequest:null,invoice:null,payments:[],checkoutRequested:true,accountCheckout:request});sessionStorage.setItem(`prefactura-account-checkout:${id}`,original);
+    const {fetchMock,onCheckoutComplete}=setup();const user=userEvent.setup();await user.click(await screen.findByTestId('button-review-checkout'));
+    const button=await screen.findByTestId('confirm-operational-checkout');await waitFor(()=>expect(button).toBeEnabled());await user.click(button);await waitFor(()=>expect(onCheckoutComplete).toHaveBeenCalledOnce());
+    expect(fetchMock.mock.calls.filter(([,o])=>o?.method==='POST').map(([url])=>String(url))).toEqual([`/api/reservations/${id}/operational-checkout`]);expect(sessionStorage.getItem(`prefactura-account-checkout:${id}`)).toBe(original);
+  });
   it('preserves both original intents if an older checkout and another checkout are already stored',async()=>{
     const attempt=(operationId:string)=>({ownerReservationId:id,invoiceRequest:null,invoice:null,payments:[],checkoutRequested:true,accountCheckout:{operationId,entityType:'guest',entityId:'account-guest',entityName:'Guest',expectedBalance:'70000.00'}});
     const older=JSON.stringify(attempt(crypto.randomUUID())),current=JSON.stringify(attempt(crypto.randomUUID()));
@@ -109,7 +117,7 @@ describe('Prefactura checkout with a documented/transfer balance in Cuenta Corri
     expect(screen.getByTestId('button-retry-prefactura')).toBeDisabled();
     await user.click(screen.getByTestId('button-review-checkout'));
     await user.selectOptions(await screen.findByLabelText('Cuenta corriente para el saldo'),'company:debt-company');
-    expect(await screen.findByRole('dialog',{name:'Check-out con deuda en cuenta corriente'})).toHaveTextContent('$0,01');
+    expect(await screen.findByRole('dialog',{name:'Confirmar check-out'})).toHaveTextContent('$0,01');
     expect(fetchMock.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
     await user.click(await screen.findByTestId('confirm-account-checkout'));
     if(lost){await screen.findByText('Response lost after commit');expect(screen.getByTestId('button-retry-prefactura')).toBeEnabled();await user.click(screen.getByTestId('button-retry-prefactura'));}

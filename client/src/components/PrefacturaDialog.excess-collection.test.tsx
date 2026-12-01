@@ -97,7 +97,7 @@ describe('Aviso sin bloqueo cuando el cobro supera el comprobante',()=>{
   await waitFor(()=>expect(screen.getByTestId('input-payment-amount-0')).toHaveValue(471600));
   await user.clear(screen.getByTestId('input-payment-amount-0'));await user.type(screen.getByTestId('input-payment-amount-0'),'235800');
   await user.click(screen.getByTestId('button-registrar-emitir'));
-  expect(await screen.findByRole('heading',{name:'Check-out con deuda en cuenta corriente'})).toBeInTheDocument();
+  expect(await screen.findByRole('heading',{name:'Confirmar check-out'})).toBeInTheDocument();
   expect(invoices).toHaveLength(1);expect(payments).toHaveLength(1);expect(checkout).toBe(false);
   expect(screen.getByTestId('checkout-outstanding-balance')).toHaveTextContent('235.800');
   await user.click(screen.getByTestId('confirm-account-checkout'));

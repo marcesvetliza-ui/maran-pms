@@ -16,7 +16,12 @@ const { GroupRoomAdvanceInvoice } = await import("@/components/group-room-advanc
 describe("EmitirFacturaDialog — existing Cuenta Corriente advance", () => {
   beforeEach(() => {
     apiRequestMock.mockReset();
-    apiRequestMock.mockResolvedValue(new Response(JSON.stringify({ id: 88, tipoComprobante: "FB", puntoVenta: 1, numero: 1, montoTotal: "144000" }), { status: 201 }));
+    apiRequestMock.mockImplementation(async (method, path) => {
+      const match = path.match(/^\/api\/reservations\/([^/]+)\/payments\/([^/]+)\/invoice-review$/);
+      return new Response(JSON.stringify(match ? {
+        reservationId: match[1], paymentId: match[2], state: "ready", canVerifyRejection: false, rejection: null, operationId: null,
+      } : { id: 88, tipo_comprobante: "FB", punto_venta: 1, numero: 1, monto_total: "144000" }), { status: 200 });
+    });
   });
 
   it("locks payment controls and links the edited invoice without a generic payment update", async () => {
@@ -80,7 +85,9 @@ describe("EmitirFacturaDialog — existing Cuenta Corriente advance", () => {
   });
   it("loads a group receipt, locks the original instrument and invoices its shared sources without another collection", async () => {
     const user=userEvent.setup();
-    apiRequestMock.mockImplementation(async(method,path)=>new Response(JSON.stringify(method==='GET' ? {
+    apiRequestMock.mockImplementation(async(method,path)=>new Response(JSON.stringify(path.endsWith('/invoice-review') ? {
+      reservationId:'res-801',paymentId:'advance-801',state:'ready',canVerifyRejection:false,rejection:null,operationId:null,
+    } : method==='GET' ? {
       groupId:'group-801',paymentId:'advance-801',amount:166000,method:'transferencia',
       sourceChargeAmounts:{accommodation:166000},sources:[{id:'accommodation',label:'Alojamiento',amount:166000}],
     } : {id:88,tipoComprobante:'FB',puntoVenta:5,numero:200,montoTotal:166000}),{status:200}));
