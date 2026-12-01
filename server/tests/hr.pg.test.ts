@@ -4,6 +4,10 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HR_ACCESS } from "@shared/hr";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const access = vi.hoisted(() => new Map<string, Set<string>>());
 vi.mock("../permissions", () => ({
@@ -14,6 +18,7 @@ describe.skipIf(!process.env.DATABASE_URL)("RRHH · API sobre PostgreSQL", () =>
   let db: typeof import("../db").db;
   let server: Server | undefined;
   let base: string;
+  let backupDirectory: string;
   const prefix = "rrhh-" + randomUUID().slice(0, 12);
   const userIds = {
     full: prefix + "-full", limited: prefix + "-limited", read: prefix + "-read",
@@ -27,6 +32,11 @@ describe.skipIf(!process.env.DATABASE_URL)("RRHH · API sobre PostgreSQL", () =>
     const { ensureHrSchema } = await import("../hr/schema");
     const { registerHrRoutes } = await import("../hr/routes");
     await ensureHrSchema();
+    backupDirectory = await mkdtemp(path.join(tmpdir(), "hr-api-backup-"));
+    vi.stubEnv("HR_BACKUP_DIRECTORY", backupDirectory);
+    vi.stubEnv("HR_BACKUP_KEY", randomBytes(32).toString("base64"));
+    vi.stubEnv("HR_BACKUP_STORAGE_DURABLE", "true");
+    await (await import("../hr/backup")).runHrBackupNow();
     for (const id of Object.values(userIds)) {
       await db.execute(sql`INSERT INTO system_users (id,username,email,full_name,role,created_at)
         VALUES (${id},${id},${id + "@example.invalid"},'Usuario sintético RRHH','reception',now())`);
@@ -72,6 +82,8 @@ describe.skipIf(!process.env.DATABASE_URL)("RRHH · API sobre PostgreSQL", () =>
       await db.execute(sql`DELETE FROM hr_private.scopes WHERE user_id = ${id}`);
       await db.execute(sql`DELETE FROM system_users WHERE id = ${id}`);
     }
+    if (backupDirectory) await rm(backupDirectory, {recursive: true, force: true});
+    vi.unstubAllEnvs();
   });
 
   function call(path: string, role?: keyof typeof userIds, method = "GET", body?: unknown) {

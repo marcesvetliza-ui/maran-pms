@@ -15,7 +15,7 @@ RRHH se abre desde **Operaciones → Recursos Humanos**. Esta entrega cubre lega
 - UUID interno estable. El número de legajo se normaliza a mayúsculas y es único, incluso en bajas.
 - DNI opcional de 7 u 8 dígitos, normalizado a 8. CUIL opcional de persona física, con comprobación de estructura y dígito verificador. Si se informan ambos, deben coincidir. Compartir número de documento entre dos legajos se rechaza aunque un registro informe solo CUIL y otro solo DNI. La validación es local, sin una consulta de identidad externa.
 - Los nombres pueden repetirse. No hay fusión automática ni borrado de colaboradores.
-- La vigencia registra la fecha desde la que aplica el cambio. Se aceptan correcciones desde la última vigencia registrada. Las fechas de ingreso, baja o vigencia futuras quedan fuera de esta etapa. El historial guarda un resumen de los datos laborales vigentes, actor y fecha. Las ediciones simultáneas detectan una versión desactualizada y devuelven un conflicto.
+- La vigencia registra la fecha desde la que aplica el cambio. Se aceptan correcciones desde la última vigencia registrada. Las fechas de ingreso, baja o vigencia futuras quedan fuera de esta etapa. El historial guarda un resumen de los datos laborales vigentes, actor y fecha. Las ediciones simultáneas detectan una versión desactualizada y devuelven un conflicto. El formulario conserva en memoria el borrador original ante recargas, fallas temporales y cambios de pestaña del legajo; avisa si otra persona lo actualizó y no sobrescribe su versión.
 - DNI/CUIL, domicilio, contactos, nacimiento y emergencia requieren permiso confidencial. El historial guarda el hecho de una edición privada sin copiar sus valores.
 
 ## Novedades y documentación
@@ -45,6 +45,7 @@ En **Configuración → Permisos por Rol**, buscá la sección **Recursos Humano
 | Acceder a datos confidenciales | Datos personales, novedades y requisitos confidenciales dentro del alcance. |
 | Acceder a todos los colaboradores | Alcance global. Reservar a los roles autorizados a ver todo el padrón. |
 | Configurar RRHH y alcances | Con acceso global, habilita requisitos y alcance por usuario. La auditoría reciente requiere además permiso confidencial. |
+| Ejecutar respaldo privado de RRHH | Con consulta, acceso global y confidencial, permite generar y verificar una copia cifrada en el almacenamiento persistente configurado. |
 
 Un responsable de sector normalmente necesita **Consultar**, opcionalmente **Editar** o **Aprobar**, y un alcance explícito. En **RRHH → Configuración → Alcances por usuario**, asigná sectores y/o colaboradores. Ambos conjuntos se suman. Sin alcance ni permiso global, el padrón está vacío. Un responsable limitado puede seleccionarse a sí mismo para nuevos seguimientos, y puede conservar un responsable previamente asignado al modificar el legajo. Dar de alta personas exige alcance al sector de destino. Transferir de sector exige autorización al destino. La vinculación a una cuenta y el permiso para ver legajos son configuraciones independientes.
 
@@ -54,7 +55,7 @@ El servidor valida los permisos y el alcance. La API marca las respuestas como n
 
 `server/hr/schema.ts` contiene la migración incremental e idempotente, ejecutada por `runMigrations` y el bootstrap de CI. Crea el esquema `hr_private` con tablas exclusivas de RRHH y revoca el acceso de `PUBLIC`. El rol técnico del PMS necesita poder crear el esquema en el primer arranque de revisión. La migración no importa personal ni modifica tablas operativas. El catálogo existente inicializa los permisos de RRHH sin sobrescribir permisos previamente configurados.
 
-El backup general del PMS exporta el esquema `public` y puede enviarse por correo. RRHH queda fuera de ese respaldo. Antes de habilitar la carga de datos reales, configurar respaldo y restauración privados de `hr_private` bajo acceso restringido, y verificarlos junto con la restauración de cuentas del PMS. Los respaldos físicos y las credenciales de base se administran con acceso restringido. Revisar también la retención laboral y quién puede acceder a ese esquema.
+El backup general del PMS exporta el esquema `public` y puede enviarse por correo. RRHH tiene un circuito independiente de copias cifradas y prueba de restauración de sus siete tablas. Antes de habilitar datos reales, configurar su volumen persistente privado y su clave de recuperación según [Respaldo privado de RRHH](rrhh-respaldo-privado.md). La API impide escrituras de RRHH mientras no exista una copia reciente guardada y verificada; los demás módulos no cambian. La recuperación exige un destino RRHH vacío y las cuentas del PMS conciliadas. Revisar también el respaldo externo del volumen, la custodia separada de claves y la retención laboral.
 
 ## Próximas etapas
 
@@ -70,3 +71,12 @@ El backup general del PMS exporta el esquema `public` y puede enviarse por corre
 - PostgreSQL 16 descartable y local. Migración aplicada en una base vacía y repetida. Pasaron 25 pruebas de RRHH y circuitos existentes de Housekeeping. RRHH cubre autenticación, alcance por sector/persona, confidencialidad, exportación, identidad, duplicados, ediciones concurrentes, baja, estados, vínculos y seguimiento documental.
 - Dos pruebas de interfaz de RRHH y smoke en Chromium headless con datos sintéticos a 1440 y 820 píxeles. Se verificó el alta mínima, el paso al legajo y la indicación de adjuntos deshabilitados.
 - Los controles del repositorio y el estado de la suite general se detallan en la descripción de la PR. Las pruebas usan datos sintéticos y la base local del contenedor.
+
+### Correcciones preparadas para revisión
+
+- Integración de la primera entrega sobre `main` en `35f8e9a5`, conservando la corrección de navegación de Grupos. Sin despliegue ni cambios de configuración en producción.
+- TypeScript, compilación de producción, control de fechas y `git diff --check` correctos. La herramienta compilada de recuperación verificó una copia real de la base local.
+- Verificados 1.488 casos de servidor. La ejecución general tuvo un único fallo por un PDF de prueba excluido del checkout parcial; se repuso el archivo versionado y pasaron los cinco casos de ese archivo sin modificar las pruebas.
+- Pasaron 64 pruebas de interfaz de RRHH, sesión y Grupos; 48 pruebas PostgreSQL de RRHH, respaldos y Housekeeping; y nueve del circuito de reservas con autenticación real en una base descartable. La comprobación adicional de rutas públicas mediante enlaces simbólicos pasó junto con los siete casos de respaldo.
+- Chromium, escritorio y tablet: edición conservada ante errores temporales, actualizaciones concurrentes y cambio de pestaña; envío efectivo del formulario con su versión original. Sin escrituras automáticas de datos del colaborador.
+- Recuperación comprobada con las siete tablas pobladas, rechazo de clave incorrecta, archivo alterado, destino no vacío y cuentas incompatibles. Los ensayos usan datos sintéticos locales; no prueban el montaje persistente ni los secretos de producción, que deben configurarse antes del uso real.

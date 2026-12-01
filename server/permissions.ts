@@ -201,6 +201,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   [HR_ACCESS.confidential]: ["admin"],
   [HR_ACCESS.global]: ["admin"],
   [HR_ACCESS.configure]: ["admin"],
+  [HR_ACCESS.backup]: ["admin"],
 
   ...Object.fromEntries(Object.entries(CHANNEX_ROLE_DEFAULTS).map(([key, roles]) => [`api:ota:${key}`, [...roles]])),
   "api:manuals:restricted": ["admin"],
@@ -367,6 +368,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   [HR_ACCESS.confidential]: {label:"Acceder a datos confidenciales", section:"Recursos Humanos"},
   [HR_ACCESS.global]: {label:"Acceder a todos los colaboradores", section:"Recursos Humanos"},
   [HR_ACCESS.configure]: {label:"Configurar RRHH y alcances", section:"Recursos Humanos"},
+  [HR_ACCESS.backup]: {label:"Ejecutar respaldo privado de RRHH", section:"Recursos Humanos"},
 
   ...Object.fromEntries(Object.entries(CHANNEX_CAPABILITIES).map(([key, label]) => [`api:ota:${key}`, { label, section: "Canales OTAs" }])),
   [ACCOMMODATION_PERMISSION]: { label: "Edición de folios de reservas", section: "API — Reservas" },

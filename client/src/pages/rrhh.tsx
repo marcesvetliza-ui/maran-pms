@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/App";
@@ -33,6 +33,7 @@ type Detail = Employee & {
 type Pending = { id: string; employeeId: string; employee: string; task: string; state: string; date: string | null; overdue: boolean };
 type Action = { method: "POST" | "PUT"; path: string; body: unknown; after?: (res: Response) => Promise<void> | void };
 type Save = (action: Action) => void;
+type BackupStatus = { configured: boolean; ready: boolean; running: boolean; lastVerifiedAt: string | null; message: string };
 
 const fieldClass = "grid min-w-0 gap-1 text-sm";
 const control = "h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
@@ -49,14 +50,19 @@ function errorMessage(error: unknown) {
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   const res = await fetch(base + path, { signal, cache: "no-store", credentials: "include" });
   if (res.status === 401) handleSessionExpired();
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new HrReadError(res.status, await res.text());
   return res.json() as Promise<T>;
 }
 
-function useHrQuery<T>(path: string, enabled = true) {
+class HrReadError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+function useHrQuery<T>(path: string, enabled = true, watchBackup = false) {
   return useQuery({
     queryKey: ["hr", path], queryFn: ({ signal }) => read<T>(path, signal), enabled,
     gcTime: 0, refetchOnWindowFocus: true, staleTime: 0, retry: false,
+    refetchInterval: watchBackup ? query => (query.state.data as BackupStatus | undefined)?.running ? 2000 : false : false,
   });
 }
 
@@ -101,6 +107,7 @@ function EmployeeForm({ employee, directory, confidential, save, busy, after }: 
   const owner = employee?.data.responsibleId;
   const options = owner && !owners.some(option => option.id === owner) ? [...owners, { id: owner, label: "Responsable actual" }] : owners;
   return <form className="grid gap-3 rounded-md border p-3" onSubmit={submit(form => {
+    if (busy) return;
     const body = Object.fromEntries([
       "fileNumber", "firstName", "lastName", "sector", "employer", "position", "category", "modality",
       "schedule", "hiredOn", "endedOn", "responsibleId", "effectiveOn",
@@ -344,13 +351,14 @@ export default function HrPage() {
   const selected = new URLSearchParams(search).get("legajo");
   const [tab, setTab] = useState("employees");
   const [create, setCreate] = useState(false);
-  const [edit, setEdit] = useState(false);
+  const [draft, setDraft] = useState<Detail | null>(null);
   const [filters, setFilters] = useState("");
   const [pendingFilter, setPendingFilter] = useState("");
   const client = useQueryClient();
   const can = (permission: keyof typeof HR_ACCESS) => hasPermission(HR_ACCESS[permission]);
   const canSetup = can("configure") && can("global");
   const directory = useHrQuery<Directory>("/directory", !!user);
+  const backup = useHrQuery<BackupStatus>("/backup-status", !!user, true);
   const people = useHrQuery<Employee[]>("/employees" + filters, !selected && tab === "employees");
   const allPeople = useHrQuery<Employee[]>("/employees", !selected && tab === "setup" && canSetup);
   const person = useHrQuery<Detail>("/employees/" + selected, !!selected);
@@ -362,16 +370,20 @@ export default function HrPage() {
       await client.invalidateQueries({ queryKey: ["hr"] });
     },
   });
-  const open = (id: string) => { mutation.reset(); setEdit(false); setCreate(false); navigate("/rrhh?legajo=" + encodeURIComponent(id)); };
-  const busy = mutation.isPending;
+  const open = (id: string) => { mutation.reset(); setDraft(null); setCreate(false); navigate("/rrhh?legajo=" + encodeURIComponent(id)); };
+  const busy = mutation.isPending || !backup.data?.ready || backup.isError;
   const save: Save = action => mutation.mutate(action);
   const permissions = { edit: can("edit") && !!directory.data, approve: can("approve"), confidential: can("confidential") };
-  const record = person.isError ? undefined : person.data;
+  const accessDenied = person.error instanceof HrReadError && [401, 403, 404].includes(person.error.status);
+  const record = accessDenied ? undefined : person.data;
+  const editing = draft?.id === selected ? draft : null;
+  const conflict = !!editing && !!record && editing.version !== record.version;
+  useEffect(() => { setDraft(null); }, [selected, accessDenied]);
   const status = (error: unknown) => error ? <p role="alert" className="rounded-md border border-destructive p-2 text-sm text-destructive">{errorMessage(error)}</p> : null;
   let content: ReactNode;
   if (selected) {
     content = <>
-      <Button variant="outline" onClick={() => { mutation.reset(); setEdit(false); navigate("/rrhh"); }}>Volver al padrón</Button>
+      <Button variant="outline" onClick={() => { mutation.reset(); setDraft(null); navigate("/rrhh"); }}>Volver al padrón</Button>
       {status(person.error)}
       {person.isPending && <p role="status">Cargando legajo…</p>}
       {record && <section key={record.id} className="grid gap-3">
@@ -383,10 +395,12 @@ export default function HrPage() {
             <TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger>
             <TabsTrigger value="docs">Documentación</TabsTrigger><TabsTrigger value="history">Historial</TabsTrigger><TabsTrigger value="links">Vínculos</TabsTrigger>
           </TabsList>
-          <TabsContent value="data">
-            {permissions.edit && <Button size="sm" variant="outline" className="mb-3" onClick={() => setEdit(!edit)}>{edit ? "Cancelar edición" : "Editar legajo"}</Button>}
-            {edit && permissions.edit ? <EmployeeForm key={record.version} employee={record} directory={directory.data}
-              confidential={permissions.confidential} busy={busy} save={save} after={() => setEdit(false)} />
+          <TabsContent value="data" forceMount className="data-[state=inactive]:hidden">
+            {permissions.edit && <Button size="sm" variant="outline" className="mb-3" onClick={() => setDraft(editing ? null : structuredClone(record))}>{editing ? "Cancelar edición" : "Editar legajo"}</Button>}
+            {editing && conflict && <p role="alert" className="mb-3 rounded-md border border-amber-400 p-3 text-sm">Otra persona actualizó este legajo. Conservamos tu borrador; cancelá la edición para consultar la versión actual antes de volver a guardar.</p>}
+            {editing && person.isError && <p role="status" className="mb-3 text-sm">Tu borrador se conserva. Reintentá actualizar el legajo antes de guardar.</p>}
+            {editing && permissions.edit ? <EmployeeForm key={editing.id} employee={editing} directory={directory.data}
+              confidential={permissions.confidential} busy={busy || conflict || person.isError || person.isFetching} save={save} after={() => setDraft(null)} />
               : <div className="grid gap-3">
                 <details open className="rounded-md border p-3"><summary className="cursor-pointer font-medium">Datos laborales</summary>
                   <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
@@ -461,6 +475,15 @@ export default function HrPage() {
   }
   return <div className="mx-auto grid w-full max-w-6xl gap-3 p-4">
     <h1 className="text-2xl font-semibold">Recursos Humanos</h1>
+    <section aria-label="Respaldo privado de RRHH" className="rounded-md border p-3 text-sm">
+      <p>{backup.data?.message ?? (backup.isError ? "No se pudo consultar el respaldo privado. Reintentá antes de guardar cambios." : "Verificando respaldo privado…")}</p>
+      {backup.isError && <Button size="sm" variant="outline" onClick={() => void backup.refetch()}>Reintentar verificación</Button>}
+      {backup.data?.lastVerifiedAt && <p className="text-muted-foreground">Última verificación: {formatDisplayDateTime(backup.data.lastVerifiedAt)}</p>}
+      {can("backup") && can("global") && can("confidential") && <Button className="mt-2" size="sm" variant="outline"
+        disabled={mutation.isPending || backup.isPending || !backup.data?.configured || backup.data?.running}
+        onClick={() => save({method:"POST",path:"/backup/run",body:{}})}>Respaldar y verificar ahora</Button>}
+    </section>
+    {status(backup.error)}
     {status(directory.error)}
     {status(mutation.error)}
     {content}

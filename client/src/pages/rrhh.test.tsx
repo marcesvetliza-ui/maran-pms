@@ -33,6 +33,7 @@ afterEach(() => {
 it("abre el legajo desde Pendientes y muestra el seguimiento documental sin adjuntos", async () => {
   permissions.add(HR_ACCESS.view);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/hr/backup-status") return response({ready:true,message:"Respaldo verificado"});
     if (url === "/api/hr/directory") return response({ users: [], links: {}, currentUserId: "usuario-prueba" });
     if (url === "/api/hr/pending") return response({ notes: [], documents: [{
       id: "doc", employeeId: employee.id, employee: "Ejemplo, Pat", task: "Documento sintético",
@@ -61,6 +62,7 @@ it("da de alta con los campos mínimos y dirige al legajo creado", async () => {
   permissions.add(HR_ACCESS.view);
   permissions.add(HR_ACCESS.edit);
   const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/api/hr/backup-status") return response({ready:true,message:"Respaldo verificado"});
     if (url === "/api/hr/directory") return response({ users: [], links: {}, currentUserId: "usuario-prueba" });
     if (options?.method === "POST") return response(employee, 201);
     if (url.endsWith(employee.id)) return response({ ...employee, notes: [], documents: [], history: [], links: [] });

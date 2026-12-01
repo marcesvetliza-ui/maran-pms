@@ -1,0 +1,551 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
+import {
+  chmod,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+} from "node:fs/promises";
+import path from "node:path";
+import type { PoolClient } from "pg";
+import { z } from "zod";
+import { pool } from "../db";
+import {
+  quoteBackupIdentifier as quote,
+  renderBackupSql,
+  type BackupSnapshot,
+} from "../backupSql";
+
+const columns = {
+  employees: [
+    "id",
+    "file_number",
+    "identity_number",
+    "cuil",
+    "sector",
+    "data",
+    "private_data",
+    "effective_on",
+    "ended_on",
+    "version",
+    "updated_at",
+  ],
+  requirements: ["id", "data", "confidential", "active"],
+  scopes: ["user_id", "sectors", "employee_ids"],
+  links: ["employee_id", "kind", "target_id"],
+  notes: [
+    "id",
+    "employee_id",
+    "data",
+    "confidential",
+    "state",
+    "review_on",
+    "created_at",
+  ],
+  submissions: [
+    "id",
+    "employee_id",
+    "requirement_id",
+    "data",
+    "presented_on",
+    "expires_on",
+    "created_at",
+  ],
+  events: [
+    "id",
+    "employee_id",
+    "actor_id",
+    "action",
+    "subject_id",
+    "effective_on",
+    "confidential",
+    "data",
+    "created_at",
+  ],
+} as const;
+const names = Object.keys(columns) as Array<keyof typeof columns>;
+const relations = [
+  ["links", "employee_id", "employees"],
+  ["notes", "employee_id", "employees"],
+  ["submissions", "employee_id", "employees"],
+  ["submissions", "requirement_id", "requirements"],
+  ["events", "employee_id", "employees"],
+] as const;
+const rowSchema = z.record(z.string().nullable());
+const payloadSchema = z
+  .object({
+    format: z.literal("maran-hr"),
+    version: z.literal(1),
+    createdAt: z.string().datetime(),
+    users: z.array(
+      z.object({ id: z.string(), username: z.string().nullable() }).strict(),
+    ),
+    snapshot: z
+      .object({
+        tables: z.array(
+          z
+            .object({
+              name: z.enum(
+                names as [keyof typeof columns, ...Array<keyof typeof columns>],
+              ),
+              columns: z.array(z.string()),
+              rows: z.array(rowSchema),
+            })
+            .strict(),
+        ),
+        sequences: z
+          .array(
+            z
+              .object({
+                name: z.literal("events_id_seq"),
+                value: z.string().regex(/^\d+$/),
+                called: z.boolean(),
+              })
+              .strict(),
+          )
+          .length(1),
+        foreignKeys: z.array(
+          z
+            .object({
+              table: z.string(),
+              parent: z.string(),
+              name: z.string(),
+              definition: z.string(),
+            })
+            .strict(),
+        ),
+      })
+      .strict(),
+  })
+  .strict();
+type Payload = z.infer<typeof payloadSchema>;
+const envelopeSchema = z
+  .object({
+    format: z.literal("maran-hr-encrypted"),
+    version: z.literal(1),
+    iv: z.string(),
+    tag: z.string(),
+    data: z.string(),
+  })
+  .strict();
+const aad = Buffer.from("maran-hr-encrypted:v1");
+const maxFileSize = 32 * 1024 * 1024;
+const maxAge = 36 * 60 * 60 * 1000;
+export type HrBackupStatus = {
+  configured: boolean;
+  ready: boolean;
+  running: boolean;
+  lastVerifiedAt: string | null;
+  message: string;
+};
+let lastSuccess: number | null = null;
+let lastError = false;
+let activeConfig = "";
+let running: Promise<HrBackupStatus> | null = null;
+let scheduler: ReturnType<typeof setInterval> | undefined;
+const publicRoots = ["dist/public", "client/public", "public"].map((folder) =>
+  path.resolve(folder),
+);
+function isPublicDirectory(directory: string, roots = publicRoots) {
+  return roots.some((root) => {
+    const relative = path.relative(root, directory);
+    return (
+      relative === "" ||
+      (relative !== ".." &&
+        !relative.startsWith(".." + path.sep) &&
+        !path.isAbsolute(relative))
+    );
+  });
+}
+
+function configuration() {
+  const directory = process.env.HR_BACKUP_DIRECTORY ?? "";
+  const encoded = process.env.HR_BACKUP_KEY ?? "";
+  const key = Buffer.from(encoded, "base64");
+  if (
+    !path.isAbsolute(directory) ||
+    directory === "/" ||
+    isPublicDirectory(directory) ||
+    process.env.HR_BACKUP_STORAGE_DURABLE !== "true" ||
+    !/^[A-Za-z0-9+/]{43}=$/.test(encoded) ||
+    key.length !== 32
+  )
+    return null;
+  return {
+    directory,
+    key,
+    identity: createHash("sha256").update(directory).update(key).digest("hex"),
+  };
+}
+
+export function hrBackupStatus(): HrBackupStatus {
+  const config = configuration();
+  const current = !!config && activeConfig === config.identity;
+  const verified = current ? lastSuccess : null;
+  const ready = !!verified && Date.now() - verified <= maxAge && !lastError;
+  return {
+    configured: !!config,
+    ready,
+    running: !!running,
+    lastVerifiedAt: verified ? new Date(verified).toISOString() : null,
+    message: ready
+      ? "Respaldo privado cifrado y restauración verificados."
+      : !config
+        ? "RRHH está en modo consulta hasta configurar su respaldo privado en almacenamiento persistente."
+        : "RRHH está en modo consulta hasta completar o actualizar la verificación de su respaldo privado.",
+  };
+}
+
+function validatePayload(raw: unknown): Payload {
+  const payload = payloadSchema.parse(raw);
+  const snapshot = payload.snapshot;
+  if (
+    new Set(snapshot.tables.map((t) => t.name)).size !== names.length ||
+    snapshot.tables.length !== names.length
+  )
+    throw new Error("Respaldo de RRHH incompleto");
+  for (const table of snapshot.tables) {
+    if (
+      JSON.stringify(table.columns) !== JSON.stringify(columns[table.name]) ||
+      table.rows.some(
+        (row) =>
+          Object.keys(row).length !== table.columns.length ||
+          table.columns.some((column) => !(column in row)),
+      )
+    )
+      throw new Error("Estructura de respaldo incompatible");
+  }
+  // Never execute SQL definitions supplied by a backup file.
+  snapshot.foreignKeys = relations.map(([table, column, parent]) => ({
+    table,
+    parent,
+    name: `${table}_${column}_fkey`,
+    definition: "",
+  }));
+  if (Date.parse(payload.createdAt) > Date.now() + 60_000)
+    throw new Error("Fecha de respaldo inválida");
+  return payload;
+}
+
+export function encryptHrBackup(raw: unknown, key: Buffer) {
+  const payload = validatePayload(raw);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(aad);
+  const encrypted = Buffer.concat([
+    cipher.update(gzipSync(Buffer.from(JSON.stringify(payload)))),
+    cipher.final(),
+  ]);
+  const result = Buffer.from(
+    JSON.stringify({
+      format: "maran-hr-encrypted",
+      version: 1,
+      iv: iv.toString("base64"),
+      tag: cipher.getAuthTag().toString("base64"),
+      data: encrypted.toString("base64"),
+    }),
+  );
+  if (result.length > maxFileSize)
+    throw new Error("El respaldo excede el tamaño permitido");
+  return result;
+}
+
+export function decryptHrBackup(file: Buffer, key: Buffer): Payload {
+  if (file.length > maxFileSize)
+    throw new Error("El respaldo excede el tamaño permitido");
+  try {
+    const input = envelopeSchema.parse(JSON.parse(file.toString("utf8")));
+    const iv = Buffer.from(input.iv, "base64"),
+      tag = Buffer.from(input.tag, "base64");
+    if (iv.length !== 12 || tag.length !== 16) throw new Error();
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(input.data, "base64")),
+      decipher.final(),
+    ]);
+    return validatePayload(
+      JSON.parse(
+        gunzipSync(plain, { maxOutputLength: 128 * 1024 * 1024 }).toString(
+          "utf8",
+        ),
+      ),
+    );
+  } catch {
+    throw new Error(
+      "No se pudo verificar el respaldo de RRHH: archivo, clave o versión incorrectos",
+    );
+  }
+}
+
+async function capture(client: PoolClient): Promise<Payload> {
+  const actual = (
+    await client.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema='hr_private' AND table_type='BASE TABLE' ORDER BY table_name",
+    )
+  ).rows.map((row) => row.table_name);
+  if (JSON.stringify(actual) !== JSON.stringify([...names].sort()))
+    throw new Error("Esquema de RRHH no compatible con el respaldo");
+  const tables: BackupSnapshot["tables"] = [];
+  for (const name of names) {
+    const expected = [...columns[name]];
+    const stored = (
+      await client.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema='hr_private' AND table_name=$1 ORDER BY ordinal_position",
+        [name],
+      )
+    ).rows.map((row) => row.column_name);
+    if (JSON.stringify(stored) !== JSON.stringify(expected))
+      throw new Error("Esquema de RRHH no compatible con el respaldo");
+    const rows = (
+      await client.query(
+        `SELECT ${expected.map((column) => `${quote(column)}::text AS ${quote(column)}`).join(",")} FROM hr_private.${quote(name)}`,
+      )
+    ).rows;
+    tables.push({ name, columns: expected, rows });
+  }
+  const ids = (
+    await client.query(
+      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario'",
+    )
+  ).rows.map((row) => String(row.id));
+  const users = ids.length
+    ? (
+        await client.query(
+          "SELECT id,username FROM system_users WHERE id=ANY($1::varchar[])",
+          [ids],
+        )
+      ).rows
+    : [];
+  const payload = {
+    format: "maran-hr",
+    version: 1,
+    createdAt: new Date().toISOString(),
+    users: ids.map((id) => ({
+      id,
+      username: users.find((user) => user.id === id)?.username ?? null,
+    })),
+    snapshot: {
+      tables,
+      foreignKeys: [],
+      sequences: (
+        await client.query(
+          "SELECT 'events_id_seq' AS name,last_value::text AS value,is_called AS called FROM hr_private.events_id_seq",
+        )
+      ).rows,
+    },
+  };
+  return validatePayload(payload);
+}
+
+function normalized(rows: Record<string, string | null>[], fields: string[]) {
+  return rows
+    .map((row) => JSON.stringify(fields.map((column) => row[column])))
+    .sort();
+}
+async function compare(client: PoolClient, payload: Payload, schema: string) {
+  for (const table of payload.snapshot.tables) {
+    const actual = (
+      await client.query(
+        `SELECT ${table.columns.map((column) => `${quote(column)}::text AS ${quote(column)}`).join(",")} FROM ${quote(schema)}.${quote(table.name)}`,
+      )
+    ).rows;
+    if (
+      JSON.stringify(normalized(actual, table.columns)) !==
+      JSON.stringify(normalized(table.rows, table.columns))
+    )
+      throw new Error("La restauración de RRHH no coincide con el respaldo");
+  }
+}
+
+/** Restores into a transaction-owned disposable schema; never writes live HR or public tables. */
+export async function verifyHrBackup(file: Buffer, key: Buffer) {
+  const payload = decryptHrBackup(file, key);
+  const client = await pool.connect();
+  const schema = "hr_restore_check_" + randomUUID().replaceAll("-", "");
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL TIME ZONE 'UTC'");
+    await client.query(`CREATE SCHEMA ${quote(schema)}`);
+    await client.query(`REVOKE ALL ON SCHEMA ${quote(schema)} FROM PUBLIC`);
+    for (const name of names)
+      await client.query(
+        `CREATE TABLE ${quote(schema)}.${quote(name)} (LIKE hr_private.${quote(name)} INCLUDING ALL)`,
+      );
+    for (const [table, column, parent] of relations)
+      await client.query(
+        `ALTER TABLE ${quote(schema)}.${quote(table)} ADD FOREIGN KEY (${quote(column)}) REFERENCES ${quote(schema)}.${quote(parent)}(id)`,
+      );
+    await client.query(renderBackupSql(payload.snapshot, schema, false, true));
+    await compare(client, payload, schema);
+    return {
+      tables: names.length,
+      rows: payload.snapshot.tables.reduce((sum, t) => sum + t.rows.length, 0),
+      createdAt: payload.createdAt,
+    };
+  } finally {
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  }
+}
+
+/** Disaster recovery only: target HR schema must be empty and PMS identities restored first. */
+export async function restoreHrBackupIntoEmptySchema(
+  file: Buffer,
+  key: Buffer,
+) {
+  const payload = decryptHrBackup(file, key);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL TIME ZONE 'UTC'");
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext('hr-private-restore'))",
+    );
+    await client.query(
+      `LOCK TABLE ${names.map((name) => `hr_private.${quote(name)}`).join(",")} IN EXCLUSIVE MODE`,
+    );
+    for (const name of names)
+      if (
+        (await client.query(`SELECT 1 FROM hr_private.${quote(name)} LIMIT 1`))
+          .rows.length
+      )
+        throw new Error("La recuperación exige un esquema de RRHH vacío");
+    for (const reference of payload.users) {
+      const user = (
+        await client.query("SELECT username FROM system_users WHERE id=$1", [
+          reference.id,
+        ])
+      ).rows[0];
+      if ((user?.username ?? null) !== reference.username)
+        throw new Error(
+          "Primero restaurá o conciliá las cuentas del PMS vinculadas al respaldo",
+        );
+    }
+    await client.query(
+      renderBackupSql(payload.snapshot, "hr_private", false, false),
+    );
+    await compare(client, payload, "hr_private");
+    for (const sequence of payload.snapshot.sequences)
+      await client.query(
+        "SELECT setval('hr_private.events_id_seq'::regclass,$1::bigint,$2::boolean)",
+        [sequence.value, sequence.called],
+      );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function runHrBackupNow(): Promise<HrBackupStatus> {
+  if (running) return running;
+  running = (async () => {
+    const config = configuration();
+    if (!config)
+      throw new Error("Configurá el respaldo privado persistente de RRHH");
+    if (activeConfig !== config.identity) {
+      activeConfig = config.identity;
+      lastSuccess = null;
+    }
+    let temporary: string | undefined;
+    try {
+      const client = await pool.connect();
+      let payload: Payload;
+      try {
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        await client.query("SET LOCAL TIME ZONE 'UTC'");
+        payload = await capture(client);
+      } finally {
+        try {
+          await client.query("ROLLBACK");
+        } finally {
+          client.release();
+        }
+      }
+      const file = encryptHrBackup(payload, config.key);
+      await verifyHrBackup(file, config.key);
+      await mkdir(config.directory, { recursive: true, mode: 0o700 });
+      const resolvedPublicRoots = await Promise.all(
+        publicRoots.map((root) => realpath(root).catch(() => root)),
+      );
+      if (
+        isPublicDirectory(await realpath(config.directory), resolvedPublicRoots)
+      )
+        throw new Error("El respaldo requiere almacenamiento privado");
+      await chmod(config.directory, 0o700);
+      const filename = `rrhh-${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}.hrbackup`;
+      temporary = path.join(config.directory, "." + filename + ".tmp");
+      const handle = await open(temporary, "wx", 0o600);
+      try {
+        await handle.writeFile(file);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      if (!file.equals(await readFile(temporary)))
+        throw new Error("No se pudo verificar el archivo guardado");
+      await rename(temporary, path.join(config.directory, filename));
+      temporary = undefined;
+      const directory = await open(config.directory, "r");
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+      lastSuccess = Date.now();
+      lastError = false;
+      return hrBackupStatus();
+    } catch {
+      lastError = true;
+      throw new Error(
+        "No se pudo guardar y verificar el respaldo privado de RRHH",
+      );
+    } finally {
+      if (temporary) await unlink(temporary).catch(() => {});
+    }
+  })().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+export function setupHrBackupScheduler() {
+  if (scheduler) return () => {};
+  const check = () => {
+    if (!configuration() || running) return;
+    if (
+      !hrBackupStatus().ready ||
+      !lastSuccess ||
+      Date.now() - lastSuccess >= 24 * 60 * 60 * 1000
+    ) {
+      void runHrBackupNow().catch(() =>
+        console.warn(
+          "[rrhh-backup] No se pudo verificar el respaldo privado; RRHH permanece en modo consulta.",
+        ),
+      );
+    }
+  };
+  check();
+  scheduler = setInterval(check, 15 * 60 * 1000);
+  scheduler.unref();
+  return () => {
+    if (scheduler) clearInterval(scheduler);
+    scheduler = undefined;
+  };
+}

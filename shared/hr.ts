@@ -8,6 +8,7 @@ export const HR_ACCESS = {
   confidential: "api:hr:confidential",
   global: "api:hr:global",
   configure: "api:hr:configure",
+  backup: "api:hr:backup",
 } as const;
 
 export const sectors = ["Recepción", "Housekeeping", "Mantenimiento", "Restaurante", "Spa", "Administración", "Eventos", "Otros"] as const;

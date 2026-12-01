@@ -10,6 +10,7 @@ import { addCalendarDays } from "@shared/nightAuditDate";
 import { requireAuth, requirePermission } from "../auth";
 import { db, withDatabaseTransaction } from "../db";
 import { hasPermission } from "../permissions";
+import { hrBackupStatus, runHrBackupNow } from "./backup";
 
 type Identity = NonNullable<Request["user"]>;
 type Context = { user: Identity; scope: HrScope | null };
@@ -222,6 +223,20 @@ export function registerHrRoutes(app: Express) {
   const route = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS, action: Parameters<typeof handler>[0]) =>
     app[method](base + path, requirePermission(HR_ACCESS[permission]), handler(action));
   app.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, requireAuth, requirePermission(HR_ACCESS.view));
+
+  route("get", "/backup-status", "view", async (_ctx, _req, res) => { res.json(hrBackupStatus()); });
+  route("post", "/backup/run", "backup", async (ctx, _req, res) => {
+    if (ctx.scope || !allowed(ctx.user, "confidential")) throw forbidden();
+    await runHrBackupNow();
+    await audit(ctx, "Respaldo privado verificado", {confidential:true});
+    res.json(hrBackupStatus());
+  });
+  app.use(base, (req, res, next) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !hrBackupStatus().ready) {
+      res.status(503).json({message:hrBackupStatus().message}); return;
+    }
+    next();
+  });
 
   route("get", "/employees", "view", async (ctx, req, res) => { res.json(await listEmployees(ctx, req.query)); });
   route("get", "/employees/:id", "view", async (ctx, req, res) => { res.json(await detail(ctx, uuid(req.params.id))); });
