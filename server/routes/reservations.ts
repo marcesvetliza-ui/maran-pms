@@ -40,6 +40,7 @@ import { anularRestaurantRoomCharge } from "./restaurant-room-charge-void";
 import { RESTAURANT_ROOM_CHARGE_VOID_ROLES, canVoidReservationCharge } from "@shared/reservationChargePermissions";
 import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { checkoutReservationToAccount } from "../billing/reservationAccountCheckout";
+import { operationalCheckoutReview, completeOperationalCheckout } from '../operationalCheckout';
 import { audit } from "../audit";
 import { isReservationLocked } from "./utils";
 import {
@@ -1502,6 +1503,17 @@ export function registerReservationsRoutes(app: Express) {
     }
   });
 
+  app.get('/api/reservations/:id/operational-checkout', requireAuth, async (req,res)=>{
+    try { res.setHeader('Cache-Control','private, no-store'); res.json(await operationalCheckoutReview(req.params.id)); }
+    catch(error:any){res.status(error.statusCode||500).json({error:error.message||'No se pudo revisar la salida.'});}
+  });
+  app.post('/api/reservations/:id/operational-checkout', requireAuth, async (req,res)=>{
+    try {
+      const result=await completeOperationalCheckout(req.params.id,req.body,req.user||{});
+      if(!result.alreadyClosed && result.cleanRoom)storage.createCheckoutCleaningTask(result.roomId).catch(error=>console.error('[operational-checkout] limpieza:',error));
+      res.json(result);
+    }catch(error:any){res.status(error.statusCode||500).json({error:error.message||'No se pudo confirmar la salida.',notApplied:[400,404,409].includes(error.statusCode)});}
+  });
   app.post("/api/reservations/:id/check-out-to-account", requireAuth, async (req, res) => {
     try {
       assertFinancialSchemaReady();
@@ -1546,7 +1558,7 @@ export function registerReservationsRoutes(app: Express) {
       const diffDays = Math.round((coMs - todayMs) / (1000 * 60 * 60 * 24));
       const isHistorical = diffDays < -1;
 
-      if (diffDays > 1) {
+      if (diffDays > 1 && reservation.status !== "checked_in") {
         return res.status(400).json({ error: `No se puede hacer check-out: la fecha de salida es ${formatDisplayDate(checkOutDate)} y hoy es ${formatDisplayDate(today)}` });
       }
 

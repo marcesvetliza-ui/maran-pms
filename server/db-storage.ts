@@ -1383,7 +1383,8 @@ export class DatabaseStorage implements IStorage {
       delete safeReservation._inventoryOverrideTentativeGroupWarning;
       const inventoryRelevant = ["roomId", "roomTypeId", "checkInDate", "checkOutDate", "status"]
         .some(key => Object.prototype.hasOwnProperty.call(safeReservation, key));
-      if (inventoryRelevant && finalRoomId && finalCheckIn && finalCheckOut) {
+      // Departure releases occupancy; it does not require availability through the contracted departure.
+      if (inventoryRelevant && finalStatus !== "checked_out" && finalRoomId && finalCheckIn && finalCheckOut) {
         const physicalFrom = (reservation as any).roomHistory?.at(-1)?.to || existing.roomHistory?.at(-1)?.to || finalCheckIn;
         const physicalConflict = await this.checkOverbooking(finalRoomId, physicalFrom, finalCheckOut, id);
         if (physicalConflict) {
