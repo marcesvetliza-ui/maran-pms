@@ -85,6 +85,8 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/App";
 import type { RoomWithType, RoomType, InsertRoom, RoomStatus, BedConfig, ChargeType } from "@shared/schema";
 import { useBedCatalog } from "@/hooks/use-bed-catalog";
+import { RoomTypeFormDialog } from "@/components/room-type-form-dialog";
+import { isXeniaPmsQa } from "@/components/xenia-pms-context";
 
 // Roles que pueden crear/editar habitaciones y gestionar cargos
 // Etapa 3 del ABM de usuarios: mismo array de roles de antes, ahora vía
@@ -916,6 +918,7 @@ export default function RoomsPage() {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState<RoomWithType | undefined>();
   const [maintenanceTarget, setMaintenanceTarget] = useState<RoomWithType | null>(null);
   const [maintenanceDescription, setMaintenanceDescription] = useState("");
@@ -1014,6 +1017,7 @@ export default function RoomsPage() {
 
   const { data: workOrders } = useQuery<any[]>({
     queryKey: ["/api/maintenance/work-orders"],
+    enabled: !isXeniaPmsQa,
   });
 
   const { data: allReservations = [] } = useQuery<any[]>({
@@ -1176,6 +1180,10 @@ export default function RoomsPage() {
           </div>
           {canManage && activeTab === "inventario" && (
             <>
+              <Button variant="outline" size="sm" onClick={() => setTypeDialogOpen(true)} data-testid="button-new-room-type">
+                <Plus className="mr-2 h-4 w-4" />
+                Nuevo tipo de habitación
+              </Button>
               <Button variant="outline" size="sm" onClick={() => setChargesSheetOpen(true)} data-testid="button-charge-types">
                 <ReceiptText className="mr-2 h-4 w-4" />
                 Cargos en habitaciones
@@ -1494,12 +1502,14 @@ export default function RoomsPage() {
             <p className="text-muted-foreground mb-4">
               {searchQuery || statusFilter !== "all" || typeFilter !== "all"
                 ? "No se encontraron habitaciones con los filtros aplicados."
-                : "Comienza agregando la primera habitación del hotel."}
+                : !roomTypes?.length
+                  ? "Primero creá un tipo de habitación; después podrás agregar las habitaciones del hotel."
+                  : "Comienza agregando la primera habitación del hotel."}
             </p>
-            {!searchQuery && statusFilter === "all" && typeFilter === "all" && (
-              <Button onClick={handleNewRoom}>
+            {canManage && !searchQuery && statusFilter === "all" && typeFilter === "all" && (
+              <Button onClick={() => roomTypes?.length ? handleNewRoom() : setTypeDialogOpen(true)}>
                 <Plus className="mr-2 h-4 w-4" />
-                Agregar Primera Habitación
+                {roomTypes?.length ? "Agregar Primera Habitación" : "Crear primer tipo de habitación"}
               </Button>
             )}
           </CardContent>
@@ -1507,6 +1517,7 @@ export default function RoomsPage() {
       )}
 
       </>}
+      {canManage && <RoomTypeFormDialog open={typeDialogOpen} onOpenChange={setTypeDialogOpen} />}
       {/* Room Form Dialog */}
       <RoomFormDialog
         room={selectedRoom}
