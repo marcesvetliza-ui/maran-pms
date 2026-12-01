@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "wouter";
 import { useMutation } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -274,19 +275,17 @@ export function GroupBlocksTable({
                             const name = passengerNames(group.id, full);
                             const fullLabel = `Hab. ${full.room?.roomNumber || "Sin asignar"} · ${name.full}${r.status === "checked_out" ? " · Salida" : ""}`;
                             return (
-                              <a
+                              <Link
                                 className="block truncate text-xs leading-5 text-primary hover:underline"
                                 key={r.id}
                                 href={`/reservations?view=${r.id}`}
-                                target="_blank"
-                                rel="noreferrer"
                                 title={fullLabel}
                                 aria-label={fullLabel}
                               >
                                 Hab. {full.room?.roomNumber || "Sin asignar"} ·{" "}
                                 {name.short}
                                 {r.status === "checked_out" ? " · Salida" : ""}
-                              </a>
+                              </Link>
                             );
                           })}
                         </CollapsibleContent>

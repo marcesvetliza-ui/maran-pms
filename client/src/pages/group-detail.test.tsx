@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const GROUP_ID = "group-payment-dialog-mode-ui-001";
 const RESERVATION_ID = "reservation-payment-dialog-mode-ui-001";
 
-const { apiRequestMock } = vi.hoisted(() => ({
+const { apiRequestMock, navigateMock } = vi.hoisted(() => ({
   apiRequestMock: vi.fn(),
+  navigateMock: vi.fn(),
 }));
 
 let creditAdvancePermitted = false;
@@ -29,7 +30,7 @@ vi.mock("wouter", async () => {
   return {
     ...actual,
     useParams: () => ({ id: GROUP_ID }),
-    useLocation: () => ["/groups/" + GROUP_ID, vi.fn()],
+    useLocation: () => ["/groups/" + GROUP_ID, navigateMock],
   };
 });
 
@@ -163,6 +164,35 @@ describe("Pago Grupal dialog entry-point modes", () => {
     }));
 
     apiRequestMock.mockImplementation(async () => jsonResponse({ success: true }));
+  });
+
+  it.each(["row", "detail button"])("opens a group reservation from its %s without creating a new tab", async entry => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const user = userEvent.setup(); renderPage();
+      await user.click(await screen.findByTestId("tab-reservations"));
+      await user.click(screen.getByTestId(`${entry === "row" ? "row-reservation" : "button-view-reservation"}-${RESERVATION_ID}`));
+      expect(navigateMock).toHaveBeenCalledExactlyOnceWith(`/reservations?view=${RESERVATION_ID}`);
+      expect(open).not.toHaveBeenCalled();
+      expect(apiRequestMock.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
+    } finally { open.mockRestore(); }
+  });
+
+  it("opens the full reservation from the group folio in the current tab", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      masterFixtureForTest = { ...MASTER_FOLIO_FIXTURE, rooms: [{
+        reservationId: RESERVATION_ID, roomNumber: "101", guestName: "Gómez Ana", nights: 5,
+        accommodation: 125.5, extras: 0, individualBalance: 0, charges: [], individualPayments: [],
+      }] };
+      const user = userEvent.setup(); renderPage();
+      await user.click(await screen.findByTestId("tab-folio"));
+      await user.click(await screen.findByTestId(`button-expand-room-${RESERVATION_ID}`));
+      await user.click(screen.getByRole("button", { name: "Ver reserva completa" }));
+      expect(navigateMock).toHaveBeenCalledExactlyOnceWith(`/reservations?view=${RESERVATION_ID}`);
+      expect(open).not.toHaveBeenCalled();
+      expect(apiRequestMock.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
+    } finally { open.mockRestore(); }
   });
 
   it('retries a preserved group receipt inside the payment dialog, without preparing a new collection',async()=>{
