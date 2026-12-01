@@ -1,6 +1,6 @@
 # Recursos Humanos · Legajos, novedades y documentación
 
-RRHH se abre desde **Operaciones → Recursos Humanos**. Esta entrega cubre legajos, solicitudes y seguimiento administrativo. El PMS conserva las asignaciones de Housekeeping y Mantenimiento por separado. Una cuenta del PMS es opcional para tener legajo.
+RRHH se abre desde **Operaciones → Recursos Humanos**, inicialmente en el resumen del día. El dashboard, contratos, turnos y asistencia se describen en [Dashboard y asistencia](rrhh-dashboard-asistencia.md). Esta entrega cubre legajos, solicitudes y seguimiento administrativo. El PMS conserva las asignaciones de Housekeeping y Mantenimiento por separado. Una cuenta del PMS es opcional para tener legajo.
 
 ## Empezar
 
@@ -55,13 +55,11 @@ El servidor valida los permisos y el alcance. La API marca las respuestas como n
 
 `server/hr/schema.ts` contiene la migración incremental e idempotente, ejecutada por `runMigrations` y el bootstrap de CI. Crea el esquema `hr_private` con tablas exclusivas de RRHH y revoca el acceso de `PUBLIC`. El rol técnico del PMS necesita poder crear el esquema en el primer arranque de revisión. La migración no importa personal ni modifica tablas operativas. El catálogo existente inicializa los permisos de RRHH sin sobrescribir permisos previamente configurados.
 
-El backup general del PMS exporta el esquema `public` y puede enviarse por correo. RRHH tiene un circuito independiente de copias cifradas y prueba de restauración de sus siete tablas. Antes de habilitar datos reales, configurar su volumen persistente privado y su clave de recuperación según [Respaldo privado de RRHH](rrhh-respaldo-privado.md). La API impide escrituras de RRHH mientras no exista una copia reciente guardada y verificada; los demás módulos no cambian. La recuperación exige un destino RRHH vacío y las cuentas del PMS conciliadas. Revisar también el respaldo externo del volumen, la custodia separada de claves y la retención laboral.
+El backup general del PMS exporta el esquema `public` y puede enviarse por correo. RRHH tiene un circuito independiente de copias cifradas y prueba de restauración de sus tablas exclusivas. Antes de habilitar datos reales, configurar su volumen persistente privado y su clave de recuperación según [Respaldo privado de RRHH](rrhh-respaldo-privado.md). La API impide escrituras de RRHH mientras no exista una copia reciente guardada y verificada; los demás módulos no cambian. La recuperación exige un destino RRHH vacío y las cuentas del PMS conciliadas. Revisar también el respaldo externo del volumen, la custodia separada de claves y la retención laboral.
 
 ## Próximas etapas
 
-- **Turnos.** Incorporar reglas de horario previsto con vigencia por persona y sector. Modelar intervalos locales, cruces de medianoche, rotación y múltiples tramos para turnos cortados.
-- **Asistencia.** Persistir fichadas originales de forma inmutable con fecha, hora, origen y referencia externa. Guardar correcciones como eventos separados con actor, motivo, aprobación y referencia a la ficha. Distinguir horario previsto, tiempo registrado, tiempo computado y novedades aprobadas.
-- **Importación y fichador.** Inventariar marca/modelo, programa, formato de exportación y zona horaria. Empezar con un archivo de prueba sanitizado y una importación con vista previa, filas rechazadas e idempotencia por fuente/referencia. El dispositivo USB y el software existente quedan fuera de esta entrega.
+- **Dashboard, turnos y asistencia.** Incorporados en la ampliación documentada en [Dashboard y asistencia](rrhh-dashboard-asistencia.md). La conexión física del lector depende de confirmar su exportación real; no se presume activa.
 - **Cierres y estudio.** Guardar un cierre mensual versionado con diferencias, aprobaciones, reapertura auditada y exportación específica al estudio. Validar formato y tratamiento de correcciones antes de automatizar.
 - Se difieren liquidación, trámites oficiales, recibos firmados, tratamiento biométrico y decisiones automatizadas. Las tareas del PMS no generan fichadas.
 

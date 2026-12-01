@@ -80,5 +80,52 @@ export async function ensureHrSchema() {
       created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS hr_events_employee_idx ON hr_private.events(employee_id,id DESC);
+
+    CREATE TABLE IF NOT EXISTS hr_private.contracts (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      data jsonb NOT NULL, version integer NOT NULL DEFAULT 0,
+      active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS hr_contracts_employee_idx ON hr_private.contracts(employee_id);
+    CREATE TABLE IF NOT EXISTS hr_private.shifts (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      starts_at timestamptz NOT NULL, ends_at timestamptz NOT NULL CHECK(ends_at>starts_at),
+      note text NOT NULL DEFAULT '', cancelled boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS hr_shifts_employee_idx ON hr_private.shifts(employee_id,starts_at);
+    CREATE TABLE IF NOT EXISTS hr_private.clock_sources (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL,
+      token_hash text NOT NULL UNIQUE, active boolean NOT NULL DEFAULT true,
+      last_received_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.clock_identities (
+      source_id uuid NOT NULL REFERENCES hr_private.clock_sources(id),
+      external_code text NOT NULL, employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      PRIMARY KEY(source_id,external_code), UNIQUE(source_id,employee_id)
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.clock_events (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      source_id uuid NOT NULL REFERENCES hr_private.clock_sources(id),
+      employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      external_id text NOT NULL, external_code text NOT NULL, occurred_at timestamptz NOT NULL,
+      direction text NOT NULL CHECK(direction IN ('in','out')),
+      received_at timestamptz NOT NULL DEFAULT now(), UNIQUE(source_id,external_id),
+      UNIQUE(source_id,external_code,occurred_at,direction)
+    );
+    CREATE INDEX IF NOT EXISTS hr_clock_events_employee_idx ON hr_private.clock_events(employee_id,occurred_at);
+    CREATE TABLE IF NOT EXISTS hr_private.clock_adjustments (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      target_id uuid REFERENCES hr_private.clock_events(id),
+      occurred_at timestamptz, direction text CHECK(direction IN ('in','out')),
+      reason text NOT NULL, state text NOT NULL DEFAULT 'pendiente' CHECK(state IN ('pendiente','aprobada','rechazada','revocada')),
+      actor_id varchar NOT NULL, decided_by varchar, created_at timestamptz NOT NULL DEFAULT now(),
+      CHECK((occurred_at IS NULL)=(direction IS NULL)), CHECK(target_id IS NOT NULL OR occurred_at IS NOT NULL)
+    );
+    CREATE INDEX IF NOT EXISTS hr_clock_adjustments_employee_idx ON hr_private.clock_adjustments(employee_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS hr_clock_adjustments_target_idx ON hr_private.clock_adjustments(target_id) WHERE state IN ('pendiente','aprobada');
   `);
 }

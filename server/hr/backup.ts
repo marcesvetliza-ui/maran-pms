@@ -71,9 +71,59 @@ const columns = {
     "data",
     "created_at",
   ],
+  contracts: ["id", "employee_id", "data", "version", "active", "created_at"],
+  shifts: [
+    "id",
+    "employee_id",
+    "starts_at",
+    "ends_at",
+    "note",
+    "cancelled",
+    "created_at",
+  ],
+  clock_sources: [
+    "id",
+    "name",
+    "token_hash",
+    "active",
+    "last_received_at",
+    "created_at",
+  ],
+  clock_identities: ["source_id", "external_code", "employee_id"],
+  clock_events: [
+    "id",
+    "source_id",
+    "employee_id",
+    "external_id",
+    "external_code",
+    "occurred_at",
+    "direction",
+    "received_at",
+  ],
+  clock_adjustments: [
+    "id",
+    "employee_id",
+    "target_id",
+    "occurred_at",
+    "direction",
+    "reason",
+    "state",
+    "actor_id",
+    "decided_by",
+    "created_at",
+  ],
 } as const;
 const names = Object.keys(columns) as Array<keyof typeof columns>;
+const legacyNames = names.slice(0, 7);
 const relations = [
+  ["contracts", "employee_id", "employees"],
+  ["shifts", "employee_id", "employees"],
+  ["clock_identities", "source_id", "clock_sources"],
+  ["clock_identities", "employee_id", "employees"],
+  ["clock_events", "source_id", "clock_sources"],
+  ["clock_events", "employee_id", "employees"],
+  ["clock_adjustments", "employee_id", "employees"],
+  ["clock_adjustments", "target_id", "clock_events"],
   ["links", "employee_id", "employees"],
   ["notes", "employee_id", "employees"],
   ["submissions", "employee_id", "employees"],
@@ -84,7 +134,7 @@ const rowSchema = z.record(z.string().nullable());
 const payloadSchema = z
   .object({
     format: z.literal("maran-hr"),
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     createdAt: z.string().datetime(),
     users: z.array(
       z.object({ id: z.string(), username: z.string().nullable() }).strict(),
@@ -208,12 +258,15 @@ export function hrBackupStatus(): HrBackupStatus {
 function validatePayload(raw: unknown): Payload {
   const payload = payloadSchema.parse(raw);
   const snapshot = payload.snapshot;
+  const expectedNames = payload.version === 1 ? legacyNames : names;
   if (
-    new Set(snapshot.tables.map((t) => t.name)).size !== names.length ||
-    snapshot.tables.length !== names.length
+    new Set(snapshot.tables.map((t) => t.name)).size !== expectedNames.length ||
+    snapshot.tables.length !== expectedNames.length
   )
     throw new Error("Respaldo de RRHH incompleto");
   for (const table of snapshot.tables) {
+    if (!expectedNames.includes(table.name))
+      throw new Error("Versión de respaldo incompatible");
     if (
       JSON.stringify(table.columns) !== JSON.stringify(columns[table.name]) ||
       table.rows.some(
@@ -225,12 +278,14 @@ function validatePayload(raw: unknown): Payload {
       throw new Error("Estructura de respaldo incompatible");
   }
   // Never execute SQL definitions supplied by a backup file.
-  snapshot.foreignKeys = relations.map(([table, column, parent]) => ({
-    table,
-    parent,
-    name: `${table}_${column}_fkey`,
-    definition: "",
-  }));
+  snapshot.foreignKeys = relations
+    .filter(([table]) => expectedNames.includes(table))
+    .map(([table, column, parent]) => ({
+      table,
+      parent,
+      name: `${table}_${column}_fkey`,
+      definition: "",
+    }));
   if (Date.parse(payload.createdAt) > Date.now() + 60_000)
     throw new Error("Fecha de respaldo inválida");
   return payload;
@@ -316,7 +371,7 @@ async function capture(client: PoolClient): Promise<Payload> {
   }
   const ids = (
     await client.query(
-      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario'",
+      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario' UNION SELECT actor_id AS id FROM hr_private.events UNION SELECT actor_id AS id FROM hr_private.clock_adjustments UNION SELECT decided_by AS id FROM hr_private.clock_adjustments WHERE decided_by IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.employees WHERE data->>'responsibleId' IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.notes WHERE data->>'responsibleId' IS NOT NULL",
     )
   ).rows.map((row) => String(row.id));
   const users = ids.length
@@ -329,7 +384,7 @@ async function capture(client: PoolClient): Promise<Payload> {
     : [];
   const payload = {
     format: "maran-hr",
-    version: 1,
+    version: 2,
     createdAt: new Date().toISOString(),
     users: ids.map((id) => ({
       id,
@@ -389,7 +444,7 @@ export async function verifyHrBackup(file: Buffer, key: Buffer) {
     await client.query(renderBackupSql(payload.snapshot, schema, false, true));
     await compare(client, payload, schema);
     return {
-      tables: names.length,
+      tables: payload.snapshot.tables.length,
       rows: payload.snapshot.tables.reduce((sum, t) => sum + t.rows.length, 0),
       createdAt: payload.createdAt,
     };
