@@ -1,5 +1,6 @@
 import {ReubicarAction} from "@/components/reubicar-dialog";
 import { planningMoveDates } from "@/lib/planning-move";
+import { blocksPlanningMove } from "@shared/planning-room-occupancy";
 import { formatDisplayDate } from "@shared/date-display";
 import {PreparationBadge} from "@/components/housekeeping-preparation";
 import { useState, useEffect, useRef, Fragment, forwardRef, useMemo } from "react";
@@ -386,6 +387,7 @@ export default function PlanningPage() {
 
     for (const [cellDay, existingResId] of Object.entries(data.cellReservations[toRoomId] || {})) {
       if (existingResId === reservationId) continue;
+      if (!blocksPlanningMove(data.reservations[existingResId]?.status)) continue;
       if (cellDay >= newCheckIn && cellDay < newCheckOut) {
         toast({
           title: "Habitación ocupada",
