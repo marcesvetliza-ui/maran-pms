@@ -1,3 +1,4 @@
+import { normalizeGroupPaymentRows } from "@shared/groupRetentions";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
@@ -363,12 +364,13 @@ export async function prepareRoomInvoiceBatch(
               "cheque",
               "echeq",
             ]);
-            const rows = raw.map((r) => ({
+            const rows = normalizeGroupPaymentRows(raw.map((r) => ({
               method: r.method,
               amount: Number(r.amount).toFixed(2),
               reference: String(r.reference || "").trim(),
               ...(r.retention ? { retention: r.retention } : {}),
-            }));
+              ...(r.retentions ? { retentions: r.retentions } : {}),
+            })));
             if (
               rows.some(
                 (r) =>
@@ -376,12 +378,7 @@ export async function prepareRoomInvoiceBatch(
                   !Number.isFinite(Number(r.amount)) ||
                   Number(r.amount) < 0 ||
                   !r.reference ||
-                  r.reference.length > 500 ||
-                  (r.retention &&
-                    (!["iibb", "ganancias"].includes(r.retention.tipo) ||
-                      !Number.isFinite(Number(r.retention.monto)) ||
-                      Number(r.retention.monto) <= 0 ||
-                      r.method === "cuenta_corriente")),
+                  r.reference.length > 500,
               ) ||
               rows.reduce(
                 (n, r) => n + cents(r.amount) + cents(r.retention?.monto || 0),

@@ -1,4 +1,5 @@
 import { assertGroupRestoreReviewed } from "./groupReservationRestoreGuard";
+import { normalizeGroupPaymentRows, groupRetentionSummary, splitGroupRetentions, type GroupRetention, type GroupRetentionSummary } from "@shared/groupRetentions";
 import { assertRoomBatchPayment } from './groupRoomInvoiceBatch';
 import { voidReservationPaymentWithLedger } from "./reservationPaymentVoid";
 import { restaurantTablePlacement } from '@shared/restaurant-layout';
@@ -3297,7 +3298,7 @@ export class DatabaseStorage implements IStorage {
     paymentRequest?: import("./reservationPaymentRequest").ReservationPaymentRequest;
     groupId: string;
     destination: GroupPaymentDestination;
-    paymentRows: Array<{ method: string; amount: string; reference?: string; retention?: { tipo: string; monto: number } | null }>;
+    paymentRows: Array<{ method: string; amount: string; reference?: string; retention?: GroupRetentionSummary | null; retentions?: GroupRetention[] }>;
     date: string;
     reference?: string | null;
     distribution: string;
@@ -3320,6 +3321,7 @@ export class DatabaseStorage implements IStorage {
     closeReservationIds?: string[];
   }): Promise<{ groupPayment: GroupPayment; reservationPayments: Payment[]; closedReservations?: { processed: number; checkedIn: number; confirmed: number } }> {
     assertFinancialSchemaReady();
+    input = { ...input, paymentRows: normalizeGroupPaymentRows(input.paymentRows) };
     const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
     const cents = (value: number | string) => Math.round((parseFloat(String(value)) || 0) * 100);
     const splitAcrossCapacities = (total: number, capacities: number[]) => {
@@ -3450,7 +3452,7 @@ export class DatabaseStorage implements IStorage {
         }
       }
 
-      const rows = input.paymentRows.filter((row) => cents(row.amount) > 0);
+      const rows = input.paymentRows.filter((row) => cents(row.amount) + cents(row.retention?.monto || 0) > 0);
       if (input.concepts != null && !Array.isArray(input.concepts)) {
         throw invalid("Los conceptos del cobro deben ser una lista válida.");
       }
@@ -3767,21 +3769,11 @@ export class DatabaseStorage implements IStorage {
       // distribution), the retención must be split in the same proportion so
       // each room payment's note reflects its own neto/retención share
       // instead of the row's full retención.
-      const retentionByMethod = new Map<string, number[]>();
+      const retentionByMethod = new Map<string, GroupRetention[][]>();
       rows.forEach((row, methodIndex) => {
         if (!row.retention || row.method === "cuenta_corriente") return;
-        const rowCents = grossRowCents[methodIndex];
-        const retentionCents = Math.round((row.retention.monto || 0) * 100);
-        if (rowCents <= 0 || retentionCents <= 0) return;
         const grossSplit = allocationByMethod.get(`${methodIndex}`) || [];
-        let remainingRetentionCents = retentionCents;
-        const split = grossSplit.map((shareCents, index) => {
-          if (index === grossSplit.length - 1) return remainingRetentionCents;
-          const share = Math.round((retentionCents * shareCents) / rowCents);
-          remainingRetentionCents -= share;
-          return share;
-        });
-        retentionByMethod.set(`${methodIndex}`, split);
+        retentionByMethod.set(`${methodIndex}`, splitGroupRetentions(row.retention, grossSplit));
       });
 
       // A retención withheld on the portion of the payment allocated to a
@@ -3795,9 +3787,10 @@ export class DatabaseStorage implements IStorage {
         if (!allocation.reservationId.startsWith("__")) return;
         rows.forEach((row, methodIndex) => {
           if (!row.retention || row.method === "cuenta_corriente") return;
-          const shareCents = retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || 0;
-          if (shareCents <= 0) return;
-          unassignedRetentionCents.set(row.retention.tipo, (unassignedRetentionCents.get(row.retention.tipo) || 0) + shareCents);
+          for (const item of retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || []) {
+            const shareCents = cents(item.monto);
+            unassignedRetentionCents.set(item.tipo, (unassignedRetentionCents.get(item.tipo) || 0) + shareCents);
+          }
         });
       });
       const retentionDetail = Array.from(unassignedRetentionCents.entries())
@@ -4022,9 +4015,10 @@ export class DatabaseStorage implements IStorage {
           // Stored in the same { retencion: { tipo, monto, neto } } shape the
           // single-reservation billing flow already writes, so any future
           // reader of payments.notes keeps working unchanged.
-          const retentionShareCents = retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || 0;
+          const retained = groupRetentionSummary(retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || []);
+          const retentionShareCents = cents(retained?.monto || 0);
           const notes = retentionShareCents > 0
-            ? JSON.stringify({ retencion: { tipo: row.retention!.tipo, monto: retentionShareCents / 100, neto: (appliedCents - retentionShareCents) / 100 } })
+            ? JSON.stringify({ retencion: { ...retained, neto: (appliedCents - retentionShareCents) / 100 } })
             : null;
           const [created] = await tx.insert(payments).values({
             reservationId: allocation.reservationId,

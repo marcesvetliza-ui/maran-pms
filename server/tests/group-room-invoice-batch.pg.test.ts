@@ -457,7 +457,7 @@ suite("one group receipt and independently recoverable room invoices", () => {
       ).rows,
     ).toHaveLength(0);
   });
-  it("preserves split tenders and retentions while fiscal documentation creates no additional collection", async () => {
+  it.each([false, true])("preserves split tenders and retentions while fiscal documentation creates no additional collection (multiple=%s)", async multiple => {
     const f = await fixture(),
       view = await request(f.path + "/preview", f.draft);
     const made = await request(f.path, {
@@ -471,7 +471,7 @@ suite("one group receipt and independently recoverable room invoices", () => {
           method: "transferencia",
           amount: "132",
           reference: "Synthetic transfer",
-          retention: { tipo: "iibb", monto: 10 },
+          ...(multiple ? { retentions: [{ tipo: "suss", monto: 4 }, { tipo: "thispys", monto: 6 }] } : { retention: { tipo: "iibb", monto: 10 } }),
         },
       ],
     });
