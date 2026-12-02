@@ -1,4 +1,5 @@
 import { registerGroupBlockLifecycleRoutes } from "./group-block-lifecycle";
+import { normalizeGroupPaymentRows, groupRetentionItems, groupRetentionLabel, type GroupRetentionSummary } from "@shared/groupRetentions";
 import { registerGroupRoomInvoiceBatchRoutes } from './group-room-invoice-batches';
 import { parseGroupCreditAdvanceConfirmation } from "@shared/groupCreditAdvance";
 import { associateReservationBlock } from '../groupBlockAssignments';
@@ -45,13 +46,13 @@ import { moneyCents } from "@shared/nightlyPricing";
 // same shape the single-reservation billing flow writes. Every group view
 // that lists individual payments must parse and surface it, or the withheld
 // amount stays invisible outside the database.
-function parsePaymentRetention(notes: unknown): { tipo: string; monto: number } | null {
+function parsePaymentRetention(notes: unknown): GroupRetentionSummary | null {
   if (!notes) return null;
   try {
     const parsed = typeof notes === "string" ? JSON.parse(notes) : notes;
     const ret = (parsed as any)?.retencion;
     if (!ret || !Number(ret.monto)) return null;
-    return { tipo: String(ret.tipo || ""), monto: Number(ret.monto) || 0 };
+    return { tipo: String(ret.tipo || ""), monto: Number(ret.monto) || 0, ...(ret.detalle ? { detalle: groupRetentionItems(ret) } : {}) };
   } catch {
     return null;
   }
@@ -155,26 +156,8 @@ function parentAllocationsByReservation(groupPayments: any[]): Map<string, numbe
 // crediting — the same convention the single-reservation Prefactura flow
 // already uses (payments.amount = cash + retención, notes keeps the split).
 // Reject malformed payloads here instead of trusting the client.
-function validateAndNormalizePaymentRows<T extends { method: string; retention?: any }>(rows: T[]): T[] {
-  return rows.map((row) => {
-    const amount = Number((row as any).amount);
-    if (!Number.isFinite(amount) || amount < 0) {
-      throw Object.assign(new Error("Cada importe de cobro debe ser un número mayor o igual a cero."), { statusCode: 400 });
-    }
-    if (row.retention == null) return { ...row, retention: undefined };
-    if (row.method === "cuenta_corriente") {
-      throw Object.assign(new Error("Las retenciones no aplican a pagos por Cuenta Corriente."), { statusCode: 400 });
-    }
-    const tipo = row.retention.tipo;
-    const monto = Number(row.retention.monto);
-    if (tipo !== "iibb" && tipo !== "ganancias") {
-      throw Object.assign(new Error("Tipo de retención inválido."), { statusCode: 400 });
-    }
-    if (!Number.isFinite(monto) || monto <= 0) {
-      throw Object.assign(new Error("El monto de la retención debe ser un número positivo."), { statusCode: 400 });
-    }
-    return { ...row, retention: { tipo, monto } };
-  });
+function validateAndNormalizePaymentRows<T extends { method: string; amount: string; retention?: any; retentions?: any }>(rows: T[]): T[] {
+  return normalizeGroupPaymentRows(rows);
 }
 
 function paymentRowsGrossTotal(rows: Array<{ amount: string; retention?: { monto: number } | null }>): number {
@@ -236,12 +219,12 @@ function validateGroupPaymentEvidence(
   if (!supportedGroupReceiptTypes.has(normalizedReceiptType)) {
     throw Object.assign(new Error("Tipo de comprobante no admitido para cobros grupales."), { statusCode: 400 });
   }
-  if (!rows.some((row) => Number(row.amount) > 0)) {
+  if (!rows.some((row) => Number(row.amount) + Number((row as any).retention?.monto || 0) > 0)) {
     throw Object.assign(new Error("Debe informar al menos un detalle de cobro con importe positivo."), { statusCode: 400 });
   }
   const isFiscal = ["factura_a", "factura_b", "factura_mipyme_a", "factura_mipyme_b", "factura_t"].includes(normalizedReceiptType);
   for (const row of rows) {
-    if (!isFiscal && Number(row.amount) > 0 && !String(row.reference || "").trim()) {
+    if (!isFiscal && (Number(row.amount) > 0 || Number((row as any).retention?.monto || 0) > 0) && !String(row.reference || "").trim()) {
       throw Object.assign(new Error("Cada medio de pago debe incluir una referencia no vacía."), { statusCode: 400 });
     }
   }
@@ -1854,8 +1837,7 @@ export function registerGroupsRoutes(app: Express) {
       // retention lives on the parent. Combine them only for presentation.
       const roomRetentions = ledger.flatMap((line) => line.payments
         .filter((row: any) => row.groupPaymentId === payment.id)
-        .map((row: any) => parsePaymentRetention(row.notes))
-        .filter((retention): retention is { tipo: string; monto: number } => Boolean(retention)));
+        .flatMap((row: any) => groupRetentionItems(parsePaymentRetention(row.notes))));
       const pdf = await generateGroupPaymentReceiptPdf({
         receiptNumber: (payment as any).receiptNumber ?? null,
         legacyId: payment.id,
@@ -2831,12 +2813,12 @@ export function registerGroupsRoutes(app: Express) {
             y += 12;
 
             // Retención (IIBB/Ganancias) withheld by the payer on this payment
-            if (pmt.retention && pmt.retention.monto > 0) {
+            for (const ret of groupRetentionItems(pmt.retention)) {
               if (y > 740) { doc.addPage(); y = 40; }
-              const retLabel = pmt.retention.tipo === "iibb" ? "Ret. IIBB" : pmt.retention.tipo === "ganancias" ? "Ret. Ganancias" : `Ret. ${pmt.retention.tipo}`;
+              const retLabel = `Ret. ${groupRetentionLabel(ret.tipo)}`;
               doc.fontSize(7.2).font("Helvetica-Oblique").fillColor("#b45309")
                 .text(`    ↳ ${retLabel}`, 90, y, { width: 300 })
-                .text(`$${pmt.retention.monto.toLocaleString("es-AR")}`, 505, y, { align: "right", width: 50 });
+                .text(`$${ret.monto.toLocaleString("es-AR")}`, 505, y, { align: "right", width: 50 });
               doc.fillColor("#000000");
               y += 11;
             }
@@ -2960,7 +2942,7 @@ export function registerGroupsRoutes(app: Express) {
           }
           for (const ret of parseGroupPaymentRetentions((p as any).retentionDetail)) {
             if (y > 740) { doc.addPage(); y = 40; }
-            const retLabel = ret.tipo === "iibb" ? "Ret. IIBB" : ret.tipo === "ganancias" ? "Ret. Ganancias" : `Ret. ${ret.tipo}`;
+            const retLabel = `Ret. ${groupRetentionLabel(ret.tipo)}`;
             doc.fontSize(7.2).font("Helvetica-Oblique").fillColor("#b45309")
               .text(`    ↳ ${retLabel}`, 60, y, { width: 300 })
               .text(`$${ret.monto.toLocaleString("es-AR")}`, 455, y, { align: "right", width: 100 });

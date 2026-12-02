@@ -1,6 +1,7 @@
 import { assertClosedStayInvoiceRequest } from "./closedStayInvoice";
 import { registerAdvanceInvoiceReviewRoute } from "./registeredAdvanceInvoiceReview";
 import { assertNewGroupCollectionPreflight } from './groupCollectionPreflight';
+import { groupRetentionTotals } from "@shared/groupRetentions";
 import { assertRoomBatchInvoice } from '../groupRoomInvoiceBatch';
 import { groupRoomAdvanceInvoicePreview } from './groupRoomAdvanceInvoice';
 import {isStandaloneSpaCashReceipt,settleStandaloneSpaCashReceipt} from './spaReceiptSettlement';
@@ -3271,23 +3272,7 @@ export function registerBillingRoutes(app: Express) {
               numberOfGuests: rsv.numberOfGuests ?? null,
             };
           }
-          // Extract retention amounts from payment notes JSON
-          // Format: { retencion: { tipo: "iibb"|"ganancias", monto: number, neto: number } }
-          let retIibb = 0, retGanancias = 0, retIva = 0;
-          for (const p of (pmts ?? [])) {
-            if (!p.notes) continue;
-            try {
-              const parsed = typeof p.notes === "string" ? JSON.parse(p.notes) : p.notes;
-              const ret = parsed?.retencion;
-              if (!ret || !ret.monto) continue;
-              if (ret.tipo === "iibb")      retIibb      += Number(ret.monto) || 0;
-              else if (ret.tipo === "ganancias") retGanancias += Number(ret.monto) || 0;
-              else if (ret.tipo === "iva")  retIva       += Number(ret.monto) || 0;
-            } catch { /* unparseable notes — skip */ }
-          }
-          if (retIibb + retGanancias + retIva > 0) {
-            retenciones = { iibb: retIibb, ganancias: retGanancias, iva: retIva };
-          }
+          retenciones = groupRetentionTotals(pmts ?? []);
         } catch { /* non-fatal — guest data is optional */ }
       } else if (factura.group_id && factura.group_payment_id) {
         // Group invoices carry no reserva_id, so the retención withheld by
@@ -3302,30 +3287,7 @@ export function registerBillingRoutes(app: Express) {
             db.execute(sql`SELECT notes FROM payments WHERE group_payment_id = ${factura.group_payment_id}`),
             db.execute(sql`SELECT retention_detail FROM group_payments WHERE id = ${factura.group_payment_id}`),
           ]);
-          let retIibb = 0, retGanancias = 0, retIva = 0;
-          for (const p of pmtRows.rows as any[]) {
-            if (!p.notes) continue;
-            try {
-              const parsed = typeof p.notes === "string" ? JSON.parse(p.notes) : p.notes;
-              const ret = parsed?.retencion;
-              if (!ret || !ret.monto) continue;
-              if (ret.tipo === "iibb")           retIibb      += Number(ret.monto) || 0;
-              else if (ret.tipo === "ganancias") retGanancias += Number(ret.monto) || 0;
-              else if (ret.tipo === "iva")       retIva       += Number(ret.monto) || 0;
-            } catch { /* unparseable notes — skip */ }
-          }
-          const retentionDetail = (gpRows.rows[0] as any)?.retention_detail;
-          if (Array.isArray(retentionDetail)) {
-            for (const ret of retentionDetail) {
-              if (!ret || !ret.monto) continue;
-              if (ret.tipo === "iibb")           retIibb      += Number(ret.monto) || 0;
-              else if (ret.tipo === "ganancias") retGanancias += Number(ret.monto) || 0;
-              else if (ret.tipo === "iva")       retIva       += Number(ret.monto) || 0;
-            }
-          }
-          if (retIibb + retGanancias + retIva > 0) {
-            retenciones = { iibb: retIibb, ganancias: retGanancias, iva: retIva };
-          }
+          retenciones = groupRetentionTotals(pmtRows.rows as any[], (gpRows.rows[0] as any)?.retention_detail);
         } catch { /* non-fatal — retención display is optional */ }
       }
 

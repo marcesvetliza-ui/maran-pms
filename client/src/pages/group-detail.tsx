@@ -1,4 +1,9 @@
 import { GroupBlockDeleteDialog, GroupReservationRestoreDialog } from "@/components/group-block-lifecycle-dialogs";
+import { GroupPaymentRetentions } from "@/components/group-payment-retentions";
+import { normalizeGroupPaymentRows, groupRetentionItems, groupRetentionLabel, type GroupRetentionInput } from "@shared/groupRetentions";
+
+type GroupPaymentRow = { method: string; amount: string; reference: string; retentions?: GroupRetentionInput[] };
+const rowRetentionsTotal = (row: GroupPaymentRow) => (row.retentions || []).reduce((sum, item) => sum + (Number(item.monto) || 0), 0);
 import { GroupRoomInvoiceDialog } from '@/components/group-room-invoice-dialog';
 import { RoomChargeHospitalityPreview,useRoomChargeHospitality } from "@/components/room-charge-hospitality";
 import { summarizeGroupBlocks,hasGroupPassenger } from '@shared/groupBlockAssignments';
@@ -924,7 +929,7 @@ export default function GroupDetailPage() {
   const [showCheckOutConfirm, setShowCheckOutConfirm] = useState(false);
   const [showRoomInvoices,setShowRoomInvoices] = useState(false);
   const [showGroupPaymentDialog, setShowGroupPaymentDialog] = useState(false);
-  const [groupPaymentRows, setGroupPaymentRows] = useState<Array<{method: string; amount: string; reference: string; retencionEnabled?: boolean; retencionTipo?: "iibb" | "ganancias"; retencionMonto?: string}>>([{method: "cash", amount: "", reference: ""}]);
+  const [groupPaymentRows, setGroupPaymentRows] = useState<GroupPaymentRow[]>([{method: "cash", amount: "", reference: ""}]);
   const [groupPaymentReceiptType, setGroupPaymentReceiptType] = useState("sin_comprobante");
   const [groupPaymentManualAmounts,setGroupPaymentManualAmounts]=useState<Record<string,string>>({});
   const [groupPaymentLeaveUnassigned,setGroupPaymentLeaveUnassigned]=useState(false);
@@ -1100,7 +1105,7 @@ export default function GroupDetailPage() {
   type GroupPaymentDialogPreset = {
     destino: "distribute" | "master";
     invoiceDistribution: "none" | "detallados";
-    rows?: Array<{ method: string; amount: string; reference: string; retencionEnabled?: boolean; retencionTipo?: "iibb" | "ganancias"; retencionMonto?: string }>;
+    rows?: GroupPaymentRow[];
     prefillReceptor?: boolean;
   };
 
@@ -1464,7 +1469,7 @@ export default function GroupDetailPage() {
   });
 
   const buildGroupPaymentDraft = () => {
-      const validRows = groupPaymentRows.filter(r => parseFloat(r.amount || "0") > 0);
+      const validRows = groupPaymentRows.filter(r => parseFloat(r.amount || "0") > 0 || (r.retentions || []).length > 0);
       if (!groupPaymentReceptorLocked) {
         throw new Error("Seleccioná y confirmá el receptor antes de registrar el pago.");
       }
@@ -1475,19 +1480,17 @@ export default function GroupDetailPage() {
         && validRows.some(row => !row.reference.trim())) {
         throw new Error("El Anticipo requiere una referencia para cada medio de pago.");
       }
-      const rowsPayload = (validRows.length > 0 ? validRows : [{ method: groupPaymentRows[0].method, amount: "0", reference: "" }])
+      const rowsPayload = normalizeGroupPaymentRows((validRows.length > 0 ? validRows : [{ method: groupPaymentRows[0].method, amount: "0", reference: "", retentions: [] }])
         .map((r) => ({
           method: r.method,
-          amount: r.amount,
+          amount: r.amount || "0",
           reference: r.reference || undefined,
-          retention: r.retencionEnabled && r.retencionTipo && parseFloat(r.retencionMonto || "0") > 0
-            ? { tipo: r.retencionTipo, monto: parseFloat(r.retencionMonto || "0") }
-            : undefined,
-        }));
+          retentions: (r.retentions || []).map(item => ({ tipo: item.tipo, monto: Number(item.monto) })),
+        })));
       const isFiscal = ["factura_a", "factura_b", "factura_t", "factura_mipyme_a", "factura_mipyme_b"].includes(groupPaymentReceiptType);
       const grossPaymentTotal = validRows.reduce((sum, row) =>
         sum + (parseFloat(row.amount || "0") || 0)
-        + (row.retencionEnabled ? (parseFloat(row.retencionMonto || "0") || 0) : 0), 0);
+        + rowRetentionsTotal(row), 0);
       if (groupPaymentCreatesCredit && !groupCreditAdvanceValid) {
         throw new Error("Revisá el permiso, el motivo y la confirmación del saldo a favor.");
       }
@@ -2007,15 +2010,15 @@ export default function GroupDetailPage() {
   const groupPaymentHasEntityData = !!groupPaymentRazonSocial.trim();
   const groupPaymentRowsTotal = groupPaymentRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
   const groupPaymentRetentionsTotal = groupPaymentRows.reduce((s, r) =>
-    s + (r.retencionEnabled ? (parseFloat(r.retencionMonto || "0") || 0) : 0), 0);
+    s + rowRetentionsTotal(r), 0);
   const groupPaymentGrossPaymentTotal = groupPaymentRowsTotal + groupPaymentRetentionsTotal;
   const groupMasterBalanceCents = masterFolio ? Math.round(Number(masterFolio.masterBalance) * 100) : NaN;
   const groupReceivedCents = Math.round(groupPaymentGrossPaymentTotal * 100);
   const groupPaymentCreatesCredit = groupPaymentDestino === "master" && !groupPaymentCloseAll
     && groupReceivedCents > 0 && groupReceivedCents > groupMasterBalanceCents;
   const groupCreditAdvanceEligible = !groupPaymentIsFiscal && !groupPaymentCloseAll
-    && supportsGroupCreditAdvance(groupPaymentRows.filter(row => Number(row.amount) > 0).map(row => ({
-      method: row.method, retention: row.retencionEnabled ? { monto: Number(row.retencionMonto || 0) } : null,
+    && supportsGroupCreditAdvance(groupPaymentRows.filter(row => Number(row.amount) > 0 || rowRetentionsTotal(row) > 0).map(row => ({
+      method: row.method, retention: rowRetentionsTotal(row) > 0 ? { monto: rowRetentionsTotal(row) } : null,
     })));
   const groupCreditAdvanceSignature = `${groupMasterBalanceCents}:${groupReceivedCents}`;
   const groupCreditAdvanceValid = canGroupCreditAdvance && groupCreditAdvanceEligible
@@ -2056,7 +2059,11 @@ export default function GroupDetailPage() {
   // an earlier advance can leave cash balance at zero while accommodation is
   // still available to document.
   const groupPaymentHasConcepts = !groupPaymentIsFiscal || groupPaymentItemsTotal > 0;
-  const groupPaymentHasRequiredPaymentSum = groupPaymentIsFiscal || groupPaymentRowsTotal > 0;
+  const groupPaymentHasRequiredPaymentSum = groupPaymentIsFiscal || groupPaymentGrossPaymentTotal > 0;
+  const groupPaymentRetentionsValid = groupPaymentRows.every(row => (row.retentions || []).every(item => {
+    const amount = Number(item.monto);
+    return Number.isFinite(amount) && amount > 0 && Number(amount.toFixed(2)) === amount;
+  }));
   const groupPaymentExceedsFiscalAvailable = groupPaymentIsFiscal
     && exceedsGroupInvoiceAvailable(groupPaymentItemsTotal, groupPaymentFiscalAvailable);
   const groupPaymentConceptsMismatchPayment = groupPaymentIsFiscal
@@ -2071,12 +2078,13 @@ export default function GroupDetailPage() {
       },
     );
   const groupPaymentHasRequiredReferences = groupPaymentIsFiscal || groupPaymentRows
-    .filter(r => parseFloat(r.amount || "0") > 0)
+    .filter(r => parseFloat(r.amount || "0") > 0 || rowRetentionsTotal(r) > 0)
     .every(r => !!r.reference.trim());
   const manualValid=groupPaymentDistribution!=='manual'||(Math.round(Object.values(groupPaymentManualAmounts).reduce((n,v)=>n+Number(v||0),0)*100)===Math.round(groupPaymentGrossPaymentTotal*100)&&Object.entries(groupPaymentManualAmounts).every(([id,v])=>Number(v||0)>=0&&Number(v||0)<=Number(folio?.reservations?.find(r=>r.reservationId===id)?.balance||0)+0.009));
   const groupPaymentCanSubmit = !pendingReceipt&&manualValid&& !groupPaymentMutation.isPending
     && (!groupPaymentCreatesCredit || groupCreditAdvanceValid)
     && groupPaymentHasRequiredPaymentSum
+    && groupPaymentRetentionsValid
     && (!groupPaymentIsFiscal || groupPaymentFiscalAvailable > 0)
     // A receiver is never optional, including an Anticipo.
     && groupPaymentReceptorLocked
@@ -2948,7 +2956,7 @@ export default function GroupDetailPage() {
                                       stored on the group_payments row itself (retentionDetail). */}
                                   {Array.isArray(gp.retentionDetail) && gp.retentionDetail.map((ret: any, retIdx: number) => {
                                     if (!ret?.monto) return null;
-                                    const retLabel = ret.tipo === "iibb" ? "Ret. IIBB" : ret.tipo === "ganancias" ? "Ret. Ganancias" : ret.tipo ? `Ret. ${ret.tipo}` : null;
+                                    const retLabel = ret.tipo ? `Ret. ${groupRetentionLabel(ret.tipo)}` : null;
                                     if (!retLabel) return null;
                                     return (
                                       <Badge key={retIdx} variant="outline" className="text-xs border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400" data-testid={`badge-retention-master-${gp.id}-${retIdx}`}>
@@ -3171,7 +3179,6 @@ export default function GroupDetailPage() {
                                           return `${ref.tipo_comprobante ?? "FAC"} ${String(ref.punto_venta ?? "").padStart(4, "0")}-${String(ref.numero ?? "").padStart(8, "0")}`;
                                         } catch { return null; }
                                       })();
-                                      const retLabel = p.retention?.tipo === "iibb" ? "Ret. IIBB" : p.retention?.tipo === "ganancias" ? "Ret. Ganancias" : p.retention?.tipo ? `Ret. ${p.retention.tipo}` : null;
                                       return (
                                         <div key={p.id} className="flex items-center justify-between px-3 py-2 text-sm">
                                           <div className="flex items-center gap-2 flex-wrap">
@@ -3182,11 +3189,11 @@ export default function GroupDetailPage() {
                                                 {invoiceBadge}
                                               </Badge>
                                             )}
-                                            {retLabel && p.retention && (
-                                              <Badge variant="outline" className="text-xs border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400" data-testid={`badge-retention-${p.id}`}>
-                                                {retLabel}: ${p.retention.monto.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                                            {groupRetentionItems(p.retention).map((ret, index) => (
+                                              <Badge key={index} variant="outline" className="text-xs border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400" data-testid={`badge-retention-${p.id}${index ? `-${index}` : ""}`}>
+                                                Ret. {groupRetentionLabel(ret.tipo)}: ${ret.monto.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
                                               </Badge>
-                                            )}
+                                            ))}
                                           </div>
                                           <span className="font-medium text-green-600">${p.amount.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</span>
                                         </div>
@@ -3558,19 +3565,18 @@ export default function GroupDetailPage() {
                         <div className="pl-4 border-l-2 border-green-500 space-y-1">
                           <p className="text-muted-foreground">Pagos:</p>
                           {res.payments.map((p: any, i: number) => {
-                            const retLabel = p.retention?.tipo === "iibb" ? "Ret. IIBB" : p.retention?.tipo === "ganancias" ? "Ret. Ganancias" : p.retention?.tipo ? `Ret. ${p.retention.tipo}` : null;
                             return (
                               <div key={i}>
                                 <div className="flex justify-between text-green-600">
                                   <span>{p.method} {p.reference && `(${p.reference})`}</span>
                                   <span>-${fmtMoney(p.amount)}</span>
                                 </div>
-                                {retLabel && p.retention && (
-                                  <div className="flex justify-between text-amber-600 text-xs pl-2">
-                                    <span>↳ {retLabel}</span>
-                                    <span>${fmtMoney(p.retention.monto)}</span>
+                                {groupRetentionItems(p.retention).map((ret, index) => (
+                                  <div key={index} className="flex justify-between text-amber-600 text-xs pl-2">
+                                    <span>↳ Ret. {groupRetentionLabel(ret.tipo)}</span>
+                                    <span>${fmtMoney(ret.monto)}</span>
                                   </div>
-                                )}
+                                ))}
                               </div>
                             );
                           })}
@@ -3926,7 +3932,7 @@ export default function GroupDetailPage() {
         if (!open) {
           // Outside-click / Escape must not silently discard a partially filled
           // payment — confirm first whenever there's anything worth losing.
-          const hasUnsavedData = groupPaymentRows.some(r => (parseFloat(r.amount) || 0) > 0)
+          const hasUnsavedData = groupPaymentRows.some(r => (parseFloat(r.amount) || 0) > 0 || (r.retentions || []).length > 0)
             || !!groupPaymentRazonSocial.trim()
             || groupPaymentItems.some(it => it.descripcion.trim() || it.precioUnitario > 0);
           if (hasUnsavedData && !window.confirm("Hay datos del pago sin guardar. ¿Cerrar de todas formas?")) {
@@ -3965,7 +3971,7 @@ export default function GroupDetailPage() {
             // unless they explicitly provide a CUIT via razón social search.
             const isEntityReceptor = groupPaymentReceptorType === "company" || groupPaymentReceptorType === "agency";
             const rowsTotal = groupPaymentRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
-            const retentionsTotal = groupPaymentRows.reduce((s, r) => s + (r.retencionEnabled ? (parseFloat(r.retencionMonto || "0") || 0) : 0), 0);
+            const retentionsTotal = groupPaymentRows.reduce((s, r) => s + rowRetentionsTotal(r), 0);
             const cajaToday = calculateGroupCajaToday(groupPaymentRows);
             // The master folio remains collectible after every room has checked out.
             const masterAvailable = !!masterFolio;
@@ -4655,7 +4661,7 @@ export default function GroupDetailPage() {
                       <div key={idx} className="space-y-1 border rounded-md p-2">
                         <div className="grid grid-cols-[minmax(0,1fr)_minmax(9rem,1fr)_minmax(0,1fr)_auto] gap-2 items-center">
                           <Select value={row.method}
-                            onValueChange={v => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, method: v, ...(v === "cuenta_corriente" ? { retencionEnabled: false, retencionMonto: "" } : {})} : r))}>
+                            onValueChange={v => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, method: v, ...(v === "cuenta_corriente" ? { retentions: [] } : {})} : r))}>
                             <SelectTrigger data-testid={`select-group-payment-method-${idx}`}><SelectValue /></SelectTrigger>
                             <SelectContent>
                               {Object.entries(allowedMethods).filter(([k]) => !groupPaymentRows.some((r, i) => i !== idx && r.method === k)).map(([k, label]) => (
@@ -4687,34 +4693,8 @@ export default function GroupDetailPage() {
                           <p className="text-xs text-destructive pl-1">La referencia es obligatoria para registrar un Anticipo.</p>
                         )}
                         {row.method !== "cuenta_corriente" ? (
-                          !row.retencionEnabled ? (
-                            <button type="button" className="text-xs text-muted-foreground underline pl-1"
-                              onClick={() => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionEnabled: true, retencionTipo: "iibb"} : r))}
-                              data-testid={`button-group-add-retencion-${idx}`}>
-                              + Agregar retención
-                            </button>
-                          ) : (
-                            <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center bg-muted/20 rounded p-2">
-                              <Select value={row.retencionTipo} onValueChange={v => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionTipo: v as "iibb" | "ganancias"} : r))}>
-                                <SelectTrigger className="h-8 text-xs" data-testid={`select-group-retencion-tipo-${idx}`}><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="iibb">Retención IIBB</SelectItem>
-                                  <SelectItem value="ganancias">Retención Ganancias</SelectItem>
-                                </SelectContent>
-                              </Select>
-                              <Input type="number" step="0.01" min={0} placeholder="Monto retenido" className="h-8 text-xs"
-                                value={row.retencionMonto || ""}
-                                onChange={e => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionMonto: e.target.value} : r))}
-                                data-testid={`input-group-retencion-monto-${idx}`} />
-                              <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive/70"
-                                onClick={() => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionEnabled: false, retencionMonto: ""} : r))}>
-                                <X className="h-3.5 w-3.5" />
-                              </Button>
-                              <p className="col-span-3 text-[11px] text-muted-foreground">
-                                Neto {fmtMoney(parseFloat(row.amount) || 0)} + Retención {fmtMoney(parseFloat(row.retencionMonto || "0") || 0)} = Cubre {fmtMoney((parseFloat(row.amount) || 0) + (parseFloat(row.retencionMonto || "0") || 0))}
-                              </p>
-                            </div>
-                          )
+                          <GroupPaymentRetentions rowIndex={idx} netAmount={parseFloat(row.amount) || 0} value={row.retentions || []}
+                            onChange={retentions => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? { ...r, retentions } : r))} />
                         ) : (
                           <p className="text-[11px] text-muted-foreground pl-1">
                             Las retenciones sobre Cuenta Corriente se registran cuando la empresa/agencia cancele el saldo.
@@ -4932,7 +4912,7 @@ export default function GroupDetailPage() {
               onClick={() => {
                 // Documentation of already-collected accommodation must not
                 // manufacture a second, zero-value cash collection.
-                if (groupPaymentIsFiscal && groupPaymentRowsTotal <= 0 && groupPaymentFiscalAvailable > 0) {
+                if (groupPaymentIsFiscal && groupPaymentGrossPaymentTotal <= 0 && groupPaymentFiscalAvailable > 0) {
                   setPendingGroupPaymentDraft(null);
                   setGroupFacturaFromResumen(true);
                   setShowGroupPaymentDialog(false);

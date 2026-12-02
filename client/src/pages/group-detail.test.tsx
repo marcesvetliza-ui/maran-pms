@@ -124,6 +124,27 @@ function renderPage() {
 }
 
 describe("Pago Grupal dialog entry-point modes", () => {
+  it.each([false, true])("submits several retentions on a single payment method and keeps the covered total separate from net cash (retentionsOnly=%s)", async retentionsOnly => {
+    const user = userEvent.setup(); renderPage();
+    await user.click(await screen.findByTestId("tab-folio"));
+    await user.click(await screen.findByTestId("button-master-payment"));
+    await user.type(screen.getByTestId("input-group-entity-search"), "Empresa");
+    await user.click(await screen.findByRole("button", { name: /Empresa Modo Anterior SA/i }));
+    const amount = screen.getByTestId("input-group-payment-amount-0");
+    await user.clear(amount); await user.type(amount, retentionsOnly ? "0" : "100");
+    await user.type(screen.getByTestId("input-group-payment-reference-0"), "Transferencia con retenciones");
+    for (const [index, label, value] of [[0, "Ganancias", retentionsOnly ? "110" : "10"], [1, "SUSS", "5"], [2, "Otros", "10.5"]] as const) {
+      await user.click(screen.getByTestId("button-group-add-retencion-0"));
+      expect(screen.getByTestId("button-confirm-group-payment")).toBeDisabled();
+      await user.click(screen.getByRole("combobox", { name: `Tipo de retención ${index + 1} del medio 1` }));
+      await user.click(screen.getByRole("option", { name: `Retención ${label}` }));
+      await user.type(screen.getByLabelText(`Monto de retención ${index + 1} del medio 1`), value);
+    }
+    await user.click(screen.getByTestId("button-confirm-group-payment"));
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/master-payment`, expect.objectContaining({
+      paymentRows: [{ method: "cash", amount: retentionsOnly ? "0" : "100", reference: "Transferencia con retenciones", retention: { tipo: "varias", monto: retentionsOnly ? 125.5 : 25.5, detalle: [{ tipo: "ganancias", monto: retentionsOnly ? 110 : 10 }, { tipo: "suss", monto: 5 }, { tipo: "otros", monto: 10.5 }] } }],
+    })));
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     queryClient.clear();
