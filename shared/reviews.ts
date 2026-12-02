@@ -2,7 +2,7 @@ import { surveySectorSchema, type SurveySector } from "./survey-sectors";
 import { z } from "zod";
 
 export const reviewStates = {
-  new: "Nuevo",
+  new: "Pendiente",
   in_progress: "En seguimiento",
   resolved: "Resuelto",
 } as const;
@@ -65,6 +65,7 @@ export interface ReviewArea {
   question: string;
   active: boolean;
   inSurvey: boolean;
+  required?: boolean;
   sortOrder: number;
   notificationArea: string;
 }
@@ -97,11 +98,40 @@ export interface ReviewItem {
   sentiment: string | null;
   nps: number | null;
   contactRequested: boolean;
+  readAt?: string | null;
   followupStatus: keyof typeof reviewStates;
   assignedTo: string | null;
   actionAreas: string[];
   surveyResponseId: string | null;
   staffResponse: string | null;
+}
+/** An explicit N/A answers a service question without inventing a rating. */
+export function missingRequiredSurveyAnswers<
+  T extends Pick<ReviewArea, "key" | "questionType" | "required">,
+>(
+  questions: T[],
+  ratings: Record<string, number | null>,
+  textAnswers: Record<string, string>,
+  notApplicable: string[],
+) {
+  return questions.filter((q) => {
+    if (!q.required) return false;
+    if (q.questionType === "text") return !textAnswers[q.key]?.trim();
+    const value = ratings[q.key];
+    return (
+      !notApplicable.includes(q.key) &&
+      !(Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 5)
+    );
+  });
+}
+export function reviewInboxState(
+  review: Pick<ReviewItem, "followupStatus" | "readAt">,
+) {
+  return review.followupStatus === "new"
+    ? review.readAt
+      ? "Leído"
+      : "Sin leer"
+    : reviewStates[review.followupStatus];
 }
 export function needsReviewFollowup(
   overall: number,

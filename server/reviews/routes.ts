@@ -49,6 +49,7 @@ const areaSchema = z.object({
   name: z.string().trim().min(2).max(80),
   question: z.string().trim().min(3).max(250),
   questionType: z.enum(["rating", "text"]).optional(),
+  required: z.boolean().optional(),
   active: z.boolean(),
   inSurvey: z.boolean(),
   sectors: z.array(surveySectorSchema).min(1).optional(),
@@ -285,6 +286,10 @@ export function registerReviewRoutes(app: Express) {
         await db.execute(sql`INSERT INTO review_areas(key,name,question,active,in_survey,sort_order,notification_area)
         VALUES(${a.key},${a.name},${a.question},${a.active},${a.inSurvey},${a.sortOrder},${a.notificationArea})
         ON CONFLICT(key) DO UPDATE SET name=EXCLUDED.name,question=EXCLUDED.question,active=EXCLUDED.active,in_survey=EXCLUDED.in_survey,sort_order=EXCLUDED.sort_order,notification_area=EXCLUDED.notification_area`);
+        if (a.required !== undefined)
+          await db.execute(
+            sql`UPDATE review_areas SET required=${a.required} WHERE key=${a.key}`,
+          );
         if (a.questionType)
           await db.execute(
             sql`UPDATE review_areas SET question_type=${a.questionType} WHERE key=${a.key}`,
@@ -493,7 +498,7 @@ export function registerReviewRoutes(app: Express) {
         const rows = (
           await db.execute(sql`INSERT INTO guest_reviews(reservation_id,guest_id,guest_display_name,room_id,review_date,source,rating,title,content,area_ratings,followup_status,sentiment,survey_sector)
         VALUES(${data.reservationId || null},${owner?.guest_id || "unlinked"},${data.guestName || null},${owner?.room_id || null},${data.reviewDate}::date,${data.source},${data.rating},${data.title || null},${data.content},${JSON.stringify(data.areaRatings)}::jsonb,
-          ${needsReviewFollowup(data.rating, data.areaRatings, false) ? "new" : "resolved"},${data.rating <= 2 ? "negative" : data.rating >= 4 ? "positive" : "neutral"},${data.sector}) RETURNING id`)
+          ${"new"},${data.rating <= 2 ? "negative" : data.rating >= 4 ? "positive" : "neutral"},${data.sector}) RETURNING id`)
         ).rows as any[];
         await db.execute(
           sql`INSERT INTO review_events(review_id,actor,kind,details) VALUES(${rows[0].id},${actor(req)},'created',${JSON.stringify({ source: data.source })}::jsonb)`,
@@ -527,6 +532,34 @@ export function registerReviewRoutes(app: Express) {
         )
       ).rows;
       res.json({ review: items[0], events });
+    }),
+  );
+  app.post(
+    "/api/reviews/:id/read",
+    ...read,
+    wrap(async (req, res) => {
+      const result = await withDatabaseTransaction(async () => {
+        await db.execute(
+          sql`SELECT id FROM guest_reviews WHERE id=${req.params.id} FOR UPDATE`,
+        );
+        const { items } = await listReviews(
+          reviewFiltersSchema.parse({}),
+          1,
+          req.params.id,
+          scopeFor(req),
+        );
+        if (!items.length) throw new ReviewError("Reseña no encontrada", 404);
+        const [changed] = (
+          await db.execute(sql`UPDATE guest_reviews SET read_at=now(),read_by=${actor(req)}
+          WHERE id=${req.params.id} AND read_at IS NULL RETURNING read_at AS "readAt"`)
+        ).rows as any[];
+        if (changed)
+          await db.execute(
+            sql`INSERT INTO review_events(review_id,actor,kind) VALUES(${req.params.id},${actor(req)},'read')`,
+          );
+        return { ok: true, readAt: changed?.readAt || items[0].readAt };
+      });
+      res.json(result);
     }),
   );
   app.patch(

@@ -18,7 +18,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import {
-  reviewStates,
+  reviewInboxState,
   type ReviewArea,
   type ReviewItem,
 } from "@shared/reviews";
@@ -301,7 +301,7 @@ export function ReviewInboxTable({
                           </span>
                         ) : (
                           <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-                            {reviewStates[r.followupStatus]}
+                            {reviewInboxState(r)}
                           </span>
                         )}
                         {dateRange && (

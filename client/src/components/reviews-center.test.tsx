@@ -210,6 +210,15 @@ describe("Reseñas: filtros del servidor y seguimiento separado de la respuesta"
       within(await screen.findByRole("dialog")).getByText("¿Qué mejorarías?"),
     ).toBeInTheDocument();
     expect(screen.getByText("Más horarios para el SPA")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(state.request).toHaveBeenCalledWith(
+        "POST",
+        "/api/reviews/review/read",
+      ),
+    );
+    expect(
+      state.request.mock.calls.some(([method]) => method === "PATCH"),
+    ).toBe(false);
   });
   it("abre el original y guarda una nota de seguimiento sin enviar cambios al comentario ni los puntajes", async () => {
     renderCenter();
@@ -228,9 +237,15 @@ describe("Reseñas: filtros del servidor y seguimiento separado de la respuesta"
     expect(
       within(dialog).queryByLabelText("Estado del caso"),
     ).not.toBeInTheDocument();
-    expect(state.request.mock.calls.every(([method]) => method === "GET")).toBe(
-      true,
+    await waitFor(() =>
+      expect(state.request).toHaveBeenCalledWith(
+        "POST",
+        "/api/reviews/review/read",
+      ),
     );
+    expect(
+      state.request.mock.calls.some(([method]) => method === "PATCH"),
+    ).toBe(false);
     await user.click(
       within(dialog).getByRole("button", { name: "Gestionar seguimiento" }),
     );

@@ -1059,6 +1059,8 @@ export const guestReviews = pgTable("guest_reviews", {
   areaQuestions: jsonb("area_questions").$type<Record<string,string>>().notNull().default({}),
   nps: integer("nps"),
   contactRequested: boolean("contact_requested").notNull().default(false),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  readBy: text("read_by"),
   followupStatus: text("followup_status").notNull().default("new"),
   assignedTo: text("assigned_to"),
   actionAreas: text("action_areas").array().notNull().default([]),
