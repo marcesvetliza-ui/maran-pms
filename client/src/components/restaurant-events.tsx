@@ -94,6 +94,7 @@ export function RestaurantEvents({
     [audience, setAudience] = useState("all"),
     [quantity, setQuantity] = useState("1");
   const [cancelledOpen, setCancelledOpen] = useState(false);
+  const [expandedBookingId, setExpandedBookingId] = useState("");
   const cancelledListId = useId();
   const [loadingBooking, setLoadingBooking] = useState(false);
   const bookingRead = useRef(false);
@@ -454,6 +455,7 @@ export function RestaurantEvents({
                 onClick={() => {
                   setEventId("");
                   setCancelledOpen(false);
+                  setExpandedBookingId("");
                   setSelected(null);
                 }}
               >
@@ -534,6 +536,7 @@ export function RestaurantEvents({
               onClick={() => {
                 setEventId(ev.id);
                 setCancelledOpen(false);
+                setExpandedBookingId("");
               }}
               className="rounded-2xl border bg-card p-5 text-left shadow-sm transition hover:border-blue-400 hover:shadow-md"
             >
@@ -604,30 +607,25 @@ export function RestaurantEvents({
               Adulto {peso(e.adult_price)} · Niño {peso(e.child_price)}
             </p>
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div
+            className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3"
+            key={eventId}
+          >
             {activeBookings.map((b) => (
-              <article
+              <BookingCard
                 key={b.reservation_id}
-                className="rounded-2xl border bg-card p-5 shadow-sm"
+                booking={b}
+                open={expandedBookingId === b.reservation_id}
+                onToggle={() =>
+                  setExpandedBookingId((current) =>
+                    current === b.reservation_id ? "" : b.reservation_id,
+                  )
+                }
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-semibold text-lg">{b.guestName}</h3>
-                    <p className="text-sm text-muted-foreground">
-                      {b.phone} · {b.adults} adultos · {b.children} niños
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-muted px-3 py-1 text-xs">
-                    {(
-                      {
-                        confirmed: "Confirmada",
-                        check_in: "En servicio",
-                        completed: "Cerrada",
-                        cancelled: "Cancelada",
-                      } as Record<string, string>
-                    )[b.status] || b.status}
-                  </span>
-                </div>
+                <p className="text-sm text-muted-foreground">
+                  {b.phone && <span>{b.phone} · </span>}
+                  {b.adults} adultos · {b.children} niños
+                </p>
                 <p className="my-3 text-sm font-medium text-blue-700 dark:text-blue-300">
                   {b.tables.length
                     ? "Mesas " + b.tables.map((t: Row) => t.number).join(" + ")
@@ -803,7 +801,7 @@ export function RestaurantEvents({
                     </Button>
                   )}
                 </div>
-              </article>
+              </BookingCard>
             ))}
             {!activeBookings.length && (
               <p className="rounded-2xl border border-dashed p-7 text-muted-foreground">
@@ -1436,6 +1434,119 @@ function Field({
       <Label htmlFor={id}>{label}</Label>
       {isValidElement(child) ? cloneElement(child, { id }) : children}
     </div>
+  );
+}
+
+/** Presentation only: retain the service's gross total after the order closes net of advances. */
+function BookingCard({
+  booking: b,
+  open,
+  onToggle,
+  children,
+}: {
+  booking: Row;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const detailId = useId();
+  const titleId = useId();
+  const closed = b.orderStatus === "closed";
+  const advances = Number(b.advances || 0);
+  const total = closed
+    ? Number(
+        b.serviceTotal ??
+          Number(b.orderTotal || 0) + Number(b.advanceApplied ?? advances),
+      )
+    : Number(b.orderTotal ?? b.contracted_total);
+  const paid = advances + (closed ? Number(b.orderTotal || 0) : 0);
+  const balance = Math.round((total - paid) * 100) / 100;
+  const pendingDocument =
+    b.finalDocumentStatus === "pending" ||
+    b.payments.some((p: Row) => p.documentStatus === "pending");
+  const status =
+    (
+      {
+        confirmed: "Confirmada",
+        check_in: "En servicio",
+        completed: "Cerrada",
+      } as Record<string, string>
+    )[b.status] || b.status;
+  return (
+    <article
+      aria-labelledby={titleId}
+      className={`min-w-0 rounded-2xl border bg-card shadow-sm transition-colors ${open ? "sm:col-span-2 xl:col-span-3 border-blue-300 dark:border-blue-800" : "hover:border-blue-200 dark:hover:border-blue-800"}`}
+    >
+      <div className="p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3
+              id={titleId}
+              className={`text-sm font-semibold ${open ? "break-words" : "truncate"}`}
+              title={b.guestName}
+            >
+              {b.guestName}
+            </h3>
+            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+              <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {Number(b.adults) + Number(b.children)} comensales
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[11px]">
+            {status}
+          </span>
+        </div>
+        <dl
+          aria-label="Resumen de la reserva"
+          className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-muted/40 px-3 py-2 text-xs"
+        >
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">Total</dt>
+            <dd className="mt-1 break-words font-semibold tabular-nums">
+              {peso(total)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">Pagado</dt>
+            <dd className="mt-1 break-words font-semibold tabular-nums">
+              {peso(paid)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">
+              {balance < 0 ? "A favor" : "Saldo"}
+            </dt>
+            <dd
+              className={`mt-1 break-words font-semibold tabular-nums ${balance > 0 ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}
+            >
+              {peso(Math.abs(balance))}
+            </dd>
+          </div>
+        </dl>
+        {pendingDocument && (
+          <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+            Comprobante pendiente
+          </p>
+        )}
+        <button
+          type="button"
+          aria-label={`${open ? "Ocultar" : "Ver"} detalle de ${b.guestName}`}
+          aria-expanded={open}
+          aria-controls={detailId}
+          onClick={onToggle}
+          className="mt-2 flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-1 text-xs font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:text-blue-300 dark:hover:bg-blue-950"
+        >
+          {open ? "Ocultar detalle" : "Ver detalle y acciones"}
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+      <div id={detailId} hidden={!open} className="border-t p-4">
+        {children}
+      </div>
+    </article>
   );
 }
 
