@@ -642,7 +642,7 @@ function AgingReportSection({ accountSummary, areaFilter }: {
 
 export default function AdminCuentasPage() {
   const [, navigate] = useLocation();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const canRepairCashShift = ["admin", "manager"].includes(user?.role ?? "");
   // "Sincronizar pagos en CC" recorre TODO el historial de pagos y puede
   // crear muchos movimientos de golpe (ver incidente del 6/10) — se limita
@@ -1458,10 +1458,11 @@ export default function AdminCuentasPage() {
       {/* Reporte de Facturación en página completa */}
       <div>
         <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-muted-foreground" /><h2 className="text-lg font-semibold">Reporte de Facturación</h2></div>
+          <div className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-muted-foreground" /><h2 className="text-lg font-semibold">Facturación y cobros de cuentas corrientes</h2></div>
           <Button variant="outline" size="sm" aria-expanded={reporteExpanded} aria-controls="cc-report-content" onClick={()=>setReporteExpanded(!reporteExpanded)} className="print:hidden">{reporteExpanded?'Ocultar':'Mostrar'}{reporteExpanded?<ChevronUp className="ml-2 h-4 w-4" />:<ChevronDown className="ml-2 h-4 w-4" />}</Button>
         </div>
-        <p className="mb-4 text-sm text-muted-foreground">Cargos, pagos y saldo neto de las cuentas corrientes en el período seleccionado.</p>
+        <p className="mb-2 text-sm text-muted-foreground">Control de facturación y cobros de cuentas corrientes del período. Para revisar todos los comprobantes emitidos, incluidos los vouchers internos, abrí Comprobantes emitidos.</p>
+        {hasPermission?.("sidebar:/billing") && <Button type="button" variant="outline" size="sm" className="mb-4" data-testid="button-report-issued-documents" onClick={() => navigate(`/billing?${new URLSearchParams({ desde: reporteFrom, hasta: reporteTo })}`)}><FileText className="mr-2 h-4 w-4" />Comprobantes emitidos del período</Button>}
         <div id="cc-report-content" className={reporteExpanded?'':'hidden print:block'}>
         {/* Filtros */}
         <div className="flex flex-wrap gap-4 mb-6">

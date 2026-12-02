@@ -266,8 +266,15 @@ export default function BillingPage() {
       setRetryingCenterInvoiceId(null);
     }
   }
-  const [filtroDesde, setFiltroDesde] = useState(firstOfCurrentMonth());
-  const [filtroHasta, setFiltroHasta] = useState(today());
+  const [initialPeriod] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const from = params.get("desde") || "", to = params.get("hasta") || "";
+    const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && formatDisplayDate(value) !== "—";
+    return validDate(from) && validDate(to) && from <= to
+      ? { from, to } : { from: firstOfCurrentMonth(), to: today() };
+  });
+  const [filtroDesde, setFiltroDesde] = useState(initialPeriod.from);
+  const [filtroHasta, setFiltroHasta] = useState(initialPeriod.to);
   const [filtroTipo, setFiltroTipo] = useState("");
   const [filtroArea, setFiltroArea] = useState("");
   const [filtroCliente, setFiltroCliente] = useState("");
@@ -426,7 +433,7 @@ export default function BillingPage() {
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
               <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Período</div><div className="font-semibold text-sm">{fDate(filtroDesde)} — {fDate(filtroHasta)}</div></CardContent></Card>
               <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Comprobantes emitidos</div><div className="font-bold text-xl">{totales.count}</div></CardContent></Card>
-              <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Total facturado</div><div className="font-bold text-xl text-green-600">${fPeso(totales.total)}</div></CardContent></Card>
+              <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Importe de comprobantes</div><div className="font-bold text-xl text-green-600">${fPeso(totales.total)}</div></CardContent></Card>
             </div>
 
             <div className="flex flex-wrap gap-2 mb-4 items-center">
@@ -456,6 +463,7 @@ export default function BillingPage() {
                   <SelectItem value="NDT">ND T</SelectItem>
                   <SelectItem value="NDM">ND MiPyme A</SelectItem>
                   <SelectItem value="NDMB">ND MiPyme B</SelectItem>
+                  {[...NON_FISCAL_TIPOS_SET].map(value => <SelectItem key={value} value={value}>{TIPO_LABELS[value]?.nombre || value}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Select value={filtroArea || "__all__"} onValueChange={(v) => setFiltroArea(v === "__all__" ? "" : v)}>

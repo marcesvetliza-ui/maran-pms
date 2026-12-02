@@ -685,21 +685,27 @@ export function registerGuestsRoutes(app: Express) {
   app.get("/api/account-movements/report", async (req, res) => {
     try {
       const { from, to, area } = req.query as { from?: string; to?: string; area?: string };
-      const summary = await storage.getAccountSummary();
-
-      const movements: any[] = [];
-      for (const c of summary.companies) {
-        const ms = await storage.getAccountMovements("company", c.id);
-        ms.forEach(m => movements.push({ ...m, entityName: c.name, entityTypeName: "Empresa" }));
-      }
-      for (const a of summary.agencies) {
-        const ms = await storage.getAccountMovements("agency", a.id);
-        ms.forEach(m => movements.push({ ...m, entityName: a.name, entityTypeName: "Agencia" }));
-      }
-      for (const g of summary.guests) {
-        const ms = await storage.getAccountMovements("guest", g.id);
-        ms.forEach(m => movements.push({ ...m, entityName: g.name, entityTypeName: "Huésped" }));
-      }
+      // Historical activity must not depend on today's outstanding balance.
+      // Read the ledger directly, including accounts settled after the period.
+      const conditions = [activeSalesRecord('account_movement', accountMovements.id)];
+      if (from) conditions.push(gte(accountMovements.date, from));
+      if (to) conditions.push(lte(accountMovements.date, to));
+      if (area) conditions.push(area === 'sin_clasificar' ? isNull(accountMovements.area) : sql`${accountMovements.area} = ${area}`);
+      const rawMovements = await db.select({ ...getTableColumns(accountMovements),
+        allocatedAmount: sql<string>`COALESCE((SELECT sum(a.amount) FROM account_movement_allocations a WHERE a.cargo_id=${accountMovements.id} AND NOT a.voided),0)::text`,
+        entityName: sql<string>`CASE ${accountMovements.entityType}
+          WHEN 'company' THEN COALESCE(NULLIF(${companies.nombreFantasia},''),${companies.razonSocial},'Empresa sin ficha')
+          WHEN 'agency' THEN COALESCE(NULLIF(${agencies.nombreFantasia},''),${agencies.razonSocial},'Agencia sin ficha')
+          WHEN 'guest' THEN COALESCE(NULLIF(concat_ws(' ',${guests.lastName},${guests.firstName}),''),'Huésped sin ficha') END`,
+        entityTypeName: sql<string>`CASE ${accountMovements.entityType} WHEN 'company' THEN 'Empresa' WHEN 'agency' THEN 'Agencia' WHEN 'guest' THEN 'Huésped' END`,
+      }).from(accountMovements)
+        .leftJoin(companies, and(eq(accountMovements.entityType,'company'),eq(accountMovements.entityId,companies.id)))
+        .leftJoin(agencies, and(eq(accountMovements.entityType,'agency'),eq(accountMovements.entityId,agencies.id)))
+        .leftJoin(guests, and(eq(accountMovements.entityType,'guest'),eq(accountMovements.entityId,guests.id)))
+        .where(and(...conditions));
+      const movements = rawMovements.map(({ allocatedAmount, ...movement }) => movement.type === 'cargo'
+        ? { ...movement, saldoPendiente: Math.round((Number(movement.amount) - Number(allocatedAmount)) * 100) / 100 }
+        : movement);
 
       const invoicedReservationCc = await db.execute(sql`
         SELECT DISTINCT p.id AS payment_id
