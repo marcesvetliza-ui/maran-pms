@@ -796,6 +796,13 @@ export default function CompaniesPage() {
                         <span className="block text-xs font-normal text-muted-foreground">
                           {parseFloat(mov.amount) > 0 ? "cargo" : "pago"}
                         </span>
+                        {mov.type === "cargo" && typeof mov.saldoPendiente === "number" && (
+                          mov.saldoPendiente <= 0.009
+                            ? <Badge variant="secondary" className="mt-1 text-[10px]" data-testid={`charge-paid-${mov.id}`}>Pagado</Badge>
+                            : mov.saldoPendiente < Number(mov.amount)
+                              ? <span className="block text-xs font-normal text-muted-foreground">Pendiente: ${fmtMoney(mov.saldoPendiente)}</span>
+                              : null
+                        )}
                         {parseFloat(mov.amount) < 0 && (
                           <div className="mt-1 flex flex-wrap items-center justify-end gap-1">
                             {mov.voided && <Badge variant="destructive" className="text-[9px]">ANULADO</Badge>}

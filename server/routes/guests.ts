@@ -397,7 +397,7 @@ export function registerGuestsRoutes(app: Express) {
 
   app.get("/api/guests/:id/account/pending-charges", async (req, res) => {
     try {
-      const pending = await storage.getPendingCharges("guest", req.params.id);
+      const pending = await enrichAccountMovementInvoices(db, await enrichAccountMovementReservations(db, await storage.getPendingCharges("guest", req.params.id)));
       res.json(pending);
     } catch (error) {
       res.status(500).json({ error: "Error fetching pending charges" });
@@ -449,15 +449,9 @@ export function registerGuestsRoutes(app: Express) {
       // All CC movements (cargos + pagos) — used to display movement history
       const movements = await enrichAccountMovementInvoices(db, await enrichAccountMovementReservations(db, await storage.getAccountMovements("company", companyId)));
 
-      // Balance = SUM de todos los account_movements (cargos positivos + pagos negativos).
-      // Usamos account_movements como fuente de verdad para que el saldo coincida
-      // exactamente con lo que se muestra en el listado de movimientos.
-      const balResult = await db.execute(sql`
-        SELECT COALESCE(SUM(amount::numeric), 0) AS total
-        FROM account_movements
-        WHERE entity_type = 'company' AND entity_id = ${companyId}
-      `);
-      const totalBalance = parseFloat((balResult.rows[0] as any)?.total ?? "0");
+      // Use this same visible ledger snapshot: archived rows must not return
+      // through a separate, unfiltered SUM, or a concurrent second read.
+      const totalBalance = movements.reduce((cents, movement) => cents + Math.round(Number(movement.amount) * 100), 0) / 100;
 
       res.json({ movements, balance: totalBalance, reservationBalance: totalBalance });
     } catch (error) {
@@ -478,63 +472,9 @@ export function registerGuestsRoutes(app: Express) {
 
   app.get("/api/companies/:id/account/pending-charges", async (req, res) => {
     try {
-      const companyId = req.params.id;
-
-      // Find reservations with outstanding balances for this company
-      const pendingRes = await db.execute(sql`
-        SELECT r.id, r.reservation_code, r.check_in_date, r.check_out_date,
-               r.total_room_amount::numeric AS room_amount,
-               COALESCE(cs.tc, 0) AS extra_charges,
-               COALESCE(ps.tp, 0) AS total_paid,
-               g.first_name, g.last_name, ro.room_number
-        FROM reservations r
-        LEFT JOIN guests g ON g.id = r.guest_id
-        LEFT JOIN rooms ro ON ro.id = r.room_id
-        LEFT JOIN (
-          SELECT reservation_id, SUM(amount::numeric) AS tc
-          FROM charges WHERE status = 'active' GROUP BY reservation_id
-        ) cs ON cs.reservation_id = r.id
-        LEFT JOIN (
-          SELECT reservation_id, SUM(amount::numeric) AS tp
-          FROM payments WHERE status != 'anulado' GROUP BY reservation_id
-        ) ps ON ps.reservation_id = r.id
-        WHERE r.company_id = ${companyId}
-          AND r.total_room_amount IS NOT NULL
-          AND r.total_room_amount::numeric > 0
-          AND (r.total_room_amount::numeric + COALESCE(cs.tc, 0) - COALESCE(ps.tp, 0)) > 0.009
-        ORDER BY r.check_in_date
-      `);
-
-      // Auto-create cargo entries in account_movements for any reservation that doesn't have one yet
-      for (const row of pendingRes.rows as any[]) {
-        const outstanding = parseFloat(row.room_amount) + parseFloat(row.extra_charges) - parseFloat(row.total_paid);
-        const existing = await storage.getAccountMovementsByReservation(row.id);
-        const hasCompanyCargo = existing.some(
-          (m) => m.entityType === "company" && m.entityId === companyId && m.type === "cargo"
-        );
-        if (!hasCompanyCargo) {
-          const guestName = row.first_name ? `${row.first_name} ${row.last_name}` : "Huésped";
-          const roomNum = row.room_number || "N/A";
-          const checkInDate = row.check_in_date
-            ? new Date(row.check_in_date).toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" })
-            : getArgentinaOperationalDate();
-          await storage.createAccountMovement({
-            entityType: "company",
-            entityId: companyId,
-            date: checkInDate,
-            type: "cargo",
-            description: `Estadía ${row.reservation_code} — Hab. ${roomNum} — ${guestName}`,
-            amount: outstanding.toFixed(2),
-            reservationId: row.id,
-            reservationCode: row.reservation_code,
-            guestName,
-            area: "recepcion",
-          } as any);
-        }
-      }
-
-      // Return pending charges (now with auto-created cargo entries)
-      const pending = await storage.getPendingCharges("company", companyId);
+      // Reading the selector must never create debt from a reservation folio.
+      // Only existing ledger charges and their actual allocations are payable.
+      const pending = await enrichAccountMovementInvoices(db, await enrichAccountMovementReservations(db, await storage.getPendingCharges("company", req.params.id)));
       res.json(pending);
     } catch (error) {
       console.error("[company-pending-charges] Error:", error);
@@ -544,7 +484,7 @@ export function registerGuestsRoutes(app: Express) {
 
   app.get("/api/agencies/:id/account/pending-charges", async (req, res) => {
     try {
-      const pending = await storage.getPendingCharges("agency", req.params.id);
+      const pending = await enrichAccountMovementInvoices(db, await enrichAccountMovementReservations(db, await storage.getPendingCharges("agency", req.params.id)));
       res.json(pending);
     } catch (error) {
       res.status(500).json({ error: "Error fetching pending charges" });

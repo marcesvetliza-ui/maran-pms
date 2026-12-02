@@ -7,6 +7,7 @@ export type AccountMovementReservationDisplay = {
   checkOutDate: string;
 };
 export type AccountMovementWithReservation = AccountMovement & {
+  saldoPendiente?: number;
   reservationDisplay?: AccountMovementReservationDisplay;
   invoiceDisplay?: AccountMovementInvoiceDisplay;
 };
