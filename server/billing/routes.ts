@@ -1,3 +1,4 @@
+import { validateOccasionalRecipient, saveOccasionalRecipient } from "./occasionalRecipient";
 import { assertClosedStayInvoiceRequest } from "./closedStayInvoice";
 import { registerAdvanceInvoiceReviewRoute } from "./registeredAdvanceInvoiceReview";
 import { assertNewGroupCollectionPreflight } from './groupCollectionPreflight';
@@ -1245,19 +1246,26 @@ export function registerBillingRoutes(app: Express) {
       if (!tipoComprobante || !cliente || !items?.length) {
         return res.status(400).json({ error: "tipoComprobante, cliente e items son requeridos" });
       }
-      if (recipientMode === "centro_comprobantes" && !recipientEntity && !(
+      validateOccasionalRecipient(req.body);
+      if (recipientMode === "centro_comprobantes" && !recipientEntity && req.body.recipientOccasional !== true && !(
         recipientConsumerFinal === true
         && ["FB", "FMB"].includes(tipoComprobante)
         && String(cliente.razonSocial || "").trim().toLowerCase() === "consumidor final"
         && String(cliente.condicionIva || "").trim().toLowerCase().replace(/[\s-]+/g, "_") === "consumidor_final"
         && !cliente.cuit && !cliente.dni
       )) {
-        return res.status(400).json({ error: "Elegí una ficha real o Consumidor Final para Factura B antes de emitir" });
+        return res.status(400).json({ error: "Elegí una ficha real, Cliente ocasional o Consumidor Final para Factura B antes de emitir" });
       }
       if (recipientMode === "centro_comprobantes") {
         const catalogError = await verifySaleCatalog(items);
         if (catalogError) return res.status(400).json({ error: catalogError });
         validateCenterSalePaymentDetail(cashFormaPagoDetalle, calcularMontos(items, tipoComprobante).montoTotal, cashArea, recipientEntity);
+      }
+      if (req.body.recipientOccasional === true && req.body.saveOccasionalRecipient) {
+        const saved = await saveOccasionalRecipient(req.body, String(req.user?.role || ""));
+        recipientEntity = { type: saved.type, id: saved.id };
+        req.body.recipientEntity = recipientEntity;
+        if (saved.created) await audit(req, "create", "billing", "Cliente guardado desde una emisión ocasional", { entityType: saved.type, entityId: saved.id });
       }
       let verifiedRecipientEntity: NewInvoiceData["recipientEntity"];
       if (recipientEntity !== undefined) {
