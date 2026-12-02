@@ -8,12 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * validación de entrada, auditoría y el listado combinado para la matriz.
  */
 
+vi.mock("../userRoles",async()=>{const actual=await vi.importActual<typeof import("../userRoles")>("../userRoles");return {...actual,listCustomRoles:async()=>[]};});
 const auditMock = vi.fn();
 vi.mock("../audit", () => ({ audit: (...args: unknown[]) => auditMock(...args) }));
 
 const dbState = vi.hoisted(() => ({ rows: [] as Array<{ role: string; resourceKey: string }> }));
 
 vi.mock("../db", () => ({
+  withDatabaseTransaction:async(fn:()=>Promise<unknown>)=>fn(),
   db: {
     select: () => ({
       from: () => Promise.resolve(dbState.rows),

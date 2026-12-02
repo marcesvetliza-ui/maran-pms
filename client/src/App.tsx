@@ -1,3 +1,4 @@
+import { isCustomRole, customRoleHome, customRolePageAllowed, type RoleOption } from "@shared/user-roles";
 import { HR_ACCESS } from "@shared/hr";
 import {useSessionPermissions} from "@/hooks/use-session-permissions";
 import { useVerifiedSession } from "@/hooks/use-verified-session";
@@ -5,7 +6,7 @@ import { useRadixScrollLockCleanup } from "@/hooks/use-radix-scroll-lock-cleanup
 import { SessionConnectionNotice } from "@/components/session-connection-notice";
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef, createContext, useContext, useCallback, lazy, Suspense } from "react";
-import { Switch, Route, Redirect, useRoute, useLocation } from "wouter";
+import { Switch, Route, Redirect, Link, useRoute, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -231,6 +232,32 @@ function RetiredQuickReservationEntry() {
     : getRoleHomePage(user?.role || "")} replace />;
 }
 
+function CustomRoleBoundary({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  return user && isCustomRole(user.role)
+    ? <CustomRoleRoutes>{children}</CustomRoleRoutes>
+    : <>{children}</>;
+}
+
+function CustomRoleRoutes({ children }: { children: React.ReactNode }) {
+  const { user, hasPermission, permissionsReady } = useAuth();
+  const [location] = useLocation();
+  const permissions = useSessionPermissions(user);
+  if (!permissionsReady) return <PageLoader />;
+  const keys = permissions.resourceKeys;
+  const home = customRoleHome(hasPermission, keys);
+  if (location === "/" && home && home !== "/") return <Redirect to={home} replace />;
+  if (!customRolePageAllowed(location, keys)) {
+    return <div className="p-6">
+      <h1 className="text-xl font-semibold">Acceso no habilitado</h1>
+      <p className="mt-2">Pedile al administrador que configure los permisos de tu rol.</p>
+      {home && home !== location &&
+        <Link href={home} className="mt-3 inline-block underline">Ir a mi área de trabajo</Link>}
+    </div>;
+  }
+  return <>{children}</>;
+}
+
 function Router() {
   return (
     <Suspense fallback={<PageLoader />}>
@@ -319,6 +346,12 @@ function AppLayout() {
   useRadixScrollLockCleanup();
   const [location] = useLocation();
 
+  const roleCatalog = useQuery<RoleOption[]>({
+    queryKey: ["/api/roles"], enabled: !!user && isCustomRole(user.role),
+  });
+  const displayRole = user && isCustomRole(user.role)
+    ? roleCatalog.data?.find(r => r.id === user.role)?.name ?? user.role
+    : user?.role;
   const isStandalone = location === "/mozo";
 
   if (isStandalone) {
@@ -359,7 +392,7 @@ function AppLayout() {
                 <div className="hidden sm:flex items-center gap-2 text-sm text-muted-foreground min-w-0" data-testid="text-current-user">
                   <User className="w-4 h-4 shrink-0" />
                   <span className="truncate max-w-[140px]">{user.fullName}</span>
-                  <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full shrink-0">{user.role}</span>
+                  <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full shrink-0 max-w-40 truncate" title={displayRole}>{displayRole}</span>
                 </div>
               )}
               <Button
@@ -383,7 +416,7 @@ function AppLayout() {
             </div>
           )}
           <main className="flex-1 overflow-y-auto">
-            <RouteAwareErrorBoundary />
+            <CustomRoleBoundary><RouteAwareErrorBoundary /></CustomRoleBoundary>
           </main>
         </div>
       </div>

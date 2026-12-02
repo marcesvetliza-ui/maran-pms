@@ -1,3 +1,4 @@
+import { isCustomRole } from "@shared/user-roles";
 import { HR_ACCESS } from "@shared/hr";
 import { canReadReviews } from "@shared/survey-sectors";
 import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
@@ -501,7 +502,7 @@ export function AppSidebar() {
             <span className="text-xs text-muted-foreground">Sistema de Gestión</span>
           </div>
           <TurnoAlert />
-          <NotificationBell />
+          {!isCustomRole(user?.role??"")&&<NotificationBell />}
         </div>
       </SidebarHeader>
 
