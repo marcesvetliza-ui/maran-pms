@@ -855,6 +855,8 @@ type Item = {
   subtotal: number;
   /** Origen elegido en el catálogo del Centro de Comprobantes. */
   catalogItem?: { source: "accommodation" | "charge_type" | "restaurant" | "spa"; id: string };
+  /** Descripción manual elegida explícitamente, sin vínculo con el catálogo. */
+  conceptoLibre?: boolean;
   /** Tratamiento de spa_treatments elegido desde "Agregar desde catálogo" —
    * permite registrar la venta como turno vendido pendiente de agendar. */
   spaTreatmentId?: string;
@@ -1374,7 +1376,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     }
     items.forEach((it, i) => {
       if (!it.descripcion.trim()) errs[`desc_${i}`] = "Descripción requerida";
-      if (requireLinkedRecipient && !it.catalogItem) errs[`catalog_${i}`] = "Elegí el concepto desde el catálogo antes de revisar.";
+      if (requireLinkedRecipient && !it.catalogItem && !it.conceptoLibre) errs[`catalog_${i}`] = "Elegí un concepto del catálogo o usá Concepto libre antes de revisar.";
       if (it.precioUnitario === 0) errs[`precio_${i}`] = "Precio debe ser distinto de 0";
       if (it.giftBeneficiaryName !== undefined && !it.giftBeneficiaryName.trim()) {
         errs[`gift_beneficiary_${i}`] = "Nombre del beneficiario requerido";
@@ -1405,6 +1407,26 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
 
   function newItem(): Item {
     return { descripcion: "", cantidad: 1, precioUnitario: 0, alicuotaIva: (tipo === "FC" || tipo === "FT") ? "no_gravado" : "21", subtotalNeto: 0, subtotal: 0 };
+  }
+
+  function addFreeItem() {
+    const emptyIdx = items.findIndex(it => !it.descripcion.trim() && it.precioUnitario === 0);
+    setItems(prev => {
+      const item = { ...newItem(), conceptoLibre: true };
+      return emptyIdx < 0 ? [...prev, item] : prev.map((it, i) => i === emptyIdx ? item : it);
+    });
+    if (emptyIdx >= 0) setFieldErrors(p => ({ ...p, [`catalog_${emptyIdx}`]: "" }));
+  }
+
+  function changeItemMode(idx: number, free: boolean) {
+    // Un concepto manual no debe conservar vínculos de venta ni de regalo SPA.
+    setItems(prev => prev.map((item, i) => i === idx ? {
+      ...item, conceptoLibre: free, descripcion: free ? item.descripcion : "",
+      catalogItem: undefined, spaTreatmentId: undefined,
+      giftBeneficiaryName: undefined, giftExpiresAt: undefined,
+    } : item));
+    setFieldErrors(p => ({ ...p, [`catalog_${idx}`]: "", [`desc_${idx}`]: "", [`gift_beneficiary_${idx}`]: "", [`gift_expiry_${idx}`]: "" }));
+    if (!free) setRowCatalogPickerOpen(idx);
   }
 
   function recalcForTipo(nextTipo: string, prevTipo?: string) {
@@ -2605,9 +2627,9 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
           <p className="text-xs text-muted-foreground">Estos importes descuentan lo pendiente de facturar en la habitación y en el grupo.</p>
         </div>}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Label className="text-sm font-semibold">Ítems</Label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {!hideAddItems && !lockItems && catalogOptions.length > 0 && (
                 <Popover open={catalogPickerOpen} onOpenChange={(o) => { setCatalogPickerOpen(o); if (!o) setCatalogSearch(""); }}>
                   <PopoverTrigger asChild>
@@ -2623,6 +2645,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                 </Popover>
               )}
               {!requireLinkedRecipient && !hideAddItems && !lockItems && <Button variant="outline" size="sm" onClick={() => setItems(p => [...p, newItem()])} data-testid="btn-add-item"><Plus className="w-3.5 h-3.5 mr-1" /> Agregar ítem</Button>}
+              {requireLinkedRecipient && !hideAddItems && !lockItems && <Button type="button" variant="outline" size="sm" onClick={addFreeItem} data-testid="btn-add-free-item"><Plus className="w-3.5 h-3.5 mr-1" /> Concepto libre</Button>}
             </div>
           </div>
           <div className="text-xs text-muted-foreground">{isFC ? "Factura C: no discrimina IVA. Ingrese el precio final (el neto es igual al total)." : "Ingrese precios con IVA incluido"}</div>
@@ -2630,9 +2653,14 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
             {items.map((item, idx) => (
               <div key={idx} className="border rounded-lg p-3 space-y-2" data-testid={`item-row-${idx}`}>
                 <div className="grid grid-cols-12 gap-2">
-                  <div className="col-span-6 space-y-1">
-                    <Label className="text-xs">Descripción *</Label>
-                    {requireLinkedRecipient && !lockItems && catalogOptions.length > 0 ? (
+                  <div className="col-span-12 sm:col-span-6 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <Label className="text-xs" htmlFor={`item-description-input-${idx}`}>Descripción *</Label>
+                      {requireLinkedRecipient && !lockItems && <Button type="button" variant="ghost" size="sm" className="h-auto p-0 text-xs text-primary underline" onClick={() => changeItemMode(idx, !item.conceptoLibre)} data-testid={`item-mode-${idx}`}>
+                        {item.conceptoLibre ? "Elegir del catálogo" : "Usar concepto libre"}
+                      </Button>}
+                    </div>
+                    {requireLinkedRecipient && !item.conceptoLibre && !lockItems && catalogOptions.length > 0 ? (
                       <Popover open={rowCatalogPickerOpen === idx} onOpenChange={o => { setRowCatalogPickerOpen(o ? idx : null); if (!o) setRowCatalogSearch(""); }}>
                         <PopoverTrigger asChild>
                           <Button
@@ -2653,18 +2681,19 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                         </PopoverContent>
                       </Popover>
                     ) : (
-                      <Input data-testid={`item-description-${idx}`} readOnly={requireLinkedRecipient} value={item.descripcion} onChange={e => { updateItem(idx, "descripcion", e.target.value); if (fieldErrors[`desc_${idx}`]) setFieldErrors(p => ({ ...p, [`desc_${idx}`]: "" })); }} placeholder={requireLinkedRecipient ? "Elegí un concepto del catálogo" : "Hospedaje habitación..."} className={fieldErrors[`desc_${idx}`] || fieldErrors[`catalog_${idx}`] ? "border-red-500" : ""} />
+                      <Input id={`item-description-input-${idx}`} data-testid={`item-description-${idx}`} readOnly={requireLinkedRecipient && (!item.conceptoLibre || !!lockItems)} value={item.descripcion} onChange={e => { updateItem(idx, "descripcion", e.target.value); if (fieldErrors[`desc_${idx}`]) setFieldErrors(p => ({ ...p, [`desc_${idx}`]: "" })); }} placeholder={requireLinkedRecipient ? (item.conceptoLibre ? "Escribí el concepto a facturar" : "Elegí un concepto del catálogo") : "Hospedaje habitación..."} className={fieldErrors[`desc_${idx}`] || fieldErrors[`catalog_${idx}`] ? "border-red-500" : ""} />
                     )}
+                    {requireLinkedRecipient && item.conceptoLibre && <p className="text-xs text-muted-foreground">Se usa sólo en este comprobante; no se guarda en el catálogo.</p>}
                     {fieldErrors[`desc_${idx}`] && <p className="text-xs text-red-500">{fieldErrors[`desc_${idx}`]}</p>}
                     {fieldErrors[`catalog_${idx}`] && <p className="text-xs text-red-500" data-testid={`catalog-error-${idx}`}>{fieldErrors[`catalog_${idx}`]}</p>}
                   </div>
-                   <div className="col-span-2 space-y-1"><Label className="text-xs">Cant.</Label><Input data-testid={`item-quantity-${idx}`} disabled={lockItems} type="number" min="1" value={item.cantidad} onChange={e => updateItem(idx, "cantidad", parseFloat(e.target.value) || 1)} /></div>
-                  <div className="col-span-2 space-y-1">
+                   <div className="col-span-4 sm:col-span-2 space-y-1"><Label className="text-xs">Cant.</Label><Input data-testid={`item-quantity-${idx}`} disabled={lockItems} type="number" min="1" value={item.cantidad} onChange={e => updateItem(idx, "cantidad", parseFloat(e.target.value) || 1)} /></div>
+                  <div className="col-span-4 sm:col-span-2 space-y-1">
                     <Label className="text-xs">P. Unit.</Label>
                      <Input data-testid={`item-price-${idx}`} disabled={lockItems} type="number" step="0.01" value={item.precioUnitario || ""} onChange={e => { updateItem(idx, "precioUnitario", parseFloat(e.target.value) || 0); if (fieldErrors[`precio_${idx}`]) setFieldErrors(p => ({ ...p, [`precio_${idx}`]: "" })); }} placeholder="0.00" className={fieldErrors[`precio_${idx}`] ? "border-red-500" : ""} />
                     {fieldErrors[`precio_${idx}`] && <p className="text-xs text-red-500">{fieldErrors[`precio_${idx}`]}</p>}
                   </div>
-                  <div className="col-span-2 space-y-1">
+                  <div className="col-span-4 sm:col-span-2 space-y-1">
                     <Label className="text-xs">Alíc. IVA</Label>
                     {isFC ? (
                       <div className="h-9 flex items-center text-xs text-muted-foreground border rounded-md px-2 bg-muted/30">Sin IVA</div>
@@ -2725,7 +2754,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                       ? `Total (sin IVA): $${fPeso(item.subtotal)}`
                       : `Total con IVA: $${fPeso(item.subtotal)} (neto: $${fPeso(item.subtotalNeto)})`}
                   </span>
-                   {!lockItems && (items.length > 1 || (requireLinkedRecipient && !!item.catalogItem)) && <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-700 h-6 text-xs" onClick={() => removeItem(idx)}>Quitar</Button>}
+                   {!lockItems && (items.length > 1 || (requireLinkedRecipient && (!!item.catalogItem || item.conceptoLibre))) && <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-700 h-6 text-xs" onClick={() => removeItem(idx)}>Quitar</Button>}
                 </div>
               </div>
             ))}

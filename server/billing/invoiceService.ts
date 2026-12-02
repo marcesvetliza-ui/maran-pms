@@ -29,6 +29,8 @@ export interface InvoiceItem {
   subtotal: number;
   /** Fuente elegida al emitir desde el Centro de Comprobantes. */
   catalogItem?: { source: "accommodation" | "charge_type" | "restaurant" | "spa"; id: string };
+  /** Descripción manual elegida explícitamente, sin vínculo con el catálogo. */
+  conceptoLibre?: boolean;
   /** Tratamiento de spa_treatments elegido del catálogo — permite registrar
    * la venta como "turno vendido" pendiente de agendar. */
   spaTreatmentId?: string;
