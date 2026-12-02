@@ -182,7 +182,7 @@ describe("EmitirFacturaDialog — Agregar desde catálogo", () => {
     expect(screen.getByTestId("item-description-0")).toHaveTextContent("Elegí un concepto del catálogo");
 
     await user.click(screen.getByTestId("btn-emitir-confirmar"));
-    expect(screen.getByTestId("catalog-error-0")).toHaveTextContent("Elegí el concepto");
+    expect(screen.getByTestId("catalog-error-0")).toHaveTextContent("Elegí un concepto del catálogo o usá Concepto libre");
     expect(screen.queryByTestId("btn-confirmar-emitir")).not.toBeInTheDocument();
 
     await user.click(await screen.findByTestId("btn-add-item-from-catalog"));

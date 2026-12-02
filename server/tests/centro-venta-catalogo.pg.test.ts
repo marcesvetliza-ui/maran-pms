@@ -103,6 +103,55 @@ runWithPg("Centro de Comprobantes: revisión y emisión con PostgreSQL", () => {
     }
   });
 
+  it("emite texto libre y catálogo juntos, conserva el IVA y no crea consumos ni artículos", async () => {
+    const invoiceIds: number[] = [];
+    const before = await pool!.query(`SELECT
+      (SELECT COUNT(*)::int FROM charges) AS charges,
+      (SELECT COUNT(*)::int FROM stock_movements) AS stock,
+      (SELECT COUNT(*)::int FROM spa_treatment_sales) AS spa,
+      (SELECT COUNT(*)::int FROM charge_types) AS catalog`);
+    const manual = { descripcion: "Servicio especial acordado", conceptoLibre: true, cantidad: 1, precioUnitario: 12100, alicuotaIva: "21", subtotalNeto: 10000, subtotal: 12100 };
+    const body = {
+      tipoComprobante: "FB", recipientMode: "centro_comprobantes", recipientConsumerFinal: true,
+      cliente: { razonSocial: "Consumidor Final", condicionIva: "Consumidor Final" },
+      cashArea: "recepcion", cashFormaPago: "efectivo", cashFormaPagoDetalle: [{ method: "efectivo", amount: 23150 }],
+      items: [manual, { descripcion: "Alojamiento en Hotel Maran", catalogItem: { source: "accommodation", id: "alojamiento" }, cantidad: 1, precioUnitario: 11050, alicuotaIva: "10.5", subtotalNeto: 10000, subtotal: 11050 }],
+    };
+    const post = async (payload: unknown) => {
+      const response = await fetch(`${url}/api/billing/invoices`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const result = await response.json() as any;
+      if (response.status === 201) invoiceIds.push(Number(result.id ?? result.invoice?.id));
+      return { status: response.status, body: result };
+    };
+    try {
+      const invalid = await post({ ...body, items: [{ ...manual, descripcion: "  " }, body.items[1]] });
+      expect(invalid.status).toBe(400);
+      expect(invalid.body.error).toMatch(/descripción/);
+      const hiddenLink = await post({ ...body, items: [{ ...manual, spaTreatmentId: "inexistente" }, body.items[1]] });
+      expect(hiddenLink.status).toBe(400);
+      expect(hiddenLink.body.error).toMatch(/vínculos/);
+      const badPayment = await post({ ...body, cashFormaPagoDetalle: [{ method: "efectivo", amount: 100 }] });
+      expect(badPayment.status).toBe(400);
+      const emitted = await post(body);
+      expect(emitted.status).toBe(201);
+      const saved = await pool!.query("SELECT items, monto_total, monto_neto, monto_iva21, monto_iva105 FROM sales_invoices WHERE id = $1", [invoiceIds[0]]);
+      expect(saved.rows[0]).toMatchObject({ items: body.items, monto_total: "23150.00", monto_neto: "20000.00", monto_iva21: "2100.00", monto_iva105: "1050.00" });
+      const cash = await pool!.query("SELECT amount FROM cash_movements WHERE source_type = 'comprobante' AND source_id = $1", [String(invoiceIds[0])]);
+      expect(cash.rows).toEqual([{ amount: "23150.00" }]);
+      const after = await pool!.query(`SELECT
+        (SELECT COUNT(*)::int FROM charges) AS charges,
+        (SELECT COUNT(*)::int FROM stock_movements) AS stock,
+        (SELECT COUNT(*)::int FROM spa_treatment_sales) AS spa,
+        (SELECT COUNT(*)::int FROM charge_types) AS catalog`);
+      expect(after.rows[0]).toEqual(before.rows[0]);
+    } finally {
+      for (const id of invoiceIds) {
+        await pool!.query("DELETE FROM cash_movements WHERE source_type = 'comprobante' AND source_id = $1", [String(id)]);
+        await pool!.query("DELETE FROM sales_invoices WHERE id = $1", [id]);
+      }
+    }
+  });
+
   it("divide Caja y Cuenta Corriente, conserva importes y reintenta sin duplicar", async () => {
     const name = `Cobro dividido ${randomUUID()}`;
     const guest = await pool!.query("INSERT INTO guests (first_name, last_name, vat_condition) VALUES ($1, 'Prueba', 'consumidor_final') RETURNING id", [name]);

@@ -4,15 +4,25 @@ import { db } from "../db";
 type CatalogRow = {
   descripcion?: unknown;
   catalogItem?: { source?: unknown; id?: unknown };
+  conceptoLibre?: unknown;
   spaTreatmentId?: unknown;
+  giftBeneficiaryName?: unknown;
+  giftExpiresAt?: unknown;
 };
 
-/** Verifica el origen de cada concepto antes de autorizar una venta del Centro. */
+/** Admite conceptos manuales explícitos y verifica los vínculos del catálogo. */
 export async function verifySaleCatalog(items: unknown): Promise<string | null> {
-  if (!Array.isArray(items) || items.length === 0) return "Elegí al menos un concepto del catálogo";
+  if (!Array.isArray(items) || items.length === 0) return "Agregá al menos un concepto del catálogo o un concepto libre";
 
   for (const [index, raw] of items.entries()) {
     const item = raw as CatalogRow | null;
+    if (item?.conceptoLibre === true) {
+      if (typeof item.descripcion !== "string" || !item.descripcion.trim()) return `El concepto libre ${index + 1} requiere una descripción`;
+      if (item.catalogItem != null || item.spaTreatmentId != null || item.giftBeneficiaryName != null || item.giftExpiresAt != null) {
+        return `El concepto libre ${index + 1} no puede tener vínculos de catálogo o de SPA`;
+      }
+      continue;
+    }
     const source = item?.catalogItem?.source;
     const id = item?.catalogItem?.id;
     if (typeof id !== "string" || !id.trim()) return `El concepto ${index + 1} debe elegirse del catálogo`;

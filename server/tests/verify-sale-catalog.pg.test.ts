@@ -15,6 +15,19 @@ runWithPg("Centro de Comprobantes: concepto real en PostgreSQL", () => {
     await pool!.end();
   });
 
+  it("acepta conceptos libres explícitos junto al catálogo, sin permitir vínculos encubiertos", async () => {
+    const manual = { descripcion: "Servicio a medida para el evento", conceptoLibre: true };
+    expect(await verifySaleCatalog([manual, { descripcion: "Alojamiento en Hotel Maran", catalogItem: { source: "accommodation", id: "alojamiento" } }])).toBeNull();
+    expect(await verifySaleCatalog([{ ...manual, descripcion: "  " }])).toMatch(/descripción/);
+    expect(await verifySaleCatalog([{ ...manual, descripcion: 123 }])).toMatch(/descripción/);
+    expect(await verifySaleCatalog([{ ...manual, conceptoLibre: "true" }])).toMatch(/catálogo/);
+    for (const link of [
+      { catalogItem: { source: "accommodation", id: "alojamiento" } },
+      { spaTreatmentId: "tratamiento" }, { giftBeneficiaryName: "Persona" }, { giftExpiresAt: "2027-01-01" },
+    ]) expect(await verifySaleCatalog([{ ...manual, ...link }])).toMatch(/no puede tener vínculos/);
+    expect(await verifySaleCatalog([{ descripcion: manual.descripcion }])).toMatch(/catálogo/);
+  });
+
   it("acepta un cargo activo por su descripción real y rechaza cambios, bajas y vínculos falsos", async () => {
     const created = await pool!.query("INSERT INTO charge_types (label, description, default_amount, category, active) VALUES ($1, 'Cochera por día', '7500.00', 'otros', true) RETURNING id", [CHARGE_NAME]);
     const id: string = created.rows[0].id;
