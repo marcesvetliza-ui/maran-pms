@@ -129,7 +129,8 @@ beforeEach(() => {
           ],
           items: catalogItems,
         });
-      if (url === "/api/restaurant/events/event" && delayedDetail) return delayedDetail;
+      if (url === "/api/restaurant/events/event" && delayedDetail)
+        return delayedDetail;
       if (url === "/api/restaurant/events/event")
         return result({
           event: currentEvent,
@@ -158,13 +159,16 @@ const show = () =>
 async function openEvent(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /Navidad/ }));
   await screen.findByText("Familia Prueba");
+  await user.click(
+    screen.getByRole("button", { name: "Ver detalle de Familia Prueba" }),
+  );
 }
 it("shows the event date, accumulated advances and the remaining menu balance", async () => {
   const user = userEvent.setup();
   show();
   await openEvent(user);
   expect(screen.getByText("Sin mesa asignada")).toBeInTheDocument();
-  expect(screen.getByText(/400,00/)).toBeInTheDocument();
+  expect(screen.getAllByText(/400,00/).length).toBeGreaterThan(0);
   await user.click(screen.getByText("Ver 2 anticipos y comprobantes"));
   expect(screen.getByText("ER-1")).toBeInTheDocument();
   // The event and other payments may share this calendar date. Verify the
@@ -637,4 +641,147 @@ it("waits for the current booking and keeps the old form closed if that read fai
   expect(screen.getByRole("button", { name: "Eventos" })).toBeEnabled();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(requests).toHaveLength(0);
+});
+
+it("abre con tarjetas compactas y permite desplegar una sola reserva con teclado sin registrar operaciones", async () => {
+  currentBookings = [
+    booking,
+    {
+      ...booking,
+      reservation_id: "second",
+      guestName: "Segunda familia",
+      adults: 2,
+      children: 0,
+    },
+  ];
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  const first = await screen.findByRole("article", { name: "Familia Prueba" });
+  const second = screen.getByRole("article", { name: "Segunda familia" });
+  expect(within(first).getByText("6 comensales")).toBeInTheDocument();
+  const summary = within(first).getByLabelText("Resumen de la reserva");
+  expect(summary).toHaveTextContent(
+    /Total.*550,00.*Pagado.*150,00.*Saldo.*400,00/,
+  );
+  expect(
+    within(first).queryByRole("button", { name: "Editar reserva" }),
+  ).not.toBeInTheDocument();
+  const toggle = within(first).getByRole("button", {
+    name: "Ver detalle de Familia Prueba",
+  });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(
+    document.getElementById(toggle.getAttribute("aria-controls")!),
+  ).not.toBeVisible();
+  toggle.focus();
+  await user.keyboard("{Enter}");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(
+    within(first).getByRole("button", { name: "Editar reserva" }),
+  ).toBeVisible();
+  expect(
+    within(first).getByRole("button", { name: "Agregar anticipo" }),
+  ).toBeVisible();
+  await user.click(
+    within(second).getByRole("button", {
+      name: "Ver detalle de Segunda familia",
+    }),
+  );
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(
+    within(first).queryByRole("button", { name: "Asignar mesas" }),
+  ).not.toBeInTheDocument();
+  const secondToggle = within(second).getByRole("button", {
+    name: "Ocultar detalle de Segunda familia",
+  });
+  expect(secondToggle).toHaveAttribute("aria-expanded", "true");
+  await user.click(secondToggle);
+  expect(secondToggle).toHaveAttribute("aria-expanded", "false");
+  expect(requests).toHaveLength(0);
+});
+
+it.each([
+  {
+    name: "servicio abierto con extras",
+    fields: {
+      orderId: "service",
+      orderStatus: "open",
+      orderTotal: "750",
+      serviceTotal: "550",
+    },
+    total: "750,00",
+    paid: "150,00",
+    balance: "600,00",
+    label: "Saldo",
+  },
+  {
+    name: "servicio cerrado con anticipos aplicados",
+    fields: {
+      status: "completed",
+      orderId: "service",
+      orderStatus: "closed",
+      orderTotal: "600",
+      serviceTotal: "750",
+      advanceApplied: "150",
+    },
+    total: "750,00",
+    paid: "750,00",
+    balance: "0,00",
+    label: "Saldo",
+  },
+  {
+    name: "saldo a favor después de reducir comensales",
+    fields: { contracted_total: "100", adults: 1, children: 0 },
+    total: "100,00",
+    paid: "150,00",
+    balance: "50,00",
+    label: "A favor",
+  },
+])(
+  "muestra importes correctos en la tarjeta: $name",
+  async ({ fields, total, paid, balance, label }) => {
+    currentBookings = [{ ...booking, ...fields }];
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+    const card = await screen.findByRole("article", { name: "Familia Prueba" });
+    const summary = within(card).getByLabelText("Resumen de la reserva");
+    const amount = (text: string) =>
+      within(summary).getByText(text, { exact: true }).parentElement!;
+    expect(amount("Total")).toHaveTextContent(total);
+    expect(amount("Pagado")).toHaveTextContent(paid);
+    expect(amount(label)).toHaveTextContent(balance);
+    expect(requests).toHaveLength(0);
+  },
+);
+
+it("avisa de comprobantes pendientes en la tarjeta cerrada y permite recuperarlos desde el detalle", async () => {
+  currentBookings = [
+    {
+      ...booking,
+      payments: [
+        { ...booking.payments[0], documentStatus: "pending", invoiceId: null },
+      ],
+    },
+  ];
+  show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  expect(await screen.findByText("Comprobante pendiente")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Completar comprobante" }),
+  ).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "Ver detalle de Familia Prueba" }),
+  );
+  await user.click(screen.getByText("Ver 1 anticipos y comprobantes"));
+  await user.click(
+    screen.getByRole("button", { name: "Completar comprobante" }),
+  );
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toEqual({
+    url: "/api/restaurant/events/advances/a/document",
+    body: {},
+  });
 });
