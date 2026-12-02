@@ -13,6 +13,7 @@ import { EmitirFacturaDialog } from "./billing";
 
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 let writes: string[];
+let bodies: any[];
 const scroll = vi.fn();
 const foundation = {
   id: "foundation-fixture",
@@ -23,13 +24,26 @@ const foundation = {
 beforeEach(() => {
   queryClient.clear();
   writes = [];
+  bodies = [];
   scroll.mockClear();
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(scroll);
+  vi.spyOn(window, "open").mockImplementation(() => null);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input, init) => {
       const path = String(input);
-      if (init?.method && init.method !== "GET") writes.push(path);
+      if (init?.method && init.method !== "GET") {
+        writes.push(path);
+        bodies.push(JSON.parse(String(init.body)));
+      }
+      if (path === "/api/billing/invoices" && init?.method === "POST")
+        return Response.json({
+          id: 910,
+          tipo_comprobante: "FB",
+          punto_venta: 5,
+          numero: 500,
+          cae: "test",
+        });
       return Response.json(path === "/api/companies" ? [foundation] : []);
     }),
   );
@@ -65,9 +79,7 @@ async function accommodation(user: ReturnType<typeof userEvent.setup>) {
   await user.clear(screen.getByTestId("item-price-0"));
   await user.type(screen.getByTestId("item-price-0"), "236000");
   await user.click(screen.getByTestId("center-method-0"));
-  await user.click(
-    screen.getByRole("option", { name: "Transferencia" }),
-  );
+  await user.click(screen.getByRole("option", { name: "Transferencia" }));
   await user.type(screen.getByTestId("center-amount-0"), "708000");
   await user.type(screen.getByTestId("input-retencion-monto"), "0");
 }
@@ -94,7 +106,7 @@ it.each([true, false])(
     ).not.toBeInTheDocument();
     expect(writes).toEqual([]);
     expect(screen.getByTestId("invoice-validation-summary")).toHaveTextContent(
-      /Receptor.*creala/,
+      /Receptor.*Cliente ocasional/,
     );
     await waitFor(() =>
       expect(screen.getByTestId("input-entity-search")).toHaveFocus(),
@@ -141,4 +153,87 @@ it("lleva al importe del cobro cuando el total no coincide y permite volver desd
   await user.click(screen.getByRole("button", { name: /Cobros:.*coincidir/ }));
   expect(screen.getByTestId("center-amount-0")).toHaveFocus();
   expect(writes).toEqual([]);
+});
+
+async function occasionalFoundation(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByTestId("button-cliente-ocasional"));
+  await user.type(
+    screen.getByTestId("input-razon-social"),
+    "Fundación sin ficha",
+  );
+  await user.click(screen.getByTestId("select-condicion-iva"));
+  await user.click(screen.getByRole("option", { name: "Exento" }));
+  await user.type(screen.getByTestId("input-cuit"), "30716219867");
+  await accommodation(user);
+}
+it.each([false, true])(
+  "emite al cliente ocasional y guarda una ficha sólo por decisión explícita (guardar=%s)",
+  async (save) => {
+    show();
+    const user = userEvent.setup();
+    await occasionalFoundation(user);
+    expect(screen.getByTestId("checkbox-save-occasional")).not.toBeChecked();
+    if (save) {
+      await user.click(screen.getByTestId("checkbox-save-occasional"));
+      expect(screen.getByTestId("checkbox-save-occasional")).toBeChecked();
+    }
+    await user.click(screen.getByTestId("center-method-0"));
+    expect(
+      screen.getByRole("option", { name: "Cuenta Corriente" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("btn-emitir-confirmar"));
+    expect(
+      screen.getByTestId("occasional-recipient-confirmation"),
+    ).toHaveTextContent(save ? /Guardar en Empresas/ : /Sin guardar una ficha/);
+    expect(writes).toEqual([]);
+    await user.click(screen.getByTestId("btn-confirmar-emitir"));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      recipientMode: "centro_comprobantes",
+      recipientOccasional: true,
+      cliente: {
+        razonSocial: "Fundación sin ficha",
+        cuit: "30-71621986-7",
+        condicionIva: "Exento",
+      },
+      cashFormaPagoDetalle: [{ method: "transferencia", amount: 708000 }],
+    });
+    expect(bodies[0].recipientEntity).toBeUndefined();
+    expect(bodies[0].saveOccasionalRecipient).toEqual(
+      save ? { type: "company" } : undefined,
+    );
+  },
+);
+it("exige CUIT a una fundación exenta ocasional antes de revisar", async () => {
+  show();
+  const user = userEvent.setup();
+  await occasionalFoundation(user);
+  await user.clear(screen.getByTestId("input-cuit"));
+  await user.click(screen.getByTestId("btn-emitir-confirmar"));
+  expect(screen.queryByTestId("btn-confirmar-emitir")).not.toBeInTheDocument();
+  expect(screen.getByTestId("invoice-validation-summary")).toHaveTextContent(
+    /CUIT/,
+  );
+  await waitFor(() => expect(screen.getByTestId("input-cuit")).toHaveFocus());
+  expect(writes).toEqual([]);
+});
+it("al elegir una ficha sale del modo ocasional y no manda una solicitud de alta", async () => {
+  show();
+  const user = userEvent.setup();
+  await occasionalFoundation(user);
+  await user.click(screen.getByTestId("checkbox-save-occasional"));
+  await selectFoundation(user);
+  expect(
+    screen.queryByTestId("checkbox-save-occasional"),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByTestId("btn-emitir-confirmar"));
+  await user.click(screen.getByTestId("btn-confirmar-emitir"));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0].recipientEntity).toEqual({
+    type: "company",
+    id: foundation.id,
+  });
+  expect(bodies[0].recipientOccasional).toBeUndefined();
+  expect(bodies[0].saveOccasionalRecipient).toBeUndefined();
 });

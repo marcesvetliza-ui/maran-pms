@@ -1,3 +1,4 @@
+import { occasionalRecipientError, type OccasionalRecipientSave } from "@shared/occasionalRecipient";
 import { BillingCatalogPicker, defaultCatalogArea, type CatalogArea, type SaleCatalogOption, type SaleCatalogGroup } from "@/components/billing-catalog-picker";
 import { useRegisteredAdvanceInvoiceRecovery } from "@/hooks/use-registered-advance-invoice-recovery";
 import { RegisteredAdvanceInvoiceStatus } from "@/components/registered-advance-invoice-status";
@@ -901,6 +902,9 @@ function invoiceValidationField(key: string) {
   const fields: Record<string, { label: string; selector: string }> = {
     recipientEntity: { label: "Receptor", selector: '[data-testid="input-entity-search"]' },
     razonSocial: { label: "Nombre / Razón social", selector: '[data-testid="input-razon-social"], [data-testid="input-guest-last-name"]' },
+    domicilio: { label: "Domicilio", selector: '[data-testid="input-domicilio"]' },
+    dni: { label: "DNI", selector: '[data-testid="input-dni"]' },
+    saveRecipient: { label: "Guardar cliente", selector: '[data-testid="save-recipient-first-name"], [data-testid="save-recipient-type"]' },
     cuit: { label: "CUIT", selector: '[data-testid="input-cuit"]' },
     condicionIva: { label: "Condición IVA", selector: '[data-testid="select-condicion-iva"]' },
     centerPayments: { label: "Cobros", selector: '[data-testid="center-amount-0"]' },
@@ -1023,7 +1027,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
    * as real overlays in both modes.
    */
   embedded?: boolean;
-  /** Centro de Comprobantes: exigir ficha elegida o Consumidor Final explícito. */
+  /** Centro de Comprobantes: receptor explícito, catálogo y cobros conciliados. */
   requireLinkedRecipient?: boolean;
 }) {
   const { toast } = useToast();
@@ -1057,6 +1061,14 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   // Track the billing entity so we can update its address if the user edits domicilio
   const [selectedEntityInfo, setSelectedEntityInfo] = useState<{ type: "guest" | "company" | "agency"; id: string } | null>(null);
   const [manualConsumerFinal, setManualConsumerFinal] = useState(false);
+  const [occasionalRecipient, setOccasionalRecipient] = useState(false);
+  const [saveOccasional, setSaveOccasional] = useState(false);
+  const [saveRecipientType, setSaveRecipientType] = useState<"company" | "guest">("company");
+  const [saveFirstName, setSaveFirstName] = useState("");
+  const [saveLastName, setSaveLastName] = useState("");
+  const occasionalSave: OccasionalRecipientSave | undefined = !saveOccasional ? undefined
+    : saveRecipientType === "company" ? { type: "company" } : { type: "guest", firstName: saveFirstName, lastName: saveLastName };
+
   const originalDomicilioRef = useRef<string>("");
   const [puntoVentaNum, setPuntoVentaNum] = useState("");
   const [entitySearch, setEntitySearch] = useState("");
@@ -1299,7 +1311,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     // Track the entity so we can update its address if domicilio is edited
     const eType: "guest" | "company" | "agency" = entity._type === "Huésped" ? "guest" : entity._type === "Agencia" ? "agency" : "company";
     setSelectedEntityInfo({ type: eType, id: entity.id });
-    setManualConsumerFinal(false);
+    setManualConsumerFinal(false); setOccasionalRecipient(false); setSaveOccasional(false);
     if (isFacturaARecipient(condVal) || ["Monotributista", "Exento"].includes(condVal)) {
       // Responsable Inscripto may only receive FA/MiPyme A (never FB),
       // regardless of whether CUIT is present yet — a missing CUIT surfaces
@@ -1332,8 +1344,12 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
 
   function validateForm(): Record<string, string> {
     const errs: Record<string, string> = {};
-    if (requireLinkedRecipient && !selectedEntityInfo && !(manualConsumerFinal && (tipo === "FB" || tipo === "FMB"))) {
-      errs.recipientEntity = "Seleccioná una ficha de Empresa, Agencia o Huésped. Si aún no existe, creala en su sección y volvé a elegirla. Para Factura B también podés usar Consumidor Final.";
+    if (requireLinkedRecipient && !selectedEntityInfo && !occasionalRecipient && !(manualConsumerFinal && (tipo === "FB" || tipo === "FMB"))) {
+      errs.recipientEntity = "Seleccioná una ficha de Empresa, Agencia o Huésped, o elegí Cliente ocasional para ingresar sus datos sin crear una ficha. Para Factura B también podés usar Consumidor Final.";
+    }
+    if (requireLinkedRecipient && occasionalRecipient) {
+      const error = occasionalRecipientError({ razonSocial, cuit, dni, condicionIva, domicilio }, occasionalSave);
+      if (error) errs[error.field] = error.message;
     }
     if (!razonSocial.trim()) errs.razonSocial = "Requerido";
     if (tipo === "FA") {
@@ -1566,6 +1582,10 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     onSuccess: async (res: any, _body, scope) => {
       const data = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
+      if (_body.saveOccasionalRecipient) {
+        queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+        queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith("/api/guests") });
+      }
       if (scope !== initializedOperationRef.current) return;
       queryClient.invalidateQueries({ queryKey: ["/api/account-movements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/billing/group-cash-information/pending"] });
@@ -1772,7 +1792,8 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     setLinkPending(false); setLinkError(false); setLinkRetrying(false); setEmittedInvoiceData(null);
     setGroupRecoveryReady(false);
     setSelectedEntityInfo(null); originalDomicilioRef.current = "";
-    setManualConsumerFinal(false);
+    setManualConsumerFinal(false); setOccasionalRecipient(false); setSaveOccasional(false);
+    setSaveRecipientType("company"); setSaveFirstName(""); setSaveLastName("");
     setShowDuplicateAmountConfirm(false); setDuplicateAmountWarnings([]); setDuplicateAmountAcknowledged(false);
     setRetencionTipo("iibb"); setRetencionMonto("");
   }
@@ -1988,6 +2009,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
       cliente: { razonSocial, cuit: cuit || undefined, dni: dni || undefined, condicionIva, domicilio: domicilio || undefined },
       ...(requireLinkedRecipient ? { recipientMode: "centro_comprobantes", recipientConsumerFinal: manualConsumerFinal } : {}),
       ...(requireLinkedRecipient && selectedEntityInfo ? { recipientEntity: selectedEntityInfo } : {}),
+      ...(requireLinkedRecipient && occasionalRecipient ? { recipientOccasional: true, ...(occasionalSave ? { saveOccasionalRecipient: occasionalSave } : {}) } : {}),
       items,
       ...(paymentId ? { paymentId } : {}),
       ...(reservationId ? { reservaId: reservationId } : {}),
@@ -2238,6 +2260,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                   </div>
                 </div>
               )}
+              {occasionalRecipient && <p className="text-xs text-muted-foreground" data-testid="occasional-recipient-confirmation">Cliente ocasional · {saveOccasional ? `Guardar en ${saveRecipientType === "company" ? "Empresas y organizaciones" : "Huéspedes"} al emitir` : "Sin guardar una ficha"}</p>}
               <div className="space-y-1">
                 {items.map((it, i) => (
                   <div key={i} className="flex justify-between text-sm">
@@ -2464,14 +2487,33 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
             </div>
             {requireLinkedRecipient && (
               <div className="space-y-1">
+                <Button type="button" variant={occasionalRecipient ? "secondary" : "outline"} size="sm" onClick={() => {
+                  setOccasionalRecipient(true); setManualConsumerFinal(false); setSaveOccasional(false);
+                  if (selectedEntityInfo || manualConsumerFinal) { setRazonSocial(""); setCuit(""); setDni(""); setDomicilio(""); setCondicionIva("Consumidor Final"); }
+                  setSelectedEntityInfo(null); setEntitySearch(""); setShowEntityDropdown(false); setFieldErrors({});
+                }} data-testid="button-cliente-ocasional">Cliente ocasional</Button>
                 {(tipo === "FB" || tipo === "FMB") && (
                   <Button type="button" variant="outline" size="sm" onClick={() => {
-                    setManualConsumerFinal(true); setSelectedEntityInfo(null);
+                    setManualConsumerFinal(true); setSelectedEntityInfo(null); setOccasionalRecipient(false); setSaveOccasional(false);
                     setRazonSocial("Consumidor Final"); setCuit(""); setDni(""); setDomicilio("");
                     setCondicionIva("Consumidor Final"); setFieldErrors({});
                     setEntitySearch(""); setShowEntityDropdown(false);
                   }} data-testid="button-consumidor-final">Usar Consumidor Final</Button>
                 )}
+                {occasionalRecipient && <div className="space-y-2 rounded-md border p-3" data-testid="occasional-recipient-options">
+                  <p className="text-xs text-muted-foreground">Ingresá los datos fiscales. Se conservarán en la factura sin crear una ficha. Para Cuenta Corriente, seleccioná una ficha guardada.</p>
+                  <div className="flex items-center gap-2"><Checkbox id="save-occasional-recipient" checked={saveOccasional} onCheckedChange={value => setSaveOccasional(value === true)} data-testid="checkbox-save-occasional" /><Label htmlFor="save-occasional-recipient" className="text-sm">Guardar también como cliente</Label></div>
+                  {saveOccasional && <>
+                    <Label htmlFor="save-recipient-type" className="text-xs">Guardar en</Label>
+                    <select id="save-recipient-type" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={saveRecipientType} onChange={e => setSaveRecipientType(e.target.value as "company" | "guest")} data-testid="save-recipient-type"><option value="company">Empresas y organizaciones</option><option value="guest">Huéspedes</option></select>
+                    {saveRecipientType === "guest" && <div className="grid grid-cols-2 gap-2">
+                      <Input aria-label="Nombre para guardar al huésped" placeholder="Nombre" value={saveFirstName} onChange={e => setSaveFirstName(e.target.value)} data-testid="save-recipient-first-name" />
+                      <Input aria-label="Apellido para guardar al huésped" placeholder="Apellido" value={saveLastName} onChange={e => setSaveLastName(e.target.value)} data-testid="save-recipient-last-name" />
+                    </div>}
+                    <p className="text-xs text-muted-foreground">Se guardará al confirmar la emisión. Una ficha existente compatible se reutiliza; sus datos no se modifican.</p>
+                    {fieldErrors.saveRecipient && <p className="text-xs text-red-500">{fieldErrors.saveRecipient}</p>}
+                  </>}
+                </div>}
                 {selectedEntityInfo && <p className="text-xs text-muted-foreground" data-testid="recipient-linked">Ficha vinculada: {selectedEntityInfo.type === "guest" ? "Huésped" : selectedEntityInfo.type === "company" ? "Empresa" : "Agencia"}</p>}
                 {fieldErrors.recipientEntity && <p className="text-xs text-red-500" data-testid="recipient-entity-error">{fieldErrors.recipientEntity}</p>}
               </div>
@@ -2495,7 +2537,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
               )}
               {fieldErrors.razonSocial && <p className="text-xs text-red-500">{fieldErrors.razonSocial}</p>}
             </div>
-            {isFA || condicionIva.trim().toLowerCase() === "exento" ? (
+            {occasionalRecipient || isFA || condicionIva.trim().toLowerCase() === "exento" ? (
               <div className="space-y-1">
                 <Label className="text-xs">{isFA ? "CUIT *" : "CUIT del receptor"}</Label>
                 <Input readOnly={requireLinkedRecipient && !!selectedEntityInfo} value={cuit} onChange={e => { const d = e.target.value.replace(/\D/g, "").slice(0, 11); const f = d.length <= 2 ? d : d.length <= 10 ? `${d.slice(0,2)}-${d.slice(2)}` : `${d.slice(0,2)}-${d.slice(2,10)}-${d[10]}`; setCuit(f); if (fieldErrors.cuit) setFieldErrors(p => ({ ...p, cuit: "" })); }} placeholder="XX-XXXXXXXX-X" data-testid="input-cuit" className={fieldErrors.cuit ? "border-red-500" : ""} />
@@ -2505,6 +2547,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
             ) : (
               <div className="space-y-1"><Label className="text-xs">{initialValues?.documentType || "DNI"} (opcional)</Label><Input readOnly={requireLinkedRecipient && !!selectedEntityInfo} value={dni} onChange={e => setDni(e.target.value)} placeholder="00000000" data-testid="input-dni" /></div>
             )}
+            {occasionalRecipient && <div className="space-y-1"><Label className="text-xs">DNI (opcional si informás CUIT)</Label><Input value={dni} onChange={e => setDni(e.target.value.replace(/\D/g, "").slice(0, 8))} data-testid="input-dni" placeholder="00000000" />{fieldErrors.dni && <p className="text-xs text-red-500">{fieldErrors.dni}</p>}</div>}
             <div className="space-y-1">
               <Label className="text-xs">Condición IVA</Label>
               {lockCondicionIva || (requireLinkedRecipient && !!selectedEntityInfo && !!condicionIva) ? (
