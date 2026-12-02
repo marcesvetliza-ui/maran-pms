@@ -3,6 +3,8 @@ import {
   surveyAnswerSchema,
   summarizeReviews,
   needsReviewFollowup,
+  missingRequiredSurveyAnswers,
+  reviewInboxState,
   reviewFiltersSchema,
   type ReviewItem,
 } from "./reviews";
@@ -63,4 +65,57 @@ describe("Encuestas: puntajes reales y una respuesta por estadía", () => {
     expect(reviewFiltersSchema.safeParse({ from: "2026-02-30" }).success).toBe(
       false,
     ));
+});
+
+describe("Preguntas obligatorias y lectura", () => {
+  it("exige texto no vacío y una calificación o N/A explícito solo en preguntas obligatorias", () => {
+    const questions = [
+      { key: "city", questionType: "text" as const, required: true },
+      { key: "service", questionType: "rating" as const, required: true },
+      { key: "optional", required: false },
+    ];
+    expect(
+      missingRequiredSurveyAnswers(questions, {}, { city: "   " }, [
+        "city",
+      ]).map((q) => q.key),
+    ).toEqual(["city", "service"]);
+    expect(
+      missingRequiredSurveyAnswers(
+        questions,
+        { service: 0 },
+        { city: "Paraná" },
+        [],
+      ),
+    ).toHaveLength(1);
+    expect(
+      missingRequiredSurveyAnswers(
+        questions,
+        { service: 5 },
+        { city: "Paraná" },
+        [],
+      ),
+    ).toEqual([]);
+    expect(
+      missingRequiredSurveyAnswers(questions, {}, { city: "Paraná" }, [
+        "service",
+      ]),
+    ).toEqual([]);
+  });
+  it("leer conserva el estado de seguimiento hasta que alguien lo resuelve", () => {
+    expect(reviewInboxState({ followupStatus: "new", readAt: null })).toBe(
+      "Sin leer",
+    );
+    expect(
+      reviewInboxState({
+        followupStatus: "new",
+        readAt: "2026-12-02T12:00:00Z",
+      }),
+    ).toBe("Leído");
+    expect(
+      reviewInboxState({ followupStatus: "in_progress", readAt: null }),
+    ).toBe("En seguimiento");
+    expect(reviewInboxState({ followupStatus: "resolved", readAt: null })).toBe(
+      "Resuelto",
+    );
+  });
 });

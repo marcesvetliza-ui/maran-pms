@@ -1,3 +1,4 @@
+import { missingRequiredSurveyAnswers, type ReviewArea } from "@shared/reviews";
 import { surveySectors } from "@shared/survey-sectors";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ function StarSelector({
   testId,
   optional = false,
   notApplicable = false,
+  required = false,
 }: {
   label: string;
   value: number;
@@ -27,11 +29,15 @@ function StarSelector({
   testId: string;
   optional?: boolean;
   notApplicable?: boolean;
+  required?: boolean;
 }) {
   const [hover, setHover] = useState(0);
   return (
     <div className="space-y-1">
-      <Label className="text-sm font-medium">{label}</Label>
+      <Label className="text-sm font-medium">
+        {label}
+        {required && " (obligatoria)"}
+      </Label>
       <div className="flex gap-1" data-testid={testId}>
         {[1, 2, 3, 4, 5].map((n) => (
           <button
@@ -72,7 +78,9 @@ function StarSelector({
           {notApplicable
             ? "Marcado: no utilicé este servicio. No cuenta en el promedio."
             : optional
-              ? "Sin evaluar (opcional)"
+              ? required
+                ? "Calificá o indicá que no corresponde."
+                : "Sin evaluar (opcional)"
               : "Seleccioná una calificación"}
         </p>
       )}
@@ -151,6 +159,17 @@ function SurveyForm({ token, sector }: { token?: string; sector?: string }) {
 
   const submitMutation = useMutation({
     mutationFn: async () => {
+      if (
+        missingRequiredSurveyAnswers(
+          data?.areas || [],
+          areaRatings,
+          areaTextAnswers,
+          notApplicable,
+        ).length
+      )
+        throw new Error(
+          "Completá las respuestas obligatorias antes de enviar.",
+        );
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -182,11 +201,20 @@ function SurveyForm({ token, sector }: { token?: string; sector?: string }) {
       });
       if (!res.ok) {
         const e = await res.json();
-        throw new Error(e.error || "Error");
+        throw Object.assign(new Error(e.error || "Error"), {
+          status: res.status,
+        });
       }
       return res.json();
     },
     onSuccess: () => setSubmitted(true),
+    onError: (error: Error & { status?: number }) => {
+      if (
+        error.status === 409 ||
+        error.message.startsWith("Completá las respuestas obligatorias")
+      )
+        void refetch();
+    },
   });
 
   const missingContact =
@@ -194,7 +222,14 @@ function SurveyForm({ token, sector }: { token?: string; sector?: string }) {
     contactRequested &&
     !contactEmail.trim() &&
     !contactPhone.trim();
-  const canSubmit = ratings.overall > 0 && !missingContact;
+  const missingRequired = missingRequiredSurveyAnswers(
+    (data?.areas || []) as ReviewArea[],
+    areaRatings,
+    areaTextAnswers,
+    notApplicable,
+  );
+  const canSubmit =
+    ratings.overall > 0 && !missingContact && !missingRequired.length;
 
   // ── Loading ──
   if (isLoading)
@@ -317,10 +352,11 @@ function SurveyForm({ token, sector }: { token?: string; sector?: string }) {
                 a.questionType === "text" ? (
                   <div key={a.key} className="space-y-2">
                     <Label htmlFor={`answer-${a.key}`}>
-                      {a.question} (opcional)
+                      {a.question} ({a.required ? "obligatoria" : "opcional"})
                     </Label>
                     <Textarea
                       id={`answer-${a.key}`}
+                      aria-required={!!a.required}
                       value={areaTextAnswers[a.key] || ""}
                       onChange={(e) =>
                         setAreaTextAnswers((p) => ({
@@ -349,6 +385,7 @@ function SurveyForm({ token, sector }: { token?: string; sector?: string }) {
                     }}
                     testId={"stars-" + a.key}
                     optional
+                    required={!!a.required}
                   />
                 ),
               )}
@@ -462,6 +499,21 @@ function SurveyForm({ token, sector }: { token?: string; sector?: string }) {
               Quiero que el hotel me contacte por este comentario.
             </label>
 
+            {missingRequired.length > 0 && (
+              <p className="text-sm text-amber-700" role="status">
+                Falta completar:{" "}
+                {missingRequired
+                  .map(
+                    (q) =>
+                      data.areas.find((a: ReviewArea) => a.key === q.key)
+                        ?.name ||
+                      data.areas.find((a: ReviewArea) => a.key === q.key)
+                        ?.question,
+                  )
+                  .join(", ")}
+                .
+              </p>
+            )}
             {submitMutation.isError && (
               <p className="text-sm text-red-500">
                 {(submitMutation.error as any)?.message || "Error al enviar"}

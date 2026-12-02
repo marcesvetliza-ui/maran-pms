@@ -87,3 +87,39 @@ it("uses a fresh form access when another visitor opens the same sector link", a
   await waitFor(() => expect(sequence).toBe(2));
   expect(screen.getByTestId("input-guest-name")).toHaveValue("");
 });
+
+it("también exige las preguntas obligatorias antes de enviar una encuesta genérica", async () => {
+  vi.mocked(fetch).mockImplementation(async (_url, init) =>
+    Response.json(
+      init?.method === "POST"
+        ? { ok: true }
+        : {
+            sector: "events",
+            challenge: "required-events",
+            areas: [
+              {
+                key: "event_text",
+                name: "Evento",
+                question: "Detalle del evento",
+                questionType: "text",
+                required: true,
+              },
+            ],
+          },
+    ),
+  );
+  show();
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "⭐ Calificación general: 4 de 5",
+    }),
+  );
+  expect(screen.getByTestId("button-submit-survey")).toBeDisabled();
+  await user.type(
+    screen.getByRole("textbox", { name: "Detalle del evento (obligatoria)" }),
+    "Cena",
+  );
+  await user.click(screen.getByTestId("button-submit-survey"));
+  await screen.findByText("¡Gracias por tu opinión!");
+});

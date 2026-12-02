@@ -186,6 +186,9 @@ it("edita encuestas por sector y permite agregar una pregunta abierta exclusiva"
   await user.selectOptions(screen.getByLabelText("Tipo de respuesta"), "text");
   expect(screen.getByRole("checkbox", { name: "SPA" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Hotel" })).not.toBeChecked();
+  await user.click(
+    screen.getByRole("checkbox", { name: "Respuesta obligatoria" }),
+  );
   await user.click(screen.getByRole("button", { name: "Guardar pregunta" }));
   await waitFor(() =>
     expect(
@@ -193,6 +196,7 @@ it("edita encuestas por sector y permite agregar una pregunta abierta exclusiva"
         ([method, url, body]) =>
           method === "POST" &&
           url === "/api/reviews/areas" &&
+          body.required === true &&
           body.questionType === "text" &&
           JSON.stringify(body.sectors) === '["spa"]',
       ),
@@ -250,5 +254,54 @@ it("retira una pregunta solo del sector elegido tras confirmar y permite cancela
   );
   expect(state.request.mock.calls.some(([method]) => method === "POST")).toBe(
     false,
+  );
+});
+
+it("edita la obligatoriedad de una pregunta existente conservando su identificador", async () => {
+  const area = {
+    key: "city",
+    name: "Ciudad",
+    question: "Ciudad de origen",
+    questionType: "text",
+    active: true,
+    inSurvey: true,
+    required: false,
+    sortOrder: 1,
+    notificationArea: "reception",
+    sectors: ["hotel"],
+  };
+  state.request.mockImplementation(async (_method, url) =>
+    Response.json(
+      url === "/api/reviews/areas"
+        ? [area]
+        : url.includes("/options")
+          ? {}
+          : url.includes("/analytics")
+            ? {}
+            : { items: [], total: 0, pageSize: 50 },
+    ),
+  );
+  show();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "Áreas y preguntas" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Editar" }),
+  );
+  const required = screen.getByRole("checkbox", {
+    name: "Respuesta obligatoria",
+  });
+  expect(required).not.toBeChecked();
+  await user.click(required);
+  await user.click(screen.getByRole("button", { name: "Guardar pregunta" }));
+  await waitFor(() =>
+    expect(state.request).toHaveBeenCalledWith(
+      "POST",
+      "/api/reviews/areas",
+      expect.objectContaining({
+        key: "city",
+        required: true,
+        question: "Ciudad de origen",
+      }),
+    ),
   );
 });

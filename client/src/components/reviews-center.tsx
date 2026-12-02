@@ -73,6 +73,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   reviewStates,
+  reviewInboxState,
   reviewSources,
   needsReviewFollowup,
   type ReviewItem,
@@ -145,6 +146,22 @@ const dispatchLabels: Record<string, string> = {
   completed: "Finalizada",
 };
 
+function useMarkReviewRead(id: string | undefined) {
+  const { toast } = useToast();
+  const { mutate } = useMutation({
+    mutationFn: (reviewId: string) =>
+      apiRequest("POST", `/api/reviews/${reviewId}/read`),
+    retry: false,
+    onSuccess: () => {
+      void invalidate();
+    },
+    onError: () =>
+      toast({ title: "No se pudo marcar como leída", variant: "destructive" }),
+  });
+  useEffect(() => {
+    if (id) mutate(id);
+  }, [id, mutate]);
+}
 export function ReviewsCenter() {
   const { hasPermission, user } = useAuth(),
     { toast } = useToast();
@@ -167,6 +184,7 @@ export function ReviewsCenter() {
   const [today, setToday] = useState(reviewToday);
   const [dayMode, setDayMode] = useState<ReviewDayMode>("yesterday");
   const [comment, setComment] = useState<ReviewItem | null>(null);
+  useMarkReviewRead(comment?.id);
   useEffect(() => {
     const timer = setInterval(() => setToday(reviewToday()), 60_000);
     return () => clearInterval(timer);
@@ -739,6 +757,11 @@ export function ReviewsCenter() {
                         ? "Respuesta escrita"
                         : "Calificación de 1 a 5"}
                     </Badge>
+                    {a.required && (
+                      <Badge variant="secondary" className="ml-2">
+                        Obligatoria
+                      </Badge>
+                    )}
                     <p className="text-xs text-muted-foreground">
                       {!a.active
                         ? "Desactivada"
@@ -843,7 +866,12 @@ function ReviewDetail({
       setAssigned(detail.data.review.assignedTo || "");
       setActionAreas(detail.data.review.actionAreas);
     }
-  }, [detail.data]);
+  }, [
+    id,
+    detail.data?.review.followupStatus,
+    detail.data?.review.assignedTo,
+    detail.data?.review.actionAreas,
+  ]);
   const save = useMutation({
     mutationFn: () =>
       apiRequest("PATCH", `/api/reviews/${id}/followup`, {
@@ -865,6 +893,7 @@ function ReviewDetail({
       }),
   });
   const r = detail.data?.review;
+  useMarkReviewRead(r?.id);
   const globallyManaged =
     hasPermission("sidebar:/reviews") && hasPermission("api:reviews:manage");
   const writable = permittedReviewSectors(hasPermission);
@@ -924,9 +953,7 @@ function ReviewDetail({
                         ? "Vinculada a una estadía"
                         : "Opinión registrada"}
                   </span>
-                  <Badge variant="secondary">
-                    {reviewStates[r.followupStatus]}
-                  </Badge>
+                  <Badge variant="secondary">{reviewInboxState(r)}</Badge>
                 </div>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <div className="rounded-lg border bg-primary/5 p-4">
@@ -1278,7 +1305,11 @@ function ReviewDetail({
                             ? "Encuesta recibida"
                             : event.kind === "created"
                               ? "Opinión registrada"
-                              : `Seguimiento: ${reviewStates[event.details.status as keyof typeof reviewStates] || event.details.status}`}
+                              : event.kind === "read"
+                                ? "Opinión leída"
+                                : event.kind === "automatic_resolution_removed"
+                                  ? "Se quitó el cierre automático; queda pendiente de revisión"
+                                  : `Seguimiento: ${reviewStates[event.details.status as keyof typeof reviewStates] || event.details.status}`}
                         </p>
                         {event.details.assignedTo && (
                           <p>Responsable: {event.details.assignedTo}</p>
@@ -1556,6 +1587,7 @@ function AreaEditor({
     ...area,
     sectors: area.sectors || (["hotel"] as SurveySector[]),
     questionType: area.questionType || "rating",
+    required: area.required || false,
   });
   const save = useMutation({
     mutationFn: () => apiRequest("POST", "/api/reviews/areas", draft),
@@ -1731,6 +1763,20 @@ function AreaEditor({
           />
           Preguntar al huésped en la encuesta
         </label>
+        <label className="flex gap-2 text-sm">
+          <Checkbox
+            checked={draft.required}
+            onCheckedChange={(v) =>
+              setDraft((p) => ({ ...p, required: v === true }))
+            }
+          />
+          Respuesta obligatoria
+        </label>
+        <p className="text-xs text-muted-foreground">
+          El huésped deberá responderla antes de enviar. En calificaciones puede
+          indicar “No corresponde”. Solo se exige si la pregunta está activa y
+          visible en esa encuesta.
+        </p>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {area.key &&
             area.inSurvey &&

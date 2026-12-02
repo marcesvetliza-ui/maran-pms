@@ -185,3 +185,65 @@ describe("Encuesta pública breve y sin condicionar el enlace de Google al punta
     ).not.toBeInTheDocument();
   });
 });
+
+it("impide enviar obligatorias vacías; texto exige contenido y un servicio admite N/A explícito", async () => {
+  fetcher.mockImplementation(async (_url, options) =>
+    Response.json(
+      options?.method === "POST"
+        ? { ok: true }
+        : {
+            areas: [
+              {
+                key: "city",
+                name: "Ciudad",
+                question: "Ciudad de origen",
+                questionType: "text",
+                required: true,
+              },
+              {
+                key: "spa",
+                name: "SPA",
+                question: "Tu experiencia en SPA",
+                questionType: "rating",
+                required: true,
+              },
+            ],
+          },
+    ),
+  );
+  show();
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "⭐ Calificación general: 5 de 5",
+    }),
+  );
+  const submit = screen.getByTestId("button-submit-survey");
+  const city = screen.getByRole("textbox", {
+    name: "Ciudad de origen (obligatoria)",
+  });
+  expect(city).toHaveAttribute("aria-required", "true");
+  expect(submit).toBeDisabled();
+  await user.type(city, "   ");
+  expect(submit).toBeDisabled();
+  await user.clear(city);
+  await user.type(city, "Paraná");
+  expect(submit).toBeDisabled();
+  await user.click(
+    screen.getByRole("button", {
+      name: "No utilicé este servicio / No corresponde",
+    }),
+  );
+  expect(submit).toBeEnabled();
+  await user.click(submit);
+  await screen.findByText("¡Gracias por tu opinión!");
+  expect(
+    JSON.parse(
+      fetcher.mock.calls.find(([, o]) => o?.method === "POST")![1].body,
+    ),
+  ).toMatchObject({
+    areaTextAnswers: { city: "Paraná" },
+    notApplicable: ["spa"],
+    areaRatings: {},
+  });
+});

@@ -85,6 +85,21 @@ export async function ensureReviewsSchema() {
     await ensureReviewSectorSchema();
     await db.execute(
       sql.raw(`
+      ALTER TABLE review_areas ADD COLUMN IF NOT EXISTS required boolean NOT NULL DEFAULT false;
+      ALTER TABLE guest_reviews ADD COLUMN IF NOT EXISTS read_at timestamptz;
+      ALTER TABLE guest_reviews ADD COLUMN IF NOT EXISTS read_by text;
+      -- Earlier versions auto-resolved positive responses on receipt. Only
+      -- reopen those with evidence of creation and no explicit staff followup.
+      WITH reopened AS (
+        UPDATE guest_reviews r SET followup_status='new'
+        WHERE r.followup_status='resolved'
+          AND EXISTS(SELECT 1 FROM review_events e WHERE e.review_id=r.id AND e.kind IN ('received','created'))
+          AND NOT EXISTS(SELECT 1 FROM review_events e WHERE e.review_id=r.id AND e.kind='followup')
+        RETURNING r.id
+      )
+      INSERT INTO review_events(review_id,actor,kind,details)
+        SELECT id,'sistema','automatic_resolution_removed',
+          '{"before":"resolved","status":"new","reason":"initial_automatic_resolution"}'::jsonb FROM reopened;
       ALTER TABLE review_areas ADD COLUMN IF NOT EXISTS question_type text NOT NULL DEFAULT 'rating' CHECK(question_type IN ('rating','text'));
       ALTER TABLE survey_responses ADD COLUMN IF NOT EXISTS area_text_answers jsonb NOT NULL DEFAULT '{}';
       ALTER TABLE survey_responses ADD COLUMN IF NOT EXISTS not_applicable text[] NOT NULL DEFAULT '{}';

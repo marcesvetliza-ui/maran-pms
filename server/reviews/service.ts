@@ -8,6 +8,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db, withDatabaseTransaction } from "../db";
 import {
   needsReviewFollowup,
+  missingRequiredSurveyAnswers,
   surveyAnswerSchema,
   type ReviewArea,
   type ReviewFilters,
@@ -28,11 +29,11 @@ export async function reviewAreas(
 ): Promise<ReviewArea[]> {
   return (
     await db.execute(
-      sql`SELECT key,name,question,active,in_survey AS "inSurvey",sort_order AS "sortOrder",notification_area AS "notificationArea",sectors,question_type AS "questionType" FROM review_areas WHERE (${!activeOnly} OR (active AND in_survey)) AND (${sector || null}::text IS NULL OR ${sector || null}=ANY(sectors)) ORDER BY sort_order,key`,
+      sql`SELECT key,name,question,active,in_survey AS "inSurvey",sort_order AS "sortOrder",notification_area AS "notificationArea",sectors,question_type AS "questionType",required FROM review_areas WHERE (${!activeOnly} OR (active AND in_survey)) AND (${sector || null}::text IS NULL OR ${sector || null}=ANY(sectors)) ORDER BY sort_order,key`,
     )
   ).rows as any;
 }
-const legacyAreas = (r: any) =>
+const legacyAreas = (r: any): Record<string, number> =>
   Object.fromEntries(
     [
       ["room", r.rating_room],
@@ -61,7 +62,7 @@ export async function createSurveyReview(
     VALUES(${"survey-" + response.id},${reservation?.id || null},${reservation?.guest_id || "unlinked"},${reservation?.room_id || null},
       ${response.review_day}::date,
       'survey',${response.rating_overall},${response.is_generic ? "Encuesta " + surveySectors[sector] : "Encuesta posestadía"},${response.comment || ""},${response.is_generic ? null : response.id},${JSON.stringify(areaRatings)}::jsonb,${JSON.stringify(response.area_questions || {})}::jsonb,
-      ${response.nps ?? null},${response.contact_requested || false},${attention ? "new" : "resolved"},
+      ${response.nps ?? null},${response.contact_requested || false},${"new"},
       ${response.rating_overall <= 2 ? "negative" : response.rating_overall >= 4 ? "positive" : "neutral"},${sector},${response.is_generic ? response.id : null},${response.guest_name || null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(Object.keys(areaRatings).filter((k) => Number(areaRatings[k]) <= 2))}::jsonb)))
     ON CONFLICT(survey_response_id) WHERE survey_response_id IS NOT NULL DO NOTHING RETURNING id`)
   ).rows as any[];
@@ -223,6 +224,18 @@ export async function validateSurveyAnswers(
       "Las preguntas cambiaron. Actualizá la encuesta antes de enviarla.",
       409,
     );
+  const missing = missingRequiredSurveyAnswers(
+    questions,
+    valid,
+    textAnswers,
+    notApplicable,
+  );
+  if (missing.length)
+    throw new ReviewError(
+      "Completá las respuestas obligatorias: " +
+        missing.map((q) => q.name).join(", ") +
+        ".",
+    );
   const questionSnapshot = Object.fromEntries(
     questions
       .filter((q) => answeredKeys.includes(q.key))
@@ -368,7 +381,7 @@ export async function listReviews(
     COALESCE(NULLIF(concat_ws(' ',g.last_name,g.first_name),''),r.guest_display_name,CASE WHEN r.generic_response_id IS NOT NULL THEN 'Anónimo' ELSE 'Huésped' END) AS "guestName",rm.room_number AS "roomNumber",
     rs.check_in_date::text AS "checkIn",rs.check_out_date::text AS "checkOut",rt.name AS "roomType",rs.source AS channel,
     r.review_date::text AS "reviewDate",r.source,r.rating,r.title,r.content,r.area_ratings AS "areaRatings",r.area_questions AS "areaQuestions",r.area_text_answers AS "areaTextAnswers",r.not_applicable AS "notApplicable",r.sentiment,r.nps,
-    r.contact_requested AS "contactRequested",r.followup_status AS "followupStatus",r.assigned_to AS "assignedTo",r.action_areas AS "actionAreas",
+    r.contact_requested AS "contactRequested",r.read_at AS "readAt",r.followup_status AS "followupStatus",r.assigned_to AS "assignedTo",r.action_areas AS "actionAreas",
     r.survey_response_id AS "surveyResponseId",r.staff_response AS "staffResponse",
     COALESCE(r.survey_sector,CASE WHEN r.source='survey' THEN 'hotel' END) AS sector,
     CASE WHEN r.generic_response_id IS NOT NULL THEN 'generic' WHEN r.source='survey' THEN 'personal' END AS "surveyKind",

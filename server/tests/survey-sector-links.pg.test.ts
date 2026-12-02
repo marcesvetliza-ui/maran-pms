@@ -190,6 +190,275 @@ suite("Sector surveys, personal sharing and enforced sector access", () => {
     },
   );
 
+  it("configura obligatorias sin recrearlas y valida encuestas personales y genéricas con rollback", async () => {
+    const textKey = "test_required_text_" + randomUUID().replaceAll("-", "");
+    const scoreKey = "test_required_score_" + randomUUID().replaceAll("-", "");
+    const text = {
+      key: textKey,
+      name: "Ciudad obligatoria",
+      question: "¿De qué ciudad venís?",
+      questionType: "text",
+      active: true,
+      inSurvey: true,
+      sortOrder: 10,
+      notificationArea: "reception",
+      sectors: ["hotel", "spa"],
+    };
+    const score = {
+      ...text,
+      key: scoreKey,
+      name: "Servicio obligatorio",
+      question: "¿Cómo evaluás el servicio?",
+      questionType: "rating",
+    };
+    try {
+      for (const area of [text, score]) {
+        expect(
+          (await call("/api/reviews/areas", "POST", area, "admin")).status,
+        ).toBe(200);
+        expect(
+          (
+            await call(
+              "/api/reviews/areas",
+              "POST",
+              { ...area, required: true },
+              "admin",
+            )
+          ).status,
+        ).toBe(200);
+        // A client that predates the flag must not silently remove it.
+        expect(
+          (await call("/api/reviews/areas", "POST", area, "admin")).status,
+        ).toBe(200);
+      }
+      const f = await form("hotel");
+      expect(f.areas.find((a: any) => a.key === textKey)?.required).toBe(true);
+      const reject = await call("/api/survey/general/hotel", "POST", answer(f));
+      expect(reject.status).toBe(400);
+      expect(reject.body.error).toContain("Ciudad obligatoria");
+      expect(
+        (
+          await pool!.query(
+            "SELECT count(*)::int n FROM survey_public_responses WHERE submission_key=$1::uuid",
+            [keys.at(-1)],
+          )
+        ).rows[0].n,
+      ).toBe(0);
+      expect(
+        (
+          await call(
+            "/api/survey/general/hotel",
+            "POST",
+            answer(f, {
+              areaTextAnswers: { [textKey]: "   " },
+              notApplicable: [textKey, scoreKey],
+            }),
+          )
+        ).status,
+      ).toBe(400);
+      const input = answer(f, {
+        areaTextAnswers: { [textKey]: "Paraná" },
+        notApplicable: [scoreKey],
+      });
+      expect(
+        (await call("/api/survey/general/hotel", "POST", input)).status,
+      ).toBe(200);
+      expect(
+        (await call("/api/survey/general/hotel", "POST", input)).body
+          .alreadyCompleted,
+      ).toBe(true);
+      // A question belonging to Hotel/SPA cannot block another sector.
+      const restaurant = await form("restaurant");
+      expect(
+        (
+          await call(
+            "/api/survey/general/restaurant",
+            "POST",
+            answer(restaurant),
+          )
+        ).status,
+      ).toBe(200);
+      const reservationId = await stay();
+      const link = await call(
+        `/api/reservations/${reservationId}/survey-link`,
+        "POST",
+        {},
+        "reception",
+      );
+      const token = link.body.url.split("/").pop();
+      expect(
+        (await call(`/api/survey/${token}`, "POST", { ratingOverall: 5 }))
+          .status,
+      ).toBe(400);
+      expect(
+        (
+          await pool!.query(
+            "SELECT completed FROM survey_tokens WHERE token=$1",
+            [token],
+          )
+        ).rows[0].completed,
+      ).toBe(false);
+      expect(
+        (
+          await call(`/api/survey/${token}`, "POST", {
+            ratingOverall: 5,
+            areaTextAnswers: { [textKey]: "Santa Fe" },
+            areaRatings: { [scoreKey]: 4 },
+          })
+        ).status,
+      ).toBe(200);
+      for (const area of [
+        { ...text, active: false },
+        { ...score, inSurvey: false },
+      ])
+        expect(
+          (await call("/api/reviews/areas", "POST", area, "admin")).status,
+        ).toBe(200);
+      const hidden = await form("hotel");
+      expect(
+        (await call("/api/survey/general/hotel", "POST", answer(hidden)))
+          .status,
+      ).toBe(200);
+    } finally {
+      await pool!.query("DELETE FROM review_areas WHERE key=ANY($1::text[])", [
+        [textKey, scoreKey],
+      ]);
+    }
+  });
+
+  it("leer es explícito, idempotente y respeta sector sin resolver ni completar avisos", async () => {
+    const f = await form("spa");
+    await call(
+      "/api/survey/general/spa",
+      "POST",
+      answer(f, { ratingOverall: 1, comment: "Lectura pendiente SPA" }),
+    );
+    const row = (
+      await pool!.query(
+        "SELECT * FROM guest_reviews WHERE generic_response_id IN(SELECT id FROM survey_public_responses WHERE submission_key=$1::uuid)",
+        [keys.at(-1)],
+      )
+    ).rows[0];
+    const endpoint = `/api/reviews/${row.id}`;
+    expect(
+      (await call(endpoint, "GET", undefined, "spa")).body.review,
+    ).toMatchObject({ followupStatus: "new", readAt: null });
+    const notifications = (
+      await pool!.query(
+        "SELECT * FROM system_notifications WHERE related_entity_type='review' AND related_entity_id=$1 ORDER BY id",
+        [row.id],
+      )
+    ).rows;
+    expect(notifications.length).toBeGreaterThan(0);
+    expect((await call(endpoint + "/read", "POST")).status).toBe(401);
+    expect(
+      (await call(endpoint + "/read", "POST", {}, "restaurant")).status,
+    ).toBe(404);
+    expect(
+      (await call(endpoint + "/read", "POST", {}, "housekeeping")).status,
+    ).toBe(403);
+    const reads = await Promise.all([
+      call(endpoint + "/read", "POST", {}, "spa"),
+      call(endpoint + "/read", "POST", {}, "spa"),
+    ]);
+    expect(reads.map((r) => r.status)).toEqual([200, 200]);
+    expect(reads[0].body.readAt).toBe(reads[1].body.readAt);
+    expect(
+      (await call(endpoint, "GET", undefined, "spa")).body.review,
+    ).toMatchObject({ followupStatus: "new", readAt: reads[0].body.readAt });
+    expect(
+      (
+        await pool!.query(
+          "SELECT * FROM system_notifications WHERE related_entity_type='review' AND related_entity_id=$1 ORDER BY id",
+          [row.id],
+        )
+      ).rows,
+    ).toEqual(notifications);
+    expect(
+      (
+        await pool!.query(
+          "SELECT count(*)::int n FROM review_events WHERE review_id=$1 AND kind='read'",
+          [row.id],
+        )
+      ).rows[0].n,
+    ).toBe(1);
+    expect(
+      (
+        await call(
+          endpoint + "/followup",
+          "PATCH",
+          { status: "resolved", assignedTo: null, actionAreas: [] },
+          "spa",
+        )
+      ).status,
+    ).toBe(200);
+    await call(endpoint + "/read", "POST", {}, "spa");
+    expect(
+      (await call(endpoint, "GET", undefined, "spa")).body.review
+        .followupStatus,
+    ).toBe("resolved");
+  });
+
+  it("opiniones positivas nacen sin leer y la migración solo revierte cierres automáticos con evidencia", async () => {
+    const reviewIds: string[] = [];
+    for (let n = 0; n < 3; n++) {
+      const f = await form("hotel");
+      expect(
+        (
+          await call(
+            "/api/survey/general/hotel",
+            "POST",
+            answer(f, { comment: "Historial que se conserva" }),
+          )
+        ).status,
+      ).toBe(200);
+      const r = (
+        await pool!.query(
+          "SELECT * FROM guest_reviews WHERE generic_response_id IN(SELECT id FROM survey_public_responses WHERE submission_key=$1::uuid)",
+          [keys.at(-1)],
+        )
+      ).rows[0];
+      expect(r.followup_status).toBe("new");
+      expect(r.read_at).toBeNull();
+      reviewIds.push(r.id);
+    }
+    // Emulate an old automatic close, an explicit close and an unknown legacy close.
+    await pool!.query(
+      "UPDATE guest_reviews SET followup_status='resolved' WHERE id=ANY($1::varchar[])",
+      [reviewIds],
+    );
+    await pool!.query(
+      "INSERT INTO review_events(review_id,actor,kind,details) VALUES($1,'operador','followup',$2::jsonb)",
+      [reviewIds[1], JSON.stringify({ status: "resolved" })],
+    );
+    await pool!.query("DELETE FROM review_events WHERE review_id=$1", [
+      reviewIds[2],
+    ]);
+    await ensureReviewsSchema();
+    await ensureReviewsSchema();
+    const rows = (
+      await pool!.query(
+        "SELECT id,followup_status,content,read_at FROM guest_reviews WHERE id=ANY($1::varchar[])",
+        [reviewIds],
+      )
+    ).rows;
+    expect(rows.find((r) => r.id === reviewIds[0]).followup_status).toBe("new");
+    for (const id of reviewIds.slice(1))
+      expect(rows.find((r) => r.id === id).followup_status).toBe("resolved");
+    expect(
+      rows.every(
+        (r) => r.content === "Historial que se conserva" && r.read_at === null,
+      ),
+    ).toBe(true);
+    expect(
+      (
+        await pool!.query(
+          "SELECT count(*)::int n FROM review_events WHERE review_id=$1 AND kind='automatic_resolution_removed'",
+          [reviewIds[0]],
+        )
+      ).rows[0].n,
+    ).toBe(1);
+  });
   it("configures a sector-specific open question and persists text and explicit N/A without numeric scores", async () => {
     const key = "test_text_" + randomUUID().replaceAll("-", "");
     try {
