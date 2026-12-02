@@ -897,6 +897,28 @@ type GroupPaymentDestinationPreview = {
   available: number;
 };
 
+function invoiceValidationField(key: string) {
+  const fields: Record<string, { label: string; selector: string }> = {
+    recipientEntity: { label: "Receptor", selector: '[data-testid="input-entity-search"]' },
+    razonSocial: { label: "Nombre / Razón social", selector: '[data-testid="input-razon-social"], [data-testid="input-guest-last-name"]' },
+    cuit: { label: "CUIT", selector: '[data-testid="input-cuit"]' },
+    condicionIva: { label: "Condición IVA", selector: '[data-testid="select-condicion-iva"]' },
+    centerPayments: { label: "Cobros", selector: '[data-testid="center-amount-0"]' },
+    ccEntity: { label: "Cuenta corriente", selector: '[data-testid="select-cc-entity-id"]' },
+  };
+  if (fields[key]) return fields[key];
+  const row = /^(desc|catalog|precio|gift_beneficiary|gift_expiry)_(\d+)$/.exec(key);
+  if (row) {
+    const labels: Record<string, string> = { desc: "Descripción", catalog: "Concepto", precio: "Precio", gift_beneficiary: "Beneficiario", gift_expiry: "Vencimiento" };
+    const target = row[1] === "precio" ? `[data-testid="item-price-${row[2]}"]`
+      : row[1] === "gift_beneficiary" ? `#item-gift-beneficiary-${row[2]}`
+      : row[1] === "gift_expiry" ? `#item-gift-expires-${row[2]}`
+      : `[data-testid="item-description-${row[2]}"]`;
+    return { label: `${labels[row[1]]} del ítem ${Number(row[2]) + 1}`, selector: target };
+  }
+  return { label: "Datos del comprobante", selector: "" };
+}
+
 /**
  * Renders EmitirFacturaDialog's form content either as a real modal (default,
  * unchanged behavior) or inline with no Dialog chrome, so the exact same
@@ -904,16 +926,17 @@ type GroupPaymentDestinationPreview = {
  * page's own layout (the unified Centro de Comprobantes). Only the wrapper
  * changes; nothing about what is inside `children` is touched.
  */
-function FacturaFormShell({ embedded, open, onOpenChange, title, children }: {
+function FacturaFormShell({ embedded, open, onOpenChange, title, children, contentRef }: {
   embedded?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: React.ReactNode;
   children: React.ReactNode;
+  contentRef?: React.Ref<HTMLDivElement>;
 }) {
   if (embedded) {
     return (
-      <div className="space-y-4" data-testid="emitir-factura-embedded">
+      <div ref={contentRef} className="space-y-4" data-testid="emitir-factura-embedded">
         <h2 className="text-lg font-semibold leading-none tracking-tight">{title}</h2>
         {children}
       </div>
@@ -921,7 +944,7 @@ function FacturaFormShell({ embedded, open, onOpenChange, title, children }: {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto">
+      <DialogContent ref={contentRef} className="max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         {children}
       </DialogContent>
@@ -1039,6 +1062,19 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   const [entitySearch, setEntitySearch] = useState("");
   const [showEntityDropdown, setShowEntityDropdown] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const invoiceFormRef = useRef<HTMLDivElement>(null);
+  const validationSummaryRef = useRef<HTMLDivElement>(null);
+  const [validationFocus, setValidationFocus] = useState<{ key: string; attempt: number } | null>(null);
+  function focusInvalidField(key: string) {
+    const selector = invoiceValidationField(key).selector;
+    const field = selector ? invoiceFormRef.current?.querySelector<HTMLElement>(selector) : null;
+    const target = field || validationSummaryRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }
+  useEffect(() => {
+    if (validationFocus) focusInvalidField(validationFocus.key);
+  }, [validationFocus]);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showDuplicateAmountConfirm, setShowDuplicateAmountConfirm] = useState(false);
   const [duplicateAmountWarnings, setDuplicateAmountWarnings] = useState<string[]>([]);
@@ -1297,7 +1333,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   function validateForm(): Record<string, string> {
     const errs: Record<string, string> = {};
     if (requireLinkedRecipient && !selectedEntityInfo && !(manualConsumerFinal && (tipo === "FB" || tipo === "FMB"))) {
-      errs.recipientEntity = "Elegí una ficha de Empresa, Agencia o Huésped; para Factura B también podés usar Consumidor Final.";
+      errs.recipientEntity = "Seleccioná una ficha de Empresa, Agencia o Huésped. Si aún no existe, creala en su sección y volvé a elegirla. Para Factura B también podés usar Consumidor Final.";
     }
     if (!razonSocial.trim()) errs.razonSocial = "Requerido";
     if (tipo === "FA") {
@@ -1730,7 +1766,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     setGuestFirstName(""); setGuestLastName("");
     setCondicionIva("Consumidor Final"); setDomicilio(""); setItems([newItem()]);
     setPuntoVentaNum(""); setCashFormaPago("efectivo"); setCenterPaymentRows([{ id: 1, method: "efectivo", amount: "" }]); setCcEntityType("company"); setCcEntityId("");
-    setEntitySearch(""); setShowEntityDropdown(false); setFieldErrors({});
+    setEntitySearch(""); setShowEntityDropdown(false); setFieldErrors({}); setValidationFocus(null);
     setShowConfirm(false); setShowCloseWarning(false); setEmitted(false);
     setShowRecipientChangeWarning(false); setPendingEntity(null); setShowEntityChangeWarning(false);
     setLinkPending(false); setLinkError(false); setLinkRetrying(false); setEmittedInvoiceData(null);
@@ -1903,7 +1939,12 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     if (advanceRecovery.blocksEmission) return;
     const errs = validateForm();
     setFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
+    const firstError = Object.keys(errs)[0];
+    if (firstError) {
+      setValidationFocus(previous => ({ key: firstError, attempt: (previous?.attempt || 0) + 1 }));
+      return;
+    }
+    setValidationFocus(null);
     if (recipientHasChanges()) {
       setShowRecipientChangeWarning(true);
       return;
@@ -2020,6 +2061,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   return (
     <>
     <FacturaFormShell
+      contentRef={invoiceFormRef}
       embedded={embedded}
       open={open}
       onOpenChange={o => { if (!o) handleClose(); }}
@@ -2735,6 +2777,23 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
           <div className="flex justify-between font-bold"><span>TOTAL:</span><span>${fPeso(totalPreview)}</span></div>
         </div>
 
+        {Object.values(fieldErrors).some(Boolean) && (
+          <div ref={validationSummaryRef} tabIndex={-1} role="alert"
+            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200"
+            data-testid="invoice-validation-summary">
+            <p className="font-semibold">Revisá estos datos para continuar</p>
+            <ul className="mt-2 space-y-1">
+              {Object.entries(fieldErrors).filter(([, message]) => message).map(([key, message]) => (
+                <li key={key}>
+                  <button type="button" className="text-left underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => focusInvalidField(key)}>
+                    {`${invoiceValidationField(key).label}: ${message}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={handleClose} data-testid="button-invoice-cancel">Cancelar</Button>
           <Button onClick={handleSubmit} disabled={mutation.isPending || faNeedsCuit || advanceRecovery.blocksEmission} data-testid="btn-emitir-confirmar">
