@@ -186,6 +186,47 @@ describe.skipIf(!enabled)(
         await clean(id);
       }
     });
+    it("frees Planning after an early checkout and assigns the next guest without changing the billed stay", async () => {
+      const id = await fixture();
+      let arrivalId: string | undefined;
+      const guestId = `${id}-arrival`;
+      try {
+        const today = (await import("../db-storage")).getArgentinaToday();
+        const old = (await storage.getReservation(id))!;
+        await pool!.query("UPDATE reservations SET early_check_in=true,late_check_out=true WHERE id=$1", [id]);
+        const before = await money(id);
+        await completeOperationalCheckout(id, await request(id), actor);
+        const planning = await storage.getPlanningData(old.checkInDate, old.checkOutDate);
+        expect(planning.cellReservations[id][addDays(today, -1)]).toBe(id);
+        expect(planning.cellReservations[id][today]).toBeUndefined();
+        expect(planning.occupancy[id][planning.days.indexOf(today)]).toBe("available");
+        // A previously contracted late check-out must not block unused nights either.
+        expect(planning.occupancy[id][planning.days.indexOf(old.checkOutDate)]).toBe("available");
+        expect(await storage.checkOverbooking(id, today, old.checkOutDate)).toBe(false);
+        await pool!.query("INSERT INTO guests(id,first_name,last_name) VALUES($1,'Next','Synthetic guest')", [guestId]);
+        const arrival = await storage.createReservation({
+          reservationCode: `${id}-arrival`, guestId, roomId: id, roomTypeId: id,
+          checkInDate: today, checkOutDate: old.checkOutDate,
+          nights: 3, status: "confirmed", numberOfGuests: 1, createdAt: new Date(),
+          baseRatePerNight: "100.00", finalRatePerNight: "100.00", totalRoomAmount: "300.00",
+        } as any);
+        arrivalId = arrival.id;
+        await storage.updateReservation(arrival.id, { status: "checked_in" });
+        const nextPlan = await storage.getPlanningData(old.checkInDate, old.checkOutDate);
+        expect(nextPlan.cellReservations[id][today]).toBe(arrival.id);
+        expect(nextPlan.cellReservations[id][addDays(today, -1)]).toBe(id);
+        expect(await storage.checkOverbooking(id, today, old.checkOutDate)).toBe(true);
+        expect((await storage.getReservation(id))!.status).toBe("checked_out");
+        expect(await money(id)).toEqual(before);
+      } finally {
+        if (arrivalId) {
+          await pool!.query("DELETE FROM audit_logs WHERE entity_id=$1", [arrivalId]);
+          await pool!.query("DELETE FROM reservations WHERE id=$1", [arrivalId]);
+        }
+        await pool!.query("DELETE FROM guests WHERE id=$1", [guestId]);
+        await clean(id);
+      }
+    });
     it("preserves group ownership and its pending master invoice when closing one room", async () => {
       const id = await fixture(),
         group = randomUUID();

@@ -7,7 +7,8 @@ import { guardGroupGuestReplacement, lockGroupAssignmentFinancialWriter } from '
 import {hospitalityNotificationVisibility,applyHospitalityNotificationStatus,requestHospitalityNotificationRefresh,closeHospitalityBellItem,lockHospitalityNotifications} from './hospitalityNotifications';
 import { normalizeToSpanishPaymentMethod } from "./payment-method";
 import { GROUP_CREDIT_ADVANCE_PERMISSION, parseGroupCreditAdvanceConfirmation, supportsGroupCreditAdvance, groupCreditAdvanceSummary } from "@shared/groupCreditAdvance";
-import {roomAssignments, assignmentOn, historyAfterMove} from "@shared/roomAssignments";
+import {roomAssignments, historyAfterMove} from "@shared/roomAssignments";
+import { planningAssignmentOn } from "@shared/planning-room-occupancy";
 import {getGroupPaymentRequest} from './groupPaymentRequest';
 import {lockRoomInvoiceCollection,finishRoomInvoiceCollection} from './billing/reservationInvoiceCollection';
 import { lockPostCheckoutInvoicePayment } from "./billing/postCheckoutInvoicePayment";
@@ -2377,18 +2378,30 @@ export class DatabaseStorage implements IStorage {
       maintenanceBlocksByRoom.get(blk.roomId)!.push({ blockFrom: blk.blockFrom, blockTo: blk.blockTo, id: blk.id });
     }
 
+    const todayStr = getArgentinaToday();
+    const planningAssignments = new Map<string, Map<string, typeof allReservations>>();
+    for (const reservation of allReservations) {
+      for (const day of days) {
+        const span = planningAssignmentOn(reservation, day, todayStr);
+        if (!span) continue;
+        let byDay = planningAssignments.get(span.roomId);
+        if (!byDay) planningAssignments.set(span.roomId, byDay = new Map());
+        const rows = byDay.get(day) || [];
+        rows.push(reservation);
+        byDay.set(day, rows);
+      }
+    }
     for (const room of allRooms) {
       occupancy[room.id] = [];
       cellReservations[room.id] = {};
       cellGroupBlocks[room.id] = {};
 
-      const todayStr = getArgentinaToday();
       const roomBlocks = maintenanceBlocksByRoom.get(room.id) || [];
 
       for (const day of days) {
         // Only block cells when there is a date-range maintenance block (created from Maintenance module)
         // Rooms with status "maintenance" from Housekeeping show the wrench icon but are NOT blocked
-        const matchingReservations = allReservations.filter(r => assignmentOn(r,day)?.roomId === room.id);
+        const matchingReservations = planningAssignments.get(room.id)?.get(day) || [];
         const reservation = matchingReservations.find(r => !["checked_out", "no_show"].includes(r.status)) || matchingReservations[0];
         const isBlockedForDay = roomBlocks.some(b => day >= b.blockFrom && day <= b.blockTo);
         // A later maintenance block must not hide a reservation already stored.
@@ -2432,6 +2445,7 @@ export class DatabaseStorage implements IStorage {
         if (nextDay) {
           const earlyRes = allReservations.find(r =>
             r.roomId === room.id &&
+            !["checked_out", "cancelled", "no_show"].includes(r.status) &&
             r.checkInDate === nextDay &&
             !!r.earlyCheckIn
           );
@@ -2444,6 +2458,7 @@ export class DatabaseStorage implements IStorage {
 
         const lateRes = allReservations.find(r =>
           r.roomId === room.id &&
+          !["checked_out", "cancelled", "no_show"].includes(r.status) &&
           r.checkOutDate === day &&
           !!r.lateCheckOut
         );
