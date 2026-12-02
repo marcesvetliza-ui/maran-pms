@@ -1,3 +1,5 @@
+import { customRoleAccess } from "./customRoleAccess";
+import { isKnownUserRole } from "./userRoles";
 import {hospitalityNotificationAreas} from '@shared/hospitalityNotifications';
 import {restaurantEventsSchemaReady} from './restaurantEventsSchema';
 import {registerRestaurantEventsRoutes} from './restaurantEventsRoutes';
@@ -417,6 +419,8 @@ export async function registerRoutes(
     requireAuth(req, res, next);
   });
 
+  app.use("/api", customRoleAccess);
+
   app.use(["/api/cash", "/api/admin/cash", "/api/admin-cash"], requireAuth, requireCashView);
   app.use("/api/cash", requireAuth, cashShiftAccess(async id => {
     const [shift] = await db.select({ area: cashShifts.area }).from(cashShifts).where(eq(cashShifts.id, id));
@@ -809,6 +813,9 @@ export async function registerRoutes(
   app.post("/api/admin/users", requirePermission("api:admin:users"), async (req, res) => {
     try {
       const { password, ...rest } = req.body;
+      if (!await isKnownUserRole(rest.role ?? "reception")) {
+        return res.status(400).json({ error: "Seleccioná un rol válido" });
+      }
       if (!password || password.length < 6) {
         return res.status(400).json({ error: "La contraseña debe tener al menos 6 caracteres" });
       }
@@ -833,6 +840,12 @@ export async function registerRoutes(
   app.patch("/api/admin/users/:id", requirePermission("api:admin:users"), async (req, res) => {
     try {
       const { password, ...rest } = req.body;
+      if (rest.role !== undefined) {
+        const current = await storage.getSystemUser(req.params.id);
+        if (rest.role !== current?.role && !await isKnownUserRole(rest.role)) {
+          return res.status(400).json({ error: "Seleccioná un rol válido" });
+        }
+      }
       // Prevent demoting the last admin
       if (rest.role && rest.role !== "admin") {
         const currentUser = await storage.getSystemUser(req.params.id);

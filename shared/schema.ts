@@ -2184,7 +2184,7 @@ export type MaintenanceBlock = typeof maintenanceBlocks.$inferSelect;
 // ============== ADMINISTRATION MODULE ==============
 
 // System User Roles (extends existing UserRole with admin roles)
-export type SystemUserRole = "admin" | "manager" | "ama_de_llaves" | "reception" | "housekeeping" | "maintenance" | "restaurant" | "spa" | "events" | "resp_deposito" | "resp_administracion" | "responsable_area" | "jefe_recepcion" | "comercial";
+export type SystemUserRole = `custom_${string}` | "admin" | "manager" | "ama_de_llaves" | "reception" | "housekeeping" | "maintenance" | "restaurant" | "spa" | "events" | "resp_deposito" | "resp_administracion" | "responsable_area" | "jefe_recepcion" | "comercial";
 
 // System Users (Usuarios del Sistema)
 export const systemUsers = pgTable("system_users", {
@@ -2237,11 +2237,8 @@ export type SystemUser = typeof systemUsers.$inferSelect;
 // del servidor por filas de datos. resourceKey identifica cada superficie de
 // permiso tal como existía en el código (ej. "sidebar.core_recepcion",
 // "server.accounting_admin") — ver server/permissions.ts para el catálogo
-// completo y comentarios sobre qué reemplaza cada resourceKey. Deliberadamente
-// sin una tabla "roles" propia todavía: los 14 valores de SystemUserRole
-// siguen siendo la lista fija de roles; esta tabla solo mueve QUÉ puede ver
-// cada uno de código a datos. Migrar roles a datos (crear/editar roles) es la
-// Etapa 2.
+// completo y comentarios sobre qué reemplaza cada resourceKey.
+// Los roles originales conservan sus claves. Los personalizados se registran en custom_user_roles.
 export const rolePermissions = pgTable("role_permissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   role: text("role").$type<SystemUserRole>().notNull(),

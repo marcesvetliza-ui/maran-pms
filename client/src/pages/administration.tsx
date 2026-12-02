@@ -1,3 +1,4 @@
+import { SYSTEM_ROLE_LABELS, type RoleOption } from "@shared/user-roles";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -76,23 +77,7 @@ const settingFormSchema = z.object({
 
 type SettingFormValues = z.infer<typeof settingFormSchema>;
 
-const roleLabels: Record<string, string> = {
-  admin: "Administrador",
-  manager: "Gerente",
-  ama_de_llaves: "Ama de Llaves",
-  reception: "Recepción",
-  housekeeping: "Housekeeping",
-  maintenance: "Mantenimiento",
-  restaurant: "Restaurante",
-  spa: "SPA",
-  events: "Eventos",
-  administracion: "Administración",
-  responsable_area: "Responsable de Área",
-  resp_deposito: "Resp. Depósito",
-  resp_administracion: "Resp. Administración",
-  jefe_recepcion: "Jefe de Recepción",
-  comercial: "Comercial",
-};
+const roleLabels = SYSTEM_ROLE_LABELS;
 
 const actionLabels: Record<string, string> = {
   create: "Crear",
@@ -838,7 +823,7 @@ function NightAuditTab() {
 }
 
 export default function AdministrationPage() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { toast } = useToast();
   const isAdminOnly = user?.role === "admin";
   const [activeTab, setActiveTab] = useState(isAdminOnly ? "dashboard" : "audit");
@@ -855,6 +840,11 @@ export default function AdministrationPage() {
     queryKey: ["/api/admin/dashboard"],
   });
 
+  const rolesCatalog = useQuery<RoleOption[]>({
+    queryKey: ["/api/roles"], enabled: isAdminOnly || hasPermission("api:admin:users"),
+  });
+  const roleOptions = rolesCatalog.data ?? Object.entries(roleLabels).map(([id, name]) => ({ id, name, custom: false }));
+  const roleNames = Object.fromEntries(roleOptions.map(r => [r.id, r.name]));
   const { data: users = [], isLoading: loadingUsers } = useQuery<SystemUser[]>({
     queryKey: ["/api/admin/users"],
   });
@@ -1376,7 +1366,7 @@ export default function AdministrationPage() {
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-1">
                             <Badge variant={user.role === "admin" ? "default" : "secondary"}>
-                              {roleLabels[user.role] || user.role}
+                              {roleNames[user.role] || roleLabels[user.role] || user.role}
                             </Badge>
                             {(user as any).esMozo === "true" && (
                               <Badge variant="outline" data-testid={`badge-mozo-${user.id}`}>Mozo</Badge>
@@ -1943,7 +1933,7 @@ export default function AdministrationPage() {
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          {Object.entries(roleLabels).map(([value, label]) => (
+                          {roleOptions.map(({id:value,name:label}) => (
                             <SelectItem key={value} value={value}>
                               {label}
                             </SelectItem>

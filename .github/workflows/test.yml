@@ -104,6 +104,11 @@ jobs:
           NODE
           DATABASE_URL=postgresql://postgres:postgres@localhost:5432/manual_charge_actions_test MANUAL_CHARGE_ACTIONS_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/manual_charge_actions_test npx vitest run --config vitest.server.pg.config.ts server/tests/manual-charge-actions.pg.test.ts
 
+      - name: Verificar roles personalizados con autenticación real en base aislada
+        env:
+          CUSTOM_ROLES_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/maran_test
+        run: node script/test-custom-user-roles.mjs
+
       - name: Correr npm test (client + server + PostgreSQL)
         run: npm test
 
