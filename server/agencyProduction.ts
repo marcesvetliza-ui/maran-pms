@@ -16,12 +16,14 @@ export async function getAgencyProductionReport(input: AgencyProductionFilters =
   return withReadOnlyDatabaseTransaction(async () => {
     const asOf = getArgentinaOperationalDate();
     const agencyRows = await db.select().from(agencies).where(filters.agencyId ? eq(agencies.id, filters.agencyId) : undefined);
-    const stays = await db.execute(sql`SELECT r.id,r.agency_id AS "agencyId",r.status,r.check_in_date::text AS "checkInDate",r.check_out_date::text AS "checkOutDate",
+    const commercialAgency = sql`(CASE WHEN r.ota_room_details#>>'{agencyOrigin,provider}'='channex'
+      THEN NULLIF(r.ota_room_details#>>'{agencyOrigin,agencyId}','') ELSE r.agency_id END)`;
+    const stays = await db.execute(sql`SELECT r.id,${commercialAgency} AS "agencyId",r.status,r.check_in_date::text AS "checkInDate",r.check_out_date::text AS "checkOutDate",
       r.total_room_amount AS "totalRoomAmount",r.pricing_scheme AS "pricingScheme",r.nightly_pricing AS "nightlyPricing",r.special_rate_reason AS "specialRateReason",
       rm.is_virtual AS "roomIsVirtual",rm.room_number AS "roomNumber",rm.floor
       FROM reservations r LEFT JOIN rooms rm ON rm.id=r.room_id
-      WHERE r.agency_id IS NOT NULL AND r.agency_id<>'' AND r.status IN ('checked_in','checked_out') AND r.check_in_date<${asOf}::date
-      AND (${filters.agencyId ? sql`r.agency_id=${filters.agencyId}` : sql`TRUE`})
+      WHERE ${commercialAgency} IS NOT NULL AND ${commercialAgency}<>'' AND r.status IN ('checked_in','checked_out') AND r.check_in_date<${asOf}::date
+      AND (${filters.agencyId ? sql`${commercialAgency}=${filters.agencyId}` : sql`TRUE`})
       AND (${filters.from ? sql`r.check_out_date>${filters.from}::date` : sql`TRUE`})
       AND (${filters.to ? sql`r.check_in_date<=${filters.to}::date` : sql`TRUE`})`);
     return calculateAgencyProduction(agencyRows, stays.rows as AgencyProductionStay[], filters, asOf);

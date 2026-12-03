@@ -1,4 +1,5 @@
 import {ChannexUsdPlans} from '@/components/channex-usd-plans';
+import {ChannexAgencyMapping} from '@/components/channex-agency-mapping';
 import {ChannexUsdQuotation} from '@/components/channex-usd-quotation';
 import {ChannexRoomSelection} from '@/components/channex-room-selection';
 import {useState} from 'react';
@@ -73,6 +74,7 @@ export default function OtaManager(){
  {connection&&workspace==='tarifas'&&<ChannexUsdPlans plans={plans} roomTypes={rooms} onCalendar={()=>setWorkspace('calendario')}/>}
  {connection&&workspace==='cotizacion'&&<ChannexUsdQuotation key={id} connectionId={id} plans={plans}/>}
  {connection&&<div hidden={workspace!=='mapeos'} className="space-y-4"><Button variant="outline" disabled={action.isPending} onClick={()=>run('POST',`/api/channex/connections/${id}/sync-catalog`)}>Obtener catálogo de Channex</Button><Button variant="outline" disabled={action.isPending||(!connection.isActive&&(!runtime?.productionAriEnabled||!runtime?.productionInboundEnabled))} onClick={()=>run('PATCH',`/api/channex/connections/${id}`,{isActive:!connection.isActive})}>{connection.isActive?'Desactivar conexión':'Activar conexión revisada'}</Button>
+ <ChannexAgencyMapping key={id} connectionId={id}/>
  <section className="space-y-4" aria-label="Mapeos de habitaciones y tarifas">
  <div><p className="text-sm text-muted-foreground">Cada bloque relaciona una categoría de Channex con las habitaciones del PMS y sus planes de venta.</p></div>
  <div className="grid gap-3 sm:grid-cols-3">{[

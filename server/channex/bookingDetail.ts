@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { readBookingNotes } from "./bookingPrivate";
 import { channelBookingRequest } from "./bookingRequest";
+import { resolveOtaAgencyOrigin } from './agencyOrigin';
 /** A separately authorized single-booking view. Audit before releasing notes;
  * never copy notes, contact fields, payloads or ciphertext into access logs. */
 export async function inboundBookingDetail(
@@ -71,6 +72,11 @@ export async function inboundBookingDetail(
           ),
           notes,
         );
+    const savedOrigin = (await c.query(`SELECT r.ota_room_details->'agencyOrigin' AS origin
+      FROM channex_inbound_rooms link JOIN reservations r ON r.id=link.reservation_id
+      WHERE link.connection_id=$1 AND link.booking_id=$2 AND r.ota_room_details->'agencyOrigin' IS NOT NULL
+      ORDER BY link.remote_room_id LIMIT 1`, [connectionId, anchor.booking_id])).rows[0]?.origin;
+    const agencyOrigin = savedOrigin ?? await resolveOtaAgencyOrigin(connectionId, anchor.payload?.attributes?.ota_name);
     const settlements = (
       await c.query(
         `SELECT DISTINCT ON(s.reservation_id) s.reservation_id,s.source_currency,s.source_total,s.exchange_rate,s.settlement_currency,s.settlement_total,s.created_at,s.revision_id
@@ -95,7 +101,7 @@ export async function inboundBookingDetail(
       ],
     );
     await c.query("COMMIT");
-    return { notes, notesStatus, settlements, request };
+    return { notes, notesStatus, settlements, request, agencyOrigin };
   } catch (e) {
     await c.query("ROLLBACK");
     throw e;

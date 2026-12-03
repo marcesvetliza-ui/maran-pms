@@ -43,4 +43,19 @@ describe.skipIf(!enabled)('agency production · disposable PostgreSQL · read-on
     expect((await getAgencyProductionReport({ from: '2002-11-03', to: '2002-11-03' })).every(r => r.totalNights === 0)).toBe(true);
     const response = await fetch(base + '/api/agencies/report?from=2002-12-01&to=2002-11-01'); expect(response.status).toBe(400);
   });
+  it('attributes OTA production to its origin agency independently of the financial agency', async () => {
+    const origin = { provider: 'channex', channel: 'Booking.com', agencyId: 'a', agencyName: 'Synthetic net agency' };
+    await client.query("UPDATE reservations SET agency_id='b',source='ota',ota_room_details=$1 WHERE id='history'", [JSON.stringify({ agencyOrigin: origin })]);
+    const before = (await client.query("SELECT row_to_json(r) AS data FROM reservations r WHERE id='history'")).rows;
+    const report = await getAgencyProductionReport({ from: '2002-11-01', to: '2002-11-30' });
+    expect(report.find(row => row.agency.id === 'a')).toMatchObject({ totalReservations: 1, totalNights: 2, totalRevenue: 500 });
+    expect(report.find(row => row.agency.id === 'b')).toMatchObject({ totalReservations: 1, totalNights: 2, totalRevenue: 500 });
+    const filtered = await getAgencyProductionReport({ from: '2002-11-01', to: '2002-11-30', agencyId: 'a' });
+    expect(filtered).toHaveLength(1); expect(filtered[0].totalNights).toBe(2);
+    expect((await client.query("SELECT row_to_json(r) AS data FROM reservations r WHERE id='history'")).rows).toEqual(before);
+    await client.query("UPDATE reservations SET ota_room_details=$1 WHERE id='history'", [JSON.stringify({ agencyOrigin: { ...origin, agencyId: null, agencyName: null } })]);
+    const unmapped = await getAgencyProductionReport({ from: '2002-11-01', to: '2002-11-30' });
+    expect(unmapped.find(row => row.agency.id === 'a')?.totalReservations).toBe(0);
+    expect(unmapped.find(row => row.agency.id === 'b')?.totalReservations).toBe(1);
+  });
 });

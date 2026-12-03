@@ -1180,18 +1180,21 @@ export function ReservationFormDialog({
             <div className="grid gap-2">
               <Label htmlFor="source">Origen</Label>
               <Select
-                value={formData.source}
+                value={reservation?.otaRoomDetails?.agencyOrigin ? 'ota' : formData.source}
+                disabled={!!reservation?.otaRoomDetails?.agencyOrigin}
                 onValueChange={(value) => setFormData({ ...formData, source: value as ReservationSource })}
               >
                 <SelectTrigger data-testid="select-source">
                   <SelectValue placeholder="Origen" />
                 </SelectTrigger>
                 <SelectContent>
+                  {reservation?.otaRoomDetails?.agencyOrigin && <SelectItem value="ota">Agencia de Viajes</SelectItem>}
                   <SelectItem value="directo">Directo</SelectItem>
                   <SelectItem value="empresa">Empresa</SelectItem>
                   <SelectItem value="agencia">Agencia de Viajes</SelectItem>
                 </SelectContent>
               </Select>
+              {reservation?.otaRoomDetails?.agencyOrigin && <p className="text-sm" data-testid="reservation-origin-agency">Agencia de origen: {reservation.otaRoomDetails.agencyOrigin.agencyName || reservation.otaRoomDetails.agencyOrigin.channel}</p>}
             </div>
 
             <div className={`rounded-lg border p-3 grid grid-cols-2 gap-4 ${sectionCardClass(!!(selectedRoomTypeId && formData.roomId), !isEditing)}`}>
@@ -3343,7 +3346,7 @@ export function ReservationDetailDialog({
                   )}
                 </div>
                 <div className="flex flex-col items-end gap-2">
-                  <Badge variant="outline">{reservation.source}</Badge>
+                  <Badge variant="outline">{reservation.otaRoomDetails?.agencyOrigin ? 'Agencia de viajes' : reservation.source}</Badge>
                   {!isLocked && reservation.guest?.id && (
                     <Button
                       variant="ghost"

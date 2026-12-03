@@ -1,4 +1,5 @@
 import { OtaRequestedRooms } from './ota-requested-rooms';
+import { OtaAgencyOriginSummary } from './ota-agency-origin';
 import { displayOtaOccupancy } from '@shared/otaBookingRequest';
 import type { OtaBookingRequest } from '@shared/otaBookingRequest';
 import { OtaRoomDetailsSummary } from "./ota-room-details";
@@ -58,7 +59,7 @@ const emptyFilters:Filters={search:'',channel:'',dateType:'received',from:'',to:
 const guest=(r:Booking)=>r.guest_name || r.reservations[0]?.guestName || 'Huésped no informado';
 const canAssign=(r:Booking)=>!r.reservations.length&&r.booking_status!=='cancelled'&&['pending','review'].includes(r.status)&&!['INVALID_REVISION','WRONG_PROPERTY','REVISION_ID_COLLISION','MASKED_GUEST_DATA'].includes(r.review_code||'');
 const pmsLink=(id:string)=>`/reservations?view=${encodeURIComponent(id)}&returnTo=%2Fota-channels`;
-type Detail={request?:OtaBookingRequest|null;notes:string|null;notesStatus:string;settlements:{reservation_id:string;source_currency:string;source_total:string;exchange_rate:string;settlement_currency:string;settlement_total:string;created_at:string}[]};
+type Detail={agencyOrigin?:import('@shared/otaAgencyOrigin').OtaAgencyOrigin|null;request?:OtaBookingRequest|null;notes:string|null;notesStatus:string;settlements:{reservation_id:string;source_currency:string;source_total:string;exchange_rate:string;settlement_currency:string;settlement_total:string;created_at:string}[]};
 const stayLabels:Record<string,string>={confirmed:'Reservada',checked_in:'Alojada',checked_out:'Finalizada',cancelled:'Cancelada',no_show:'No se presentó',web_checkin:'Pre check-in'};
 function stayLabel(status:string){return stayLabels[status]||'Estado no informado';}
 function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOpen,onAssigned}:{connectionId:string;booking:Booking;canRetry:boolean;pending:boolean;onRetry:(id:string)=>void;assignOpen:boolean;onAssigned:()=>void}){
@@ -91,6 +92,7 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
      {canRetry&&!['INVALID_REVISION','WRONG_PROPERTY','REVISION_ID_COLLISION','MASKED_GUEST_DATA'].includes(r.review_code||'')&&<Button variant="outline" disabled={pending} onClick={()=>onRetry(r.revision_id)}>Reintentar revisión</Button>}
    </section>}
 
+   {!r.reservations.length&&<OtaAgencyOriginSummary origin={q.data?.agencyOrigin}/>}
    {!r.reservations.length&&q.data?.request&&<OtaRequestedRooms request={q.data.request}/>}
    {q.data&&<section className="space-y-3 md:col-span-2" aria-labelledby="ota-notes-heading"><h3 id="ota-notes-heading" className="font-semibold">Observaciones del canal</h3><p className="text-xs text-muted-foreground">Observaciones recibidas junto con la reserva. El chat de Booking u otros canales no forma parte de estas observaciones.</p>{q.data.notesStatus==='available'?<p className="whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-4 leading-relaxed">{q.data.notes}</p>:<p className="text-muted-foreground">{q.data.notesStatus==='payment_omitted'?'Se omitió una observación que contenía información de pago.':q.data.notesStatus==='unavailable'?'Las observaciones guardadas no están disponibles en este momento.':'El canal no incluyó observaciones consultables en los datos guardados de esta reserva.'}</p>}</section>}
 

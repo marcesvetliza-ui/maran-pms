@@ -1,6 +1,13 @@
 import type { Pool } from "pg";
 export const inboundSchemaSql = `
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS ota_room_details jsonb;
+CREATE TABLE IF NOT EXISTS channex_origin_agency_mappings (
+ connection_id varchar NOT NULL REFERENCES channex_connections(id) ON DELETE CASCADE,
+ channel_key text NOT NULL, channel_name text NOT NULL,
+ agency_id varchar REFERENCES agencies(id) ON DELETE SET NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(connection_id,channel_key)
+);
 CREATE TABLE IF NOT EXISTS channex_inbound_settings (
  connection_id varchar PRIMARY KEY REFERENCES channex_connections(id) ON DELETE CASCADE,
  enabled boolean NOT NULL DEFAULT false, token_hash text,

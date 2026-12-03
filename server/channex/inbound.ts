@@ -1,4 +1,5 @@
 import { channelRoomDetails, channelGuestProfile, withChannelBedNotes } from "./roomDetails";
+import { resolveOtaAgencyOrigin } from './agencyOrigin';
 import { guestFingerprint, syncRoomGuest } from "./roomGuestSync";
 import { readBookingNotes } from "./bookingPrivate";
 import {operationAllowed,workerEnvironment,PRODUCTION_URL} from './connectionPolicy';
@@ -208,6 +209,7 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
         }
         let guestHash = cursor.guest_hash;
         if (booking.status !== "cancelled") {
+          const agencyOrigin = await resolveOtaAgencyOrigin(connectionId, source.payload?.attributes?.ota_name);
           const guestCache = new Map<string,string>();
           guestHash = guestFingerprint(channelGuestProfile(booking.customer!, []));
           for (const room of settledRooms) {
@@ -239,6 +241,7 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
               expectedHash:linked?.guest_hash || cursor.guest_hash,profile:channelGuestProfile(booking.customer!,room.guests),cache:guestCache});
             const details = sourceRoomDetails(source,room.key);
             const bedPatch = withChannelBedNotes(details,old);
+            if (old?.otaRoomDetails?.agencyOrigin || agencyOrigin) bedPatch.otaRoomDetails.agencyOrigin = old?.otaRoomDetails?.agencyOrigin ?? agencyOrigin;
             const average = amountString(Math.round(room.totalCents / room.nights.length));
             const patch = {
               // USD selling plans must not become peso repricing defaults.
