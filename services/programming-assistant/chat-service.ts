@@ -8,7 +8,8 @@ import {
   supportBudgetChangeSchema,
 } from "../../shared/support-chat";
 import type { SupportMessage, SupportTicket } from "../../shared/programming-support";
-import { diagnosisState } from "../../shared/programming-support";
+import { diagnosisState, safeRejectedReviews } from "../../shared/programming-support";
+import { safeSupportExecution } from "../../shared/programming-support-execution";
 import { supportReportText } from "../../shared/support-report-presentation";
 import { permitsCodeProposal } from "../../shared/support-recommendation";
 import { ChatStore, MICRO_USD, SupportPaused, chatPrices } from "./chat-store";
@@ -24,6 +25,7 @@ import { converse } from "./chat-conversation";
 import { CodeSource } from "./source";
 import { investigateWithCodex } from "./codex-investigator";
 import { responsesTransport } from "./responses-transport";
+import { diagnosisFailure, investigationMetrics, auditFailureReason, auditSchemaFailureDetails } from "./errors";
 import {
   invalidateChange,
   prepareReviewedProposal,
@@ -468,6 +470,7 @@ export async function registerSupportChat(
         return value;
       });
       if (!ticket) return;
+      let technicalStartedAt: number | undefined;
       try {
         if (
           !config.apiKey ||
@@ -515,6 +518,10 @@ export async function registerSupportChat(
               "Guardé el caso. Ya se alcanzó el cupo diario de investigaciones técnicas del hotel. Podemos continuarlo al renovarse a las 00:00 de Argentina o pedir revisión humana.";
             ticket.status = "received";
           } else {
+            technicalStartedAt = Date.now();
+            delete ticket.investigator;
+            delete ticket.execution;
+            delete ticket.rejectedReviews;
             const result = await investigateWithCodex(
               ticket,
               new CodeSource(config.sourceRoot, config.version),
@@ -534,6 +541,14 @@ export async function registerSupportChat(
                 responsesTransport(client, config.model, undefined, 125000),
             );
             ticket.investigator = result.investigator;
+            ticket.execution = safeSupportExecution({
+              revision: config.version, finishedAt: new Date().toISOString(),
+              outcome: result.clarification ? "clarification" : result.report.validationStatus === "incomplete" ? "incomplete" : "complete",
+              tokens: result.tokens, calls: result.calls, semanticAudits: result.semanticAudits,
+              partialReason: result.partialReason, stages: result.stages,
+              elapsedMs: Math.max(0, Date.now() - technicalStartedAt),
+            });
+            ticket.rejectedReviews = safeRejectedReviews(result.rejectedReviews);
             if (result.clarification) {
               ticket.clarification = {
                 ...result.clarification,
@@ -598,6 +613,20 @@ export async function registerSupportChat(
         ];
         ticket.lastError = null;
       } catch (error) {
+        if (technicalStartedAt !== undefined) {
+          const failure = diagnosisFailure(error), metrics = investigationMetrics(error);
+          ticket.investigator = (error as { investigator?: SupportTicket["investigator"] })?.investigator;
+          ticket.execution = safeSupportExecution({
+            revision: config.version, finishedAt: new Date().toISOString(), outcome: "failed",
+            failureCode: failure.code, tokens: metrics?.tokens, calls: metrics?.calls,
+            usageIncomplete: (error as { usageIncomplete?: unknown })?.usageIncomplete === true,
+            semanticAudits: (error as { semanticAudits?: unknown })?.semanticAudits,
+            auditReason: auditFailureReason(error), auditSchemaIssues: auditSchemaFailureDetails(error),
+            stages: (error as { stages?: unknown })?.stages,
+            elapsedMs: Math.max(0, Date.now() - technicalStartedAt),
+          });
+          ticket.rejectedReviews = safeRejectedReviews((error as { rejectedReviews?: unknown })?.rejectedReviews);
+        }
         ticket.status = "failed";
         ticket.lastError =
           error instanceof SupportPaused

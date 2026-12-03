@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { SupportChangeReview } from "./support-change-review";
+import { SupportExecutionDetails } from "./support-execution-details";
+import { SupportRejectedReviews } from "./support-rejected-reviews";
 
 type Config = {
   userId?: string;
@@ -471,6 +473,13 @@ export function SupportChatPanel({
                 </p>
               ))}
             </details>
+          )}
+          {ticket && (ticket.execution || ticket.investigator) && (
+            <section className="my-4 space-y-2" aria-label="Última investigación técnica">
+              <p className="text-xs text-muted-foreground">Última investigación técnica registrada</p>
+              <SupportExecutionDetails ticket={ticket} />
+              <SupportRejectedReviews ticket={ticket} />
+            </section>
           )}
           {ticket && (
             <div className="my-4">

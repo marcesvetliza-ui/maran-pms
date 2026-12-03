@@ -40,6 +40,7 @@ try {
   console.log("PostgreSQL sintético propio, sólo socket Unix; proveedores y correo simulados.");
   execFileSync(process.execPath, [path.join(root, "node_modules/vitest/vitest.mjs"), "run", "--config", "vitest.server.pg.config.ts",
     "server/tests/support-conversational.pg.test.ts",
+    "server/tests/support-chat-execution.pg.test.ts",
     "server/tests/support-proposal-chat.pg.test.ts",
     "server/tests/support-approval-foundation.pg.test.ts",
     "server/tests/programming-assistant-service.pg.test.ts",

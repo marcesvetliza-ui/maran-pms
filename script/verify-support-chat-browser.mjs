@@ -58,6 +58,8 @@ try{
       if(!cases.length){
         work++;
         cases.push({id:'synthetic-case',title:body.text,createdBy:'alice',createdAt:'2026-11-20T10:00:00Z',updatedAt:'2026-11-20T10:03:00Z',module:'otro',actual:body.text,expected:'Orientación',steps:'',reference:'',page:'',environment:'pilot',version:'a'.repeat(40),status:'needs_info',report:null,lastError:null,conversational:true,
+          investigator:{engine:'codex',requestedModel:'synthetic-requested',effectiveModel:'synthetic-reported',providerTurns:3,inputTokens:120,cachedInputTokens:20,outputTokens:30},
+          execution:{revision:'a'.repeat(40),finishedAt:'2026-11-20T10:01:00Z',outcome:'clarification',tokens:150,calls:2,semanticAudits:0,elapsedMs:1750,stages:[]},
           messages:[{id:'user',author:'user',kind:'observation',text:body.text,createdAt:'2026-11-20T10:00:00Z'},
             {id:'answer',author:'assistant',kind:'diagnosis',reportId:'synthetic-report',revision:'a'.repeat(40),certainty:'hipotesis',text:'Respuesta sintética: vamos a revisar el mensaje de la pantalla.',createdAt:'2026-11-20T10:01:00Z'}],
           workflowEvents:[{id:'review',kind:'revise',candidateId:'synthetic-candidate',reportId:'synthetic-report',candidateKind:'proposal',digest:'a'.repeat(64),actor:'marcelo',comment:'Conservá la corrección que ya existe.',at:'2026-11-20T10:02:00Z'}],
@@ -83,11 +85,18 @@ try{
   await page.getByText('Asistente · Hipótesis',{exact:true}).waitFor();
   await page.getByText('Ajustes solicitados',{exact:true}).waitFor();
   checks.unifiedChronology=true;
+  await page.getByText('Detalle de ejecución',{exact:true}).click();
+  await page.getByText(/Modelo informado: synthetic-reported/).waitFor();
+  await page.getByText('Duración de la investigación: 1,8 s',{exact:true}).waitFor();
+  checks.technicalExecutionVisible=true;
   await page.reload();
   await page.getByRole('button',{name:draft}).click();
   await page.getByText('Respuesta sintética: vamos a revisar el mensaje de la pantalla.',{exact:true}).waitFor();
+  await page.getByText('Detalle de ejecución',{exact:true}).click();
+  await page.getByText(/Modelo informado: synthetic-reported/).waitFor();
   assert.equal(requests.length,2);assert.equal(work,1);
   checks.reloadWithoutNewWork=true;
+  checks.executionReadWithoutNewWork=true;
   await page.screenshot({path:path.join(output,'Soporte_Chat_Sintetico.png'),fullPage:true});
   assert.deepEqual(pageErrors,[]);
   await writeFile(path.join(output,'resultado.json'),JSON.stringify({kind:'synthetic-browser-verification',checks,backend:'HTTP fixture',provider:'none',paidCalls:0,hotelOperations:false,requests:requests.length,syntheticWorkItems:work,pageErrors},null,2)+'\n');

@@ -51,7 +51,7 @@ const executionSchema=z.object({
   auditReason:auditReasonSchema.optional().catch(undefined),
   auditSchemaIssues:z.array(auditSchemaIssue).max(4).optional().catch(undefined),
   usageIncomplete:z.boolean().optional().catch(undefined),
-  tokens:optionalCount,calls:optionalCount,semanticAudits:optionalCount,
+  tokens:optionalCount,calls:optionalCount,semanticAudits:optionalCount,elapsedMs:optionalCount,
   stages:z.array(executionStageSchema).max(100),
 });
 export type SupportExecution=z.infer<typeof executionSchema>;

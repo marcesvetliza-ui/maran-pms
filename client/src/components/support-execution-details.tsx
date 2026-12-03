@@ -6,11 +6,15 @@ export function SupportExecutionDetails({ticket}:{ticket:SupportTicket}) {
   const run=safeSupportExecution(ticket.execution);
   return <details className="rounded-lg border p-3 text-sm">
     <summary className="cursor-pointer font-medium">Detalle de ejecución</summary>
-    {ticket.investigator&&<p>Investigador: Codex · modelo solicitado: {ticket.investigator.requestedModel} · turnos: {ticket.investigator.providerTurns}. {ticket.investigator.effectiveModel ? `Modelo informado: ${ticket.investigator.effectiveModel}.` : "El SDK no informó la identificación del modelo efectivo."}</p>}
+    {ticket.investigator&&<>
+      <p>Investigador: Codex · modelo solicitado: {ticket.investigator.requestedModel} · turnos: {ticket.investigator.providerTurns}. {ticket.investigator.effectiveModel ? `Modelo informado: ${ticket.investigator.effectiveModel}.` : "El proveedor no informó la identificación del modelo efectivo."}</p>
+      <p>Tokens de la investigación: entrada {ticket.investigator.inputTokens} · caché {ticket.investigator.cachedInputTokens} · salida {ticket.investigator.outputTokens}.</p>
+    </>}
     <p className="mt-2 break-all">Consulta: {ticket.id}</p>
     {!run ? <p className="mt-2 text-muted-foreground">{['queued','investigating'].includes(ticket.status) ? 'La investigación está en curso. El registro se guardará al finalizar.' : ticket.status==='received' ? 'Todavía no se ha registrado una ejecución.' : 'Este intento no tiene un registro de ejecución guardado. Los intentos anteriores a esta mejora no permiten recuperar desde esta pantalla el motivo del corte.'} Abrir este detalle no solicita otra investigación.</p> : <>
       <p className="mt-2 break-all">Revisión del intento: {run.revision}</p>
       <p>Finalizado: {formatHotelDateTime(run.finishedAt)}</p>
+      {run.elapsedMs!==undefined&&<p>Duración de la investigación: {(run.elapsedMs/1000).toLocaleString('es-AR',{maximumFractionDigits:1})} s</p>}
       <p className="mt-2">{run.partialReason ? executionReasonLabels[run.partialReason] : run.outcome==='complete' ? 'Revisión completada.' : run.outcome==='clarification' ? 'Se solicitó una aclaración operativa.' : run.outcome==='failed' ? 'La ejecución falló; no se publicó un diagnóstico validado.' : 'La revisión quedó incompleta; el motivo específico no fue registrado.'}</p>
       {(run.partialReason||run.failureCode)&&<p className="break-all text-muted-foreground">Código: {run.partialReason||run.failureCode}</p>}
       {run.auditReason&&<p className="mt-2">Motivo de la revisión: {auditReasonLabels[run.auditReason]} ({run.auditReason})</p>}
