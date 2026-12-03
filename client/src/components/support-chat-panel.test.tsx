@@ -79,6 +79,34 @@ beforeEach(() => {
   };
   state.alerts = [];
 });
+it("shows the recorded technical investigation in the chat without starting another request", async () => {
+  const current = ticket();
+  current.investigator = { engine: "codex", requestedModel: "requested-model", effectiveModel: "reported-model", providerTurns: 4, inputTokens: 120, cachedInputTokens: 20, outputTokens: 30 };
+  current.execution = { revision: "b".repeat(40), finishedAt: "2026-12-03T12:00:00Z", outcome: "complete", tokens: 150, calls: 2, semanticAudits: 1, elapsedMs: 1750, stages: [] };
+  const user = userEvent.setup();
+  render(<SupportChatPanel config={config} ready cases={[current]} casesError={false} />);
+  await user.click(screen.getByRole("button", { name: /Problema de una reserva/ }));
+  await user.click(screen.getByText("Detalle de ejecución", { exact: true }));
+  expect(screen.getByText(/Modelo informado: reported-model/)).toBeInTheDocument();
+  expect(screen.getByText(/Revisión del intento: b{40}/)).toBeInTheDocument();
+  expect(screen.getByText(/Tokens consumidos: 150/)).toBeInTheDocument();
+  expect(screen.getByText(/Duración de la investigación: 1,8 s/)).toBeInTheDocument();
+  expect(state.request).not.toHaveBeenCalled();
+});
+it("keeps historical investigation metadata separate from a later conversational reply", async () => {
+  const current = ticket();
+  current.investigator = { engine: "codex", requestedModel: "historical-model", effectiveModel: null, providerTurns: 2, inputTokens: 100, cachedInputTokens: 0, outputTokens: 20 };
+  current.messages.push({ id: "later-reply", author: "assistant", text: "Respuesta posterior", createdAt: "2026-12-03T12:00:00Z" });
+  const user = userEvent.setup();
+  render(<SupportChatPanel config={config} ready cases={[current]} casesError={false} />);
+  await user.click(screen.getByRole("button", { name: /Problema de una reserva/ }));
+  await user.click(screen.getByText("Detalle de ejecución", { exact: true }));
+  expect(screen.getByText("Última investigación técnica registrada")).toBeInTheDocument();
+  expect(screen.getByText(/modelo solicitado: historical-model/)).toBeInTheDocument();
+  expect(screen.getByText(/Este intento no tiene un registro de ejecución guardado/)).toBeInTheDocument();
+  expect(screen.queryByText(/Duración de la investigación/)).not.toBeInTheDocument();
+  expect(state.request).not.toHaveBeenCalled();
+});
 it("shows messages, server decisions and reported outcomes in one chronology", async () => {
   const current=ticket();
   current.messages=[

@@ -11,10 +11,16 @@ it('does not present incomplete provider usage as proof of zero cost',()=>{
 it('identifies the requested model while explicitly leaving the effective model unverified',()=>{
  render(<SupportExecutionDetails ticket={{...base,investigator:{engine:'codex',requestedModel:'synthetic-test-model',effectiveModel:null,providerTurns:1,inputTokens:0,cachedInputTokens:0,outputTokens:0}} as any}/>);
  expect(screen.getByText(/modelo solicitado: synthetic-test-model/)).toBeInTheDocument();
- expect(screen.getByText(/El SDK no informó la identificación del modelo efectivo/)).toBeInTheDocument();
+ expect(screen.getByText(/El proveedor no informó la identificación del modelo efectivo/)).toBeInTheDocument();
 });
 it('shows the effective model reported by Responses',()=>{
  render(<SupportExecutionDetails ticket={{...base,investigator:{engine:'codex',requestedModel:'requested-model',effectiveModel:'reported-model',providerTurns:3,inputTokens:100,cachedInputTokens:0,outputTokens:20}} as any}/>);
  expect(screen.getByText(/Modelo informado: reported-model/)).toBeInTheDocument();
- expect(screen.queryByText(/El SDK no informó/)).not.toBeInTheDocument();
+ expect(screen.queryByText(/El proveedor no informó/)).not.toBeInTheDocument();
+});
+it('shows a recorded investigation duration without inventing it for historical records',()=>{
+ const view=render(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,elapsedMs:1750}} as any}/>);
+ expect(screen.getByText('Duración de la investigación: 1,8 s')).toBeInTheDocument();
+ view.rerender(<SupportExecutionDetails ticket={base as any}/>);
+ expect(screen.queryByText(/Duración de la investigación/)).not.toBeInTheDocument();
 });
