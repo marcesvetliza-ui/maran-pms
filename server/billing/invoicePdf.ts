@@ -227,6 +227,9 @@ export interface FacturaRetenciones {
   iibb: number;
   ganancias: number;
   iva: number;
+  suss?: number;
+  thispys?: number;
+  otros?: number;
 }
 
 function stampEliminatedDocument(doc: PDFKit.PDFDocument) {
@@ -305,7 +308,13 @@ export async function generarFacturaPDF(
     // extranjero, alojamiento/desayuno); el comprobante debe mostrar el IVA
     // que se hubiera aplicado y el reintegro que lo cancela, más la leyenda.
     const isTurismoReintegro = tipoKey === "FT" || tipoKey === "NCT";
-    const FOOTER_H = 271 + (transparenciaFiscal ? 34 : 0) + (isTurismoReintegro ? 34 : 0);
+    const extraRetentionRows: [string, number][] = [
+      ["Retención SUSS", retenciones?.suss || 0],
+      ["Retención THISPYS", retenciones?.thispys || 0],
+      ["Retención Otros", retenciones?.otros || 0],
+    ];
+    const visibleExtraRetentions = extraRetentionRows.filter(([, amount]) => amount > 0);
+    const FOOTER_H = 271 + visibleExtraRetentions.length * 12 + (transparenciaFiscal ? 34 : 0) + (isTurismoReintegro ? 34 : 0);
     const FOOTER_TOP = Math.floor(841.89 - 30 - FOOTER_H)
       - (notaCredito  ? 62 : 0)
       - (modoFicticio ? 16 : 0);
@@ -635,10 +644,11 @@ export async function generarFacturaPDF(
     const retGanancias = retenciones?.ganancias ?? 0;
     const retIva       = retenciones?.iva       ?? 0;
     const retIibb      = retenciones?.iibb      ?? 0;
-    const otrosTribTotal = retGanancias + retIva + retIibb;
+    const otrosTribTotal = retGanancias + retIva + retIibb + (retenciones?.suss || 0) + (retenciones?.thispys || 0) + (retenciones?.otros || 0);
     const trib = [
       ["Per./Ret. Imp. Ganancias", retGanancias > 0 ? fPeso(retGanancias) : "0,00"],
       ["Per./Ret. de IVA",         retIva       > 0 ? fPeso(retIva)       : "0,00"],
+      ...visibleExtraRetentions.map(([label, amount]) => [label, fPeso(amount)]),
       ["Importe Otros Tributos",   otrosTribTotal > 0 ? fPeso(otrosTribTotal) : "0,00"],
     ];
     const tribH = trib.length * 12 + 4;

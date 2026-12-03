@@ -1,3 +1,10 @@
+import { OtaRoomDetailsSummary } from "@/components/ota-room-details";
+import type { ChargeType } from "@shared/schema";
+import { RoomChargeHospitalityPreview, useRoomChargeHospitality, roomChargeHospitalityFields } from "@/components/room-charge-hospitality";
+import { RestaurantConsumptionDetail, restaurantOrderNumberForCharge } from "@/components/restaurant-consumption-detail";
+import { isSelectableGuest } from "@shared/guest-selection";
+import {SurveyInvitation} from "@/components/survey-invitation";
+import {ReservationCollectionReceipts} from '@/components/reservation-collection-receipts';
 import {ReubicarAction} from "@/components/reubicar-dialog";
 import { IncludedServicesButton, ReservationIncludedServices } from "@/components/included-services";
 import { GroupRoomAdvanceInvoice } from '@/components/group-room-advance-invoice';
@@ -14,8 +21,10 @@ import { createReservationPaymentSubmission } from "@/lib/reservation-payment-su
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/App";
+import { ReservationHolderCorrection } from "@/components/reservation-holder-correction";
 import { getLocalToday, formatDateAR, formatFolioDateAR, folioDateSortValue, toArgentinaDateStr, fmtMoney, getArgentinaToday } from "@/lib/utils";
 import { formatHotelDateTime } from "@/lib/hotelTime";
+import { RevertCheckout } from "@/components/revert-checkout";
 import { ClosedReservationBilling } from "@/components/closed-reservation-billing";
 import { ReservationPackageChange } from "@/components/reservation-package-change";
 import { buildPackagePricingPatch } from "@/lib/reservation-package-pricing";
@@ -221,6 +230,8 @@ export function ReservationFormDialog({
 }) {
   const { toast } = useToast();
   const isEditing = !!reservation;
+  const groupInHouse = reservation?.status === "checked_in" && Boolean((reservation as any).groupId || (reservation as any).isGroup);
+  const [showGroupHolderCorrection, setShowGroupHolderCorrection] = useState(false);
   const editRatesRef = useRef<ReservationNightlyPricingHandle>(null);
   const accommodationAccess = useQuery<{ canEdit: boolean }>({
     queryKey: ["/api/reservation-edit-permission"],
@@ -251,7 +262,7 @@ export function ReservationFormDialog({
     reservation?.agency || null
   );
 
-  const [selectedRoomTypeId, setSelectedRoomTypeId] = useState<string>(reservation?.room?.roomTypeId || reservation?.roomTypeId || defaultValues?.roomTypeId || "");
+  const [selectedRoomTypeId, setSelectedRoomTypeId] = useState<string>((reservation?.isUpgrade && reservation.originalRoomTypeId) || reservation?.room?.roomTypeId || reservation?.roomTypeId || defaultValues?.roomTypeId || "");
   const [selectedPackageId, setSelectedPackageId] = useState<string>(reservation?.hospitalityPackageId || "");
 
   const { data: maintenanceBlocks = [] } = useQuery<{ roomId: string; blockFrom: string; blockTo: string }[]>({
@@ -275,14 +286,14 @@ export function ReservationFormDialog({
   });
 
   // Cargos adicionales al crear — cargados desde la BD
-  const { data: chargeTypesData = [] } = useQuery<{ id: string; label: string; description: string; defaultAmount: string; category: string; allowPriceEdit: boolean; allowRecurring: boolean }[]>({
+  const { data: chargeTypesData = [] } = useQuery<ChargeType[]>({
     queryKey: ["/api/charge-types"],
   });
   const newResChargePresets = [
-    ...chargeTypesData.map(ct => ({ label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category as any, allowPriceEdit: ct.allowPriceEdit ?? false, allowRecurring: ct.allowRecurring ?? false })),
-    { label: "Cargo personalizado", description: "", amount: "", category: "otros" as const, allowPriceEdit: true, allowRecurring: false },
+    ...chargeTypesData.map(ct => ({ id:ct.id,hospitalityRules:ct.hospitalityRules||[],label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category as any, allowPriceEdit: ct.allowPriceEdit ?? false, allowRecurring: ct.allowRecurring ?? false })),
+    { id:"",hospitalityRules:[],label: "Cargo personalizado", description: "", amount: "", category: "otros" as const, allowPriceEdit: true, allowRecurring: false },
   ];
-  const [pendingCharges, setPendingCharges] = useState<Array<{ description: string; amount: string; category: string; quantity: number }>>([]);
+  const [pendingCharges, setPendingCharges] = useState<Array<{ description: string; amount: string; category: string; quantity: number;hospitality?:Record<string,unknown> }>>([]);
   const [showResChargeForm, setShowResChargeForm] = useState(false);
   const [resChargePreset, setResChargePreset] = useState("");
   const [resChargeDesc, setResChargeDesc] = useState("");
@@ -380,6 +391,7 @@ export function ReservationFormDialog({
   useEffect(() => {
     if (!open) {
       initializedFormSessionRef.current = null;
+      setShowGroupHolderCorrection(false);
       return;
     }
 
@@ -393,7 +405,7 @@ export function ReservationFormDialog({
       setSelectedGuest(reservation?.guest || null);
       setSelectedCompany(reservation?.company || null);
       setSelectedAgency(reservation?.agency || null);
-      setSelectedRoomTypeId(reservation?.room?.roomTypeId || reservation?.roomTypeId || defaultValues?.roomTypeId || "");
+      setSelectedRoomTypeId((reservation?.isUpgrade && reservation.originalRoomTypeId) || reservation?.room?.roomTypeId || reservation?.roomTypeId || defaultValues?.roomTypeId || "");
       setFormData({
         reservationCode: reservation?.reservationCode || "",
         guestId: reservation?.guestId || "",
@@ -482,7 +494,10 @@ export function ReservationFormDialog({
     onSuccess: (newGuest: Guest) => {
       queryClient.invalidateQueries({ queryKey: ["/api/guests"] });
       setSelectedGuest(newGuest);
-      setFormData((prev) => ({ ...prev, guestId: newGuest.id }));
+      setFormData((prev) => ({ ...prev, guestId: newGuest.id, companyId: prev.companyId || newGuest.companyId || "" }));
+      if (!formData.companyId && newGuest.companyId) {
+        setSelectedCompany(companiesForAutofill.find(company => company.id === newGuest.companyId) || null);
+      }
       toast({
         title: "Huesped creado",
         description: `${newGuest.lastName} ${newGuest.firstName} ha sido registrado.`,
@@ -812,6 +827,8 @@ export function ReservationFormDialog({
     mutationFn: async (data: Partial<InsertReservation>) => {
       data = {...data, hospitalityPackageId: selectedPackageId || null};
       if (isEditing) {
+        // In-house group identities use the audited correction, never a stale general PATCH.
+        if (groupInHouse) { data = { ...data }; delete data.guestId; }
         if (reservation.pricingScheme === "nightly_v1") {
           if (data.checkInDate !== reservation.checkInDate || data.checkOutDate !== reservation.checkOutDate) {
             throw new Error("Para agregar o quitar noches usá Modificar estadía desde el Folio.");
@@ -843,6 +860,7 @@ export function ReservationFormDialog({
               category: charge.category,
               reservationId: created.id,
               date: todayStr,
+              ...charge.hospitality,
             });
           }
         } catch {
@@ -1040,7 +1058,17 @@ export function ReservationFormDialog({
         <form onSubmit={handleSubmit} className="operational-form">
           {reservation?.pricingScheme === "nightly_v1" && <p className="rounded-md border p-3 text-sm bg-muted">Podés cambiar los importes desde Editar tarifas. Las fechas se modifican desde el Folio: Modificar estadía. Los demás datos se guardan con Guardar Cambios.</p>}
           <div className="operational-body grid items-start gap-6 lg:grid-cols-[1fr_1.1fr]"><section className="min-w-0 space-y-4" aria-label="Huésped y vínculos">
-            <GuestSelector
+            {groupInHouse ? <Card>
+              <CardContent className="pt-4 space-y-3">
+                <div>
+                  <p className="text-sm text-muted-foreground">Huésped titular</p>
+                  <p className="font-medium" data-testid="reservation-current-holder">{selectedGuest ? `${selectedGuest.lastName} ${selectedGuest.firstName}` : "Titular actual"}</p>
+                </div>
+                <p className="text-sm text-muted-foreground">La reserva de grupo está en casa. Cambiá el titular registrando el motivo y conservando la estadía y su cuenta.</p>
+                <p className="text-xs text-muted-foreground">El titular se guarda al confirmar ese cambio. Los demás datos se guardan con Guardar Cambios.</p>
+                <Button type="button" variant="outline" disabled={mutation.isPending} data-testid="button-edit-reservation-holder" onClick={() => setShowGroupHolderCorrection(true)}>Cambiar titular</Button>
+              </CardContent>
+            </Card> : <GuestSelector
               selectedGuest={selectedGuest}
               initialCreateGuest={defaultValues?.guest}
               onSelect={(guest) => {
@@ -1067,7 +1095,7 @@ export function ReservationFormDialog({
                 setFormData((prev) => ({ ...prev, guestId: "" }));
               }}
               cardClassName={sectionCardClass(!!selectedGuest, !isEditing)}
-            />
+            />}
             {defaultValues?.guest && !isEditing && (
               <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-200">
                 Datos de la lista de espera: <strong>{defaultValues.guest.firstName} {defaultValues.guest.lastName}</strong>.
@@ -1152,18 +1180,21 @@ export function ReservationFormDialog({
             <div className="grid gap-2">
               <Label htmlFor="source">Origen</Label>
               <Select
-                value={formData.source}
+                value={reservation?.otaRoomDetails?.agencyOrigin ? 'ota' : formData.source}
+                disabled={!!reservation?.otaRoomDetails?.agencyOrigin}
                 onValueChange={(value) => setFormData({ ...formData, source: value as ReservationSource })}
               >
                 <SelectTrigger data-testid="select-source">
                   <SelectValue placeholder="Origen" />
                 </SelectTrigger>
                 <SelectContent>
+                  {reservation?.otaRoomDetails?.agencyOrigin && <SelectItem value="ota">Agencia de Viajes</SelectItem>}
                   <SelectItem value="directo">Directo</SelectItem>
                   <SelectItem value="empresa">Empresa</SelectItem>
                   <SelectItem value="agencia">Agencia de Viajes</SelectItem>
                 </SelectContent>
               </Select>
+              {reservation?.otaRoomDetails?.agencyOrigin && <p className="text-sm" data-testid="reservation-origin-agency">Agencia de origen: {reservation.otaRoomDetails.agencyOrigin.agencyName || reservation.otaRoomDetails.agencyOrigin.channel}</p>}
             </div>
 
             <div className={`rounded-lg border p-3 grid grid-cols-2 gap-4 ${sectionCardClass(!!(selectedRoomTypeId && formData.roomId), !isEditing)}`}>
@@ -1175,14 +1206,21 @@ export function ReservationFormDialog({
                   value={isUpgrade ? (formData.originalRoomTypeId || selectedRoomTypeId) : selectedRoomTypeId}
                   onValueChange={isUpgrade
                     ? (value) => {
-                        // En modo upgrade solo cambia el tipo de referencia tarifaria;
-                        // NO se borran las tarifas existentes — el punto del upgrade es
-                        // mantener la tarifa original del huésped en la nueva categoría.
+                        // Un paquete usa el precio de la categoría a cobrar. La habitación
+                        // física del upgrade se conserva; sin paquete se mantiene el importe
+                        // acordado. Las estadías nightly_v1 cambian de paquete con revisión.
                         setSelectedRoomTypeId(value);
-                        setFormData(prev => ({
-                          ...prev,
-                          originalRoomTypeId: value,
-                        }));
+                        const pkg = activePackages.find(p => p.id === selectedPackageId);
+                        setFormData(prev => {
+                          const roomPrice = pkg?.roomPrices?.find(rp => rp.roomTypeId === value);
+                          return {
+                            ...prev,
+                            originalRoomTypeId: value,
+                            ...(pkg && reservation?.pricingScheme !== "nightly_v1"
+                              ? buildPackagePricingPatch(Number(roomPrice ? roomPrice.price : pkg.basePrice), Number(prev.nights) || pkg.nights || 1)
+                              : {}),
+                          };
+                        });
                       }
                     : handleRoomTypeChange}
                 >
@@ -1690,6 +1728,7 @@ export function ReservationFormDialog({
             </div>
 
             <div className="grid gap-2">
+              <OtaRoomDetailsSummary details={reservation?.otaRoomDetails} />
               <Label htmlFor="bedConfig">Tipo de camaje</Label>
               <Select
                 value={formData.bedTypeId || "none"}
@@ -1821,6 +1860,7 @@ export function ReservationFormDialog({
                         </span>
                       </div>
                     )}
+                    <RoomChargeHospitalityPreview preset={newResChargePresets.find(p=>p.label===resChargePreset)} quantity={resChargeQty} recurring={resChargeRecurring}/>
                     <div className="flex justify-end gap-2">
                       <Button
                         type="button"
@@ -1842,7 +1882,7 @@ export function ReservationFormDialog({
                         size="sm"
                         onClick={() => {
                           if (!resChargeDesc || !resChargeAmount) return;
-                          setPendingCharges(prev => [...prev, { description: resChargeDesc, amount: resChargeAmount, category: resChargeCategory, quantity: resChargeQty }]);
+                          setPendingCharges(prev => [...prev, { description: resChargeDesc, amount: resChargeAmount, category: resChargeCategory, quantity: resChargeQty,hospitality:{...roomChargeHospitalityFields(newResChargePresets.find(p=>p.label===resChargePreset),resChargeQty,crypto.randomUUID()),...(resChargeRecurring&&newResChargePresets.find(p=>p.label===resChargePreset)?.hospitalityRules?.length?{isRecurring:true,unitAmount:resChargeAmount}:{})} }]);
                           setShowResChargeForm(false);
                           setResChargePreset("");
                           setResChargeDesc("");
@@ -2118,7 +2158,7 @@ export function ReservationFormDialog({
                               setPendingCompSearching(true);
                               try {
                                 const r = await fetch(`/api/guests/search?q=${encodeURIComponent(q)}`, { credentials: "include" });
-                                setPendingCompHits(await r.json() || []);
+                                setPendingCompHits(((await r.json()) || []).filter(isSelectableGuest));
                               } catch { setPendingCompHits([]); } finally { setPendingCompSearching(false); }
                             }}
                           />
@@ -2162,12 +2202,12 @@ export function ReservationFormDialog({
                       <>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
-                            <Input placeholder="Nombre" value={newCompForm.firstName} onChange={e => setNewCompForm(p => ({ ...p, firstName: e.target.value }))} className="h-8 text-sm" data-testid="input-new-comp-firstname" />
+                            <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
+                            <Input placeholder="Apellido" value={newCompForm.lastName} onChange={e => setNewCompForm(p => ({ ...p, lastName: e.target.value }))} className="h-8 text-sm" data-testid="input-new-comp-lastname" autoFocus />
                           </div>
                           <div>
-                            <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
-                            <Input placeholder="Apellido" value={newCompForm.lastName} onChange={e => setNewCompForm(p => ({ ...p, lastName: e.target.value }))} className="h-8 text-sm" data-testid="input-new-comp-lastname" />
+                            <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
+                            <Input placeholder="Nombre" value={newCompForm.firstName} onChange={e => setNewCompForm(p => ({ ...p, firstName: e.target.value }))} className="h-8 text-sm" data-testid="input-new-comp-firstname" />
                           </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
@@ -2263,6 +2303,11 @@ export function ReservationFormDialog({
           // Keep unrelated unsaved fields intact. General PATCH still excludes pricing.
           setFormData(previous => ({ ...previous, baseRatePerNight: updated.baseRatePerNight, finalRatePerNight: updated.finalRatePerNight, totalRoomAmount: updated.totalRoomAmount, discountType: updated.discountType, discountValue: updated.discountValue }));
         }} />}
+        {open && groupInHouse && showGroupHolderCorrection && reservation && <ReservationHolderCorrection key={reservation.id} reservationId={reservation.id}
+          onClose={() => setShowGroupHolderCorrection(false)} onCorrected={guest => {
+            setSelectedGuest(guest);
+            setFormData(previous => ({ ...previous, guestId: guest.id }));
+          }} />}
       </DialogContent>
     </Dialog>
 
@@ -2355,6 +2400,9 @@ export function ReservationDetailDialog({
   const { toast } = useToast();
   const dialogContentRef = useRef<HTMLDivElement>(null);
   const isLocked = reservation.status === "checked_out" || reservation.status === "cancelled";
+  const detailAuth = useAuth();
+  const [showHolderCorrection, setShowHolderCorrection] = useState(false);
+  const canCorrectHolder = reservation.status === "checked_in" && detailAuth.hasPermission?.("sidebar:/reservations");
   const isGroupReservation = Boolean((reservation as any).groupId || (reservation as any).isGroup);
   // Bug T: only admin/manager/jefe_recepcion can void payments
   // If role is not passed (undefined), we allow by default for backwards compat
@@ -2463,7 +2511,7 @@ export function ReservationDetailDialog({
     setShowFacturar(true);
   };
 
-  const { data: chargeTypesData = [] } = useQuery<{ id: string; label: string; description: string; defaultAmount: string; category: string; allowPriceEdit: boolean; allowRecurring: boolean }[]>({
+  const { data: chargeTypesData = [] } = useQuery<ChargeType[]>({
     queryKey: ["/api/charge-types"],
   });
 
@@ -2525,9 +2573,10 @@ export function ReservationDetailDialog({
     category: "otros" as "room" | "restaurant" | "spa" | "minibar" | "otros" | "adjustment",
   });
   const chargePresets = [
-    ...chargeTypesData.map(ct => ({ label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category as any, allowPriceEdit: ct.allowPriceEdit ?? false, allowRecurring: ct.allowRecurring ?? false })),
-    { label: "Cargo editable", description: "", amount: "", category: "otros" as const, allowPriceEdit: true, allowRecurring: false },
+    ...chargeTypesData.map(ct => ({ id:ct.id,hospitalityRules:ct.hospitalityRules||[],label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category as any, allowPriceEdit: ct.allowPriceEdit ?? false, allowRecurring: ct.allowRecurring ?? false })),
+    { id:"",hospitalityRules:[],label: "Cargo editable", description: "", amount: "", category: "otros" as const, allowPriceEdit: true, allowRecurring: false },
   ];
+  const chargeHospitality=useRoomChargeHospitality();
   const [chargeQty, setChargeQty] = useState(1);
   const [isRecurringCharge, setIsRecurringCharge] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<typeof chargePresets[0] | null>(null);
@@ -2754,16 +2803,6 @@ export function ReservationDetailDialog({
     }
   }, [anularLinkedInvoice?.nota_credito_id]);
 
-  const { data: restaurantVoucherDetail, isLoading: isLoadingVoucher } = useQuery<any>({
-    queryKey: ["/api/restaurant/orders/by-number", restaurantVoucherOrderNum],
-    queryFn: async () => {
-      const res = await fetch(`/api/restaurant/orders/by-number/${restaurantVoucherOrderNum}`, { credentials: "include" });
-      if (!res.ok) throw new Error("No encontrado");
-      return res.json();
-    },
-    enabled: !!restaurantVoucherOrderNum,
-  });
-
   const { data: changelog = [] } = useQuery<any[]>({
     queryKey: ["/api/reservations", reservation.id, "changelog"],
     queryFn: async () => {
@@ -2820,15 +2859,18 @@ export function ReservationDetailDialog({
   );
 
   const addChargeMutation = useMutation({
-    mutationFn: async (chargeData: { description: string; amount: string; category: string; reservationId: string; date: string; isRecurring?: boolean; unitAmount?: string }) => {
+    mutationFn: async (chargeData: Record<string,unknown>) => {
       return apiRequest("POST", "/api/charges", chargeData);
     },
     onSuccess: () => {
       refetchCharges();
       setShowAddCharge(false);
       setNewCharge({ description: "", amount: "", category: "otros" });
+      setSelectedPreset(null); setChargeQty(1); setIsRecurringCharge(false); chargeHospitality.reset();
+      queryClient.invalidateQueries({predicate:q=>typeof q.queryKey[0]==='string'&&q.queryKey[0].startsWith('/api/hospitality/included-services')});
       toast({ title: "Cargo agregado", description: "El cargo ha sido registrado en el folio." });
     },
+    onError:(error)=>toast({title:"No se pudo registrar el cargo",description:parseApiError(error),variant:"destructive"}),
   });
 
   const deleteChargeMutation = useMutation({
@@ -2852,20 +2894,23 @@ export function ReservationDetailDialog({
       });
       return response.json();
     },
-    onSuccess: async (result: { roomOnly?: boolean }) => {
+    onSuccess: async (result: { roomOnly?: boolean;hospitalityCancelled?:boolean;hospitalityUnits?:number|null }) => {
       queryClient.invalidateQueries({ queryKey: ["spa-account-folio"] });
       queryClient.invalidateQueries({ queryKey: ["spa-prefactura-account"] });
       setAnularTarget(null);
       setMotivoAnulacion("");
       toast({
         title: "Cargo anulado",
-        description: result.roomOnly
+        description: result.hospitalityCancelled||result.hospitalityUnits!=null
+          ? "Cargo anulado; pendientes de Hospitalidad retirados y atenciones conservadas."
+          : result.roomOnly
           ? "Anulado solo en la habitación. El consumo de Restaurante permanece sin cambios."
           : "El cargo ha sido anulado del folio.",
       });
       try {
         await Promise.all([
           refetchCharges(),
+          queryClient.invalidateQueries({predicate:q=>typeof q.queryKey[0]==='string'&&q.queryKey[0].startsWith('/api/hospitality/included-services')}),
           queryClient.invalidateQueries({ queryKey: ["/api/reservations", reservation.id] }),
           queryClient.invalidateQueries({ queryKey: ["/api/reservations"] }),
           queryClient.invalidateQueries({ queryKey: ["/api/folios", "reservation", reservation.id] }),
@@ -2873,6 +2918,8 @@ export function ReservationDetailDialog({
           queryClient.invalidateQueries({ queryKey: ["/api/rooms/arriving-today"] }),
           queryClient.invalidateQueries({ queryKey: ["/api/dashboard/departures"] }),
           queryClient.invalidateQueries({ queryKey: ["/api/planning"] }),
+          queryClient.invalidateQueries({ queryKey: ['group-room-account'] }),
+          queryClient.invalidateQueries({ predicate: query => typeof query.queryKey[0] === 'string' && query.queryKey[0].startsWith('/api/groups') }),
         ]);
       } catch {
         toast({ title: "El cargo ya se anuló", description: "Falta actualizar el folio. Actualizá la pantalla antes de continuar." });
@@ -3045,21 +3092,20 @@ export function ReservationDetailDialog({
     if (!newCharge.description || !newCharge.amount) return;
     const totalAmount = (parseFloat(newCharge.amount) * chargeQty).toFixed(2);
     const descWithQty = chargeQty > 1 ? `${newCharge.description} (x${chargeQty})` : newCharge.description;
-    addChargeMutation.mutate({
-      description: descWithQty,
-      amount: totalAmount,
-      category: newCharge.category,
-      reservationId: reservation.id,
-      date: getLocalToday(),
+    addChargeMutation.mutate(chargeHospitality.payload({
+      description: descWithQty, amount: totalAmount, category: newCharge.category,
+      reservationId: reservation.id, date: getLocalToday(),
       ...(isRecurringCharge && { isRecurring: true, unitAmount: newCharge.amount }),
-    });
-    setSelectedPreset(null);
-    setChargeQty(1);
-    setIsRecurringCharge(false);
+    },selectedPreset,chargeQty));
   };
 
   // Quickly add one more unit of an existing charge (for cochera, etc.)
   const handleRepeatCharge = (charge: typeof consumptionCharges[0]) => {
+    if(charge.chargeTypeId && charge.hospitalityRulesSnapshot?.length){
+      const preset=chargePresets.find(p=>p.id===charge.chargeTypeId);
+      if(!preset){toast({title:"El concepto ya no está habilitado",description:"Elegí un concepto actual para cargar otro servicio.",variant:"destructive"});return;}
+      setSelectedPreset(preset);setNewCharge({description:preset.description,amount:preset.amount,category:preset.category});setChargeQty(1);setIsRecurringCharge(false);setShowAddCharge(true);return;
+    }
     // Strip "(xN)" from description to get the base item name
     const baseDesc = charge.description.replace(/\s*\(x\d+\)$/, "").trim();
     // Find unit price from presets, fallback to stored amount
@@ -3265,7 +3311,7 @@ export function ReservationDetailDialog({
           <div className="flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-md text-sm text-amber-700 dark:text-amber-300" data-testid="banner-locked-reservation">
             <Lock className="h-4 w-4 shrink-0" />
             <span>Reserva cerrada — datos de estadía en sólo lectura.</span>
-            <ClosedReservationBilling reservationId={reservation.id} />
+            <ClosedReservationBilling reservation={reservation} />
           </div>
         )}
 
@@ -3300,7 +3346,7 @@ export function ReservationDetailDialog({
                   )}
                 </div>
                 <div className="flex flex-col items-end gap-2">
-                  <Badge variant="outline">{reservation.source}</Badge>
+                  <Badge variant="outline">{reservation.otaRoomDetails?.agencyOrigin ? 'Agencia de viajes' : reservation.source}</Badge>
                   {!isLocked && reservation.guest?.id && (
                     <Button
                       variant="ghost"
@@ -3322,9 +3368,10 @@ export function ReservationDetailDialog({
                       data-testid="button-edit-titular"
                     >
                       <Pencil className="h-3 w-3" />
-                      Editar titular
+                      Editar datos
                     </Button>
                   )}
+                  {canCorrectHolder && <Button variant="outline" size="sm" className="h-7 text-xs" onClick={()=>setShowHolderCorrection(true)} data-testid="button-correct-holder">Cambiar titular</Button>}
                 </div>
               </div>
             ) : (
@@ -3332,12 +3379,12 @@ export function ReservationDetailDialog({
                 <p className="text-sm font-medium text-muted-foreground">Editar datos del titular</p>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
-                    <Input className="h-8 text-sm" value={guestEditData.firstName} onChange={e => setGuestEditData(p => ({ ...p, firstName: e.target.value }))} data-testid="input-edit-firstname" />
+                    <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
+                    <Input className="h-8 text-sm" value={guestEditData.lastName} onChange={e => setGuestEditData(p => ({ ...p, lastName: e.target.value }))} data-testid="input-edit-lastname" autoFocus />
                   </div>
                   <div>
-                    <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
-                    <Input className="h-8 text-sm" value={guestEditData.lastName} onChange={e => setGuestEditData(p => ({ ...p, lastName: e.target.value }))} data-testid="input-edit-lastname" />
+                    <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
+                    <Input className="h-8 text-sm" value={guestEditData.firstName} onChange={e => setGuestEditData(p => ({ ...p, firstName: e.target.value }))} data-testid="input-edit-firstname" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -3440,6 +3487,7 @@ export function ReservationDetailDialog({
               </div>
             </div>
 
+            <OtaRoomDetailsSummary details={reservation.otaRoomDetails} />
             {reservation.reservationCode?.startsWith("CHX-") && <ReservationChannexSettlement reservationId={reservation.id} open={open}/> }
             {(reservation.notes || reservation.groupNotes || reservation.groupMasterFolioConfig) && (
               <div className="p-3 border rounded-lg">
@@ -3502,7 +3550,7 @@ export function ReservationDetailDialog({
                             setCompanionSearching(true);
                             try {
                               const r = await fetch(`/api/guests/search?q=${encodeURIComponent(q)}`, { credentials: "include" });
-                              setCompanionHits(await r.json() || []);
+                              setCompanionHits(((await r.json()) || []).filter(isSelectableGuest));
                             } catch { setCompanionHits([]); } finally { setCompanionSearching(false); }
                           }}
                         />
@@ -3544,12 +3592,12 @@ export function ReservationDetailDialog({
                     <>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
-                          <Input placeholder="Nombre" value={newCompanion.firstName} onChange={e => setNewCompanion(p => ({ ...p, firstName: e.target.value }))} data-testid="input-companion-firstname" className="h-8 text-sm" />
+                          <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
+                          <Input placeholder="Apellido" value={newCompanion.lastName} onChange={e => setNewCompanion(p => ({ ...p, lastName: e.target.value }))} data-testid="input-companion-lastname" className="h-8 text-sm" autoFocus />
                         </div>
                         <div>
-                          <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
-                          <Input placeholder="Apellido" value={newCompanion.lastName} onChange={e => setNewCompanion(p => ({ ...p, lastName: e.target.value }))} data-testid="input-companion-lastname" className="h-8 text-sm" />
+                          <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
+                          <Input placeholder="Nombre" value={newCompanion.firstName} onChange={e => setNewCompanion(p => ({ ...p, firstName: e.target.value }))} data-testid="input-companion-firstname" className="h-8 text-sm" />
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -3606,6 +3654,16 @@ export function ReservationDetailDialog({
                         <div className="p-3 bg-muted/10 space-y-2">
                           <div className="grid grid-cols-2 gap-2">
                             <div>
+                              <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
+                              <Input
+                                placeholder="Apellido"
+                                value={editCompanionData.lastName}
+                                onChange={e => setEditCompanionData(p => ({ ...p, lastName: e.target.value }))}
+                                className="h-8 text-sm"
+                                data-testid={`input-edit-comp-lastname-${c.id}`} autoFocus
+                              />
+                            </div>
+                            <div>
                               <label className="text-xs text-muted-foreground mb-1 block">Nombre *</label>
                               <Input
                                 placeholder="Nombre"
@@ -3613,16 +3671,6 @@ export function ReservationDetailDialog({
                                 onChange={e => setEditCompanionData(p => ({ ...p, firstName: e.target.value }))}
                                 className="h-8 text-sm"
                                 data-testid={`input-edit-comp-firstname-${c.id}`}
-                              />
-                            </div>
-                            <div>
-                              <label className="text-xs text-muted-foreground mb-1 block">Apellido *</label>
-                              <Input
-                                placeholder="Apellido"
-                                value={editCompanionData.lastName}
-                                onChange={e => setEditCompanionData(p => ({ ...p, lastName: e.target.value }))}
-                                className="h-8 text-sm"
-                                data-testid={`input-edit-comp-lastname-${c.id}`}
                               />
                             </div>
                           </div>
@@ -3764,6 +3812,7 @@ export function ReservationDetailDialog({
             </StaySection>
 
             <ReservationStayDetails reservationId={reservation.id} guestId={reservation.guestId} />
+            {showHolderCorrection && <ReservationHolderCorrection key={reservation.id} reservationId={reservation.id} onClose={()=>setShowHolderCorrection(false)}/>}
             {open && <ReservationIncludedServices reservationId={reservation.id}/>}
             {(reservation.contactName || reservation.contactPhone) && (
               <div className="rounded-lg border border-dashed p-3 space-y-1.5">
@@ -3973,11 +4022,13 @@ export function ReservationDetailDialog({
                     </div>
                   </div>
 
+                  <RoomChargeHospitalityPreview preset={selectedPreset} quantity={chargeQty} recurring={isRecurringCharge}/>
                   <div className="flex justify-end gap-2">
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => {
+                        chargeHospitality.reset();
                         setShowAddCharge(false);
                         setSelectedPreset(null);
                         setChargeQty(1);
@@ -4002,9 +4053,7 @@ export function ReservationDetailDialog({
               <div className="wf-charge-list divide-y">
                 {consumptionCharges.map((charge) => {
                   const isAnulado = (charge as any).status === "anulado";
-                  const restaurantOrderNum = charge.category === "restaurant"
-                    ? (charge.description.match(/Pedido\s+(\S+)/)?.[1] ?? null)
-                    : null;
+                  const restaurantOrderNum = restaurantOrderNumberForCharge(charge);
                   return (
                   <div key={charge.id} className={`wf-ledger-row flex items-center justify-between ${isAnulado ? "opacity-50 bg-muted/30" : ""}`} data-testid={`charge-row-${charge.id}`}>
                     <div className="wf-charge-description flex items-center gap-2 flex-wrap flex-1 min-w-0">
@@ -4090,67 +4139,7 @@ export function ReservationDetailDialog({
               </div>
             </div>
 
-            {/* Dialog detalle consumo restaurant */}
-            <Dialog open={!!restaurantVoucherOrderNum} onOpenChange={(o) => { if (!o) setRestaurantVoucherOrderNum(null); }}>
-              <DialogContent className="max-w-md">
-                <DialogHeader>
-                  <DialogTitle>Detalle de Consumo — Restaurante</DialogTitle>
-                  {restaurantVoucherDetail && (
-                    <DialogDescription>
-                      Pedido #{restaurantVoucherDetail.orderNumber}
-                      {restaurantVoucherDetail.waiterName ? ` · Mozo: ${restaurantVoucherDetail.waiterName}` : ""}
-                    </DialogDescription>
-                  )}
-                </DialogHeader>
-                {isLoadingVoucher ? (
-                  <div className="space-y-2 py-4">
-                    <Skeleton className="h-4 w-full" />
-                    <Skeleton className="h-4 w-3/4" />
-                    <Skeleton className="h-4 w-1/2" />
-                  </div>
-                ) : restaurantVoucherDetail ? (
-                  <div className="space-y-3">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Descripción</TableHead>
-                          <TableHead className="text-center w-14">Cant.</TableHead>
-                          <TableHead className="text-right w-28">Subtotal</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {(restaurantVoucherDetail.items || []).map((item: any) => {
-                          const customName = (item.notes || "").match(/^\[(.+?)\]/)?.[1];
-                          const displayName = customName || item.menuItemName || "Ítem";
-                          return (
-                            <TableRow key={item.id}>
-                              <TableCell className="text-sm">
-                                {displayName}
-                                {item.notes && !customName && <span className="block text-xs text-muted-foreground">{item.notes}</span>}
-                              </TableCell>
-                              <TableCell className="text-center text-sm">{item.quantity}</TableCell>
-                              <TableCell className="text-right text-sm font-medium">
-                                ${parseFloat(item.subtotal || "0").toLocaleString("es-AR", { minimumFractionDigits: 2 })}
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                    <div className="flex justify-between font-semibold text-sm pt-1 border-t px-1">
-                      <span>Total</span>
-                      <span>${parseFloat(restaurantVoucherDetail.total || "0").toLocaleString("es-AR", { minimumFractionDigits: 2 })}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">* Precio incluye IVA. El desglose se realiza al facturar al huésped.</p>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground py-4 text-center">No se encontró el detalle del pedido.</p>
-                )}
-                <DialogFooter>
-                  <Button variant="outline" onClick={() => setRestaurantVoucherOrderNum(null)}>Cerrar</Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+            <RestaurantConsumptionDetail orderNumber={restaurantVoucherOrderNum} onClose={() => setRestaurantVoucherOrderNum(null)} />
 
             {isGroupReservation&&<GroupRoomAccount key={reservation.id} reservationId={String(reservation.id)} onSaved={async()=>{await refetchPayments();await refetchCharges();}}/>}
             <div className="border rounded-lg">
@@ -4718,6 +4707,8 @@ export function ReservationDetailDialog({
                     Prefactura
                   </Button>
                 )}
+                <ReservationCollectionReceipts reservationId={reservation.id}/>
+                {reservation.status==='checked_out'&&<SurveyInvitation reservationId={reservation.id}/>}
               </div>
             </div>
 
@@ -4945,6 +4936,7 @@ export function ReservationDetailDialog({
             {typeof operationalActions === "function"
               ? operationalActions({ onCheckout: requestCheckout })
               : operationalActions}
+            {reservation.status === "checked_out" && <RevertCheckout reservationId={reservation.id} onComplete={() => onOpenChange(false)} />}
             <Button
               variant="outline"
               onClick={printConfirmation}
@@ -5789,6 +5781,17 @@ export default function ReservationsPage() {
   const [duplicateCheckIn, setDuplicateCheckIn] = useState("");
   const [duplicateCheckOut, setDuplicateCheckOut] = useState("");
   const [selectedReservation, setSelectedReservation] = useState<ReservationWithDetails | undefined>();
+
+  // Dashboard and retired bookmarks use the standard reservation dialog.
+  // Opening this dialog never creates a reservation until the user confirms.
+  useEffect(() => {
+    const params = new URLSearchParams(searchParams);
+    if (params.get("new") !== "1" || params.has("view")) return;
+    setWaitlistEntryToConvert(null);
+    setSelectedReservation(undefined);
+    setDialogOpen(true);
+    navigate("/reservations", { replace: true });
+  }, [searchParams, navigate]);
 
   const todayStr = getLocalToday();
   const [dateMode, setDateMode] = useState<"upcoming" | "today" | "range" | "all" | "created" | "anuladas">("today");

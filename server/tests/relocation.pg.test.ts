@@ -259,17 +259,23 @@ describe.skipIf(!url)(
         ).status,
       ).toBe(200);
     });
-    it("keeps the pilot endpoint unavailable in a production application environment", async () => {
-      const { resetAppEnvForTests, initAppEnv } = await import("../app-env");
-      resetAppEnvForTests();
-      initAppEnv({ APP_ENV: "production", NODE_ENV: "production" });
+    it("enforces authentication and allows authorized reads in production", async () => {
+      const previousNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
       try {
         expect((await fetch(base + "/api/relocations/" + fx.id)).status).toBe(
-          404,
+          401,
         );
+        expect(
+          (
+            await fetch(base + "/api/relocations/" + fx.id, {
+              headers: { "x-synthetic-role": "admin" },
+            })
+          ).status,
+        ).toBe(200);
       } finally {
-        resetAppEnvForTests();
-        initAppEnv({ APP_ENV: "test", NODE_ENV: "test" });
+        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = previousNodeEnv;
       }
     });
     it("does not move into an overdue in-house occupancy or a late-checkout boundary", async () => {
@@ -341,7 +347,7 @@ describe.skipIf(!url)(
       expect(
         arrival.checkIns.find((item: any) => item.reservationId === fx.id)
           ?.roomNumber,
-      ).toBe(prefix+"301");
+      ).toBe(prefix + "301");
       expect(await storage.checkOverbooking(id("target"), fx.from, today)).toBe(
         false,
       );

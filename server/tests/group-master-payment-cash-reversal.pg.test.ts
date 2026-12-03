@@ -119,7 +119,7 @@ async function cleanupFixture(fixture: Fixture, groupPaymentId: string | null) {
   await testPool.query("DELETE FROM cash_shifts WHERE id = $1", [fixture.cashShiftId]);
 }
 
-async function postMasterPayment(fixture: Fixture) {
+async function postMasterPayment(fixture: Fixture, overrides: Record<string, unknown> = {}) {
   const response = await fetch(`${baseUrl}/api/groups/${fixture.groupId}/master-payment`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -130,6 +130,7 @@ async function postMasterPayment(fixture: Fixture) {
       paymentRows: [{ method: "efectivo", amount: "150.00", reference: "REC-PG-MASTER-001" }],
       date: "2026-08-26",
       reference: "Pago Folio Maestro — prueba PostgreSQL",
+      ...overrides,
     }),
   });
   return { status: response.status, body: await response.json() as any };
@@ -186,6 +187,57 @@ runIfDatabaseIsConfigured("PostgreSQL real: Caja stops showing income when a gro
     await testPool?.end();
     const { pool } = await import("../db");
     await pool.end();
+  });
+
+  it("stores all six retentions, reprints one receipt and never duplicates net cash on retries or after reversal", async () => {
+    const fixture = await createFixture();
+    let paymentId: string | null = null;
+    const retentions = ["ganancias", "iibb", "suss", "thispys", "iva", "otros"].map(tipo => ({ tipo, monto: 5 }));
+    const overrides = { paymentRequestId: randomUUID(), paymentRows: [{ method: "transferencia", amount: "120.00", reference: "TAX-SETTLEMENT", retentions }] };
+    try {
+      const first = await postMasterPayment(fixture, overrides);
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      paymentId = first.body.groupPaymentId;
+      const parent = (await testPool!.query("SELECT amount,retention_detail,payment_method_detail FROM group_payments WHERE id=$1", [paymentId])).rows[0];
+      expect(parent.amount).toBe("150.00");
+      expect(parent.retention_detail).toEqual(expect.arrayContaining(retentions));
+      expect(parent.payment_method_detail[0].retention).toEqual({ tipo: "varias", monto: 30, detalle: retentions });
+      expect(await readCashMovements(paymentId!)).toEqual([expect.objectContaining({ amount: "120.00", anulado: false })]);
+      const retry = await postMasterPayment(fixture, overrides);
+      expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+      expect(retry.body.groupPaymentId).toBe(paymentId);
+      expect(await readGroupPaymentsForGroup(fixture.groupId)).toHaveLength(1);
+      expect(await readCashMovements(paymentId!)).toHaveLength(1);
+      const receipt = await fetch(`${baseUrl}/api/groups/${fixture.groupId}/payments/${paymentId}/receipt.pdf`);
+      expect(receipt.status).toBe(200);
+      expect(Buffer.from(await receipt.arrayBuffer()).subarray(0, 4).toString()).toBe("%PDF");
+      expect((await deleteMasterPayment(fixture.groupId, paymentId!)).status).toBe(200);
+      expect(await readCashMovements(paymentId!)).toEqual([expect.objectContaining({ amount: "120.00", anulado: true })]);
+      expect((await postMasterPayment(fixture, overrides)).status).toBe(409);
+      expect(await readGroupPaymentsForGroup(fixture.groupId)).toHaveLength(0);
+    } finally { await cleanupFixture(fixture, paymentId); }
+  }, 15000);
+
+  it("can settle entirely with retentions without recording money in Caja", async () => {
+    const fixture = await createFixture(); let paymentId: string | null = null;
+    try {
+      const result = await postMasterPayment(fixture, { paymentRows: [{ method: "transferencia", amount: "0.00", reference: "TAX-ONLY", retentions: [{ tipo: "iva", monto: 100 }, { tipo: "suss", monto: 50 }] }] });
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      paymentId = result.body.groupPaymentId;
+      expect(await readCashMovements(paymentId!)).toHaveLength(0);
+      expect((await deleteMasterPayment(fixture.groupId, paymentId!)).status).toBe(200);
+    } finally { await cleanupFixture(fixture, paymentId); }
+  }, 15000);
+
+  it("rejects invalid plural retention details before creating a parent payment or Caja entry", async () => {
+    const fixture = await createFixture();
+    try {
+      for (const retention of [{ tipo: "wrong", monto: 30 }, { tipo: "iva", monto: -30 }]) {
+        const result = await postMasterPayment(fixture, { paymentRows: [{ method: "transferencia", amount: "120.00", reference: "INVALID", retentions: [retention] }] });
+        expect(result.status).toBe(400);
+        expect(await readGroupPaymentsForGroup(fixture.groupId)).toHaveLength(0);
+      }
+    } finally { await cleanupFixture(fixture, null); }
   });
 
   it("records a real cash_movements income row for a Pago Folio Maestro and anulas it end-to-end on reversal", async () => {

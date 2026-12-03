@@ -6,7 +6,6 @@ import { db, withDatabaseTransaction } from "./db";
 import { storage, getArgentinaToday } from "./db-storage";
 import { withLodgingInventoryMutationLock } from "./inventoryMutationLock";
 import { requireAuth, requirePermission } from "./auth";
-import { getAppEnv } from "./app-env";
 import { validCalendarDate } from "./stayEligibility";
 import {
   isOperationalInventoryRoom,
@@ -394,11 +393,6 @@ export async function relocateReservation(
 }
 export function registerRelocationRoutes(app: Express) {
   const access = [requireAuth, requirePermission("sidebar:/reservations")];
-  app.use("/api/relocations", (_req, res, next) =>
-    getAppEnv() === "production"
-      ? res.status(404).json({ error: "No disponible." })
-      : next(),
-  );
   const error = (res: any, e: any) =>
     res.status(e.statusCode || 500).json({
       error: e.statusCode ? e.message : "No se pudo completar la reubicación.",

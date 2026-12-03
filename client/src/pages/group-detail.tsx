@@ -1,7 +1,23 @@
+import { GroupBlockDeleteDialog, GroupReservationRestoreDialog } from "@/components/group-block-lifecycle-dialogs";
+import { GroupPaymentRetentions } from "@/components/group-payment-retentions";
+import { normalizeGroupPaymentRows, groupRetentionItems, groupRetentionLabel, type GroupRetentionInput } from "@shared/groupRetentions";
+
+type GroupPaymentRow = { method: string; amount: string; reference: string; retentions?: GroupRetentionInput[] };
+const rowRetentionsTotal = (row: GroupPaymentRow) => (row.retentions || []).reduce((sum, item) => sum + (Number(item.monto) || 0), 0);
+import { GroupRoomInvoiceDialog } from '@/components/group-room-invoice-dialog';
+import { RoomChargeHospitalityPreview,useRoomChargeHospitality } from "@/components/room-charge-hospitality";
+import { summarizeGroupBlocks,hasGroupPassenger } from '@shared/groupBlockAssignments';
+import { GroupBlocksTable } from '@/components/group-blocks-table';
+import { GroupExistingReservationDialog } from '@/components/group-existing-reservation-dialog';
+import type { ChargeType } from "@shared/schema";
+import { useAuth } from "@/App";
+import { GROUP_CREDIT_ADVANCE_PERMISSION, supportsGroupCreditAdvance } from "@shared/groupCreditAdvance";
+import { GroupCreditAdvanceConfirmation } from "@/components/group-credit-advance-confirmation";
 import { GroupCommercialAgreement } from '@/components/group-commercial-agreement';
 import { groupCommercialAgreement } from '@shared/groupCommercialAgreement';
 import {GroupAdvanceAllocation} from '@/components/group-advance-allocation';
 import { ReservationNightlyPricing } from "@/components/reservation-nightly-pricing";
+import { GroupAssignmentReleaseDialog } from "@/components/group-assignment-release-dialog";
 import { GroupOccupantDialog } from "@/components/group-occupant-dialog";
 import { useState, useEffect, useRef } from "react";
 import { fmtMoney, getArgentinaToday } from "@/lib/utils";
@@ -519,7 +535,6 @@ export function AssignBlockDialog({
   onSuccess: () => void;
 }) {
   const { toast } = useToast();
-  const placeholderCode = `GROUP-${group.id}`;
 
   const defaultCheckIn = block.blockCheckInDate || group.checkInDate;
   const defaultCheckOut = block.blockCheckOutDate || group.checkOutDate;
@@ -527,22 +542,13 @@ export function AssignBlockDialog({
   // this dialog. Do not infer it from a possibly stale reservation join.
   const canonicalRoomTypeId = block.roomTypeId;
 
-  // Distribute reservations across same-type blocks sequentially
-  const sameTypeBlocks = [...group.blocks]
-    .filter(b => b.roomTypeId === canonicalRoomTypeId)
-    .sort((a, b) => a.id.localeCompare(b.id));
-  const blockIndex = sameTypeBlocks.findIndex(b => b.id === block.id);
-  let offset = 0;
-  for (let i = 0; i < blockIndex; i++) offset += sameTypeBlocks[i].quantity;
-
-  const allActiveOfType = group.reservations.filter(r => {
-    return r.roomTypeId === canonicalRoomTypeId && !["cancelled", "checked_out"].includes(r.status);
-  });
-  const thisBlockReservations = allActiveOfType.slice(offset, offset + block.quantity);
+  const blockSummary=summarizeGroupBlocks(group).byBlock[block.id];
+  const assignedIds=new Set(blockSummary.reservations.map(r=>r.id));
+  const thisBlockReservations=group.reservations.filter(r=>assignedIds.has(r.id));
   // A reservation is a placeholder if it has no guestId (new approach) or still uses the
   // legacy shared group guest (older reservations created before the per-room fix).
-  const isPlaceholder = (r: any) => !r.guestId || r.guest?.codigo === placeholderCode;
-  const placeholderReservations = thisBlockReservations.filter(r => isPlaceholder(r));
+  const isPlaceholder = (r: any) => !hasGroupPassenger(group.id,r);
+  const placeholderReservations = thisBlockReservations.filter(r => isPlaceholder(r) && r.status!=='checked_out');
   const realAssignedCount = thisBlockReservations.filter(r => !isPlaceholder(r)).length;
   const emptyCount = Math.max(0, block.quantity - thisBlockReservations.length);
 
@@ -611,21 +617,25 @@ export function AssignBlockDialog({
     let successCount = 0;
     let failCount = 0;
     const errors: string[] = [];
+    let groupWarningAccepted = false;
+    const rememberGroupWarning = { onGroupWarningAccepted: () => { groupWarningAccepted = true; } };
 
     for (const row of validRows) {
       try {
         if (row.reservationId) {
-          await apiRequest("PATCH", `/api/groups/${group.id}/placeholder-reservations/${row.reservationId}`, {
+          await apiRequestWithGroupInventoryWarning("PATCH", `/api/groups/${group.id}/placeholder-reservations/${row.reservationId}`, {
             guestId: row.guestId || undefined,
             guestFirstName: row.firstName.trim(),
             guestLastName: row.lastName.trim(),
             roomId: row.roomId !== row.originalRoomId ? row.roomId : undefined,
             roomTypeId: canonicalRoomTypeId,
-          });
+            ...(groupWarningAccepted ? { overrideTentativeGroupWarning: true } : {}),
+          }, rememberGroupWarning);
         } else {
-          await apiRequest("POST", `/api/groups/${group.id}/assign-room`, {
+          await apiRequestWithGroupInventoryWarning("POST", `/api/groups/${group.id}/assign-room`, {
             roomId: row.roomId,
             roomTypeId: canonicalRoomTypeId,
+            blockId: block.id,
             guestId: row.guestId || undefined,
             guestFirstName: row.firstName.trim(),
             guestLastName: row.lastName.trim(),
@@ -633,7 +643,8 @@ export function AssignBlockDialog({
             checkInDate: defaultCheckIn,
             checkOutDate: defaultCheckOut,
             agreedRate: block.agreedRate,
-          });
+            ...(groupWarningAccepted ? { overrideTentativeGroupWarning: true } : {}),
+          }, rememberGroupWarning);
         }
         successCount++;
       } catch (err: any) {
@@ -768,20 +779,20 @@ export function AssignBlockDialog({
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Input
+                              placeholder="Apellido"
+                              value={row.lastName}
+                              name={`passenger-lastname-${index}`}
+                              autoComplete="off"
+                              onChange={(e) => updateRow({ lastName: e.target.value })}
+                              data-testid={`input-lastname-${index}`} autoFocus
+                            />
+                            <Input
                               placeholder="Nombre"
                               value={row.firstName}
                               name={`passenger-firstname-${index}`}
                               autoComplete="off"
                               onChange={(e) => updateRow({ firstName: e.target.value })}
                               data-testid={`input-firstname-${index}`}
-                            />
-                            <Input
-                              placeholder="Apellido"
-                              value={row.lastName}
-                              name={`passenger-lastname-${index}`}
-                              autoComplete="off"
-                              onChange={(e) => updateRow({ lastName: e.target.value })}
-                              data-testid={`input-lastname-${index}`}
                             />
                           </div>
                         </div>
@@ -896,6 +907,9 @@ export function buildGroupInvoiceRecipientInitialValues({
 }
 
 export default function GroupDetailPage() {
+  const [showExistingReservation,setShowExistingReservation]=useState(false);
+  const { hasPermission } = useAuth();
+  const canGroupCreditAdvance = hasPermission?.(GROUP_CREDIT_ADVANCE_PERMISSION) ?? false;
   const params = useParams();
   const groupId = params.id as string;
   const [, navigate] = useLocation();
@@ -905,6 +919,7 @@ export default function GroupDetailPage() {
   const [showAddBlockDialog, setShowAddBlockDialog] = useState(false);
   const [assigningBlock, setAssigningBlock] = useState<GroupRoomBlockWithDetails | null>(null);
   const [deleteBlockId, setDeleteBlockId] = useState<string | null>(null);
+  const [restoreReservationIds, setRestoreReservationIds] = useState<string[] | null>(null);
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false);
   const [invoiceData, setInvoiceData] = useState<any>(null);
   const [expandedGroupInvoiceId, setExpandedGroupInvoiceId] = useState<number | null>(null);
@@ -912,11 +927,14 @@ export default function GroupDetailPage() {
   const [showRoomingListDialog, setShowRoomingListDialog] = useState(false);
   const [showCheckInConfirm, setShowCheckInConfirm] = useState(false);
   const [showCheckOutConfirm, setShowCheckOutConfirm] = useState(false);
+  const [showRoomInvoices,setShowRoomInvoices] = useState(false);
   const [showGroupPaymentDialog, setShowGroupPaymentDialog] = useState(false);
-  const [groupPaymentRows, setGroupPaymentRows] = useState<Array<{method: string; amount: string; reference: string; retencionEnabled?: boolean; retencionTipo?: "iibb" | "ganancias"; retencionMonto?: string}>>([{method: "cash", amount: "", reference: ""}]);
+  const [groupPaymentRows, setGroupPaymentRows] = useState<GroupPaymentRow[]>([{method: "cash", amount: "", reference: ""}]);
   const [groupPaymentReceiptType, setGroupPaymentReceiptType] = useState("sin_comprobante");
   const [groupPaymentManualAmounts,setGroupPaymentManualAmounts]=useState<Record<string,string>>({});
   const [groupPaymentLeaveUnassigned,setGroupPaymentLeaveUnassigned]=useState(false);
+  const [groupCreditAdvanceReason, setGroupCreditAdvanceReason] = useState("");
+  const [groupCreditAdvanceAccepted, setGroupCreditAdvanceAccepted] = useState<string | null>(null);
   const [groupPaymentTargetRoom,setGroupPaymentTargetRoom]=useState('all');
   const [groupPaymentDistribution, setGroupPaymentDistribution] = useState("equal");
   const [groupPaymentCloseAll, setGroupPaymentCloseAll] = useState(false);
@@ -959,6 +977,8 @@ export default function GroupDetailPage() {
     setGroupPaymentDistribution("equal");
     setGroupPaymentManualAmounts({});
     setGroupPaymentLeaveUnassigned(false);
+    setGroupCreditAdvanceReason("");
+    setGroupCreditAdvanceAccepted(null);
     setGroupPaymentTargetRoom("all");
     setGroupPaymentCloseAll(false);
     setGroupPaymentCloseReservationIds([]);
@@ -1085,7 +1105,7 @@ export default function GroupDetailPage() {
   type GroupPaymentDialogPreset = {
     destino: "distribute" | "master";
     invoiceDistribution: "none" | "detallados";
-    rows?: Array<{ method: string; amount: string; reference: string; retencionEnabled?: boolean; retencionTipo?: "iibb" | "ganancias"; retencionMonto?: string }>;
+    rows?: GroupPaymentRow[];
     prefillReceptor?: boolean;
   };
 
@@ -1289,23 +1309,26 @@ export default function GroupDetailPage() {
     },
   });
 
-  const { data: chargeTypesData = [] } = useQuery<{ id: string; label: string; description: string; defaultAmount: string; category: string }[]>({
+  const { data: chargeTypesData = [] } = useQuery<ChargeType[]>({
     queryKey: ["/api/charge-types"],
   });
   const chargePresets = [
-    ...chargeTypesData.map(ct => ({ label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category })),
-    { label: "Cargo personalizado", description: "", amount: "", category: "otros" },
+    ...chargeTypesData.map(ct => ({ id:ct.id,hospitalityRules:ct.hospitalityRules||[],label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category })),
+    { id:"",hospitalityRules:[],label: "Cargo personalizado", description: "", amount: "", category: "otros" },
   ];
 
+  const individualChargeHospitality=useRoomChargeHospitality();
   const addIndividualChargeMutation = useMutation({
     mutationFn: async ({ reservationId, description, amount, category }: { reservationId: string; description: string; amount: string; category: string }) => {
       const todayStr = getArgentinaToday();
-      return apiRequest("POST", "/api/charges", { reservationId, description, amount, category, date: todayStr });
+      return apiRequest("POST", "/api/charges", individualChargeHospitality.payload({ reservationId, description, amount, category, date: todayStr },indivChargePreset===''?undefined:chargePresets[Number(indivChargePreset)],indivChargeQty));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "folio"] });
       toast({ title: "Cargo agregado a la reserva" });
+      individualChargeHospitality.reset();
+      queryClient.invalidateQueries({predicate:q=>typeof q.queryKey[0]==='string'&&q.queryKey[0].startsWith('/api/hospitality/included-services')});
       setChargingReservation(null);
       setIndivChargePreset("");
       setIndivChargeDesc("");
@@ -1315,18 +1338,6 @@ export default function GroupDetailPage() {
     },
     onError: (e: any) => {
       toast({ title: "Error al agregar cargo", description: parseApiError(e), variant: "destructive" });
-    },
-  });
-
-  const deleteBlockMutation = useMutation({
-    mutationFn: (blockId: string) => apiRequest("DELETE", `/api/group-blocks/${blockId}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
-      toast({ title: "Bloque eliminado" });
-      setDeleteBlockId(null);
-    },
-    onError: (e: any) => {
-      toast({ title: "Error al eliminar bloque", description: parseApiError(e), variant: "destructive" });
     },
   });
 
@@ -1357,20 +1368,6 @@ export default function GroupDetailPage() {
     },
   });
 
-  const unassignMutation = useMutation({
-    mutationFn: (reservationId: string) => apiRequest("DELETE", `/api/groups/${groupId}/reservations/${reservationId}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "master-folio"] });
-      toast({ title: "Habitación desasignada del grupo" });
-      setUnassignResId(null);
-    },
-    onError: (e: any) => {
-      toast({ title: "No se puede desasignar", description: parseApiError(e), variant: "destructive" });
-      setUnassignResId(null);
-    },
-  });
-
   const { data: changeRoomOptions = [] } = useQuery<RoomWithType[]>({
     queryKey: ["/api/rooms/available", changingReservation?.checkInDate, changingReservation?.checkOutDate],
     queryFn: async () => {
@@ -1388,7 +1385,7 @@ export default function GroupDetailPage() {
 
   const changeRoomMutation = useMutation({
     mutationFn: async ({ reservationId, roomId, roomTypeId }: { reservationId: string; roomId: string; roomTypeId: string }) => {
-      return apiRequest("PATCH", `/api/reservations/${reservationId}`, { roomId, roomTypeId, contextGroupId: groupId });
+      return apiRequestWithGroupInventoryWarning("PATCH", `/api/reservations/${reservationId}`, { roomId, roomTypeId, contextGroupId: groupId });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
@@ -1472,7 +1469,7 @@ export default function GroupDetailPage() {
   });
 
   const buildGroupPaymentDraft = () => {
-      const validRows = groupPaymentRows.filter(r => parseFloat(r.amount || "0") > 0);
+      const validRows = groupPaymentRows.filter(r => parseFloat(r.amount || "0") > 0 || (r.retentions || []).length > 0);
       if (!groupPaymentReceptorLocked) {
         throw new Error("Seleccioná y confirmá el receptor antes de registrar el pago.");
       }
@@ -1483,20 +1480,23 @@ export default function GroupDetailPage() {
         && validRows.some(row => !row.reference.trim())) {
         throw new Error("El Anticipo requiere una referencia para cada medio de pago.");
       }
-      const rowsPayload = (validRows.length > 0 ? validRows : [{ method: groupPaymentRows[0].method, amount: "0", reference: "" }])
+      const rowsPayload = normalizeGroupPaymentRows((validRows.length > 0 ? validRows : [{ method: groupPaymentRows[0].method, amount: "0", reference: "", retentions: [] }])
         .map((r) => ({
           method: r.method,
-          amount: r.amount,
+          amount: r.amount || "0",
           reference: r.reference || undefined,
-          retention: r.retencionEnabled && r.retencionTipo && parseFloat(r.retencionMonto || "0") > 0
-            ? { tipo: r.retencionTipo, monto: parseFloat(r.retencionMonto || "0") }
-            : undefined,
-        }));
+          retentions: (r.retentions || []).map(item => ({ tipo: item.tipo, monto: Number(item.monto) })),
+        })));
       const isFiscal = ["factura_a", "factura_b", "factura_t", "factura_mipyme_a", "factura_mipyme_b"].includes(groupPaymentReceiptType);
       const grossPaymentTotal = validRows.reduce((sum, row) =>
         sum + (parseFloat(row.amount || "0") || 0)
-        + (row.retencionEnabled ? (parseFloat(row.retencionMonto || "0") || 0) : 0), 0);
-      const receiptConceptItems = buildGroupInvoiceItems(
+        + rowRetentionsTotal(row), 0);
+      if (groupPaymentCreatesCredit && !groupCreditAdvanceValid) {
+        throw new Error("Revisá el permiso, el motivo y la confirmación del saldo a favor.");
+      }
+      const receiptConceptItems = groupPaymentCreatesCredit
+        ? [{ descripcion: `Anticipo a cuenta del grupo ${group?.name || groupId}`, precioUnitario: grossPaymentTotal }]
+        : buildGroupInvoiceItems(
         groupInvoiceSnapshot?.sources ?? [],
         groupInvoiceDistribution,
         group?.name || groupId,
@@ -1533,7 +1533,10 @@ export default function GroupDetailPage() {
         return { endpoint: `/api/groups/${groupId}/master-payment`, body: {
           paymentRows: rowsPayload,
           receiptType: groupPaymentReceiptType === "sin_comprobante" ? "none" : groupPaymentReceiptType,
-          leaveUnassigned:groupPaymentLeaveUnassigned,
+          leaveUnassigned: groupPaymentLeaveUnassigned || groupPaymentCreatesCredit,
+          ...(groupPaymentCreatesCredit ? { creditAdvance: {
+            confirmed: true, expectedBalanceCents: groupMasterBalanceCents, reason: groupCreditAdvanceReason.trim(),
+          } } : {}),
           closeReservationIds: groupPaymentCloseAll ? groupPaymentCloseReservationIds : [],
           distributionDetail: groupPaymentCloseAll
             ? Object.fromEntries(groupPaymentCloseReservationIds.map((id) => [id, Number(groupPaymentCloseAmounts[id] || 0)]))
@@ -1613,7 +1616,11 @@ export default function GroupDetailPage() {
       }
     },
     onError: (e: any) => {
-      if(/^(400|409):/.test(String(e?.message))){sessionStorage.removeItem(receiptOperationKey);setPendingReceipt(null);}
+      if(/^(400|403|409):/.test(String(e?.message))){
+        sessionStorage.removeItem(receiptOperationKey); setPendingReceipt(null);
+        setGroupCreditAdvanceAccepted(null);
+        void refreshGroupBillingState();
+      }
       toast({ title: "Error al registrar pago grupal", description: parseApiError(e), variant: "destructive" });
     },
   });
@@ -1991,6 +1998,9 @@ export default function GroupDetailPage() {
     );
   }
 
+  const allocatedRoomCount=new Set(group.reservations.filter(r=>!['cancelled','no_show'].includes(r.status) &&
+    (r.status==='checked_out'||r.roomId && !r.room?.isVirtual)).map(r=>r.id)).size;
+
   // Keep the three financial validations independent: collection media,
   // fiscal concepts, and source availability represent different ledgers.
   const groupPaymentIsFiscal = ["factura_a", "factura_b", "factura_t", "factura_mipyme_a", "factura_mipyme_b"].includes(groupPaymentReceiptType);
@@ -2000,9 +2010,23 @@ export default function GroupDetailPage() {
   const groupPaymentHasEntityData = !!groupPaymentRazonSocial.trim();
   const groupPaymentRowsTotal = groupPaymentRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
   const groupPaymentRetentionsTotal = groupPaymentRows.reduce((s, r) =>
-    s + (r.retencionEnabled ? (parseFloat(r.retencionMonto || "0") || 0) : 0), 0);
+    s + rowRetentionsTotal(r), 0);
   const groupPaymentGrossPaymentTotal = groupPaymentRowsTotal + groupPaymentRetentionsTotal;
-  const groupPaymentReceiptConcepts = buildGroupInvoiceItems(
+  const groupMasterBalanceCents = masterFolio ? Math.round(Number(masterFolio.masterBalance) * 100) : NaN;
+  const groupReceivedCents = Math.round(groupPaymentGrossPaymentTotal * 100);
+  const groupPaymentCreatesCredit = groupPaymentDestino === "master" && !groupPaymentCloseAll
+    && groupReceivedCents > 0 && groupReceivedCents > groupMasterBalanceCents;
+  const groupCreditAdvanceEligible = !groupPaymentIsFiscal && !groupPaymentCloseAll
+    && supportsGroupCreditAdvance(groupPaymentRows.filter(row => Number(row.amount) > 0 || rowRetentionsTotal(row) > 0).map(row => ({
+      method: row.method, retention: rowRetentionsTotal(row) > 0 ? { monto: rowRetentionsTotal(row) } : null,
+    })));
+  const groupCreditAdvanceSignature = `${groupMasterBalanceCents}:${groupReceivedCents}`;
+  const groupCreditAdvanceValid = canGroupCreditAdvance && groupCreditAdvanceEligible
+    && groupCreditAdvanceReason.trim().length >= 3 && groupCreditAdvanceReason.trim().length <= 500
+    && groupCreditAdvanceAccepted === groupCreditAdvanceSignature;
+  const groupPaymentReceiptConcepts = groupPaymentCreatesCredit
+    ? [{ descripcion: `Anticipo a cuenta del grupo ${group?.name || groupId}`, precioUnitario: groupPaymentGrossPaymentTotal }]
+    : buildGroupInvoiceItems(
     groupInvoiceSnapshot?.sources ?? [],
     groupInvoiceDistribution,
     group?.name || groupId,
@@ -2035,7 +2059,11 @@ export default function GroupDetailPage() {
   // an earlier advance can leave cash balance at zero while accommodation is
   // still available to document.
   const groupPaymentHasConcepts = !groupPaymentIsFiscal || groupPaymentItemsTotal > 0;
-  const groupPaymentHasRequiredPaymentSum = groupPaymentIsFiscal || groupPaymentRowsTotal > 0;
+  const groupPaymentHasRequiredPaymentSum = groupPaymentIsFiscal || groupPaymentGrossPaymentTotal > 0;
+  const groupPaymentRetentionsValid = groupPaymentRows.every(row => (row.retentions || []).every(item => {
+    const amount = Number(item.monto);
+    return Number.isFinite(amount) && amount > 0 && Number(amount.toFixed(2)) === amount;
+  }));
   const groupPaymentExceedsFiscalAvailable = groupPaymentIsFiscal
     && exceedsGroupInvoiceAvailable(groupPaymentItemsTotal, groupPaymentFiscalAvailable);
   const groupPaymentConceptsMismatchPayment = groupPaymentIsFiscal
@@ -2050,11 +2078,13 @@ export default function GroupDetailPage() {
       },
     );
   const groupPaymentHasRequiredReferences = groupPaymentIsFiscal || groupPaymentRows
-    .filter(r => parseFloat(r.amount || "0") > 0)
+    .filter(r => parseFloat(r.amount || "0") > 0 || rowRetentionsTotal(r) > 0)
     .every(r => !!r.reference.trim());
   const manualValid=groupPaymentDistribution!=='manual'||(Math.round(Object.values(groupPaymentManualAmounts).reduce((n,v)=>n+Number(v||0),0)*100)===Math.round(groupPaymentGrossPaymentTotal*100)&&Object.entries(groupPaymentManualAmounts).every(([id,v])=>Number(v||0)>=0&&Number(v||0)<=Number(folio?.reservations?.find(r=>r.reservationId===id)?.balance||0)+0.009));
   const groupPaymentCanSubmit = !pendingReceipt&&manualValid&& !groupPaymentMutation.isPending
+    && (!groupPaymentCreatesCredit || groupCreditAdvanceValid)
     && groupPaymentHasRequiredPaymentSum
+    && groupPaymentRetentionsValid
     && (!groupPaymentIsFiscal || groupPaymentFiscalAvailable > 0)
     // A receiver is never optional, including an Anticipo.
     && groupPaymentReceptorLocked
@@ -2146,7 +2176,7 @@ export default function GroupDetailPage() {
                     prefillReceptor: true,
                   });
                 }}
-                disabled={groupPaymentMutation.isPending || (Number(masterFolio?.masterBalance || 0) <= 0.01 && Number(groupInvoiceSnapshot?.totals?.available ?? 0) <= 0.01)}
+                disabled={groupPaymentMutation.isPending || (!canGroupCreditAdvance && Number(masterFolio?.masterBalance || 0) <= 0.01 && Number(groupInvoiceSnapshot?.totals?.available ?? 0) <= 0.01)}
                 data-testid="button-settle-master-after-checkout"
               >
                 <CreditCard className="mr-2 h-4 w-4" />
@@ -2246,8 +2276,8 @@ export default function GroupDetailPage() {
           </CardHeader>
           <CardContent>
             <div className="flex items-baseline gap-2">
-              <span className={`text-3xl font-bold ${group.blocks.length > 0 && group.assignedRooms > group.totalRooms ? "text-destructive" : ""}`}>
-                {group.assignedRooms}
+              <span className={`text-3xl font-bold ${group.blocks.length > 0 && allocatedRoomCount > group.totalRooms ? "text-destructive" : ""}`}>
+                {allocatedRoomCount}
               </span>
               {group.blocks.length > 0 ? (
                 <span className="text-muted-foreground">/ {group.totalRooms} bloqueadas</span>
@@ -2255,32 +2285,39 @@ export default function GroupDetailPage() {
                 <span className="text-muted-foreground">asignadas</span>
               )}
             </div>
-            {group.blocks.length > 0 && group.assignedRooms > group.totalRooms && (
+            {group.blocks.length > 0 && allocatedRoomCount > group.totalRooms && (
               <div className="mt-1 flex items-center gap-1 text-sm text-destructive font-medium">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                <span>Excede el bloque en {group.assignedRooms - group.totalRooms} habitación(es). Agregue un bloque adicional.</span>
+                <span>Excede el bloque en {allocatedRoomCount - group.totalRooms} habitación(es). Agregue un bloque adicional.</span>
               </div>
             )}
-            {group.blocks.length === 0 && group.assignedRooms === 0 && (
+            {group.blocks.length === 0 && allocatedRoomCount === 0 && (
               <div className="mt-1 text-sm text-muted-foreground">
                 Sin habitaciones asignadas aún.
               </div>
             )}
-            {group.blocks.length > 0 && group.totalRooms > group.assignedRooms && (
+            {group.blocks.length > 0 && group.totalRooms > allocatedRoomCount && (
               <div className="mt-1 flex items-center gap-1 text-sm text-amber-600 dark:text-amber-400">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                <span>{group.totalRooms - group.assignedRooms} habitación(es) sin asignar</span>
+                <span>{group.totalRooms - allocatedRoomCount} habitación(es) sin asignar</span>
               </div>
             )}
             <div className="mt-2 h-2 w-full rounded-full bg-muted overflow-hidden">
               <div
-                className={`h-full transition-all ${group.assignedRooms > group.totalRooms ? "bg-destructive" : "bg-primary"}`}
-                style={{ width: `${group.totalRooms > 0 ? Math.min(100, (group.assignedRooms / group.totalRooms) * 100) : 0}%` }}
+                className={`h-full transition-all ${allocatedRoomCount > group.totalRooms ? "bg-destructive" : "bg-primary"}`}
+                style={{ width: `${group.totalRooms > 0 ? Math.min(100, (allocatedRoomCount / group.totalRooms) * 100) : 0}%` }}
               />
             </div>
           </CardContent>
         </Card>
       </div>
+
+      {masterFolio && Number(masterFolio.masterBalance) < -0.009 && (
+        <div role="status" className="rounded-lg border border-green-200 bg-green-50 p-4 text-sm dark:border-green-800 dark:bg-green-950/30">
+          <span className="font-semibold">Saldo a favor del grupo: {fmtMoney(Math.abs(Number(masterFolio.masterBalance)))}</span>
+          <p>El crédito permanece en el Folio Maestro. Los anticipos sin asignar se aplican explícitamente a los saldos de las habitaciones.</p>
+        </div>
+      )}
 
       {groupInvoiceSnapshot?.totals && Number(groupInvoiceSnapshot.totals.eligible) > 0 && (
         <Card className="border-violet-200 dark:border-violet-800">
@@ -2333,6 +2370,10 @@ export default function GroupDetailPage() {
           </CardContent>
       </Card>
 
+      <GroupExistingReservationDialog group={group} open={showExistingReservation} onOpenChange={setShowExistingReservation} onSaved={()=>{
+        void queryClient.invalidateQueries({queryKey:['/api/groups']});void queryClient.invalidateQueries({queryKey:['/api/reservations']});
+        void queryClient.invalidateQueries({predicate:q=>Array.isArray(q.queryKey)&&q.queryKey[0]==='/api/planning'});
+      }}/>
       <Tabs defaultValue="blocks" className="w-full">
         <TabsList>
           <TabsTrigger value="blocks" data-testid="tab-blocks">
@@ -2363,54 +2404,8 @@ export default function GroupDetailPage() {
             </CardHeader>
             <CardContent>
               {group.blocks.length > 0 ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Tipo</TableHead>
-                      <TableHead>Cantidad</TableHead>
-                      <TableHead>Plan Tarifario</TableHead>
-                      <TableHead>Tarifa Acordada</TableHead>
-                      <TableHead className="w-[150px]">Acciones</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {group.blocks.map((block) => (
-                      <TableRow key={block.id} data-testid={`row-block-${block.id}`}>
-                        <TableCell className="font-medium">
-                          {block.roomType?.name} ({block.roomType?.code})
-                        </TableCell>
-                        <TableCell>{block.quantity}</TableCell>
-                        <TableCell>
-                          {block.ratePlan?.name || <span className="text-muted-foreground">-</span>}
-                        </TableCell>
-                        <TableCell>
-                          {block.agreedRate ? `$${block.agreedRate}` : <span className="text-muted-foreground">-</span>}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setAssigningBlock(block)}
-                              data-testid={`button-assign-${block.id}`}
-                            >
-                              <DoorOpen className="mr-1 h-3 w-3" />
-                              Asignar
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              onClick={() => setDeleteBlockId(block.id)}
-                              data-testid={`button-delete-block-${block.id}`}
-                            >
-                              <Trash2 className="h-4 w-4 text-destructive" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <GroupBlocksTable group={group} onAssign={setAssigningBlock} onDelete={setDeleteBlockId}
+                  onSaved={()=>{void queryClient.invalidateQueries({queryKey:["/api/groups",groupId]});}}/>
               ) : (
                 <div className="flex flex-col items-center justify-center py-8 text-center">
                   <Hotel className="h-10 w-10 text-muted-foreground/50" />
@@ -2426,8 +2421,9 @@ export default function GroupDetailPage() {
         <TabsContent value="reservations" className="mt-4">
           <Card>
             <CardHeader>
-              <CardTitle>Reservas del Grupo</CardTitle>
-              <CardDescription>Habitaciones asignadas individualmente</CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>Reservas del Grupo</CardTitle>
+              <CardDescription>Habitaciones asignadas individualmente</CardDescription></div>
+              <Button variant="outline" onClick={()=>setShowExistingReservation(true)} data-testid="button-import-existing-reservation"><Plus className="mr-2 h-4 w-4"/>Incorporar reserva existente</Button></div>
             </CardHeader>
             <CardContent>
               {(() => {
@@ -2455,7 +2451,7 @@ export default function GroupDetailPage() {
                         key={res.id} 
                         data-testid={`row-reservation-${res.id}`}
                         className="group/row cursor-pointer hover:bg-accent"
-                        onClick={() => window.open(`/reservations?view=${res.id}`, '_blank')}
+                        onClick={() => navigate(`/reservations?view=${res.id}`)}
                       >
                         <TableCell className="font-mono text-sm">{res.reservationCode}</TableCell>
                         <TableCell>
@@ -2463,12 +2459,12 @@ export default function GroupDetailPage() {
                             <span>
                               {res.guestId && res.guest?.firstName && !res.guest?.codigo?.startsWith("GROUP-")
                                 ? `${res.guest?.lastName || ""} ${res.guest?.firstName || ""}`.trim()
-                                : (res as any).guestName || <span className="text-muted-foreground italic">{group?.name || "Sin asignar"}</span>}
+                                : <span className="text-muted-foreground italic">{res.guest?.codigo?.startsWith('GROUP-') ? 'Cupo sin pasajero' : (res as any).guestName || 'Sin datos de huésped'}</span>}
                             </span>
-                            <button
+                            {['confirmed','pending','tentative'].includes(res.status) && <button
                               className="text-muted-foreground hover:text-foreground p-1"
-                              title="Asignar huésped"
-                              aria-label="Asignar huésped"
+                              title={res.guest?.codigo?.startsWith("GROUP-") ? "Asignar huésped" : "Reemplazar huésped"}
+                              aria-label={res.guest?.codigo?.startsWith("GROUP-") ? "Asignar huésped" : "Reemplazar huésped"}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setEditingPassengerRes(res);
@@ -2476,7 +2472,7 @@ export default function GroupDetailPage() {
                               data-testid={`button-edit-passenger-${res.id}`}
                             >
                               <Pencil className="h-3 w-3" />
-                            </button>
+                            </button>}
                           </div>
                         </TableCell>
                         <TableCell>{res.room?.roomNumber}</TableCell>
@@ -2521,6 +2517,8 @@ export default function GroupDetailPage() {
                         })()}
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center gap-1 flex-wrap">
+                            {res.status === "cancelled" && <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setRestoreReservationIds([res.id])} data-testid={`button-restore-group-reservation-${res.id}`}>Restaurar</Button>}
+
                             {!["checked_in", "checked_out", "cancelled"].includes(res.status) && (
                               <Button
                                 variant="outline"
@@ -2567,22 +2565,22 @@ export default function GroupDetailPage() {
                                 Cargo
                               </Button>
                             )}
-                            {["confirmed", "pending", "tentative"].includes(res.status) && (
+                            {["confirmed", "pending", "tentative"].includes(res.status) && !res.guest?.codigo?.startsWith("GROUP-") && (
                               <Button
                                 variant="ghost"
                                 size="icon"
                                 className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                onClick={() => setUnassignResId(res.id)}
-                                data-testid={`button-unassign-${res.id}`}
-                                title="Desasignar del grupo (cancela la reserva)"
+                                onClick={e => { e.stopPropagation(); setUnassignResId(res.id); }}
+                                data-testid={`button-release-assignment-${res.id}`}
+                                title="Liberar asignación conservando el cupo del grupo"
                               >
                                 <Unlink className="h-3 w-3" />
                               </Button>
                             )}
                             <Button variant="ghost" size="icon" className="h-7 w-7"
-                              onClick={() => window.open(`/reservations?view=${res.id}`, '_blank')}
+                              onClick={() => navigate(`/reservations?view=${res.id}`)}
                               data-testid={`button-view-reservation-${res.id}`}
-                              title="Ver detalle de reserva (nueva pestaña)"
+                              title="Ver detalle de reserva"
                             >
                               <ExternalLink className="h-3 w-3" />
                             </Button>
@@ -2614,7 +2612,8 @@ export default function GroupDetailPage() {
                           Canceladas ({cancelledRes.length})
                         </button>
                         {showCancelledRes && (
-                          <div className="mt-2 opacity-60">
+                          <div className="mt-2 space-y-2">
+                            <Button variant="outline" size="sm" onClick={() => setRestoreReservationIds(cancelledRes.map(r => r.id))} data-testid="button-restore-cancelled-group-reservations">Restaurar reservas canceladas</Button>
                             {renderTable(cancelledRes)}
                           </div>
                         )}
@@ -2636,7 +2635,8 @@ export default function GroupDetailPage() {
           ) : masterFolio ? (
             <div className="space-y-5">
 
-              {pendingReceipt&&<div role="status" className="rounded border p-3 text-sm">Hay un cobro pendiente de confirmar. Conservamos sus importes y distribución. <Button disabled={groupPaymentMutation.isPending} onClick={()=>groupPaymentMutation.mutate()}>Reintentar cobro pendiente</Button></div>}
+              <Button variant="outline" disabled={!!pendingReceipt||groupPaymentMutation.isPending} onClick={()=>{setShowGroupPaymentDialog(false);setShowRoomInvoices(true);}} data-testid="button-group-room-invoices"><Receipt className="mr-2 h-4 w-4"/>Facturas individuales por habitación</Button>
+          {pendingReceipt&&<div role="status" className="rounded border p-3 text-sm">Hay un cobro pendiente de confirmar. Conservamos sus importes y distribución. <Button disabled={groupPaymentMutation.isPending} onClick={()=>groupPaymentMutation.mutate()}>Reintentar cobro pendiente</Button></div>}
               <GroupAdvanceAllocation key={groupId} groupId={groupId} onSaved={async()=>{await refreshGroupBillingState();}}/>
               {/* ── Configuración del Folio Maestro ── */}
               <Card>
@@ -2742,7 +2742,7 @@ export default function GroupDetailPage() {
                               prefillReceptor: true,
                             });
                           }}
-                          disabled={masterFolio.masterBalance <= 0.01 && Number(groupInvoiceSnapshot?.totals?.available ?? 0) <= 0.01}
+                          disabled={!canGroupCreditAdvance && masterFolio.masterBalance <= 0.01 && Number(groupInvoiceSnapshot?.totals?.available ?? 0) <= 0.01}
                           data-testid="button-master-payment"
                         >
                           <CreditCard className="h-4 w-4 mr-1" />
@@ -2774,9 +2774,9 @@ export default function GroupDetailPage() {
                         <p className="text-lg font-bold text-green-700 dark:text-green-400">${masterFolio.masterPaid.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</p>
                       </div>
                       <div className={`rounded-lg p-3 border col-span-2 sm:col-span-1 ${masterFolio.masterBalance > 0.01 ? "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800" : "bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800"}`}>
-                        <p className="text-xs text-muted-foreground mb-1">Saldo pendiente</p>
+                        <p className="text-xs text-muted-foreground mb-1">{masterFolio.masterBalance < -0.009 ? "Saldo a favor del grupo" : "Saldo pendiente"}</p>
                         <p className={`text-lg font-bold ${masterFolio.masterBalance > 0.01 ? "text-red-700 dark:text-red-400" : "text-green-700 dark:text-green-400"}`} data-testid="folio-master-balance">
-                          ${masterFolio.masterBalance.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                          ${Math.abs(masterFolio.masterBalance).toLocaleString("es-AR", { minimumFractionDigits: 2 })}
                         </p>
                       </div>
                     </div>
@@ -2956,7 +2956,7 @@ export default function GroupDetailPage() {
                                       stored on the group_payments row itself (retentionDetail). */}
                                   {Array.isArray(gp.retentionDetail) && gp.retentionDetail.map((ret: any, retIdx: number) => {
                                     if (!ret?.monto) return null;
-                                    const retLabel = ret.tipo === "iibb" ? "Ret. IIBB" : ret.tipo === "ganancias" ? "Ret. Ganancias" : ret.tipo ? `Ret. ${ret.tipo}` : null;
+                                    const retLabel = ret.tipo ? `Ret. ${groupRetentionLabel(ret.tipo)}` : null;
                                     if (!retLabel) return null;
                                     return (
                                       <Badge key={retIdx} variant="outline" className="text-xs border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400" data-testid={`badge-retention-master-${gp.id}-${retIdx}`}>
@@ -3179,7 +3179,6 @@ export default function GroupDetailPage() {
                                           return `${ref.tipo_comprobante ?? "FAC"} ${String(ref.punto_venta ?? "").padStart(4, "0")}-${String(ref.numero ?? "").padStart(8, "0")}`;
                                         } catch { return null; }
                                       })();
-                                      const retLabel = p.retention?.tipo === "iibb" ? "Ret. IIBB" : p.retention?.tipo === "ganancias" ? "Ret. Ganancias" : p.retention?.tipo ? `Ret. ${p.retention.tipo}` : null;
                                       return (
                                         <div key={p.id} className="flex items-center justify-between px-3 py-2 text-sm">
                                           <div className="flex items-center gap-2 flex-wrap">
@@ -3190,11 +3189,11 @@ export default function GroupDetailPage() {
                                                 {invoiceBadge}
                                               </Badge>
                                             )}
-                                            {retLabel && p.retention && (
-                                              <Badge variant="outline" className="text-xs border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400" data-testid={`badge-retention-${p.id}`}>
-                                                {retLabel}: ${p.retention.monto.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                                            {groupRetentionItems(p.retention).map((ret, index) => (
+                                              <Badge key={index} variant="outline" className="text-xs border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400" data-testid={`badge-retention-${p.id}${index ? `-${index}` : ""}`}>
+                                                Ret. {groupRetentionLabel(ret.tipo)}: ${ret.monto.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
                                               </Badge>
-                                            )}
+                                            ))}
                                           </div>
                                           <span className="font-medium text-green-600">${p.amount.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</span>
                                         </div>
@@ -3231,7 +3230,7 @@ export default function GroupDetailPage() {
                                   size="sm"
                                   variant="outline"
                                   className="text-xs border-cyan-400 text-cyan-700 hover:bg-cyan-50 dark:border-cyan-600 dark:text-cyan-400 dark:hover:bg-cyan-950"
-                                  onClick={() => window.open(`/reservations?view=${r.reservationId}`, '_blank')}
+                                  onClick={() => navigate(`/reservations?view=${r.reservationId}`)}
                                 >
                                   <ExternalLink className="h-3 w-3 mr-1" />
                                   Ver reserva completa
@@ -3452,28 +3451,12 @@ export default function GroupDetailPage() {
         />
       )}
 
-      <Dialog open={!!deleteBlockId} onOpenChange={() => setDeleteBlockId(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Confirmar Eliminación</DialogTitle>
-            <DialogDescription>
-              ¿Está seguro que desea eliminar este bloque de habitaciones?
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteBlockId(null)}>
-              Cancelar
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => deleteBlockId && deleteBlockMutation.mutate(deleteBlockId)}
-              disabled={deleteBlockMutation.isPending}
-            >
-              {deleteBlockMutation.isPending ? "Eliminando..." : "Eliminar"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {deleteBlockId && <GroupBlockDeleteDialog key={deleteBlockId} blockId={deleteBlockId} onClose={() => setDeleteBlockId(null)} onDeleted={() => {
+        setDeleteBlockId(null); toast({ title: "Bloque eliminado; cancelación registrada en el historial" });
+      }} />}
+      {restoreReservationIds && <GroupReservationRestoreDialog groupId={groupId!} reservationIds={restoreReservationIds} onClose={() => setRestoreReservationIds(null)} onRestored={() => {
+        setRestoreReservationIds(null); toast({ title: "Reservas restauradas con sus cupos y precios originales" });
+      }} />}
 
       {/* Group Invoice Dialog */}
       <Dialog open={showInvoiceDialog} onOpenChange={setShowInvoiceDialog}>
@@ -3582,19 +3565,18 @@ export default function GroupDetailPage() {
                         <div className="pl-4 border-l-2 border-green-500 space-y-1">
                           <p className="text-muted-foreground">Pagos:</p>
                           {res.payments.map((p: any, i: number) => {
-                            const retLabel = p.retention?.tipo === "iibb" ? "Ret. IIBB" : p.retention?.tipo === "ganancias" ? "Ret. Ganancias" : p.retention?.tipo ? `Ret. ${p.retention.tipo}` : null;
                             return (
                               <div key={i}>
                                 <div className="flex justify-between text-green-600">
                                   <span>{p.method} {p.reference && `(${p.reference})`}</span>
                                   <span>-${fmtMoney(p.amount)}</span>
                                 </div>
-                                {retLabel && p.retention && (
-                                  <div className="flex justify-between text-amber-600 text-xs pl-2">
-                                    <span>↳ {retLabel}</span>
-                                    <span>${fmtMoney(p.retention.monto)}</span>
+                                {groupRetentionItems(p.retention).map((ret, index) => (
+                                  <div key={index} className="flex justify-between text-amber-600 text-xs pl-2">
+                                    <span>↳ Ret. {groupRetentionLabel(ret.tipo)}</span>
+                                    <span>${fmtMoney(ret.monto)}</span>
                                   </div>
-                                )}
+                                ))}
                               </div>
                             );
                           })}
@@ -3945,11 +3927,12 @@ export default function GroupDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <GroupRoomInvoiceDialog group={group} open={showRoomInvoices} onOpenChange={setShowRoomInvoices} onSaved={()=>{void refreshGroupBillingState();}} />
       <Dialog open={showGroupPaymentDialog} onOpenChange={(open) => {
         if (!open) {
           // Outside-click / Escape must not silently discard a partially filled
           // payment — confirm first whenever there's anything worth losing.
-          const hasUnsavedData = groupPaymentRows.some(r => (parseFloat(r.amount) || 0) > 0)
+          const hasUnsavedData = groupPaymentRows.some(r => (parseFloat(r.amount) || 0) > 0 || (r.retentions || []).length > 0)
             || !!groupPaymentRazonSocial.trim()
             || groupPaymentItems.some(it => it.descripcion.trim() || it.precioUnitario > 0);
           if (hasUnsavedData && !window.confirm("Hay datos del pago sin guardar. ¿Cerrar de todas formas?")) {
@@ -3988,7 +3971,7 @@ export default function GroupDetailPage() {
             // unless they explicitly provide a CUIT via razón social search.
             const isEntityReceptor = groupPaymentReceptorType === "company" || groupPaymentReceptorType === "agency";
             const rowsTotal = groupPaymentRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
-            const retentionsTotal = groupPaymentRows.reduce((s, r) => s + (r.retencionEnabled ? (parseFloat(r.retencionMonto || "0") || 0) : 0), 0);
+            const retentionsTotal = groupPaymentRows.reduce((s, r) => s + rowRetentionsTotal(r), 0);
             const cajaToday = calculateGroupCajaToday(groupPaymentRows);
             // The master folio remains collectible after every room has checked out.
             const masterAvailable = !!masterFolio;
@@ -4126,8 +4109,8 @@ export default function GroupDetailPage() {
               <div className="space-y-5">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
                   <div>
-                    <p className="text-xs text-muted-foreground">Saldo operativo</p>
-                    <p className={priorBalance > 0 ? "font-semibold text-red-600" : "font-semibold text-green-600"}>{fmtMoney(priorBalance)}</p>
+                    <p className="text-xs text-muted-foreground">{priorBalance < -0.009 ? "Saldo a favor actual" : "Saldo operativo"}</p>
+                    <p className={priorBalance > 0 ? "font-semibold text-red-600" : "font-semibold text-green-600"}>{fmtMoney(Math.abs(priorBalance))}</p>
                   </div>
                   <div>
                       <p className="text-xs text-muted-foreground">Fuentes fiscales disponibles</p>
@@ -4678,7 +4661,7 @@ export default function GroupDetailPage() {
                       <div key={idx} className="space-y-1 border rounded-md p-2">
                         <div className="grid grid-cols-[minmax(0,1fr)_minmax(9rem,1fr)_minmax(0,1fr)_auto] gap-2 items-center">
                           <Select value={row.method}
-                            onValueChange={v => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, method: v, ...(v === "cuenta_corriente" ? { retencionEnabled: false, retencionMonto: "" } : {})} : r))}>
+                            onValueChange={v => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, method: v, ...(v === "cuenta_corriente" ? { retentions: [] } : {})} : r))}>
                             <SelectTrigger data-testid={`select-group-payment-method-${idx}`}><SelectValue /></SelectTrigger>
                             <SelectContent>
                               {Object.entries(allowedMethods).filter(([k]) => !groupPaymentRows.some((r, i) => i !== idx && r.method === k)).map(([k, label]) => (
@@ -4710,34 +4693,8 @@ export default function GroupDetailPage() {
                           <p className="text-xs text-destructive pl-1">La referencia es obligatoria para registrar un Anticipo.</p>
                         )}
                         {row.method !== "cuenta_corriente" ? (
-                          !row.retencionEnabled ? (
-                            <button type="button" className="text-xs text-muted-foreground underline pl-1"
-                              onClick={() => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionEnabled: true, retencionTipo: "iibb"} : r))}
-                              data-testid={`button-group-add-retencion-${idx}`}>
-                              + Agregar retención
-                            </button>
-                          ) : (
-                            <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center bg-muted/20 rounded p-2">
-                              <Select value={row.retencionTipo} onValueChange={v => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionTipo: v as "iibb" | "ganancias"} : r))}>
-                                <SelectTrigger className="h-8 text-xs" data-testid={`select-group-retencion-tipo-${idx}`}><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="iibb">Retención IIBB</SelectItem>
-                                  <SelectItem value="ganancias">Retención Ganancias</SelectItem>
-                                </SelectContent>
-                              </Select>
-                              <Input type="number" step="0.01" min={0} placeholder="Monto retenido" className="h-8 text-xs"
-                                value={row.retencionMonto || ""}
-                                onChange={e => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionMonto: e.target.value} : r))}
-                                data-testid={`input-group-retencion-monto-${idx}`} />
-                              <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive/70"
-                                onClick={() => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? {...r, retencionEnabled: false, retencionMonto: ""} : r))}>
-                                <X className="h-3.5 w-3.5" />
-                              </Button>
-                              <p className="col-span-3 text-[11px] text-muted-foreground">
-                                Neto {fmtMoney(parseFloat(row.amount) || 0)} + Retención {fmtMoney(parseFloat(row.retencionMonto || "0") || 0)} = Cubre {fmtMoney((parseFloat(row.amount) || 0) + (parseFloat(row.retencionMonto || "0") || 0))}
-                              </p>
-                            </div>
-                          )
+                          <GroupPaymentRetentions rowIndex={idx} netAmount={parseFloat(row.amount) || 0} value={row.retentions || []}
+                            onChange={retentions => setGroupPaymentRows(prev => prev.map((r, i) => i === idx ? { ...r, retentions } : r))} />
                         ) : (
                           <p className="text-[11px] text-muted-foreground pl-1">
                             Las retenciones sobre Cuenta Corriente se registran cuando la empresa/agencia cancele el saldo.
@@ -4753,7 +4710,14 @@ export default function GroupDetailPage() {
                   </div>
                 )}
 
-                {isMaster&&!isFiscal&&<label className="flex gap-2 text-sm"><Checkbox checked={groupPaymentLeaveUnassigned} onCheckedChange={v=>{setGroupPaymentLeaveUnassigned(v===true);setGroupPaymentCloseAll(false);setGroupPaymentCloseReservationIds([]);}}/>Dejar este anticipo sin asignar a habitaciones</label>}
+                {groupPaymentCreatesCredit && <GroupCreditAdvanceConfirmation
+                  balanceCents={groupMasterBalanceCents} receivedCents={groupReceivedCents}
+                  permitted={canGroupCreditAdvance} eligible={groupCreditAdvanceEligible}
+                  reason={groupCreditAdvanceReason} confirmed={groupCreditAdvanceAccepted === groupCreditAdvanceSignature}
+                  onReason={value => { setGroupCreditAdvanceReason(value); setGroupCreditAdvanceAccepted(null); }}
+                  onConfirm={value => setGroupCreditAdvanceAccepted(value ? groupCreditAdvanceSignature : null)}
+                />}
+                {isMaster&&!isFiscal&&<label className="flex gap-2 text-sm"><Checkbox disabled={groupPaymentCreatesCredit} checked={groupPaymentLeaveUnassigned || groupPaymentCreatesCredit} onCheckedChange={v=>{setGroupPaymentLeaveUnassigned(v===true);setGroupPaymentCloseAll(false);setGroupPaymentCloseReservationIds([]);}}/>Dejar este anticipo sin asignar a habitaciones</label>}
                 {/* 7. DISTRIBUCIÓN + CIERRE DIRIGIDO */}
                 <>
                   <div className="border-t" />
@@ -4789,7 +4753,7 @@ export default function GroupDetailPage() {
                     <div className="flex items-start gap-3 p-3 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
                       <Checkbox
                         id="close-all-rooms"
-                        disabled={groupPaymentLeaveUnassigned||groupPaymentTargetRoom!=='all'||groupPaymentDistribution==='manual'}
+                        disabled={groupPaymentCreatesCredit||groupPaymentLeaveUnassigned||groupPaymentTargetRoom!=='all'||groupPaymentDistribution==='manual'}
                         checked={groupPaymentCloseAll}
                         onCheckedChange={(value) => {
                           const checked = !!value;
@@ -4948,7 +4912,7 @@ export default function GroupDetailPage() {
               onClick={() => {
                 // Documentation of already-collected accommodation must not
                 // manufacture a second, zero-value cash collection.
-                if (groupPaymentIsFiscal && groupPaymentRowsTotal <= 0 && groupPaymentFiscalAvailable > 0) {
+                if (groupPaymentIsFiscal && groupPaymentGrossPaymentTotal <= 0 && groupPaymentFiscalAvailable > 0) {
                   setPendingGroupPaymentDraft(null);
                   setGroupFacturaFromResumen(true);
                   setShowGroupPaymentDialog(false);
@@ -5361,6 +5325,7 @@ export default function GroupDetailPage() {
             queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
             queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
             queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
+            queryClient.invalidateQueries({ queryKey: ['group-advance-availability', groupId] });
             setEditingPassengerRes(null);
           }} />
       )}
@@ -5530,29 +5495,13 @@ export default function GroupDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={!!unassignResId} onOpenChange={(open) => { if (!open) setUnassignResId(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Unlink className="h-5 w-5 text-destructive" />
-              Desasignar habitación del grupo
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Esta acción cancela la reserva de la habitación y la libera del bloque grupal. No se puede deshacer fácilmente. ¿Confirmar?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive hover:bg-destructive/90"
-              onClick={() => { if (unassignResId) unassignMutation.mutate(unassignResId); }}
-              data-testid="button-confirm-unassign"
-            >
-              {unassignMutation.isPending ? "Desasignando..." : "Confirmar, desasignar"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {unassignResId && group.reservations.find(r => r.id === unassignResId) && <GroupAssignmentReleaseDialog
+        key={unassignResId} groupId={groupId!} reservation={group.reservations.find(r => r.id === unassignResId)!}
+        onClose={() => setUnassignResId(null)} onReleased={() => {
+          setUnassignResId(null);
+          toast({ title: "Asignación liberada", description: "El cupo se conserva para el grupo. Los anticipos disponibles se aplican desde el Folio Grupal." });
+        }}
+      />}
 
       {/* ─── CAMBIAR HABITACIÓN ─── */}
       <Dialog open={!!changingReservation} onOpenChange={(open) => { if (!open) { setChangingReservation(null); setChangeRoomId(""); } }}>
@@ -5721,6 +5670,7 @@ export default function GroupDetailPage() {
                 </SelectContent>
               </Select>
             </div>
+            <RoomChargeHospitalityPreview preset={indivChargePreset===''?undefined:chargePresets[Number(indivChargePreset)]} quantity={indivChargeQty}/>
             {indivChargeDesc && indivChargeAmount && (
               <div className="rounded-md bg-muted px-3 py-2 text-sm">
                 Total: <strong>${(parseFloat(indivChargeAmount || "0") * indivChargeQty).toLocaleString("es-AR", { minimumFractionDigits: 2 })}</strong>

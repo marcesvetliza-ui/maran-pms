@@ -7,12 +7,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const GROUP_ID = "group-payment-dialog-mode-ui-001";
 const RESERVATION_ID = "reservation-payment-dialog-mode-ui-001";
 
-const { apiRequestMock } = vi.hoisted(() => ({
+const { apiRequestMock, navigateMock } = vi.hoisted(() => ({
   apiRequestMock: vi.fn(),
+  navigateMock: vi.fn(),
 }));
+
+let creditAdvancePermitted = false;
+vi.mock("@/App", () => ({ useAuth: () => ({ hasPermission: () => creditAdvancePermitted }) }));
 
 let pendingFiscalCollections: any[] = [];
 let groupFixtureForTest: any;
+let masterFixtureForTest: any;
+let invoiceFixtureForTest: any;
 
 vi.mock("@/lib/queryClient", async () => {
   const actual = await vi.importActual<typeof import("@/lib/queryClient")>("@/lib/queryClient");
@@ -24,7 +30,7 @@ vi.mock("wouter", async () => {
   return {
     ...actual,
     useParams: () => ({ id: GROUP_ID }),
-    useLocation: () => ["/groups/" + GROUP_ID, vi.fn()],
+    useLocation: () => ["/groups/" + GROUP_ID, navigateMock],
   };
 });
 
@@ -118,12 +124,36 @@ function renderPage() {
 }
 
 describe("Pago Grupal dialog entry-point modes", () => {
+  it.each([false, true])("submits several retentions on a single payment method and keeps the covered total separate from net cash (retentionsOnly=%s)", async retentionsOnly => {
+    const user = userEvent.setup(); renderPage();
+    await user.click(await screen.findByTestId("tab-folio"));
+    await user.click(await screen.findByTestId("button-master-payment"));
+    await user.type(screen.getByTestId("input-group-entity-search"), "Empresa");
+    await user.click(await screen.findByRole("button", { name: /Empresa Modo Anterior SA/i }));
+    const amount = screen.getByTestId("input-group-payment-amount-0");
+    await user.clear(amount); await user.type(amount, retentionsOnly ? "0" : "100");
+    await user.type(screen.getByTestId("input-group-payment-reference-0"), "Transferencia con retenciones");
+    for (const [index, label, value] of [[0, "Ganancias", retentionsOnly ? "110" : "10"], [1, "SUSS", "5"], [2, "Otros", "10.5"]] as const) {
+      await user.click(screen.getByTestId("button-group-add-retencion-0"));
+      expect(screen.getByTestId("button-confirm-group-payment")).toBeDisabled();
+      await user.click(screen.getByRole("combobox", { name: `Tipo de retención ${index + 1} del medio 1` }));
+      await user.click(screen.getByRole("option", { name: `Retención ${label}` }));
+      await user.type(screen.getByLabelText(`Monto de retención ${index + 1} del medio 1`), value);
+    }
+    await user.click(screen.getByTestId("button-confirm-group-payment"));
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/master-payment`, expect.objectContaining({
+      paymentRows: [{ method: "cash", amount: retentionsOnly ? "0" : "100", reference: "Transferencia con retenciones", retention: { tipo: "varias", monto: retentionsOnly ? 125.5 : 25.5, detalle: [{ tipo: "ganancias", monto: retentionsOnly ? 110 : 10 }, { tipo: "suss", monto: 5 }, { tipo: "otros", monto: 10.5 }] } }],
+    })));
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     queryClient.clear();
     sessionStorage.clear();
     pendingFiscalCollections = [];
+    creditAdvancePermitted = false;
     groupFixtureForTest = GROUP_FIXTURE;
+    masterFixtureForTest = MASTER_FOLIO_FIXTURE;
+    invoiceFixtureForTest = INVOICE_SNAPSHOT_FIXTURE;
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -133,8 +163,8 @@ describe("Pago Grupal dialog entry-point modes", () => {
         fiscal: { state: "pendiente", coveredCents: 0, pendingCents: 18500000 },
       });
       if (url.endsWith(`/api/groups/${GROUP_ID}/folio`)) return jsonResponse(FOLIO_FIXTURE);
-      if (url.endsWith(`/api/groups/${GROUP_ID}/master-folio`)) return jsonResponse(MASTER_FOLIO_FIXTURE);
-      if (url.endsWith(`/api/groups/${GROUP_ID}/invoice-snapshot`)) return jsonResponse(INVOICE_SNAPSHOT_FIXTURE);
+      if (url.endsWith(`/api/groups/${GROUP_ID}/master-folio`)) return jsonResponse(masterFixtureForTest);
+      if (url.endsWith(`/api/groups/${GROUP_ID}/invoice-snapshot`)) return jsonResponse(invoiceFixtureForTest);
       if (url.endsWith(`/api/groups/${GROUP_ID}/pending-fiscal-collections`)) return jsonResponse(pendingFiscalCollections);
       if (url.endsWith(`/api/groups/${GROUP_ID}/direct-invoices`)) return jsonResponse([]);
       if (url.endsWith(`/api/groups/${GROUP_ID}`)) return jsonResponse(groupFixtureForTest);
@@ -157,6 +187,35 @@ describe("Pago Grupal dialog entry-point modes", () => {
     apiRequestMock.mockImplementation(async () => jsonResponse({ success: true }));
   });
 
+  it.each(["row", "detail button"])("opens a group reservation from its %s without creating a new tab", async entry => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const user = userEvent.setup(); renderPage();
+      await user.click(await screen.findByTestId("tab-reservations"));
+      await user.click(screen.getByTestId(`${entry === "row" ? "row-reservation" : "button-view-reservation"}-${RESERVATION_ID}`));
+      expect(navigateMock).toHaveBeenCalledExactlyOnceWith(`/reservations?view=${RESERVATION_ID}`);
+      expect(open).not.toHaveBeenCalled();
+      expect(apiRequestMock.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
+    } finally { open.mockRestore(); }
+  });
+
+  it("opens the full reservation from the group folio in the current tab", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      masterFixtureForTest = { ...MASTER_FOLIO_FIXTURE, rooms: [{
+        reservationId: RESERVATION_ID, roomNumber: "101", guestName: "Gómez Ana", nights: 5,
+        accommodation: 125.5, extras: 0, individualBalance: 0, charges: [], individualPayments: [],
+      }] };
+      const user = userEvent.setup(); renderPage();
+      await user.click(await screen.findByTestId("tab-folio"));
+      await user.click(await screen.findByTestId(`button-expand-room-${RESERVATION_ID}`));
+      await user.click(screen.getByRole("button", { name: "Ver reserva completa" }));
+      expect(navigateMock).toHaveBeenCalledExactlyOnceWith(`/reservations?view=${RESERVATION_ID}`);
+      expect(open).not.toHaveBeenCalled();
+      expect(apiRequestMock.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
+    } finally { open.mockRestore(); }
+  });
+
   it('retries a preserved group receipt inside the payment dialog, without preparing a new collection',async()=>{
     const body={paymentRequestId:'a7952612-2178-44c9-b2ed-8fa71e2bc65b',paymentRows:[{method:'transfer',amount:'50.00',reference:'original-transfer'}],receiptType:'none',distribution:'manual',distributionDetail:{[RESERVATION_ID]:50}};
     sessionStorage.setItem(`group-receipt-operation:${GROUP_ID}`,JSON.stringify({endpoint:`/api/groups/${GROUP_ID}/payment`,body}));
@@ -168,6 +227,70 @@ describe("Pago Grupal dialog entry-point modes", () => {
     await waitFor(()=>expect(apiRequestMock).toHaveBeenCalledWith('POST',`/api/groups/${GROUP_ID}/payment`,body));
     await waitFor(()=>expect(sessionStorage.getItem(`group-receipt-operation:${GROUP_ID}`)).toBeNull());
   });
+  it("requires permission and explicit confirmation for a Master Folio advance exceeding debt", async () => {
+    const user = userEvent.setup(); renderPage();
+    await user.click(await screen.findByTestId("tab-folio"));
+    await user.click(await screen.findByTestId("button-master-payment"));
+    await user.type(screen.getByTestId("input-group-entity-search"), "Empresa");
+    await user.click(await screen.findByRole("button", { name: /Empresa Modo Anterior SA/i }));
+    const amount = screen.getByTestId("input-group-payment-amount-0");
+    await user.clear(amount); await user.type(amount, "200");
+    expect(await screen.findByTestId("group-credit-advance-confirmation")).toHaveTextContent("Necesitás el permiso");
+    expect(screen.getByTestId("button-confirm-group-payment")).toBeDisabled();
+    creditAdvancePermitted = true;
+    await user.type(amount, "0"); // Triggers render with the newly granted permission.
+    await user.clear(amount); await user.type(amount, "200");
+    await user.type(screen.getByTestId("input-group-payment-reference-0"), "Transferencia del organizador");
+    await user.type(screen.getByLabelText("Motivo del saldo a favor"), "Adelanto del organizador");
+    expect(screen.getByTestId("button-confirm-group-payment")).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /Confirmo registrar este anticipo/ }));
+    expect(screen.getByTestId("button-confirm-group-payment")).toBeEnabled();
+    await user.clear(amount); await user.type(amount, "201");
+    expect(screen.getByRole("checkbox", { name: /Confirmo registrar este anticipo/ })).not.toBeChecked();
+    expect(screen.getByTestId("button-confirm-group-payment")).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /Confirmo registrar este anticipo/ }));
+    await user.click(screen.getByTestId("button-confirm-group-payment"));
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/master-payment`, expect.objectContaining({
+      leaveUnassigned: true, creditAdvance: { confirmed: true, expectedBalanceCents: 12550, reason: "Adelanto del organizador" },
+      concepts: [{ description: `Anticipo a cuenta del grupo ${GROUP_FIXTURE.name}`, amount: 201 }],
+    })));
+  });
+
+  it("shows existing group credit clearly and permits a further authorized advance at zero fiscal availability", async () => {
+    creditAdvancePermitted = true;
+    masterFixtureForTest = { ...MASTER_FOLIO_FIXTURE, masterBalance: -10, masterPaid: 135.5 };
+    invoiceFixtureForTest = { sources: [], totals: { eligible: 125.5, invoiced: 125.5, available: 0 }, financial: { nonFiscalAdvances: 0, operationalBalance: 0 } };
+    const user = userEvent.setup(); renderPage();
+    await user.click(await screen.findByTestId("tab-folio"));
+    expect(screen.getByTestId("folio-master-balance")).toHaveTextContent("10,00");
+    expect(screen.getByTestId("folio-master-balance")).not.toHaveTextContent("-10");
+    expect(screen.getByTestId("button-master-payment")).toBeEnabled();
+    await user.click(screen.getByTestId("button-master-payment"));
+    await user.type(screen.getByTestId("input-group-entity-search"), "Empresa");
+    await user.click(await screen.findByRole("button", { name: /Empresa Modo Anterior SA/i }));
+    await user.type(screen.getByTestId("input-group-payment-amount-0"), "20");
+    const panel = await screen.findByTestId("group-credit-advance-confirmation");
+    expect(panel).toHaveTextContent("Saldo a favor actual");
+    expect(panel).toHaveTextContent("30,00");
+  });
+
+  it("offers individual and bulk restoration from cancelled group slots without restoring on entry", async () => {
+    const reservation = { ...GROUP_FIXTURE.reservations[0], id: "cancelled-slot", reservationCode: "ORIGINAL-403", status: "cancelled", guest: { codigo: `GROUP-${GROUP_ID}` } };
+    groupFixtureForTest = { ...GROUP_FIXTURE, reservations: [reservation, { ...reservation, id: "cancelled-slot-2", reservationCode: "ORIGINAL-702" }] };
+    apiRequestMock.mockResolvedValue(jsonResponse({ fingerprint: "b".repeat(64), canRestore: false, blockers: ["Revisión de disponibilidad"], recoveredActiveSlots: 0, rows: [], blocks: [] }));
+    const user = userEvent.setup(); renderPage();
+    await user.click(await screen.findByTestId("tab-reservations"));
+    await user.click(await screen.findByTestId("button-toggle-cancelled-res"));
+    expect(screen.getByTestId("button-restore-group-reservation-cancelled-slot")).toBeInTheDocument();
+    await user.click(screen.getByTestId("button-restore-group-reservation-cancelled-slot"));
+    expect(await screen.findByRole("heading", { name: "Restaurar reservas del grupo" })).toBeInTheDocument();
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/restore-preview`, { reservationIds: ["cancelled-slot"], roomReassignments: {} }));
+    await user.click(screen.getByRole("button", { name: "Volver" }));
+    await user.click(screen.getByTestId("button-restore-cancelled-group-reservations"));
+    await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", `/api/groups/${GROUP_ID}/restore-preview`, { reservationIds: ["cancelled-slot", "cancelled-slot-2"], roomReassignments: {} }));
+    expect(apiRequestMock.mock.calls.filter(([, url]) => String(url).endsWith("/restore-reservations"))).toHaveLength(0);
+  });
+
   it("uses the nightly editor from Groups and saves only schedules through the legacy route", async () => {
     groupFixtureForTest = { ...GROUP_FIXTURE, reservations: [{ ...GROUP_FIXTURE.reservations[0],
       pricingScheme: "nightly_v1", finalRatePerNight: "92500.00", totalRoomAmount: "185000.00", pricingRevision: 0,

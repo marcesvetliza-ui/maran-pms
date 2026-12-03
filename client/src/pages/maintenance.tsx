@@ -49,6 +49,9 @@ import {
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/App";
+import { isCustomRole } from '@shared/user-roles';
+import { MAINTENANCE_REQUEST_CREATE, MAINTENANCE_VIEW } from '@shared/maintenanceRequests';
+import { MaintenanceRequestButton } from '@/components/maintenance-request-button';
 // useAuth kept for MaintenancePage (staff form uses user role check)
 
 type Room = {
@@ -664,7 +667,9 @@ export default function MaintenancePage() {
   // que es para crear uno nuevo cuando la orden todavía no tiene ninguno).
   const [editingBlockMode, setEditingBlockMode] = useState(false);
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const customRole = isCustomRole(user?.role || '');
+  const canRequest = customRole && !!hasPermission?.(MAINTENANCE_VIEW) && !!hasPermission?.(MAINTENANCE_REQUEST_CREATE);
 
   type ConflictRes = { id: string; guestName: string; checkInDate: string; checkOutDate: string; status: string };
   const [blockConflicts, setBlockConflicts] = useState<ConflictRes[]>([]);
@@ -709,8 +714,8 @@ export default function MaintenancePage() {
     queryKey: ["/api/maintenance/system-users"],
   });
 
-  const { data: rooms = [] } = useQuery<Room[]>({
-    queryKey: ["/api/rooms"],
+  const { data: rooms = [], isError: roomsError } = useQuery<Room[]>({
+    queryKey: [customRole ? '/api/maintenance/request-rooms' : '/api/rooms'],
   });
 
   const orderForm = useForm<WorkOrderFormValues>({
@@ -741,6 +746,7 @@ export default function MaintenancePage() {
 
   // Auto-open "Nueva Orden" when navigated from Housekeeping (?newOrder=roomId&roomNumber=XXX)
   useEffect(() => {
+    if (customRole) return;
     const params = new URLSearchParams(window.location.search);
     const newOrderRoomId = params.get("newOrder");
     const roomNumber = params.get("roomNumber");
@@ -760,7 +766,7 @@ export default function MaintenancePage() {
       setIsNewOrderDialogOpen(true);
       window.history.replaceState({}, "", "/maintenance");
     }
-  }, [rooms]);
+  }, [rooms, customRole]);
 
   const createOrderMutation = useMutation({
     mutationFn: async (data: WorkOrderFormValues) => {
@@ -1108,10 +1114,10 @@ export default function MaintenancePage() {
           <h1 className="text-2xl font-bold" data-testid="text-page-title">Mantenimiento</h1>
           <p className="text-muted-foreground">Gestione ordenes de trabajo y personal de mantenimiento</p>
         </div>
-        <Button onClick={() => setIsNewOrderDialogOpen(true)} data-testid="button-new-order">
+        {customRole ? <MaintenanceRequestButton allowed={canRequest} rooms={rooms} roomsError={roomsError}/> : <Button disabled={!hasPermission?.(MAINTENANCE_REQUEST_CREATE)} onClick={() => setIsNewOrderDialogOpen(true)} data-testid="button-new-order">
           <Plus className="mr-2 h-4 w-4" />
           Nueva Orden
-        </Button>
+        </Button>}
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
@@ -1493,7 +1499,7 @@ export default function MaintenancePage() {
         </TabsContent>
       </Tabs>
 
-      <Dialog open={isNewOrderDialogOpen} onOpenChange={setIsNewOrderDialogOpen}>
+      <Dialog open={!customRole && isNewOrderDialogOpen} onOpenChange={setIsNewOrderDialogOpen}>
         <DialogContent className="max-w-2xl w-[95vw] flex flex-col max-h-[90vh]">
           <DialogHeader className="flex-shrink-0">
             <DialogTitle>Nueva Orden de Trabajo</DialogTitle>
@@ -1802,7 +1808,7 @@ export default function MaintenancePage() {
                 <Button type="button" variant="outline" onClick={() => setIsNewOrderDialogOpen(false)}>
                   Cancelar
                 </Button>
-                <Button type="submit" disabled={createOrderMutation.isPending || createFloorBlockMutation.isPending} data-testid="button-submit-order">
+                <Button type="submit" disabled={!hasPermission?.(MAINTENANCE_REQUEST_CREATE) || createOrderMutation.isPending || createFloorBlockMutation.isPending} data-testid="button-submit-order">
                   {(createOrderMutation.isPending || createFloorBlockMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {floorBlockMode ? "Bloquear Piso" : "Crear Orden"}
                 </Button>

@@ -12,12 +12,14 @@ import { storage } from "../db-storage";
 import { requireAuth } from "../auth";
 import { emitirFactura } from "../billing/invoiceService";
 import { restaurantPaymentTransaction, afterRestaurantPaymentCommit } from "../restaurantPaymentTransaction";
+import { requestRestaurantInvoiceReconciliation } from "../billing/restaurantInvoiceReconciliation";
 import { db, pool, withDatabaseTransaction } from "../db";
 import { restaurantTables, restaurantAreas, restaurantOrders, orderItems, orderSplits, menuItems, menuCategories, recipes, recipeIngredients, inventoryItems, stockMovements, cashMovements } from "@shared/schema";
 import { eq, and, not, inArray, gte, lte, sql } from "drizzle-orm";
 import { sendEmailWithPdfAttachment } from "../email-service";
 import { generateRestaurantOrderReceiptPdf, getRestaurantReceiptTypeLabel } from "../restaurantPdfs";
 import { assertFinancialSchemaReady } from "../migrate";
+import { withFinancialScopeLock } from "../nightlyPricingGuard";
 import { getArgentinaOperationalDate, getArgentinaOperationalParts } from "../utils/argentinaDateTime";
 
 async function registerRestaurantCashMovement(...args: Parameters<typeof storage.registerCashMovement>) {
@@ -109,7 +111,9 @@ async function queueRestaurantInvoice(data: Parameters<typeof emitirFactura>[0])
   }
   afterRestaurantPaymentCommit(async () => {
     try {
-      const invoice = await emitirFactura(data);
+      const invoice = await withFinancialScopeLock(`restaurant-invoice:${data.restaurantOrderId}`, () => emitirFactura(data));
+      try { requestRestaurantInvoiceReconciliation(Number(invoice.id)); }
+      catch { console.warn('[Restaurant] Verificación administrativa pendiente; se conserva el cierre y su comprobante.'); }
       return { invoiceId: invoice.id };
     } catch (error) {
       console.error("[Billing] Error emitiendo factura restaurant:", error);
@@ -179,7 +183,7 @@ export function registerRestaurantRoutes(app: Express) {
       const table = await storage.createRestaurantTable(req.body);
       res.status(201).json(table);
     } catch (error: any) {
-      res.status(error?.statusCode || 500).json({ error: error?.statusCode ? error.message : "Error creating table" });
+      res.status(error?.statusCode || 500).json({ error: error?.statusCode ? error.message : "No se pudo crear la mesa." });
     }
   });
 
@@ -592,7 +596,7 @@ export function registerRestaurantRoutes(app: Express) {
       }
 
       const singleRoomReservationId = primarySplit?.roomReservationId || effectiveReservationId;
-      const folioChargeTotal = Math.max(0, parseFloat(order.total || "0") - discountAmount);
+      const folioChargeTotal = (originalCents - discountCents) / 100;
 
       // Aplicar y consumir el voucher de regalo ANTES de cerrar el pedido: si
       // no está disponible (ya usado, vencido, área equivocada), el pedido no
@@ -843,7 +847,9 @@ export function registerRestaurantRoutes(app: Express) {
             const qty = item.quantity || 1;
             const grossUnit = parseFloat((grossItem / qty).toFixed(2));
             const netUnit = parseFloat((grossUnit / 1.21).toFixed(4));
-            const grossTotal = parseFloat((grossUnit * qty).toFixed(2));
+            // The stored line total is authoritative; rounding a divided unit
+            // price first can lose a cent and turn a full discount negative.
+            const grossTotal = parseFloat(grossItem.toFixed(2));
             const netTotal = parseFloat((netUnit * qty).toFixed(4));
 
             invoiceItems.push({ descripcion: itemName, cantidad: qty, precioUnitario: netUnit, alicuotaIva: "21" as const, subtotalNeto: netTotal, subtotal: grossTotal });
@@ -979,6 +985,50 @@ export function registerRestaurantRoutes(app: Express) {
     } catch (error: any) {
       console.error("[add-item] Error al agregar ítem:", error?.message, error?.code, error?.detail);
       res.status(500).json({ error: "Error adding item to order", detail: error?.message });
+    }
+  });
+
+  // A repeat is a new, unpaid unit. Read its price/notes from the original
+  // row rather than trusting client amounts or copying preparation/payment state.
+  app.post("/api/restaurant/orders/:orderId/items/:itemId/repeat", requireAuth, async (req, res) => {
+    try {
+      const result = await withDatabaseTransaction(async () => {
+        const [order] = await db.select().from(restaurantOrders)
+          .where(eq(restaurantOrders.id, req.params.orderId)).for("update");
+        if (!order) return { status: 404, body: { error: "Pedido no encontrado" } };
+        if (order.status === "closed" || order.status === "cancelled") {
+          return { status: 409, body: { error: "El pedido ya está cerrado o anulado" } };
+        }
+        const [source] = await db.select().from(orderItems).where(and(
+          eq(orderItems.id, req.params.itemId), eq(orderItems.orderId, order.id)));
+        if (!source || source.status === "cancelled") {
+          return { status: 409, body: { error: "El ítem ya no está disponible para repetir" } };
+        }
+        const menuItem = await storage.getMenuItem(source.menuItemId);
+        if (!menuItem || menuItem.isActive === "false" || menuItem.isAvailable === "false" || menuItem.category?.isActive === "false") {
+          return { status: 409, body: { error: "El plato está inactivo o no disponible" } };
+        }
+        const item = await storage.createOrderItem({
+          orderId: order.id, menuItemId: source.menuItemId, quantity: 1,
+          unitPrice: source.unitPrice, subtotal: source.unitPrice,
+          notes: source.notes, course: source.course,
+          status: (source.course || 1) <= (order.activeCourse || 1) ? "pending" : "waiting_course",
+          createdAt: new Date(),
+        });
+        const [totals] = await db.select({ total: sql<string>`coalesce(sum(${orderItems.subtotal}), 0)::text` })
+          .from(orderItems).where(and(eq(orderItems.orderId, order.id), eq(orderItems.paid, false), not(eq(orderItems.status, "cancelled"))));
+        const total = Number(totals.total);
+        const net = Number((total / 1.21).toFixed(2));
+        await storage.updateRestaurantOrder(order.id, {
+          subtotal: net.toFixed(2), tax: (total - net).toFixed(2),
+          total: total.toFixed(2), status: "in_progress",
+        });
+        return { status: 201, body: { ...item, menuItem } };
+      });
+      res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error("[repeat-item] Error al repetir ítem:", error);
+      res.status(500).json({ error: "No se pudo repetir el ítem. Actualizá la comanda antes de reintentar." });
     }
   });
 
@@ -1283,16 +1333,29 @@ export function registerRestaurantRoutes(app: Express) {
         try {
           const tipo = receiptType === "factura_a" ? "FA" : receiptType === "factura_b" ? "FB" : "FC";
           const condicion = vatCondition || (receiptType === "factura_a" ? "responsable_inscripto" : "consumidor_final");
-          const splitOrder = order;
+          // A split divides an amount, not product quantities. Keep its one
+          // financial line and describe the actual consumption on that line.
+          const splitItems = await storage.getOrderItems(order.id);
+          const conceptNames = await Promise.all(splitItems
+            .filter((item) => item.status !== "cancelled" && Number(item.subtotal) > 0)
+            .map(async (item) => {
+              const customName = (item.notes || "").match(/^\[(.+?)\]/)?.[1]?.trim();
+              if (customName) return customName;
+              return (await storage.getMenuItem(item.menuItemId))?.name?.trim() || "Consumos de restaurante";
+            }));
+          const description = [...new Set(conceptNames)].join("; ") || "Consumos de restaurante";
           await queueRestaurantInvoice({
             tipoComprobante: tipo as "FA" | "FB" | "FC",
+            // Preserve the existing order/part reference as metadata, outside
+            // the printed consumption description.
+            observaciones: `Restaurante — Pedido ${order.orderNumber} (Parte ${split.splitNumber})`,
             cliente: {
               razonSocial: customerRazonSocial || "CONSUMIDOR FINAL",
               cuit: customerCuit || undefined,
               condicionIva: condicion,
             },
             items: [{
-              descripcion: `Restaurante — Pedido ${splitOrder?.orderNumber || req.params.id} (Parte ${split.splitNumber})`,
+              descripcion: description,
               cantidad: 1,
               precioUnitario: parseFloat((parseFloat(split.amount) / 1.21).toFixed(4)),
               alicuotaIva: "21" as const,

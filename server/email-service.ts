@@ -1,10 +1,14 @@
+import { generateReservationConfirmationPdf } from "./reservationConfirmationPdf";
+import { confirmationBodyTemplate, withoutAssignedRoom } from "@shared/confirmationEmail";
 import { db } from "./db";
-import { emailConfig, emailLogs, surveyTokens, reservations, guests, rooms, webCheckins } from "@shared/schema";
+import { emailConfig, emailLogs, surveyTokens, reservations, guests, rooms, type WebCheckin } from "@shared/schema";
 import { eq } from "drizzle-orm";
-import crypto from "crypto";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import { shouldBlockExternalComm } from "./external-comms-policy";
 import { createIpv4SmtpTransport } from "./lib/smtpTransport";
+import { getOrCreateWebCheckin, publicHotelBaseUrl, WebCheckinAccessError } from "./lib/webCheckinAccess";
+import { withWebCheckinInvitation } from "./lib/webCheckinEmail";
+import { addArgentinaOperationalDays } from "./utils/argentinaDateTime";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Template interpolation
@@ -30,8 +34,8 @@ const HOTEL_BASE_URL =
 const BORDO = "#8B1535";
 const BORDO_DARK = "#6B1028";
 
-function buildHtmlEmail(bodyText: string, subject: string, images?: { bannerUrl?: string; footerImageUrl?: string }): string {
-  const logoUrl = `${HOTEL_BASE_URL}/hotel-logo.jpeg`;
+function buildHtmlEmail(bodyText: string, subject: string, images?: { bannerUrl?: string; footerImageUrl?: string },baseUrl=HOTEL_BASE_URL): string {
+  const logoUrl = `${baseUrl}/hotel-logo.jpeg`;
 
   // Convert plain text paragraphs to HTML, converting URLs to links
   const bodyHtml = bodyText
@@ -137,7 +141,10 @@ async function getConfig() {
 // ─────────────────────────────────────────────────────────────────────────────
 // Send via Resend REST API (supports HTML)
 // ─────────────────────────────────────────────────────────────────────────────
+type EmailAttachment = { filename: string; content: Buffer; contentType?: string };
+
 async function sendViaResend(opts: {
+  attachments?: EmailAttachment[];
   apiKey: string;
   from: string;
   to: string;
@@ -158,6 +165,7 @@ async function sendViaResend(opts: {
         subject: opts.subject,
         text: opts.text,
         html: opts.html,
+        ...(opts.attachments?.length ? { attachments: opts.attachments.map(a => ({ filename: a.filename, content: a.content.toString("base64") })) } : {}),
       }),
     });
     if (!res.ok) {
@@ -174,6 +182,7 @@ async function sendViaResend(opts: {
 // Send via SMTP (Gmail / cualquier servidor) — supports HTML
 // ─────────────────────────────────────────────────────────────────────────────
 async function sendViaSmtp(opts: {
+  attachments?: EmailAttachment[];
   host: string;
   port: number;
   secure: boolean;
@@ -199,6 +208,7 @@ async function sendViaSmtp(opts: {
       subject: opts.subject,
       text: opts.text,
       html: opts.html,
+      ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
     });
     return { ok: true };
   } catch (e: any) {
@@ -231,6 +241,7 @@ async function logEmail(opts: {
 // el bloqueo por ambiente sin pasar por una reserva/huésped real en DB.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function sendEmail(opts: {
+  attachments?: EmailAttachment[];
   reservationId: string;
   type: "confirmation" | "reminder" | "checkout";
   to: string;
@@ -277,13 +288,14 @@ export async function sendEmail(opts: {
       subject: opts.subject,
       text: opts.body,
       html,
+      attachments: opts.attachments,
     });
   } else {
     if (!cfg.apiKey) {
       await logEmail({ ...opts, status: "skipped", recipientEmail: opts.to, errorMessage: "Resend: API key no configurada" });
       return;
     }
-    result = await sendViaResend({ apiKey: cfg.apiKey, from, to: opts.to, subject: opts.subject, text: opts.body, html });
+    result = await sendViaResend({ apiKey: cfg.apiKey, from, to: opts.to, subject: opts.subject, text: opts.body, html, attachments: opts.attachments });
   }
 
   if (result.ok) {
@@ -302,20 +314,6 @@ async function getReservationData(reservationId: string) {
   const [guest] = res.guestId ? await db.select().from(guests).where(eq(guests.id, res.guestId)) : [null];
   const [room] = res.roomId ? await db.select().from(rooms).where(eq(rooms.id, res.roomId)) : [null];
   return { reservation: res, guest, room };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Get or create web check-in token for a reservation
-// ─────────────────────────────────────────────────────────────────────────────
-async function getOrCreateWebCheckinToken(reservationId: string): Promise<string> {
-  const [existing] = await db.select().from(webCheckins).where(eq(webCheckins.reservationId, reservationId));
-  if (existing) return existing.token;
-
-  const token = crypto.randomUUID();
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + 3); // valid for 3 days (arrives in 2 days)
-  await db.insert(webCheckins).values({ reservationId, token, status: "pending", expiresAt });
-  return token;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -409,15 +407,30 @@ export async function sendConfirmationEmail(reservationId: string): Promise<void
     }
     const data = await getReservationData(reservationId);
     if (!data) return;
-    const { reservation, guest, room } = data;
+    const { reservation, guest } = data;
+    if (!["confirmed", "web_checkin"].includes(reservation.status)) {
+      await logEmail({ reservationId, type: "confirmation", status: "skipped", errorMessage: "La reserva ya no está pendiente de ingreso" });
+      return;
+    }
     const email = guest?.email;
     if (!email) {
       await logEmail({ reservationId, type: "confirmation", status: "skipped", recipientEmail: undefined, errorMessage: "Huésped sin email" });
       return;
     }
+    let checkin: WebCheckin | undefined;
+    try {
+      checkin = await getOrCreateWebCheckin(reservationId);
+    } catch (error) {
+      // Historical entries still receive their confirmation, without an expired invitation.
+      if (!(error instanceof WebCheckinAccessError)) throw error;
+    }
+    const link = !checkin || checkin.status === "completed" ? "" : `${publicHotelBaseUrl()}/web-checkin/${checkin.token}`;
+    const pdf = await generateReservationConfirmationPdf(reservationId, { reservation, guest });
+    if (!pdf) throw new Error("No se pudo generar la confirmación adjunta: reserva no encontrada");
     const vars = {
+      link_webcheckin: link,
       nombre_huesped: `${guest.firstName} ${guest.lastName}`,
-      numero_habitacion: room?.roomNumber ?? "-",
+      tipo_habitacion: pdf.roomTypeName,
       fecha_checkin: fmtDate(reservation.checkInDate),
       fecha_checkout: fmtDate(reservation.checkOutDate),
       codigo_reserva: reservation.reservationCode ?? reservation.id,
@@ -425,57 +438,14 @@ export async function sendConfirmationEmail(reservationId: string): Promise<void
     await sendEmail({
       reservationId,
       type: "confirmation",
+      attachments: [{ filename: pdf.filename, content: pdf.content, contentType: "application/pdf" }],
       to: email,
-      subject: interpolate(cfg.confirmationSubject, vars),
-      body: interpolate(cfg.confirmationBody, vars),
+      subject: interpolate(withoutAssignedRoom(cfg.confirmationSubject), vars),
+      body: interpolate(withWebCheckinInvitation(confirmationBodyTemplate(cfg.confirmationBody), link, checkin?.status === "completed"), vars),
     });
   } catch (e) {
     console.error("[email] sendConfirmationEmail error:", e);
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Public: Send post-checkout + survey email
-// ─────────────────────────────────────────────────────────────────────────────
-export async function sendCheckoutEmail(reservationId: string, baseUrl: string): Promise<void> {
-  try {
-    const cfg = await getConfig();
-    if (!cfg || !cfg.globalEnabled || !cfg.checkoutEnabled) {
-      if (cfg) await logEmail({ reservationId, type: "checkout", status: "skipped", errorMessage: "Post-checkout desactivado" });
-      return;
-    }
-    const data = await getReservationData(reservationId);
-    if (!data) return;
-    const { reservation, guest, room } = data;
-    const email = guest?.email;
-    if (!email) {
-      await logEmail({ reservationId, type: "checkout", status: "skipped", errorMessage: "Huésped sin email" });
-      return;
-    }
-    // Generate survey token
-    const token = crypto.randomUUID();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 30);
-    await db.insert(surveyTokens).values({ reservationId, token, expiresAt });
-
-    const surveyUrl = `${baseUrl}/encuesta/${token}`;
-    const vars = {
-      nombre_huesped: `${guest.firstName} ${guest.lastName}`,
-      numero_habitacion: room?.roomNumber ?? "-",
-      fecha_checkin: fmtDate(reservation.checkInDate),
-      fecha_checkout: fmtDate(reservation.checkOutDate),
-      link_encuesta: surveyUrl,
-      link_google_maps: cfg.googleMapsUrl ?? "https://maps.google.com",
-    };
-    await sendEmail({
-      reservationId,
-      type: "checkout",
-      to: email,
-      subject: interpolate(cfg.checkoutSubject, vars),
-      body: interpolate(cfg.checkoutBody, vars),
-    });
-  } catch (e) {
-    console.error("[email] sendCheckoutEmail error:", e);
+    await logEmail({ reservationId, type: "confirmation", status: "failed", errorMessage: e instanceof Error ? e.message : "Error al preparar la confirmación adjunta" }).catch(() => undefined);
   }
 }
 
@@ -484,27 +454,22 @@ export async function sendCheckoutEmail(reservationId: string, baseUrl: string):
 // Sends reminder to guests with check-in in exactly 2 days
 // Includes web check-in link automatically
 // ─────────────────────────────────────────────────────────────────────────────
-export async function runReminderScheduler(baseUrl: string): Promise<{ sent: number; skipped: number; failed: number }> {
+export async function runReminderScheduler(baseUrl?: string): Promise<{ sent: number; skipped: number; failed: number }> {
   const stats = { sent: 0, skipped: 0, failed: 0 };
   try {
     const cfg = await getConfig();
     if (!cfg || !cfg.globalEnabled || !cfg.reminderEnabled) return stats;
 
     // Calculate target date (today + 2 days, Argentina time)
-    const now = new Date();
-    const argOffset = -3 * 60;
-    const argNow = new Date(now.getTime() + (argOffset - now.getTimezoneOffset()) * 60000);
-    const target = new Date(argNow);
-    target.setDate(target.getDate() + 2);
-    const targetStr = target.toISOString().split("T")[0];
+    const targetStr = addArgentinaOperationalDays(new Date(), 2);
 
-    // Find reservations with check-in on target date (confirmed)
+    // Keep the arrival reminder for both confirmed and pre-checked-in guests.
     const { sql: sqlFn } = await import("drizzle-orm");
     const pendingRes = await db.execute(sqlFn`
       SELECT r.id, r.guest_id, r.room_id, r.check_in_date, r.check_out_date, r.reservation_code
       FROM reservations r
       WHERE r.check_in_date = ${targetStr}::date
-        AND r.status IN ('confirmed')
+        AND r.status IN ('confirmed', 'web_checkin')
         AND NOT EXISTS (
           SELECT 1 FROM email_logs el
           WHERE el.reservation_id = r.id
@@ -515,41 +480,42 @@ export async function runReminderScheduler(baseUrl: string): Promise<{ sent: num
 
     for (const row of pendingRes.rows as any[]) {
       const reservationId = row.id;
-      const [guest] = row.guest_id ? await db.select().from(guests).where(eq(guests.id, row.guest_id)) : [null];
-      const [room] = row.room_id ? await db.select().from(rooms).where(eq(rooms.id, row.room_id)) : [null];
-      const email = guest?.email;
-      if (!email) {
-        await logEmail({ reservationId, type: "reminder", status: "skipped", errorMessage: "Huésped sin email" });
-        stats.skipped++;
-        continue;
-      }
-
-      // Generate or retrieve web check-in token
-      let webCheckinLink = "";
       try {
-        const token = await getOrCreateWebCheckinToken(reservationId);
-        webCheckinLink = `${baseUrl}/web-checkin/${token}`;
-      } catch (e) {
-        console.error("[email] Error generating web check-in token:", e);
+        const [guest] = row.guest_id ? await db.select().from(guests).where(eq(guests.id, row.guest_id)) : [null];
+        const [room] = row.room_id ? await db.select().from(rooms).where(eq(rooms.id, row.room_id)) : [null];
+        const email = guest?.email;
+        if (!email) {
+          await logEmail({ reservationId, type: "reminder", status: "skipped", errorMessage: "Huésped sin email" });
+          stats.skipped++;
+          continue;
+        }
+
+        const checkin = await getOrCreateWebCheckin(reservationId);
+        const completed = checkin.status === "completed";
+        const webCheckinLink = completed ? "" : `${publicHotelBaseUrl(baseUrl)}/web-checkin/${checkin.token}`;
+
+        const vars: Record<string, string> = {
+          nombre_huesped: `${guest.firstName} ${guest.lastName}`,
+          numero_habitacion: room?.roomNumber ?? "-",
+          fecha_checkin: fmtDate(row.check_in_date),
+          fecha_checkout: fmtDate(row.check_out_date),
+          codigo_reserva: row.reservation_code ?? reservationId,
+          link_webcheckin: webCheckinLink,
+        };
+
+        await sendEmail({
+          reservationId,
+          type: "reminder",
+          to: email,
+          subject: interpolate(cfg.reminderSubject, vars),
+          body: interpolate(withWebCheckinInvitation(cfg.reminderBody, webCheckinLink, completed), vars),
+        });
+        stats.sent++;
+      } catch (error) {
+        stats.failed++;
+        console.error("[email] Error preparing reminder:", error);
+        await logEmail({ reservationId, type: "reminder", status: "failed", errorMessage: "No se pudo preparar el acceso de pre check-in" });
       }
-
-      const vars: Record<string, string> = {
-        nombre_huesped: `${guest.firstName} ${guest.lastName}`,
-        numero_habitacion: room?.roomNumber ?? "-",
-        fecha_checkin: fmtDate(row.check_in_date),
-        fecha_checkout: fmtDate(row.check_out_date),
-        codigo_reserva: row.reservation_code ?? reservationId,
-        link_webcheckin: webCheckinLink,
-      };
-
-      await sendEmail({
-        reservationId,
-        type: "reminder",
-        to: email,
-        subject: interpolate(cfg.reminderSubject, vars),
-        body: interpolate(cfg.reminderBody, vars),
-      });
-      stats.sent++;
     }
   } catch (e) {
     console.error("[email] runReminderScheduler error:", e);
@@ -591,6 +557,10 @@ export async function sendBirthdayEmail(opts: {
 }): Promise<BirthdayEmailResult> {
   if (shouldBlockExternalComm({ integration: "email", action: "birthday" }))
     return { status: "failed", error: "Envíos de correo deshabilitados en el entorno demo." };
+  return sendConfiguredMessage(opts);
+}
+
+async function sendConfiguredMessage(opts:{to:string;subject:string;body:string;idempotencyKey:string;html?:string}):Promise<BirthdayEmailResult>{
   const cfg = await getConfig();
   if (!cfg?.globalEnabled)
     return { status: "failed", error: "Correo no configurado o desactivado." };
@@ -606,7 +576,7 @@ export async function sendBirthdayEmail(opts: {
           "'": "&#39;",
         })[char]!,
     );
-  const html = `<div style="font-family:Arial,sans-serif;white-space:pre-wrap">${escape(opts.body)}</div>`;
+  const html = opts.html ?? `<div style="font-family:Arial,sans-serif;white-space:pre-wrap">${escape(opts.body)}</div>`;
   const from = `${cfg.fromName} <${cfg.fromEmail}>`;
   if (cfg.provider === "smtp") {
     if (!cfg.smtpUser || !cfg.smtpPass)
@@ -688,4 +658,27 @@ export async function sendBirthdayEmail(opts: {
         "Conexión interrumpida: no se puede confirmar el envío. No se reintentará automáticamente.",
     };
   }
+}
+
+/** The scheduler supplies its durable, single-use token and provider key. */
+export async function sendSurveyInvitationEmail(reservationId:string,token:string,recipient:string,idempotencyKey:string):Promise<BirthdayEmailResult>{
+  if (shouldBlockExternalComm({ integration: "email", action: "survey-invitation" }))
+    return { status: "failed", error: "Envíos de correo deshabilitados en el entorno demo." };
+  const cfg=await getConfig(),data=await getReservationData(reservationId);
+  if(!cfg?.globalEnabled||!cfg.checkoutEnabled)return {status:'failed',error:'El correo posestadía está pausado.'};
+  if(!data||data.reservation.status!=='checked_out')return {status:'failed',error:'La estadía no está cerrada.'};
+  if(data.guest?.email?.trim()!==recipient)return {status:'failed',error:'El email del huésped cambió. Revisá antes de reenviar.'};
+  const [survey]=await db.select().from(surveyTokens).where(eq(surveyTokens.token,token));
+  if(!survey||survey.completed)return {status:'failed',error:'La encuesta ya fue respondida o no está disponible.'};
+  const url=`${publicHotelBaseUrl()}/encuesta/${token}`;
+  const vars={nombre_huesped:`${data.guest.firstName} ${data.guest.lastName}`,numero_habitacion:data.room?.roomNumber||'-',
+    fecha_checkin:fmtDate(data.reservation.checkInDate),fecha_checkout:fmtDate(data.reservation.checkOutDate),
+    codigo_reserva:data.reservation.reservationCode||reservationId,link_encuesta:url,link_google_maps:cfg.googleMapsUrl||''};
+  let body=interpolate(cfg.checkoutBody,vars);
+  if(!body.includes(url))body+=`\n\nContanos tu experiencia: ${url}`;
+  const subject=interpolate(cfg.checkoutSubject,vars);
+  const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+  return sendConfiguredMessage({to:recipient,subject,body,idempotencyKey,html:buildHtmlEmail(escape(body),escape(subject),{
+    bannerUrl:cfg.emailBannerBase64?`${publicHotelBaseUrl()}/api/public/email-images/banner`:undefined,
+    footerImageUrl:cfg.emailFooterBase64?`${publicHotelBaseUrl()}/api/public/email-images/footer`:undefined},publicHotelBaseUrl())});
 }

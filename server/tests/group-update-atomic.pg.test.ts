@@ -12,6 +12,7 @@ import {
   groupRoomBlocks,
 } from "@shared/schema";
 import { randomUUID } from "node:crypto";
+import { previewGroupStayDates } from "../groupStayDates";
 
 const runIfDatabaseIsConfigured = process.env.DATABASE_URL ? describe : describe.skip;
 
@@ -68,9 +69,10 @@ runIfDatabaseIsConfigured("reprogramación atómica de grupos", () => {
       })).rejects.toMatchObject({ statusCode: 409, message: "Dos reservas no pueden ocupar la misma habitación." });
     } else {
       await expect(storage.updateGroupAtomic(ids.group, { patch: { status: "confirmed" } })).rejects.toMatchObject({
-        statusCode: 409, response: { code: "GROUP_BLOCK_SHORTAGE", warning: { hardDemand: 3, operationalInventory: 2 } },
+        statusCode: 409, response: { code: "GROUP_BLOCK_WARNING", canOverride: true, warning: { hardDemand: 3, operationalInventory: 2 } },
       });
       expect((await db.select().from(groups).where(eq(groups.id, ids.group)))[0].status).toBe("blocked");
+      expect(await storage.updateGroupAtomic(ids.group, { patch: { status: "confirmed" }, overrideTentativeGroupWarning: true })).toMatchObject({ status: "confirmed" });
     }
     expect(await db.select().from(reservations).where(inArray(reservations.id, [ids.reservation1, ids.reservation2]))).toEqual(originalReservations);
   });
@@ -113,8 +115,10 @@ runIfDatabaseIsConfigured("reprogramación atómica de grupos", () => {
       reservations: await db.select().from(reservations).where(inArray(reservations.id, [ids.reservation1, ids.reservation2])),
       rooms: await db.select().from(rooms).where(inArray(rooms.id, [ids.room1, ids.room2])),
     };
+    const preview = await previewGroupStayDates(ids.group, { checkInDate: "2030-02-10", checkOutDate: "2030-02-12" });
     await expect(storage.updateGroupAtomic(ids.group, {
       patch: { checkInDate: "2030-02-10", checkOutDate: "2030-02-12" },
+      dateChangeConfirmation: { fingerprint: preview.fingerprint },
       failAfterFirstWrite: true,
     })).rejects.toThrow("test-only atomic group failure");
 

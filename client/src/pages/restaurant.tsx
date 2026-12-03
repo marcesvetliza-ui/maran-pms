@@ -1,10 +1,12 @@
 import {RestaurantLegacyEventPreload} from '@/components/restaurant-legacy-event-preload';
 import {restaurantEventTableAction} from '@shared/restaurant-event-legacy';
+import { isSelectableGuest } from "@shared/guest-selection";
 import {RestaurantEvents} from '@/components/restaurant-events';
-import {usePilotEnvironment} from '@/hooks/use-pilot-environment';
+import {usePilotEnvironment} from "@/hooks/use-pilot-environment";
 import { IncludedServicesButton } from "@/components/included-services";
 import { RestaurantAreaSettings } from '@/components/restaurant-area-settings';
 import {useRestaurantLayout} from '@/hooks/use-restaurant-layout';
+import { restaurantTablePlacement } from '@shared/restaurant-layout';
 import {RestaurantItemQuantityPicker} from "@/components/restaurant-item-quantity-picker";
 import {restaurantPortionCents} from "@shared/restaurant-item-quantities";
 import { RestaurantMoveDestination } from "@/components/restaurant-move-destination";
@@ -92,6 +94,7 @@ import {
   FileText,
   Monitor,
   RotateCcw,
+  Copy,
   Download,
   CalendarClock,
   Tag,
@@ -119,8 +122,8 @@ type RestaurantTable = {
   capacity: number;
   shape: "square" | "round" | "rectangular";
   status: "available" | "occupied" | "reserved" | "preloaded";
-  positionX: number;
-  positionY: number;
+  positionX: number | null;
+  positionY: number | null;
   hasWindow: string | null;
   isActive: string;
   area?: RestaurantArea;
@@ -1130,7 +1133,7 @@ export default function RestaurantPage() {
     refetchInterval: 30000, // poll every 30s so NC void movements appear without page reload
   });
   const restaurantOrderVoidMovements: any[] = (restaurantOrderFolioData?.movements ?? []).filter((m: any) => m.type === "void");
-  const {data:eventOrderContext}=useQuery<any>({queryKey:['/api/restaurant/events/orders',currentOrder?.id],queryFn:async()=>{const r=await apiRequest('GET','/api/restaurant/events/orders/'+currentOrder!.id);return r.json();},enabled:restaurantEventsPilot&&!!currentOrder?.id,staleTime:0,refetchOnWindowFocus:true});
+  const {data:eventOrderContext}=useQuery<any>({queryKey:['/api/restaurant/events/orders',currentOrder?.id],queryFn:async()=>{const r=await apiRequest('GET','/api/restaurant/events/orders/'+currentOrder!.id);return r.json();},enabled:!!currentOrder?.id,staleTime:0,refetchOnWindowFocus:true});
   const eventTableAdvance = !eventOrderContext&&closeOrderArea?.areaType === "event"
     ? parseFloat((closeOrderTable as any)?.eventAdvanceAmount || "0")
     : 0;
@@ -1199,6 +1202,7 @@ export default function RestaurantPage() {
   }, [isCloseDialogOpen]);
 
   type RestaurantGuest = {
+    active?: boolean;
     id: string; tipoPersona: string | null; firstName: string; lastName: string;
     email: string | null; phone: string | null; documentType: string | null;
     documentNumber: string | null; cuilCuit: string | null;
@@ -1507,6 +1511,29 @@ export default function RestaurantPage() {
         );
       });
       toast({ title: "Error al agregar ítem", description: parseApiError(e), variant: "destructive" });
+    },
+  });
+
+  const repeatItemMutation = useMutation({
+    mutationFn: async ({ orderId, itemId }: { orderId: string; itemId: string }) => {
+      const res = await apiRequest("POST", `/api/restaurant/orders/${orderId}/items/${itemId}/repeat`, {});
+      return res.json();
+    },
+    onSuccess: (newItem: any) => {
+      const append = (order: any) => {
+        if (!order || order.id !== newItem.orderId) return order;
+        const items = [...(order.items || []).filter((item: any) => item.id !== newItem.id), newItem];
+        const total = items.filter((item: any) => !item.paid && item.status !== "cancelled")
+          .reduce((sum: number, item: any) => sum + Number(item.subtotal), 0).toFixed(2);
+        return { ...order, items, total };
+      };
+      setCurrentOrder(append);
+      queryClient.setQueryData<any[]>(["/api/restaurant/orders"], old => old?.map(append));
+      queryClient.invalidateQueries({ queryKey: ["/api/restaurant/orders"] });
+    },
+    onError: (error: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/restaurant/orders"] });
+      toast({ title: "No se pudo repetir el ítem", description: parseApiError(error), variant: "destructive" });
     },
   });
 
@@ -1893,6 +1920,7 @@ export default function RestaurantPage() {
       setNewTableWindow(false);
       toast({ title: "Mesa creada" });
     },
+    onError: (error: Error) => toast({ title: "No se pudo crear la mesa", description: parseApiError(error), variant: "destructive" }),
   });
 
   const deleteTableMutation = useMutation({
@@ -2030,7 +2058,7 @@ export default function RestaurantPage() {
     },
   });
 
-  const layout = useRestaurantLayout(tables,toast);
+  const layout = useRestaurantLayout(tables,toast,areas);
   const isEditMode = layout.editing;
   const filteredTables = selectedArea === "all"
     ? layout.tables
@@ -2295,6 +2323,26 @@ export default function RestaurantPage() {
     const order = getUpdatedOrder();
     return order?.items || [];
   };
+
+  // Items arrive in insertion order, before grouping the visible rows by course.
+  const lastOrderItem = getOrderItems().filter(item => item.status !== "cancelled").at(-1);
+  const renderRepeatItemButton = (itemId: string) => (
+    <Button
+      size="sm"
+      variant="outline"
+      className="shrink-0 gap-1"
+      disabled={addItemMutation.isPending || repeatItemMutation.isPending || itemId.startsWith("temp-")}
+      onClick={() => {
+        if (currentOrder && !addItemMutation.isPending && !repeatItemMutation.isPending) {
+          repeatItemMutation.mutate({ orderId: currentOrder.id, itemId });
+        }
+      }}
+      data-testid={`button-repeat-item-${itemId}`}
+    >
+      {repeatItemMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}
+      Repetir ítem
+    </Button>
+  );
 
   const handleDragStart = (table: RestaurantTable) => {
     if (!isEditMode) return;
@@ -2646,11 +2694,11 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
             <Users className="h-4 w-4 mr-2" />
             Clientes
           </TabsTrigger>
-          {restaurantEventsPilot&&<TabsTrigger value="restaurant_events" data-testid="tab-restaurant-events"><CalendarDays className="mr-2 h-4 w-4"/>Evento restaurant</TabsTrigger>}
+          <TabsTrigger value="restaurant_events" data-testid="tab-restaurant-events"><CalendarDays className="mr-2 h-4 w-4"/>Evento restaurant</TabsTrigger>
         </TabsList>
-        {restaurantEventsPilot&&<TabsContent value="restaurant_events"><RestaurantEvents onOpenOrder={async(id)=>{
+        <TabsContent value="restaurant_events"><RestaurantEvents onOpenOrder={async(id)=>{
           const response=await apiRequest('GET','/api/restaurant/orders/'+id);const order=await response.json();await queryClient.fetchQuery({queryKey:['/api/restaurant/events/orders',id],queryFn:async()=>{const context=await apiRequest('GET','/api/restaurant/events/orders/'+id);return context.json();}});setCurrentOrder(order);setSelectedTable(tables.find(t=>t.id===order.tableId)||null);setOrderView('comanda');setIsOrderDialogOpen(true);
-        }}/></TabsContent>}
+        }}/></TabsContent>
 
         {/* ==================== FLOOR PLAN TAB ==================== */}
         <TabsContent value="floor" className="space-y-4">
@@ -2842,8 +2890,8 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                 }
 
                 const areaTables = filteredTables.filter((t) => t.areaId === area.id);
-                const gridCols = area.areaType === "event" ? 5 : 8;
-                const gridRows = area.areaType === "event" ? 3 : 6;
+                const placement = restaurantTablePlacement(areaTables, area.areaType);
+                const { columns: gridCols, rows: gridRows } = placement;
 
                 return (
                   <Card key={area.id}>
@@ -2900,7 +2948,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                         {Array.from({ length: gridCols * gridRows }).map((_, idx) => {
                           const x = idx % gridCols;
                           const y = Math.floor(idx / gridCols);
-                          const table = areaTables.find(t => t.positionX === x && t.positionY === y);
+                          const table = placement.byCell.get(`${x}:${y}`);
 
                           if (table) {
                             const todayISO = getArgentinaToday();
@@ -3018,6 +3066,31 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                           );
                         })}
                       </div>
+                      {placement.unplaced.length > 0 && (
+                        <section className="mt-3 rounded-lg border border-amber-400 p-3 space-y-2" aria-label={`Mesas sin ubicación de ${area.name}`}>
+                          <h4 className="text-sm font-medium">Mesas sin ubicación en el plano</h4>
+                          <p className="text-sm text-muted-foreground">
+                            {isEditMode ? "Seleccioná una mesa y luego un espacio libre del sector. Después presioná Guardar Layout." : "Podés usar estas mesas desde acá."}
+                            {!isEditMode && canEditLayout && " Para ubicarlas en el plano, usá Editar Layout."}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {placement.unplaced.map(table => (
+                              <button
+                                key={table.id}
+                                data-testid={`table-${table.tableNumber}`}
+                                draggable={isEditMode && !layout.saving}
+                                onDragStart={() => handleDragStart(table)}
+                                onDragEnd={() => setDraggedTable(null)}
+                                onClick={() => isEditMode ? setDraggedTable(table) : handleTableClick(table)}
+                                aria-pressed={isEditMode ? draggedTable?.id === table.id : undefined}
+                                className={`rounded-md border-2 px-4 py-2 text-sm ${tableStatusColors[table.status]} ${draggedTable?.id === table.id ? "ring-2 ring-primary" : ""}`}
+                              >
+                                Mesa {table.tableNumber} · {table.capacity} personas
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
                       {isEditMode && areaTables.length > 0 && (
                         <div className="mt-3 flex flex-wrap gap-2">
                           {areaTables.map(t => (
@@ -3923,7 +3996,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
             <CardContent>
               {(() => {
                 const q = clientSearch.toLowerCase();
-                const filtered = restaurantGuests.filter(g =>
+                const filtered = restaurantGuests.filter(isSelectableGuest).filter(g =>
                   !q ||
                   `${g.firstName} ${g.lastName}`.toLowerCase().includes(q) ||
                   (g.email || "").toLowerCase().includes(q) ||
@@ -4064,12 +4137,12 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
             </>) : (
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Nombre <span className="text-red-500">*</span></Label>
-                  <Input value={clientForm.firstName} onChange={(e) => setClientForm({ ...clientForm, firstName: e.target.value })} placeholder="Juan" data-testid="input-client-first-name" />
+                  <Label>Apellido <span className="text-red-500">*</span></Label>
+                  <Input value={clientForm.lastName} onChange={(e) => setClientForm({ ...clientForm, lastName: e.target.value })} placeholder="Pérez" data-testid="input-client-last-name" autoFocus />
                 </div>
                 <div className="space-y-2">
-                  <Label>Apellido <span className="text-red-500">*</span></Label>
-                  <Input value={clientForm.lastName} onChange={(e) => setClientForm({ ...clientForm, lastName: e.target.value })} placeholder="Pérez" data-testid="input-client-last-name" />
+                  <Label>Nombre <span className="text-red-500">*</span></Label>
+                  <Input value={clientForm.firstName} onChange={(e) => setClientForm({ ...clientForm, firstName: e.target.value })} placeholder="Juan" data-testid="input-client-first-name" />
                 </div>
               </div>
             )}
@@ -4660,8 +4733,8 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                           )}
                         </div>
                         {courseItems.map((item) => (
-                          <div key={item.id} className={`flex items-center justify-between p-2 border rounded mb-1 ${item.status === "waiting_course" ? "opacity-50 border-dashed bg-muted/30" : "bg-background"}`}>
-                            <div className="flex items-center gap-2">
+                          <div key={item.id} className={`flex flex-wrap items-center justify-between gap-2 p-2 border rounded mb-1 ${item.status === "waiting_course" ? "opacity-50 border-dashed bg-muted/30" : "bg-background"}`}>
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
                               <span className="font-medium text-sm">
                                 {item.notes?.startsWith("[") ? item.notes.match(/^\[(.+?)\]/)?.[1] || item.menuItem?.name || "Item" : item.menuItem?.name || "Item"}
                               </span>
@@ -4672,6 +4745,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                               )}
                             </div>
                             <div className="flex items-center gap-2">
+                              {item.id === lastOrderItem?.id && renderRepeatItemButton(item.id)}
                               {item.status === "waiting_course" && currentOrder && (
                                 <div className="flex items-center gap-0.5">
                                   {[1, 2, 3].filter(c => c !== item.course).map(c => (
@@ -4804,6 +4878,18 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
 
           {orderView === "menu" && !pendingItem && (
             <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
+              {lastOrderItem && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3" data-testid="last-added-item">
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground">Último ítem agregado</p>
+                    <p className="text-sm font-medium break-words">
+                      {lastOrderItem.notes?.match(/^\[(.+?)\]/)?.[1] || lastOrderItem.menuItem?.name || "Ítem"}
+                      <span className="ml-2 text-muted-foreground">x{lastOrderItem.quantity}</span>
+                    </p>
+                  </div>
+                  {renderRepeatItemButton(lastOrderItem.id)}
+                </div>
+              )}
               {/* Buscador */}
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -5052,7 +5138,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                 <Button
                   className="flex-1"
                   onClick={handleConfirmItem}
-                  disabled={addItemMutation.isPending}
+                  disabled={addItemMutation.isPending || repeatItemMutation.isPending}
                   data-testid="button-confirm-item"
                 >
                   {addItemMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
@@ -5419,7 +5505,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                         || (c.nombreFantasia || "").toLowerCase().includes(q)
                         || (c.cuilCuit || "").replace(/-/g,"").includes(closeBillingClientSearch.replace(/-/g,""));
                     }).slice(0, 5).map(c => ({ id: c.id, name: c.razonSocial, cuit: c.cuilCuit || "", vatCondition: c.condicionIva || "consumidor_final", type: "company" as const, condicionVenta: c.condicionVentaPredeterminada || "contado" })),
-                    ...restaurantGuests.filter(g => {
+                    ...restaurantGuests.filter(isSelectableGuest).filter(g => {
                       if (!g.cuilCuit && !g.documentNumber) return false;
                       const q = closeBillingClientSearch.toLowerCase();
                       const fullName = `${g.firstName} ${g.lastName || ""}`.toLowerCase();
@@ -7173,7 +7259,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                 const selectedClientId = reservationForm.watch("clientId");
                 const selectedName = reservationForm.watch("guestName");
                 const q = reservationClientSearch.toLowerCase();
-                const guestResults = q.length >= 2 ? restaurantGuests.filter(g =>
+                const guestResults = q.length >= 2 ? restaurantGuests.filter(isSelectableGuest).filter(g =>
                   `${g.firstName} ${g.lastName}`.toLowerCase().includes(q) ||
                   (g.phone || "").includes(q) ||
                   (g.email || "").toLowerCase().includes(q) ||
@@ -7915,24 +8001,12 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
             <Button
               onClick={() => {
                 if (!newTableNumber || !newTableArea) return;
-                const areaTbls = tables.filter(t => t.areaId === newTableArea);
-                let px = 0, py = 0;
-                if (areaTbls.length > 0) {
-                  const maxX = Math.max(...areaTbls.map(t => t.positionX));
-                  px = maxX + 1;
-                  if (px >= 8) {
-                    px = 0;
-                    py = Math.max(...areaTbls.map(t => t.positionY)) + 1;
-                  }
-                }
                 createTableMutation.mutate({
                   tableNumber: newTableNumber,
                   areaId: newTableArea,
                   capacity: newTableCapacity,
                   shape: newTableShape,
                   hasWindow: newTableWindow ? "true" : "false",
-                  positionX: px,
-                  positionY: py,
                 });
               }}
               disabled={createTableMutation.isPending}

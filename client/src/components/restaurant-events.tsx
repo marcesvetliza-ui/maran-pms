@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CalendarDays,
   ChevronLeft,
+  ChevronDown,
   Plus,
   Users,
   UtensilsCrossed,
@@ -25,6 +26,10 @@ import {
 import { apiRequest, parseApiError } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { getArgentinaToday, toArgentinaDateStr } from "@/lib/utils";
+import {
+  RestaurantEventProductSelect,
+  type RestaurantEventProduct,
+} from "./restaurant-event-product-select";
 
 type Row = Record<string, any>;
 const root = "/api/restaurant/events";
@@ -87,8 +92,12 @@ export function RestaurantEvents({
     [reason, setReason] = useState("");
   const [product, setProduct] = useState(""),
     [audience, setAudience] = useState("all"),
-    [quantity, setQuantity] = useState("1"),
-    [menuSearch, setMenuSearch] = useState("");
+    [quantity, setQuantity] = useState("1");
+  const [cancelledOpen, setCancelledOpen] = useState(false);
+  const [expandedBookingId, setExpandedBookingId] = useState("");
+  const cancelledListId = useId();
+  const [loadingBooking, setLoadingBooking] = useState(false);
+  const bookingRead = useRef(false);
   const { user } = useAuth();
   type Pending = {
     signature: string;
@@ -120,7 +129,7 @@ export function RestaurantEvents({
       return r.json();
     },
   });
-  const catalog = useQuery<{ areas: Row[]; items: Row[] }>({
+  const catalog = useQuery<{ areas: Row[]; items: RestaurantEventProduct[] }>({
     queryKey: [root, "catalog"],
     queryFn: async () => {
       const r = await apiRequest("GET", root + "/catalog");
@@ -255,7 +264,8 @@ export function RestaurantEvents({
         variant: "destructive",
       }),
   });
-  const open = (value: typeof mode, booking?: Row) => {
+  const open = async (value: typeof mode, booking?: Row) => {
+    if (bookingRead.current) return;
     if (operation.current) {
       toast({
         title: "Hay un intento pendiente",
@@ -263,9 +273,34 @@ export function RestaurantEvents({
       });
       return;
     }
+    if (value === "booking" && booking) {
+      bookingRead.current = true;
+      setLoadingBooking(true);
+      try {
+        const result = await detail.refetch();
+        if (result.error) throw result.error;
+        const current = result.data?.bookings.find(
+          (b) => b.reservation_id === booking!.reservation_id,
+        );
+        if (!current)
+          throw Error("No se encontró la reserva. Actualizá el evento.");
+        booking = current;
+      } catch (error) {
+        toast({
+          title: "No se pudo abrir la reserva",
+          description: parseApiError(error),
+          variant: "destructive",
+        });
+        return;
+      } finally {
+        bookingRead.current = false;
+        setLoadingBooking(false);
+      }
+    }
     setSelected(booking || null);
     setMode(value);
-    if (value === "event")
+    if (value === "event") {
+      setProduct("");
       setEvent(
         booking
           ? {
@@ -282,7 +317,20 @@ export function RestaurantEvents({
             }
           : emptyEvent(),
       );
-    if (value === "booking") setGuest(emptyBooking());
+    }
+    if (value === "booking")
+      setGuest(
+        booking
+          ? {
+              guestName: booking.guestName || "",
+              guestPhone: booking.phone || "",
+              guestEmail: booking.email || "",
+              adults: String(booking.adults),
+              children: String(booking.children),
+              notes: booking.notes || "",
+            }
+          : emptyBooking(),
+      );
     if (value === "advance")
       setAdvance({
         amount: "",
@@ -310,10 +358,13 @@ export function RestaurantEvents({
       });
     if (mode === "booking")
       mutation.mutate({
-        method: "POST",
-        path: "/" + eventId + "/bookings",
+        method: selected ? "PATCH" : "POST",
+        path: selected
+          ? "/bookings/" + selected.reservation_id
+          : "/" + eventId + "/bookings",
         data: {
           ...guest,
+          ...(selected ? { expectedVersion: selected.editVersion } : {}),
           adults: Number(guest.adults),
           children: Number(guest.children),
         },
@@ -343,7 +394,40 @@ export function RestaurantEvents({
     busy =
       mutation.isPending ||
       retryDocument.isPending ||
-      retryFinalDocument.isPending;
+      retryFinalDocument.isPending ||
+      loadingBooking;
+  const activeBookings = bookings.filter((b) => b.status !== "cancelled");
+  const cancelledBookings = bookings.filter((b) => b.status === "cancelled");
+  const capacityBelowBookings =
+    mode === "event" &&
+    !!selected &&
+    Number(event.capacity) < Number(e?.persons || 0);
+  const canEditGuestCount =
+    !selected ||
+    (selected.status === "confirmed" &&
+      !selected.orderId &&
+      e?.status === "confirmed" &&
+      (e.endDate || e.date) >= getArgentinaToday());
+  const guestCountChanged =
+    !!selected &&
+    (Number(guest.adults) !== selected.adults ||
+      Number(guest.children) !== selected.children);
+  const bookingTotal =
+    selected && !guestCountChanged
+      ? Number(selected.contracted_total)
+      : Number(guest.adults) *
+          Number(selected?.adult_price ?? e?.adult_price ?? 0) +
+        Number(guest.children) *
+          Number(selected?.child_price ?? e?.child_price ?? 0);
+  const bookingCredit =
+    canEditGuestCount && guestCountChanged
+      ? Math.max(0, Number(selected?.advances || 0) - bookingTotal)
+      : 0;
+  const assignedCapacity =
+    selected?.tables?.reduce(
+      (sum: number, t: Row) => sum + Number(t.capacity || 0),
+      0,
+    ) || 0;
   const error = events.error || catalog.error || detail.error;
   return (
     <section className="space-y-5" data-testid="restaurant-events">
@@ -367,8 +451,11 @@ export function RestaurantEvents({
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="secondary"
+                disabled={loadingBooking}
                 onClick={() => {
                   setEventId("");
+                  setCancelledOpen(false);
+                  setExpandedBookingId("");
                   setSelected(null);
                 }}
               >
@@ -378,13 +465,13 @@ export function RestaurantEvents({
               <Button
                 variant="secondary"
                 onClick={() => open("event", e)}
-                disabled={!e}
+                disabled={loadingBooking || !e}
               >
                 Editar evento
               </Button>
               <Button
                 onClick={() => open("booking")}
-                disabled={!e || e.status !== "confirmed"}
+                disabled={loadingBooking || !e || e.status !== "confirmed"}
                 className="bg-white text-blue-950 hover:bg-sky-50"
               >
                 <Plus className="mr-1 h-4 w-4" />
@@ -402,6 +489,7 @@ export function RestaurantEvents({
           )}
         </div>
       </div>
+      {loadingBooking && <p role="status">Actualizando datos de la reserva…</p>}
       {pending && (
         <div
           role="status"
@@ -445,7 +533,11 @@ export function RestaurantEvents({
           {events.data?.map((ev) => (
             <button
               key={ev.id}
-              onClick={() => setEventId(ev.id)}
+              onClick={() => {
+                setEventId(ev.id);
+                setCancelledOpen(false);
+                setExpandedBookingId("");
+              }}
               className="rounded-2xl border bg-card p-5 text-left shadow-sm transition hover:border-blue-400 hover:shadow-md"
             >
               <div className="flex items-start justify-between gap-3">
@@ -515,30 +607,25 @@ export function RestaurantEvents({
               Adulto {peso(e.adult_price)} · Niño {peso(e.child_price)}
             </p>
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            {bookings.map((b) => (
-              <article
+          <div
+            className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3"
+            key={eventId}
+          >
+            {activeBookings.map((b) => (
+              <BookingCard
                 key={b.reservation_id}
-                className="rounded-2xl border bg-card p-5 shadow-sm"
+                booking={b}
+                open={expandedBookingId === b.reservation_id}
+                onToggle={() =>
+                  setExpandedBookingId((current) =>
+                    current === b.reservation_id ? "" : b.reservation_id,
+                  )
+                }
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-semibold text-lg">{b.guestName}</h3>
-                    <p className="text-sm text-muted-foreground">
-                      {b.phone} · {b.adults} adultos · {b.children} niños
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-muted px-3 py-1 text-xs">
-                    {(
-                      {
-                        confirmed: "Confirmada",
-                        check_in: "En servicio",
-                        completed: "Cerrada",
-                        cancelled: "Cancelada",
-                      } as Record<string, string>
-                    )[b.status] || b.status}
-                  </span>
-                </div>
+                <p className="text-sm text-muted-foreground">
+                  {b.phone && <span>{b.phone} · </span>}
+                  {b.adults} adultos · {b.children} niños
+                </p>
                 <p className="my-3 text-sm font-medium text-blue-700 dark:text-blue-300">
                   {b.tables.length
                     ? "Mesas " + b.tables.map((t: Row) => t.number).join(" + ")
@@ -578,53 +665,37 @@ export function RestaurantEvents({
                     </dd>
                   </div>
                 </dl>
-                {b.payments.length > 0 && (
-                  <details className="mt-3 text-sm">
-                    <summary className="cursor-pointer text-blue-700 dark:text-blue-300">
-                      Ver {b.payments.length} anticipos y comprobantes
-                    </summary>
-                    <ul className="mt-2 space-y-2">
-                      {b.payments.map((p: Row) => (
-                        <li key={p.id} className="rounded-xl bg-muted/40 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span>
-                              {day(p.date)} · {p.method} · {peso(p.amount)}
-                            </span>
-                            {p.documentStatus === "pending" ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => retryDocument.mutate(p.id)}
-                              >
-                                Completar comprobante
-                              </Button>
-                            ) : p.invoiceId ? (
-                              <a
-                                className="text-blue-700 underline dark:text-blue-300"
-                                target="_blank"
-                                rel="noreferrer"
-                                href={
-                                  "/api/billing/invoices/" +
-                                  p.invoiceId +
-                                  "/pdf"
-                                }
-                              >
-                                Comprobante
-                              </a>
-                            ) : (
-                              <span>Revisar registro previo</span>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {p.receipt}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
+                <BookingPayments
+                  booking={b}
+                  busy={busy}
+                  onRetry={(id) => retryDocument.mutate(id)}
+                />
+                {b.status === "confirmed" &&
+                  b.tables.length > 0 &&
+                  b.tables.reduce(
+                    (sum: number, t: Row) => sum + Number(t.capacity || 0),
+                    0,
+                  ) <
+                    b.adults + b.children && (
+                    <p
+                      role="status"
+                      className="mt-3 text-sm text-amber-700 dark:text-amber-300"
+                    >
+                      Revisá las mesas: su capacidad no alcanza para los
+                      comensales actuales.
+                    </p>
+                  )}
                 <div className="mt-4 flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => open("booking", b)}
+                  >
+                    {b.status === "confirmed"
+                      ? "Editar reserva"
+                      : "Corregir datos"}
+                  </Button>
                   {b.status === "confirmed" && (
                     <>
                       <Button
@@ -730,15 +801,72 @@ export function RestaurantEvents({
                     </Button>
                   )}
                 </div>
-              </article>
+              </BookingCard>
             ))}
-            {!bookings.length && (
+            {!activeBookings.length && (
               <p className="rounded-2xl border border-dashed p-7 text-muted-foreground">
-                Este evento todavía no tiene reservas. Podés tomarlas sin
+                Este evento no tiene reservas activas. Podés tomarlas sin
                 asignar mesas.
               </p>
             )}
           </div>
+          {cancelledBookings.length > 0 && (
+            <section className="border-t pt-4" aria-label="Reservas canceladas">
+              <button
+                type="button"
+                aria-expanded={cancelledOpen}
+                aria-controls={cancelledListId}
+                onClick={() => setCancelledOpen(!cancelledOpen)}
+                className="flex items-center gap-2 text-sm font-semibold text-muted-foreground"
+              >
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${cancelledOpen ? "rotate-180" : ""}`}
+                />
+                Reservas canceladas ({cancelledBookings.length})
+              </button>
+              {cancelledOpen && (
+                <ul id={cancelledListId} className="mt-3 divide-y">
+                  {cancelledBookings.map((b) => (
+                    <li key={b.reservation_id} className="py-4 text-sm">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="font-medium">{b.guestName}</h3>
+                        <span className="text-xs text-muted-foreground">
+                          Cancelada
+                        </span>
+                      </div>
+                      <p className="mt-1 text-muted-foreground">
+                        {b.phone} · {b.adults} adultos · {b.children} niños
+                      </p>
+                      <p className="mt-2">
+                        Contratado: {peso(b.contracted_total)} · Anticipos
+                        conservados: {peso(b.advances)}
+                      </p>
+                      {b.notes && (
+                        <p className="mt-2 whitespace-pre-line text-muted-foreground">
+                          {b.notes}
+                        </p>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="mt-2"
+                        disabled={busy}
+                        onClick={() => open("booking", b)}
+                      >
+                        Corregir datos
+                      </Button>
+                      <BookingPayments
+                        booking={b}
+                        busy={busy}
+                        onRetry={(id) => retryDocument.mutate(id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
         </>
       )}
       <Dialog
@@ -755,7 +883,9 @@ export function RestaurantEvents({
                   event: selected?.event_id
                     ? "Editar evento restaurant"
                     : "Crear evento restaurant",
-                  booking: "Nueva reserva",
+                  booking: selected?.reservation_id
+                    ? "Editar reserva"
+                    : "Nueva reserva",
                   advance: "Registrar anticipo",
                   tables: "Asignar mesas",
                   cancel: "Cancelar reserva",
@@ -852,6 +982,8 @@ export function RestaurantEvents({
                     <Input
                       type="number"
                       min="1"
+                      max="2000"
+                      step="1"
                       value={event.capacity}
                       onChange={(x) =>
                         setEvent({ ...event, capacity: x.target.value })
@@ -859,6 +991,16 @@ export function RestaurantEvents({
                     />
                   </Field>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  El cupo se ajusta para este evento según su armado. La
+                  capacidad del salón es una referencia inicial.
+                </p>
+                {capacityBelowBookings && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Ya hay {e?.persons} comensales confirmados. El cupo no puede
+                    quedar por debajo de esa cantidad.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Precio por adulto">
                     <Input
@@ -888,34 +1030,12 @@ export function RestaurantEvents({
                     registrar su consumo de stock. Las cantidades son por
                     persona.
                   </p>
-                  <Input
-                    aria-label="Buscar producto incluido"
-                    placeholder="Buscar plato o bebida…"
-                    value={menuSearch}
-                    onChange={(x) => setMenuSearch(x.target.value)}
-                  />
                   <Field label="Producto">
-                    <select
-                      className={selectClass}
+                    <RestaurantEventProductSelect
+                      items={items}
                       value={product}
-                      onChange={(x) => setProduct(x.target.value)}
-                    >
-                      <option value="">Elegir producto</option>
-                      {items
-                        .filter(
-                          (i) =>
-                            i.isActive !== "false" &&
-                            i.isAvailable !== "false" &&
-                            i.name
-                              .toLowerCase()
-                              .includes(menuSearch.toLowerCase()),
-                        )
-                        .map((i) => (
-                          <option key={i.id} value={i.id}>
-                            {i.name}
-                          </option>
-                        ))}
-                    </select>
+                      onChange={setProduct}
+                    />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Para">
@@ -955,7 +1075,6 @@ export function RestaurantEvents({
                         ],
                       });
                       setProduct("");
-                      setMenuSearch("");
                     }}
                   >
                     Agregar al menú
@@ -1025,6 +1144,7 @@ export function RestaurantEvents({
                     <Input
                       type="number"
                       min="0"
+                      disabled={!canEditGuestCount}
                       value={guest.adults}
                       onChange={(x) =>
                         setGuest({ ...guest, adults: x.target.value })
@@ -1035,6 +1155,7 @@ export function RestaurantEvents({
                     <Input
                       type="number"
                       min="0"
+                      disabled={!canEditGuestCount}
                       value={guest.children}
                       onChange={(x) =>
                         setGuest({ ...guest, children: x.target.value })
@@ -1051,16 +1172,51 @@ export function RestaurantEvents({
                   />
                 </Field>
                 <p className="rounded-xl bg-blue-50 p-4 font-semibold text-blue-950 dark:bg-blue-950 dark:text-blue-100">
-                  Total contratado:{" "}
-                  {peso(
-                    Number(guest.adults) * Number(e?.adult_price) +
-                      Number(guest.children) * Number(e?.child_price),
-                  )}
+                  Total contratado: {peso(bookingTotal)}
                 </p>
-                <p className="text-sm text-muted-foreground">
-                  Se guarda sin mesa asignada. Después podés elegir una o varias
-                  mesas.
-                </p>
+                {selected ? (
+                  <div className="space-y-2 text-sm">
+                    <p className="text-muted-foreground">
+                      Se conservan las tarifas y el menú acordados, los
+                      anticipos y los comprobantes anteriores.
+                    </p>
+                    {!canEditGuestCount && (
+                      <p role="status" className="text-muted-foreground">
+                        En esta reserva solo se corrigen datos de contacto y
+                        observaciones. La reserva conserva su estado; las
+                        comandas y comprobantes mantienen sus datos originales.
+                      </p>
+                    )}
+                    {canEditGuestCount &&
+                      assignedCapacity > 0 &&
+                      Number(guest.adults) + Number(guest.children) >
+                        assignedCapacity && (
+                        <p
+                          role="status"
+                          className="text-amber-700 dark:text-amber-300"
+                        >
+                          Las mesas asignadas tienen lugar para{" "}
+                          {assignedCapacity} personas. Revisá su asignación
+                          antes de iniciar el servicio.
+                        </p>
+                      )}
+                    {bookingCredit > 0 && (
+                      <p
+                        role="status"
+                        className="rounded-xl border border-amber-300 p-3 text-amber-800 dark:text-amber-200"
+                      >
+                        Los anticipos superan el nuevo total en{" "}
+                        {peso(bookingCredit)}. Ese saldo a favor se conserva
+                        para su revisión; este cambio no genera una devolución.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Se guarda sin mesa asignada. Después podés elegir una o
+                    varias mesas.
+                  </p>
+                )}
               </>
             )}
             {mode === "advance" && (
@@ -1234,14 +1390,20 @@ export function RestaurantEvents({
             </Button>
             <Button
               onClick={submit}
-              disabled={busy || (mode === "cancel" && reason.trim().length < 5)}
+              disabled={
+                busy ||
+                capacityBelowBookings ||
+                (mode === "cancel" && reason.trim().length < 5)
+              }
             >
               {busy
                 ? "Guardando…"
                 : mode === "advance"
                   ? "Registrar anticipo"
                   : mode === "booking"
-                    ? "Crear reserva"
+                    ? selected
+                      ? "Guardar cambios"
+                      : "Crear reserva"
                     : mode === "event"
                       ? selected?.event_id
                         ? "Guardar evento"
@@ -1272,5 +1434,170 @@ function Field({
       <Label htmlFor={id}>{label}</Label>
       {isValidElement(child) ? cloneElement(child, { id }) : children}
     </div>
+  );
+}
+
+/** Presentation only: retain the service's gross total after the order closes net of advances. */
+function BookingCard({
+  booking: b,
+  open,
+  onToggle,
+  children,
+}: {
+  booking: Row;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const detailId = useId();
+  const titleId = useId();
+  const closed = b.orderStatus === "closed";
+  const advances = Number(b.advances || 0);
+  const total = closed
+    ? Number(
+        b.serviceTotal ??
+          Number(b.orderTotal || 0) + Number(b.advanceApplied ?? advances),
+      )
+    : Number(b.orderTotal ?? b.contracted_total);
+  const paid = advances + (closed ? Number(b.orderTotal || 0) : 0);
+  const balance = Math.round((total - paid) * 100) / 100;
+  const pendingDocument =
+    b.finalDocumentStatus === "pending" ||
+    b.payments.some((p: Row) => p.documentStatus === "pending");
+  const status =
+    (
+      {
+        confirmed: "Confirmada",
+        check_in: "En servicio",
+        completed: "Cerrada",
+      } as Record<string, string>
+    )[b.status] || b.status;
+  return (
+    <article
+      aria-labelledby={titleId}
+      className={`min-w-0 rounded-2xl border bg-card shadow-sm transition-colors ${open ? "sm:col-span-2 xl:col-span-3 border-blue-300 dark:border-blue-800" : "hover:border-blue-200 dark:hover:border-blue-800"}`}
+    >
+      <div className="p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3
+              id={titleId}
+              className={`text-sm font-semibold ${open ? "break-words" : "truncate"}`}
+              title={b.guestName}
+            >
+              {b.guestName}
+            </h3>
+            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+              <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {Number(b.adults) + Number(b.children)} comensales
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[11px]">
+            {status}
+          </span>
+        </div>
+        <dl
+          aria-label="Resumen de la reserva"
+          className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-muted/40 px-3 py-2 text-xs"
+        >
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">Total</dt>
+            <dd className="mt-1 break-words font-semibold tabular-nums">
+              {peso(total)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">Pagado</dt>
+            <dd className="mt-1 break-words font-semibold tabular-nums">
+              {peso(paid)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">
+              {balance < 0 ? "A favor" : "Saldo"}
+            </dt>
+            <dd
+              className={`mt-1 break-words font-semibold tabular-nums ${balance > 0 ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}
+            >
+              {peso(Math.abs(balance))}
+            </dd>
+          </div>
+        </dl>
+        {pendingDocument && (
+          <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+            Comprobante pendiente
+          </p>
+        )}
+        <button
+          type="button"
+          aria-label={`${open ? "Ocultar" : "Ver"} detalle de ${b.guestName}`}
+          aria-expanded={open}
+          aria-controls={detailId}
+          onClick={onToggle}
+          className="mt-2 flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-1 text-xs font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:text-blue-300 dark:hover:bg-blue-950"
+        >
+          {open ? "Ocultar detalle" : "Ver detalle y acciones"}
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+      <div id={detailId} hidden={!open} className="border-t p-4">
+        {children}
+      </div>
+    </article>
+  );
+}
+
+function BookingPayments({
+  booking: b,
+  busy,
+  onRetry,
+}: {
+  booking: Row;
+  busy: boolean;
+  onRetry: (id: string) => void;
+}) {
+  if (!b.payments.length) return null;
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer text-blue-700 dark:text-blue-300">
+        Ver {b.payments.length} anticipos y comprobantes
+      </summary>
+      <ul className="mt-2 space-y-2">
+        {b.payments.map((p: Row) => (
+          <li key={p.id} className="rounded-xl bg-muted/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {day(p.date)} · {p.method} · {peso(p.amount)}
+              </span>
+              {p.documentStatus === "pending" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => onRetry(p.id)}
+                >
+                  Completar comprobante
+                </Button>
+              ) : p.invoiceId ? (
+                <a
+                  className="text-blue-700 underline dark:text-blue-300"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={"/api/billing/invoices/" + p.invoiceId + "/pdf"}
+                >
+                  Comprobante
+                </a>
+              ) : (
+                <span>Revisar registro previo</span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{p.receipt}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

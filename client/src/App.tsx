@@ -1,9 +1,12 @@
+import { isCustomRole, customRoleHome, customRolePageAllowed, type RoleOption } from "@shared/user-roles";
+import { HR_ACCESS } from "@shared/hr";
 import {useSessionPermissions} from "@/hooks/use-session-permissions";
 import { useVerifiedSession } from "@/hooks/use-verified-session";
+import { useRadixScrollLockCleanup } from "@/hooks/use-radix-scroll-lock-cleanup";
 import { SessionConnectionNotice } from "@/components/session-connection-notice";
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef, createContext, useContext, useCallback, lazy, Suspense } from "react";
-import { Switch, Route, useRoute, useLocation } from "wouter";
+import { Switch, Route, Redirect, Link, useRoute, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -32,10 +35,10 @@ const CheckOutPage = lazy(() => import("@/pages/check-out"));
 const RatePlansPage = lazy(() => import("@/pages/rate-plans"));
 const OTAChannelsPage = lazy(() => import("@/pages/ota-channels"));
 const ChannexPage = lazy(() => import("@/pages/ota-manager"));
-const NewReservationPage = lazy(() => import("@/pages/new-reservation"));
 const GroupsPage = lazy(() => import("@/pages/groups"));
 const GroupDetailPage = lazy(() => import("@/pages/group-detail"));
 const ReviewsPage = lazy(() => import("@/pages/reviews"));
+const HrPage = lazy(() => import("@/pages/rrhh"));
 const HousekeepingPage = lazy(() => import("@/pages/housekeeping"));
 const RestaurantPage = lazy(() => import("@/pages/restaurant"));
 const InventoryPage = lazy(() => import("@/pages/inventory"));
@@ -222,6 +225,41 @@ function CashAccessRoute({ component: Component }: { component: React.ComponentT
   return canViewCash(user?.username) ? <Component /> : <p className="p-6">Tu cuenta no tiene acceso a cajas.</p>;
 }
 
+// Compatibility for old bookmarks: the retired form is never loaded.
+function RetiredQuickReservationEntry() {
+  const { user, hasPermission, permissionsReady } = useAuth();
+  if (!permissionsReady) return <PageLoader />;
+  return <Redirect to={hasPermission("sidebar:/reservations")
+    ? "/reservations?new=1"
+    : getRoleHomePage(user?.role || "")} replace />;
+}
+
+function CustomRoleBoundary({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  return user && isCustomRole(user.role)
+    ? <CustomRoleRoutes>{children}</CustomRoleRoutes>
+    : <>{children}</>;
+}
+
+function CustomRoleRoutes({ children }: { children: React.ReactNode }) {
+  const { user, hasPermission, permissionsReady } = useAuth();
+  const [location] = useLocation();
+  const permissions = useSessionPermissions(user);
+  if (!permissionsReady) return <PageLoader />;
+  const keys = permissions.resourceKeys;
+  const home = customRoleHome(hasPermission, keys);
+  if (location === "/" && home && home !== "/") return <Redirect to={home} replace />;
+  if (!customRolePageAllowed(location, keys)) {
+    return <div className="p-6">
+      <h1 className="text-xl font-semibold">Acceso no habilitado</h1>
+      <p className="mt-2">Pedile al administrador que configure los permisos de tu rol.</p>
+      {home && home !== location &&
+        <Link href={home} className="mt-3 inline-block underline">Ir a mi área de trabajo</Link>}
+    </div>;
+  }
+  return <>{children}</>;
+}
+
 function Router() {
   return (
     <Suspense fallback={<PageLoader />}>
@@ -232,7 +270,7 @@ function Router() {
         <Route path="/rooms" component={RoomsPage} />
         <Route path="/admin/room-types/integrity">{() => <PermissionRoute component={RoomTypeIntegrityPage} resourceKey="sidebar:/admin/room-types/integrity" />}</Route>
         <Route path="/reservations" component={ReservationsPage} />
-        <Route path="/new-reservation" component={NewReservationPage} />
+        <Route path="/new-reservation" component={RetiredQuickReservationEntry} />
         <Route path="/guests" component={GuestsPage} />
         <Route path="/groups" component={GroupsPage} />
         <Route path="/groups/:id" component={GroupDetailPage} />
@@ -244,6 +282,7 @@ function Router() {
         <Route path="/ota-channels" component={ChannexPage} />
         <Route path="/channex" component={ChannexPage} />
         <Route path="/reviews" component={ReviewsPage} />
+        <Route path="/rrhh">{() => <PermissionRoute component={HrPage} resourceKey={HR_ACCESS.view} />}</Route>
         <Route path="/housekeeping" component={HousekeepingPage} />
         <Route path="/presupuestos" component={PresupuestosPage} />
         <Route path="/config/presupuestos" component={ConfigPresupuestosPage} />
@@ -294,6 +333,7 @@ function Router() {
         </Route>
         <Route path="/programming-support">{() => <PermissionRoute component={ProgrammingSupportPage} resourceKey="sidebar:/programming-support" />}</Route>
         <Route path="/seguridad" component={SeguridadPage} />
+        <Route path="/encuesta/general/:sector" component={SurveyPage} />
         <Route path="/encuesta/:token" component={SurveyPage} />
         <Route path="/manuales" component={ManualLibraryPage} />
         <Route path="/mozo" component={MozoPage} />
@@ -303,42 +343,18 @@ function Router() {
   );
 }
 
-function useRadixScrollLockCleanup() {
-  useEffect(() => {
-    const cleanup = () => {
-      const hasOpenDialog = document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
-      if (!hasOpenDialog) {
-        document.body.removeAttribute("data-scroll-locked");
-        document.body.style.removeProperty("pointer-events");
-        document.body.style.removeProperty("overflow");
-        const allAriaHidden = document.querySelectorAll('[aria-hidden="true"]');
-        allAriaHidden.forEach(el => {
-          if (el !== document.body && !el.closest('[role="dialog"]') && !el.closest('[role="alertdialog"]')) {
-            el.removeAttribute("aria-hidden");
-          }
-        });
-      }
-    };
-    const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.type === "attributes") {
-          const target = mutation.target as HTMLElement;
-          if (target === document.body && mutation.attributeName === "data-scroll-locked") {
-            setTimeout(cleanup, 150);
-          }
-        }
-      }
-    });
-    observer.observe(document.body, { attributes: true, subtree: false });
-    return () => observer.disconnect();
-  }, []);
-}
 
 function AppLayout() {
   const { user, logout, selectedPosNumero, selectedPosNombre, changePosMode } = useAuth();
   useRadixScrollLockCleanup();
   const [location] = useLocation();
 
+  const roleCatalog = useQuery<RoleOption[]>({
+    queryKey: ["/api/roles"], enabled: !!user && isCustomRole(user.role),
+  });
+  const displayRole = user && isCustomRole(user.role)
+    ? roleCatalog.data?.find(r => r.id === user.role)?.name ?? user.role
+    : user?.role;
   const isStandalone = location === "/mozo";
 
   if (isStandalone) {
@@ -379,7 +395,7 @@ function AppLayout() {
                 <div className="hidden sm:flex items-center gap-2 text-sm text-muted-foreground min-w-0" data-testid="text-current-user">
                   <User className="w-4 h-4 shrink-0" />
                   <span className="truncate max-w-[140px]">{user.fullName}</span>
-                  <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full shrink-0">{user.role}</span>
+                  <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full shrink-0 max-w-40 truncate" title={displayRole}>{displayRole}</span>
                 </div>
               )}
               <Button
@@ -404,7 +420,7 @@ function AppLayout() {
           )}
           <PilotEnvironmentBanner />
           <main className="flex-1 overflow-y-auto">
-            <RouteAwareErrorBoundary />
+            <CustomRoleBoundary><RouteAwareErrorBoundary /></CustomRoleBoundary>
           </main>
         </div>
       </div>
@@ -547,13 +563,14 @@ function AuthenticatedApp() {
   if (signingOut) return <main role="status" className="min-h-screen flex items-center justify-center bg-background">Cerrando sesión…</main>;
 
   const connectionNotice = <SessionConnectionNotice blocked={session.blocked} busy={session.busy} error={session.error} retryAt={session.retryAt}
-    modal={!!user} onRetry={() => void checkAuth()} onLogout={() => void handleLogout()} />;
+    automaticRetry={session.automaticRetry} modal={!!user} onRetry={() => void checkAuth()} onLogout={() => void handleLogout()} />;
   if (!user && session.blocked) return connectionNotice;
 
   if(user && !posChecking && !permissionsReady && permissions.isError){
     return <><div role="alert" className="min-h-screen flex flex-col items-center justify-center gap-4 p-6">
       <p>No se pudieron cargar tus permisos. Tu sesión sigue abierta; podés reintentar.</p>
-      <Button onClick={()=>permissions.refetch()}>Reintentar carga</Button>
+      {permissions.retryAt > Date.now() && <p className="text-sm text-muted-foreground">El servidor pidió esperar un momento. La carga se reintentará automáticamente.</p>}
+      <Button disabled={permissions.isFetching || permissions.retryAt > Date.now()} onClick={()=>permissions.refetch()}>{permissions.isFetching ? "Reintentando…" : "Reintentar carga"}</Button>
     </div>{connectionNotice}</>;
   }
 
@@ -592,6 +609,7 @@ function App() {
   const [isPreIngreso] = useRoute("/pre-ingreso");
   const [isReservar] = useRoute("/reservar");
   const [isSurvey] = useRoute("/encuesta/:token");
+  const [isSectorSurvey] = useRoute("/encuesta/general/:sector");
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -609,7 +627,7 @@ function App() {
             <Suspense fallback={<PageLoader />}>
               <ReservarPage />
             </Suspense>
-          ) : isSurvey ? (
+          ) : (isSurvey || isSectorSurvey) ? (
             <Suspense fallback={<PageLoader />}>
               <SurveyPage />
             </Suspense>

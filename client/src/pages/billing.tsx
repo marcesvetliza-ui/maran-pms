@@ -1,7 +1,15 @@
+import { occasionalRecipientError, type OccasionalRecipientSave } from "@shared/occasionalRecipient";
+import { BillingCatalogPicker, defaultCatalogArea, type CatalogArea, type SaleCatalogOption, type SaleCatalogGroup } from "@/components/billing-catalog-picker";
+import { useRegisteredAdvanceInvoiceRecovery } from "@/hooks/use-registered-advance-invoice-recovery";
+import { RegisteredAdvanceInvoiceStatus } from "@/components/registered-advance-invoice-status";
+import type { ChargeType } from "@shared/schema";
+import { isSelectableGuest } from "@shared/guest-selection";
 import {billingPointOptions} from "@shared/billing-point-of-sale";
 import { giftVoucherExpiryError } from "@shared/gift-voucher-expiry";
 import { canReviewCreditNoteAccount } from "@shared/credit-note-account-recovery";
 import {creditTypeForInvoice} from '@shared/fiscal-document-types';
+import { creditTypeForDebitNote } from '@shared/debitNoteActions';
+import { DebitNoteActionDialog } from '@/components/debit-note-action-dialog';
 import { CashCardRectification } from '@/components/cash-card-rectification';
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
@@ -32,7 +40,6 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -220,6 +227,7 @@ export default function BillingPage() {
   });
   const [showNC, setShowNC] = useState<number | null>(null);
   const [showEdit, setShowEdit] = useState<number | null>(null);
+  const [debitNoteAction, setDebitNoteAction] = useState<{ id: number; action: "edit" | "annul" } | null>(null);
   const [retryingCenterInvoiceId, setRetryingCenterInvoiceId] = useState<number | null>(null);
   const [centerRecoveryTarget, setCenterRecoveryTarget] = useState<any>(null);
   const [centerCorrectionTarget, setCenterCorrectionTarget] = useState<any>(null);
@@ -258,8 +266,15 @@ export default function BillingPage() {
       setRetryingCenterInvoiceId(null);
     }
   }
-  const [filtroDesde, setFiltroDesde] = useState(firstOfCurrentMonth());
-  const [filtroHasta, setFiltroHasta] = useState(today());
+  const [initialPeriod] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const from = params.get("desde") || "", to = params.get("hasta") || "";
+    const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && formatDisplayDate(value) !== "—";
+    return validDate(from) && validDate(to) && from <= to
+      ? { from, to } : { from: firstOfCurrentMonth(), to: today() };
+  });
+  const [filtroDesde, setFiltroDesde] = useState(initialPeriod.from);
+  const [filtroHasta, setFiltroHasta] = useState(initialPeriod.to);
   const [filtroTipo, setFiltroTipo] = useState("");
   const [filtroArea, setFiltroArea] = useState("");
   const [filtroCliente, setFiltroCliente] = useState("");
@@ -418,7 +433,7 @@ export default function BillingPage() {
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
               <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Período</div><div className="font-semibold text-sm">{fDate(filtroDesde)} — {fDate(filtroHasta)}</div></CardContent></Card>
               <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Comprobantes emitidos</div><div className="font-bold text-xl">{totales.count}</div></CardContent></Card>
-              <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Total facturado</div><div className="font-bold text-xl text-green-600">${fPeso(totales.total)}</div></CardContent></Card>
+              <Card><CardContent className="pt-4 pb-3"><div className="text-xs text-muted-foreground">Importe de comprobantes</div><div className="font-bold text-xl text-green-600">${fPeso(totales.total)}</div></CardContent></Card>
             </div>
 
             <div className="flex flex-wrap gap-2 mb-4 items-center">
@@ -444,9 +459,11 @@ export default function BillingPage() {
                   <SelectItem value="NCMB">NC MiPyme B</SelectItem>
                   <SelectItem value="NDA">ND A</SelectItem>
                   <SelectItem value="NDB">ND B</SelectItem>
+                  <SelectItem value="NDC">ND C</SelectItem>
                   <SelectItem value="NDT">ND T</SelectItem>
                   <SelectItem value="NDM">ND MiPyme A</SelectItem>
                   <SelectItem value="NDMB">ND MiPyme B</SelectItem>
+                  {[...NON_FISCAL_TIPOS_SET].map(value => <SelectItem key={value} value={value}>{TIPO_LABELS[value]?.nombre || value}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Select value={filtroArea || "__all__"} onValueChange={(v) => setFiltroArea(v === "__all__" ? "" : v)}>
@@ -505,7 +522,7 @@ export default function BillingPage() {
                         <div className="text-muted-foreground mt-0.5">
                           Factura original {nc.original_tipo_comprobante} {padNum(nc.original_punto_venta, 4)}-{padNum(nc.original_numero, 8)} · ${fPeso(nc.monto_total)}
                         </div>
-                        {!creditTypeForInvoice(nc.original_tipo_comprobante)&&<p className="mt-1 text-amber-800 dark:text-amber-200">El original es un comprobante interno o no verificable como factura fiscal. Requiere revisión antes de conciliar; no emitir otra NC.</p>}
+                        {!creditTypeForInvoice(nc.original_tipo_comprobante)&&!creditTypeForDebitNote(nc.original_tipo_comprobante)&&<p className="mt-1 text-amber-800 dark:text-amber-200">El original es un comprobante interno o no verificable como factura fiscal. Requiere revisión antes de conciliar; no emitir otra NC.</p>}
                         {getReconciliationError(nc) && (
                           <div className="text-amber-800 dark:text-amber-200 mt-1">{getReconciliationError(nc)}</div>
                         )}
@@ -520,11 +537,11 @@ export default function BillingPage() {
                         variant="outline"
                         className="shrink-0 border-amber-400 text-amber-900 hover:bg-amber-100 dark:text-amber-100"
                         onClick={() => reconcileCreditNoteMutation.mutate(Number(nc.id))}
-                        disabled={reconcileCreditNoteMutation.isPending||!creditTypeForInvoice(nc.original_tipo_comprobante)}
+                        disabled={reconcileCreditNoteMutation.isPending||!creditTypeForInvoice(nc.original_tipo_comprobante)&&!creditTypeForDebitNote(nc.original_tipo_comprobante)}
                         data-testid={`btn-reconcile-credit-note-${nc.id}`}
                       >
                         <RefreshCw className={`w-3.5 h-3.5 mr-1 ${reconcileCreditNoteMutation.isPending ? "animate-spin" : ""}`} />
-                        {creditTypeForInvoice(nc.original_tipo_comprobante)?'Reintentar y conciliar':'Revisión requerida'}
+                        {creditTypeForInvoice(nc.original_tipo_comprobante)||creditTypeForDebitNote(nc.original_tipo_comprobante)?'Reintentar y conciliar':'Revisión requerida'}
                       </Button>
                     </div>
                   ))}
@@ -619,7 +636,7 @@ export default function BillingPage() {
                                     <Badge variant="outline" className="text-xs text-amber-800 border-amber-400 bg-amber-50 dark:bg-amber-950/20">
                                       <AlertTriangle className="w-3 h-3 mr-1" />Pendiente de conciliar
                                     </Badge>
-                                    <div className="text-[10px] text-amber-700 dark:text-amber-300">{f.tipo_comprobante?.startsWith("NC") ? "No emitir otra NC" : f.group_id ? "Vinculación con el grupo pendiente" : "Revisión de la operación pendiente"}</div>
+                                    <div className="text-[10px] text-amber-700 dark:text-amber-300">{f.tipo_comprobante?.startsWith("NC") ? "No emitir otra NC" : f.group_id ? "Vinculación con el grupo pendiente" : f.restaurant_order_id ? "Revisión administrativa de Caja" : "Revisión de la operación pendiente"}</div>
                                     {getReconciliationError(f) && (
                                       <div className="text-[10px] text-amber-700 dark:text-amber-300">{getReconciliationError(f)}</div>
                                     )}
@@ -651,6 +668,14 @@ export default function BillingPage() {
                                       <Pencil className="w-3.5 h-3.5" />
                                     </Button>
                                   )}
+                                  {!!creditTypeForDebitNote(f.tipo_comprobante) && ["emitida", "parcial", "registrada"].includes(f.estado) && <>
+                                    <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Editar Nota de Débito" aria-label="Editar Nota de Débito" data-testid={`btn-editar-${f.id}`} onClick={() => setDebitNoteAction({ id: f.id, action: "edit" })}>
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </Button>
+                                    {f.estado !== "registrada" && <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-destructive" title="Anular Nota de Débito mediante Nota de Crédito" aria-label="Anular Nota de Débito" data-testid={`btn-annul-debit-${f.id}`} onClick={() => setDebitNoteAction({ id: f.id, action: "annul" })}>
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </Button>}
+                                  </>}
                                   {f.tipo_comprobante?.startsWith("NC") && f.reserva_id && f.estado === "emitida" && !isInvoiceReconciliationPending(f) && canReviewCreditNoteAccount(f) && (
                                     <Button variant="ghost" size="sm" title="Revisar y recuperar descuento en cuenta corriente"
                                       disabled={reconcileCreditNoteMutation.isPending}
@@ -814,6 +839,7 @@ export default function BillingPage() {
 
       {showNC !== null && <NotaCreditoDialog invoiceId={showNC} onClose={() => setShowNC(null)} />}
       {showEdit !== null && <EditarComprobanteDialog invoiceId={showEdit} onClose={() => setShowEdit(null)} />}
+      {debitNoteAction && <DebitNoteActionDialog key={`${debitNoteAction.id}-${debitNoteAction.action}`} invoiceId={debitNoteAction.id} action={debitNoteAction.action} onClose={() => setDebitNoteAction(null)} />}
     </div>
   );
 }
@@ -828,7 +854,9 @@ type Item = {
   subtotalNeto: number;
   subtotal: number;
   /** Origen elegido en el catálogo del Centro de Comprobantes. */
-  catalogItem?: { source: "accommodation" | "restaurant" | "spa"; id: string };
+  catalogItem?: { source: "accommodation" | "charge_type" | "restaurant" | "spa"; id: string };
+  /** Descripción manual elegida explícitamente, sin vínculo con el catálogo. */
+  conceptoLibre?: boolean;
   /** Tratamiento de spa_treatments elegido desde "Agregar desde catálogo" —
    * permite registrar la venta como turno vendido pendiente de agendar. */
   spaTreatmentId?: string;
@@ -880,6 +908,31 @@ type GroupPaymentDestinationPreview = {
   available: number;
 };
 
+function invoiceValidationField(key: string) {
+  const fields: Record<string, { label: string; selector: string }> = {
+    recipientEntity: { label: "Receptor", selector: '[data-testid="input-entity-search"]' },
+    razonSocial: { label: "Nombre / Razón social", selector: '[data-testid="input-razon-social"], [data-testid="input-guest-last-name"]' },
+    domicilio: { label: "Domicilio", selector: '[data-testid="input-domicilio"]' },
+    dni: { label: "DNI", selector: '[data-testid="input-dni"]' },
+    saveRecipient: { label: "Guardar cliente", selector: '[data-testid="save-recipient-first-name"], [data-testid="save-recipient-type"]' },
+    cuit: { label: "CUIT", selector: '[data-testid="input-cuit"]' },
+    condicionIva: { label: "Condición IVA", selector: '[data-testid="select-condicion-iva"]' },
+    centerPayments: { label: "Cobros", selector: '[data-testid="center-amount-0"]' },
+    ccEntity: { label: "Cuenta corriente", selector: '[data-testid="select-cc-entity-id"]' },
+  };
+  if (fields[key]) return fields[key];
+  const row = /^(desc|catalog|precio|gift_beneficiary|gift_expiry)_(\d+)$/.exec(key);
+  if (row) {
+    const labels: Record<string, string> = { desc: "Descripción", catalog: "Concepto", precio: "Precio", gift_beneficiary: "Beneficiario", gift_expiry: "Vencimiento" };
+    const target = row[1] === "precio" ? `[data-testid="item-price-${row[2]}"]`
+      : row[1] === "gift_beneficiary" ? `#item-gift-beneficiary-${row[2]}`
+      : row[1] === "gift_expiry" ? `#item-gift-expires-${row[2]}`
+      : `[data-testid="item-description-${row[2]}"]`;
+    return { label: `${labels[row[1]]} del ítem ${Number(row[2]) + 1}`, selector: target };
+  }
+  return { label: "Datos del comprobante", selector: "" };
+}
+
 /**
  * Renders EmitirFacturaDialog's form content either as a real modal (default,
  * unchanged behavior) or inline with no Dialog chrome, so the exact same
@@ -887,16 +940,17 @@ type GroupPaymentDestinationPreview = {
  * page's own layout (the unified Centro de Comprobantes). Only the wrapper
  * changes; nothing about what is inside `children` is touched.
  */
-function FacturaFormShell({ embedded, open, onOpenChange, title, children }: {
+function FacturaFormShell({ embedded, open, onOpenChange, title, children, contentRef }: {
   embedded?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: React.ReactNode;
   children: React.ReactNode;
+  contentRef?: React.Ref<HTMLDivElement>;
 }) {
   if (embedded) {
     return (
-      <div className="space-y-4" data-testid="emitir-factura-embedded">
+      <div ref={contentRef} className="space-y-4" data-testid="emitir-factura-embedded">
         <h2 className="text-lg font-semibold leading-none tracking-tight">{title}</h2>
         {children}
       </div>
@@ -904,7 +958,7 @@ function FacturaFormShell({ embedded, open, onOpenChange, title, children }: {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto">
+      <DialogContent ref={contentRef} className="max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         {children}
       </DialogContent>
@@ -983,7 +1037,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
    * as real overlays in both modes.
    */
   embedded?: boolean;
-  /** Centro de Comprobantes: exigir ficha elegida o Consumidor Final explícito. */
+  /** Centro de Comprobantes: receptor explícito, catálogo y cobros conciliados. */
   requireLinkedRecipient?: boolean;
 }) {
   const { toast } = useToast();
@@ -1004,6 +1058,8 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   const [items, setItems] = useState<Item[]>([newItem()]);
   const [catalogPickerOpen, setCatalogPickerOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogArea, setCatalogArea] = useState<CatalogArea>(() => defaultCatalogArea(cashArea));
+  useEffect(() => { setCatalogArea(defaultCatalogArea(cashArea)); }, [cashArea]);
   // Buscador de catálogo propio de cada renglón — a diferencia del botón único
   // "Agregar desde catálogo" (que agrega o completa la primera fila vacía), deja
   // buscar y cambiar el concepto de una fila puntual sin tener que quitarla y
@@ -1015,11 +1071,32 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   // Track the billing entity so we can update its address if the user edits domicilio
   const [selectedEntityInfo, setSelectedEntityInfo] = useState<{ type: "guest" | "company" | "agency"; id: string } | null>(null);
   const [manualConsumerFinal, setManualConsumerFinal] = useState(false);
+  const [occasionalRecipient, setOccasionalRecipient] = useState(false);
+  const [saveOccasional, setSaveOccasional] = useState(false);
+  const [saveRecipientType, setSaveRecipientType] = useState<"company" | "guest">("company");
+  const [saveFirstName, setSaveFirstName] = useState("");
+  const [saveLastName, setSaveLastName] = useState("");
+  const occasionalSave: OccasionalRecipientSave | undefined = !saveOccasional ? undefined
+    : saveRecipientType === "company" ? { type: "company" } : { type: "guest", firstName: saveFirstName, lastName: saveLastName };
+
   const originalDomicilioRef = useRef<string>("");
   const [puntoVentaNum, setPuntoVentaNum] = useState("");
   const [entitySearch, setEntitySearch] = useState("");
   const [showEntityDropdown, setShowEntityDropdown] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const invoiceFormRef = useRef<HTMLDivElement>(null);
+  const validationSummaryRef = useRef<HTMLDivElement>(null);
+  const [validationFocus, setValidationFocus] = useState<{ key: string; attempt: number } | null>(null);
+  function focusInvalidField(key: string) {
+    const selector = invoiceValidationField(key).selector;
+    const field = selector ? invoiceFormRef.current?.querySelector<HTMLElement>(selector) : null;
+    const target = field || validationSummaryRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }
+  useEffect(() => {
+    if (validationFocus) focusInvalidField(validationFocus.key);
+  }, [validationFocus]);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showDuplicateAmountConfirm, setShowDuplicateAmountConfirm] = useState(false);
   const [duplicateAmountWarnings, setDuplicateAmountWarnings] = useState<string[]>([]);
@@ -1055,13 +1132,14 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     // El buscador ofrece huésped en las tres formas de este diálogo (label dice
     // "Buscar empresa, agencia o huésped"), no solo en Centro de Comprobantes.
     enabled: open && entitySearch.trim().length >= 2,
+    select: data => data.filter(isSelectableGuest),
   });
 
-  // Catálogo de ítems para "Agregar desde catálogo" — se ofrecen las tres
-  // fuentes siempre, sin importar cashArea: una factura de recepción a
-  // menudo también lleva un consumo de restaurant o un tratamiento de spa
-  // (y viceversa), así que restringir por área solo obligaba a cargarlos a
-  // mano. Agrupado por origen para que quede claro de dónde sale cada ítem.
+  // Keep every source available; the selected operating area only sets the
+  // initial catalog filter. Browsing another area never changes cashArea.
+  const { data: chargeTypesData = [] } = useQuery<ChargeType[]>({
+    queryKey: ["/api/charge-types"], enabled: open,
+  });
   const { data: menuItemsData = [] } = useQuery<any[]>({
     queryKey: ["/api/restaurant/menu/items"],
     enabled: open,
@@ -1078,26 +1156,30 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     enabled: open,
   });
   const skuByInventoryId = new Map(inventoryCatalogData.map((item: any) => [String(item.id), String(item.sku || "")]));
-  type CatalogItem = { id: string; source: "accommodation" | "restaurant" | "spa"; descripcion: string; precioUnitario: number; codigo?: string; spaTreatmentId?: string };
-  const catalogGroups: { label: string; options: CatalogItem[] }[] = [
-    { label: "Alojamiento", options: [{ id: "alojamiento", source: "accommodation" as const, descripcion: "Alojamiento en Hotel Maran", precioUnitario: 0 }] },
+  type CatalogItem = SaleCatalogOption;
+  const compareCatalogNames = (a: CatalogItem, b: CatalogItem) => (a.label || a.descripcion).localeCompare(b.label || b.descripcion, "es", { sensitivity: "base", numeric: true });
+  const catalogGroups: SaleCatalogGroup[] = [
+    { label: "Alojamiento", area: "recepcion" as const, options: [{ id: "alojamiento", source: "accommodation" as const, descripcion: "Alojamiento en Hotel Maran", precioUnitario: 0 }] },
     {
-      label: "Restaurant (Café Justo)",
-      options: menuItemsData
-        .filter((m: any) => m.isAvailable !== "false" && m.isActive !== "false")
+      label: "Cargos de habitación", area: "recepcion" as const,
+      options: chargeTypesData.filter(preset => preset.active !== false)
+        .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.label.localeCompare(b.label, "es", { sensitivity: "base", numeric: true }))
+        .map(preset => ({ id: preset.id, source: "charge_type" as const, label: preset.label, descripcion: preset.description,
+          precioUnitario: preset.allowPriceEdit ? 0 : Number(preset.defaultAmount) || 0, variable: preset.allowPriceEdit, referencePrice: Number(preset.defaultAmount) || 0 })),
+    },
+    {
+      label: "Restaurant (Café Justo)", area: "restaurant" as const,
+      options: menuItemsData.filter((m: any) => m.isAvailable !== "false" && m.isActive !== "false")
         .map((m: any) => ({ id: m.id, source: "restaurant" as const, descripcion: m.name, precioUnitario: parseFloat(m.price) || 0,
-          codigo: skuByInventoryId.get(String(m.inventoryItemId)) || undefined })),
+          codigo: skuByInventoryId.get(String(m.inventoryItemId)) || undefined })).sort(compareCatalogNames),
     },
     {
-      label: "Spa",
-      // spaTreatmentId (no solo id, que acá coincide) deja explícito que esta
-      // es la única fuente del catálogo que registra "turno vendido" al elegirse.
-      options: spaTreatmentsData
-        .filter((t: any) => t.isActive !== "false")
-        .map((t: any) => ({ id: t.id, source: "spa" as const, descripcion: t.name, precioUnitario: parseFloat(t.price) || 0, spaTreatmentId: t.id })),
+      label: "Spa", area: "spa" as const,
+      options: spaTreatmentsData.filter((t: any) => t.isActive !== "false")
+        .map((t: any) => ({ id: t.id, source: "spa" as const, descripcion: t.name, precioUnitario: parseFloat(t.price) || 0, spaTreatmentId: t.id })).sort(compareCatalogNames),
     },
-  ].filter(g => g.options.length > 0);
-  const catalogOptions: CatalogItem[] = catalogGroups.flatMap(g => g.options);
+  ].filter(group => group.options.length > 0);
+  const catalogOptions: CatalogItem[] = catalogGroups.flatMap(group => group.options);
 
   const entityResults: any[] = entitySearch.length >= 2
     ? [
@@ -1239,7 +1321,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     // Track the entity so we can update its address if domicilio is edited
     const eType: "guest" | "company" | "agency" = entity._type === "Huésped" ? "guest" : entity._type === "Agencia" ? "agency" : "company";
     setSelectedEntityInfo({ type: eType, id: entity.id });
-    setManualConsumerFinal(false);
+    setManualConsumerFinal(false); setOccasionalRecipient(false); setSaveOccasional(false);
     if (isFacturaARecipient(condVal) || ["Monotributista", "Exento"].includes(condVal)) {
       // Responsable Inscripto may only receive FA/MiPyme A (never FB),
       // regardless of whether CUIT is present yet — a missing CUIT surfaces
@@ -1272,8 +1354,12 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
 
   function validateForm(): Record<string, string> {
     const errs: Record<string, string> = {};
-    if (requireLinkedRecipient && !selectedEntityInfo && !(manualConsumerFinal && (tipo === "FB" || tipo === "FMB"))) {
-      errs.recipientEntity = "Elegí una ficha de Empresa, Agencia o Huésped; para Factura B también podés usar Consumidor Final.";
+    if (requireLinkedRecipient && !selectedEntityInfo && !occasionalRecipient && !(manualConsumerFinal && (tipo === "FB" || tipo === "FMB"))) {
+      errs.recipientEntity = "Seleccioná una ficha de Empresa, Agencia o Huésped, o elegí Cliente ocasional para ingresar sus datos sin crear una ficha. Para Factura B también podés usar Consumidor Final.";
+    }
+    if (requireLinkedRecipient && occasionalRecipient) {
+      const error = occasionalRecipientError({ razonSocial, cuit, dni, condicionIva, domicilio }, occasionalSave);
+      if (error) errs[error.field] = error.message;
     }
     if (!razonSocial.trim()) errs.razonSocial = "Requerido";
     if (tipo === "FA") {
@@ -1290,7 +1376,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     }
     items.forEach((it, i) => {
       if (!it.descripcion.trim()) errs[`desc_${i}`] = "Descripción requerida";
-      if (requireLinkedRecipient && !it.catalogItem) errs[`catalog_${i}`] = "Elegí el concepto desde el catálogo antes de revisar.";
+      if (requireLinkedRecipient && !it.catalogItem && !it.conceptoLibre) errs[`catalog_${i}`] = "Elegí un concepto del catálogo o usá Concepto libre antes de revisar.";
       if (it.precioUnitario === 0) errs[`precio_${i}`] = "Precio debe ser distinto de 0";
       if (it.giftBeneficiaryName !== undefined && !it.giftBeneficiaryName.trim()) {
         errs[`gift_beneficiary_${i}`] = "Nombre del beneficiario requerido";
@@ -1321,6 +1407,26 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
 
   function newItem(): Item {
     return { descripcion: "", cantidad: 1, precioUnitario: 0, alicuotaIva: (tipo === "FC" || tipo === "FT") ? "no_gravado" : "21", subtotalNeto: 0, subtotal: 0 };
+  }
+
+  function addFreeItem() {
+    const emptyIdx = items.findIndex(it => !it.descripcion.trim() && it.precioUnitario === 0);
+    setItems(prev => {
+      const item = { ...newItem(), conceptoLibre: true };
+      return emptyIdx < 0 ? [...prev, item] : prev.map((it, i) => i === emptyIdx ? item : it);
+    });
+    if (emptyIdx >= 0) setFieldErrors(p => ({ ...p, [`catalog_${emptyIdx}`]: "" }));
+  }
+
+  function changeItemMode(idx: number, free: boolean) {
+    // Un concepto manual no debe conservar vínculos de venta ni de regalo SPA.
+    setItems(prev => prev.map((item, i) => i === idx ? {
+      ...item, conceptoLibre: free, descripcion: free ? item.descripcion : "",
+      catalogItem: undefined, spaTreatmentId: undefined,
+      giftBeneficiaryName: undefined, giftExpiresAt: undefined,
+    } : item));
+    setFieldErrors(p => ({ ...p, [`catalog_${idx}`]: "", [`desc_${idx}`]: "", [`gift_beneficiary_${idx}`]: "", [`gift_expiry_${idx}`]: "" }));
+    if (!free) setRowCatalogPickerOpen(idx);
   }
 
   function recalcForTipo(nextTipo: string, prevTipo?: string) {
@@ -1373,8 +1479,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     });
   }
 
-  // Elegir un ítem del catálogo (alojamiento fijo / carta de restaurant / tratamientos
-  // de spa, según cashArea) rellena la primera fila vacía en vez de siempre agregar una
+  // Elegir un ítem del catálogo (alojamiento, cargos de habitación, carta o SPA) rellena la primera fila vacía en vez de siempre agregar una
   // nueva — así el renglón inicial en blanco no queda huérfano cuando el usuario
   // elige del catálogo sin haber tocado nada todavía.
   function addCatalogItem(option: CatalogItem) {
@@ -1486,11 +1591,32 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     };
   };
 
+  const advanceRecovery = useRegisteredAdvanceInvoiceRecovery(open, reservationId, paymentId);
+  const recoveredAdvanceRef = useRef<string | null>(null);
+  useEffect(() => {
+    const invoice = advanceRecovery.linkedInvoice;
+    if (!open || !invoice || advanceRecovery.busy || initializedOperationRef.current !== dialogOperationKey) return;
+    const key = `${dialogOperationKey}:${invoice.id}`;
+    if (recoveredAdvanceRef.current === key) return;
+    recoveredAdvanceRef.current = key;
+    queryClient.invalidateQueries({ queryKey: ["/api/payments"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
+    toast({ title: "Factura recuperada", description: "Se vinculó el comprobante existente al anticipo, sin volver a emitir ni cobrar." });
+    onSuccess?.(invoice);
+    onClose(); resetForm();
+  }, [advanceRecovery.linkedInvoice, advanceRecovery.busy, open, dialogOperationKey]);
+
   const mutation = useMutation({
     mutationFn: (body: any) => apiRequest("POST", "/api/billing/invoices", body),
-    onSuccess: async (res: any) => {
+    onMutate: () => dialogOperationKey,
+    onSuccess: async (res: any, _body, scope) => {
       const data = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
+      if (_body.saveOccasionalRecipient) {
+        queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+        queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith("/api/guests") });
+      }
+      if (scope !== initializedOperationRef.current) return;
       queryClient.invalidateQueries({ queryKey: ["/api/account-movements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/billing/group-cash-information/pending"] });
       const groupCashInformationError = groupId && data.cashMovementError;
@@ -1670,13 +1796,17 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
         onClose(); resetForm();
       }
     },
-    onError: async (e: any) => {
+    onError: async (e: any, _body, scope) => {
+      if (scope !== initializedOperationRef.current) return;
       toast({ title: "Error", description: parseApiError(e), variant: "destructive" });
+      if (paymentId && reservationId) advanceRecovery.refresh();
       if (requireLinkedRecipient) await queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] });
     },
   });
 
   function resetForm() {
+    setCatalogArea(defaultCatalogArea(cashArea)); setCatalogPickerOpen(false); setRowCatalogPickerOpen(null);
+    setCatalogSearch(""); setRowCatalogSearch("");
     centerAttemptRef.current = null;
     // Respect a caller-restricted tipo list (e.g. the Centro de Comprobantes
     // locking a single tipo already chosen in its selector) instead of always
@@ -1686,13 +1816,14 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
     setGuestFirstName(""); setGuestLastName("");
     setCondicionIva("Consumidor Final"); setDomicilio(""); setItems([newItem()]);
     setPuntoVentaNum(""); setCashFormaPago("efectivo"); setCenterPaymentRows([{ id: 1, method: "efectivo", amount: "" }]); setCcEntityType("company"); setCcEntityId("");
-    setEntitySearch(""); setShowEntityDropdown(false); setFieldErrors({});
+    setEntitySearch(""); setShowEntityDropdown(false); setFieldErrors({}); setValidationFocus(null);
     setShowConfirm(false); setShowCloseWarning(false); setEmitted(false);
     setShowRecipientChangeWarning(false); setPendingEntity(null); setShowEntityChangeWarning(false);
     setLinkPending(false); setLinkError(false); setLinkRetrying(false); setEmittedInvoiceData(null);
     setGroupRecoveryReady(false);
     setSelectedEntityInfo(null); originalDomicilioRef.current = "";
-    setManualConsumerFinal(false);
+    setManualConsumerFinal(false); setOccasionalRecipient(false); setSaveOccasional(false);
+    setSaveRecipientType("company"); setSaveFirstName(""); setSaveLastName("");
     setShowDuplicateAmountConfirm(false); setDuplicateAmountWarnings([]); setDuplicateAmountAcknowledged(false);
     setRetencionTipo("iibb"); setRetencionMonto("");
   }
@@ -1856,9 +1987,15 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   }
 
   function handleSubmit() {
+    if (advanceRecovery.blocksEmission) return;
     const errs = validateForm();
     setFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
+    const firstError = Object.keys(errs)[0];
+    if (firstError) {
+      setValidationFocus(previous => ({ key: firstError, attempt: (previous?.attempt || 0) + 1 }));
+      return;
+    }
+    setValidationFocus(null);
     if (recipientHasChanges()) {
       setShowRecipientChangeWarning(true);
       return;
@@ -1867,6 +2004,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   }
 
   function handleConfirmEmit(saveRecipientProfile = false) {
+    if (advanceRecovery.blocksEmission) return;
     const resolvedGroupId = groupId || groupPaymentGroupId;
     const finalizedPaymentBody = groupPaymentDraft ? finalizedGroupPaymentBody({ items }) : null;
     if (groupPaymentDraft) {
@@ -1901,6 +2039,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
       cliente: { razonSocial, cuit: cuit || undefined, dni: dni || undefined, condicionIva, domicilio: domicilio || undefined },
       ...(requireLinkedRecipient ? { recipientMode: "centro_comprobantes", recipientConsumerFinal: manualConsumerFinal } : {}),
       ...(requireLinkedRecipient && selectedEntityInfo ? { recipientEntity: selectedEntityInfo } : {}),
+      ...(requireLinkedRecipient && occasionalRecipient ? { recipientOccasional: true, ...(occasionalSave ? { saveOccasionalRecipient: occasionalSave } : {}) } : {}),
       items,
       ...(paymentId ? { paymentId } : {}),
       ...(reservationId ? { reservaId: reservationId } : {}),
@@ -1974,11 +2113,13 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   return (
     <>
     <FacturaFormShell
+      contentRef={invoiceFormRef}
       embedded={embedded}
       open={open}
       onOpenChange={o => { if (!o) handleClose(); }}
       title={linkPending ? ((groupId || groupPaymentGroupId) ? "Vinculando factura al folio del grupo…" : "Vinculando factura al pago…") : linkError ? "Factura emitida — vínculo pendiente" : showConfirm ? "Revisar y confirmar" : "Emitir comprobante"}
     >
+        <RegisteredAdvanceInvoiceStatus recovery={advanceRecovery} />
 
         {linkPending ? (
           <div className="space-y-4 py-2">
@@ -2149,6 +2290,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                   </div>
                 </div>
               )}
+              {occasionalRecipient && <p className="text-xs text-muted-foreground" data-testid="occasional-recipient-confirmation">Cliente ocasional · {saveOccasional ? `Guardar en ${saveRecipientType === "company" ? "Empresas y organizaciones" : "Huéspedes"} al emitir` : "Sin guardar una ficha"}</p>}
               <div className="space-y-1">
                 {items.map((it, i) => (
                   <div key={i} className="flex justify-between text-sm">
@@ -2212,7 +2354,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                   }
                   handleConfirmEmit(recipientHasChanges());
                 }}
-                disabled={mutation.isPending}
+                disabled={mutation.isPending || advanceRecovery.blocksEmission}
                 data-testid="btn-confirmar-emitir"
               >
                 {mutation.isPending
@@ -2375,14 +2517,33 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
             </div>
             {requireLinkedRecipient && (
               <div className="space-y-1">
+                <Button type="button" variant={occasionalRecipient ? "secondary" : "outline"} size="sm" onClick={() => {
+                  setOccasionalRecipient(true); setManualConsumerFinal(false); setSaveOccasional(false);
+                  if (selectedEntityInfo || manualConsumerFinal) { setRazonSocial(""); setCuit(""); setDni(""); setDomicilio(""); setCondicionIva("Consumidor Final"); }
+                  setSelectedEntityInfo(null); setEntitySearch(""); setShowEntityDropdown(false); setFieldErrors({});
+                }} data-testid="button-cliente-ocasional">Cliente ocasional</Button>
                 {(tipo === "FB" || tipo === "FMB") && (
                   <Button type="button" variant="outline" size="sm" onClick={() => {
-                    setManualConsumerFinal(true); setSelectedEntityInfo(null);
+                    setManualConsumerFinal(true); setSelectedEntityInfo(null); setOccasionalRecipient(false); setSaveOccasional(false);
                     setRazonSocial("Consumidor Final"); setCuit(""); setDni(""); setDomicilio("");
                     setCondicionIva("Consumidor Final"); setFieldErrors({});
                     setEntitySearch(""); setShowEntityDropdown(false);
                   }} data-testid="button-consumidor-final">Usar Consumidor Final</Button>
                 )}
+                {occasionalRecipient && <div className="space-y-2 rounded-md border p-3" data-testid="occasional-recipient-options">
+                  <p className="text-xs text-muted-foreground">Ingresá los datos fiscales. Se conservarán en la factura sin crear una ficha. Para Cuenta Corriente, seleccioná una ficha guardada.</p>
+                  <div className="flex items-center gap-2"><Checkbox id="save-occasional-recipient" checked={saveOccasional} onCheckedChange={value => setSaveOccasional(value === true)} data-testid="checkbox-save-occasional" /><Label htmlFor="save-occasional-recipient" className="text-sm">Guardar también como cliente</Label></div>
+                  {saveOccasional && <>
+                    <Label htmlFor="save-recipient-type" className="text-xs">Guardar en</Label>
+                    <select id="save-recipient-type" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={saveRecipientType} onChange={e => setSaveRecipientType(e.target.value as "company" | "guest")} data-testid="save-recipient-type"><option value="company">Empresas y organizaciones</option><option value="guest">Huéspedes</option></select>
+                    {saveRecipientType === "guest" && <div className="grid grid-cols-2 gap-2">
+                      <Input aria-label="Nombre para guardar al huésped" placeholder="Nombre" value={saveFirstName} onChange={e => setSaveFirstName(e.target.value)} data-testid="save-recipient-first-name" />
+                      <Input aria-label="Apellido para guardar al huésped" placeholder="Apellido" value={saveLastName} onChange={e => setSaveLastName(e.target.value)} data-testid="save-recipient-last-name" />
+                    </div>}
+                    <p className="text-xs text-muted-foreground">Se guardará al confirmar la emisión. Una ficha existente compatible se reutiliza; sus datos no se modifican.</p>
+                    {fieldErrors.saveRecipient && <p className="text-xs text-red-500">{fieldErrors.saveRecipient}</p>}
+                  </>}
+                </div>}
                 {selectedEntityInfo && <p className="text-xs text-muted-foreground" data-testid="recipient-linked">Ficha vinculada: {selectedEntityInfo.type === "guest" ? "Huésped" : selectedEntityInfo.type === "company" ? "Empresa" : "Agencia"}</p>}
                 {fieldErrors.recipientEntity && <p className="text-xs text-red-500" data-testid="recipient-entity-error">{fieldErrors.recipientEntity}</p>}
               </div>
@@ -2406,9 +2567,9 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
               )}
               {fieldErrors.razonSocial && <p className="text-xs text-red-500">{fieldErrors.razonSocial}</p>}
             </div>
-            {isFA ? (
+            {occasionalRecipient || isFA || condicionIva.trim().toLowerCase() === "exento" ? (
               <div className="space-y-1">
-                <Label className="text-xs">CUIT *</Label>
+                <Label className="text-xs">{isFA ? "CUIT *" : "CUIT del receptor"}</Label>
                 <Input readOnly={requireLinkedRecipient && !!selectedEntityInfo} value={cuit} onChange={e => { const d = e.target.value.replace(/\D/g, "").slice(0, 11); const f = d.length <= 2 ? d : d.length <= 10 ? `${d.slice(0,2)}-${d.slice(2)}` : `${d.slice(0,2)}-${d.slice(2,10)}-${d[10]}`; setCuit(f); if (fieldErrors.cuit) setFieldErrors(p => ({ ...p, cuit: "" })); }} placeholder="XX-XXXXXXXX-X" data-testid="input-cuit" className={fieldErrors.cuit ? "border-red-500" : ""} />
                 {fieldErrors.cuit && <p className="text-xs text-red-500">{fieldErrors.cuit}</p>}
                 {initialValues?.documentType && dni && <p className="text-[11px] text-muted-foreground">{initialValues.documentType}: {dni}</p>}
@@ -2416,6 +2577,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
             ) : (
               <div className="space-y-1"><Label className="text-xs">{initialValues?.documentType || "DNI"} (opcional)</Label><Input readOnly={requireLinkedRecipient && !!selectedEntityInfo} value={dni} onChange={e => setDni(e.target.value)} placeholder="00000000" data-testid="input-dni" /></div>
             )}
+            {occasionalRecipient && <div className="space-y-1"><Label className="text-xs">DNI (opcional si informás CUIT)</Label><Input value={dni} onChange={e => setDni(e.target.value.replace(/\D/g, "").slice(0, 8))} data-testid="input-dni" placeholder="00000000" />{fieldErrors.dni && <p className="text-xs text-red-500">{fieldErrors.dni}</p>}</div>}
             <div className="space-y-1">
               <Label className="text-xs">Condición IVA</Label>
               {lockCondicionIva || (requireLinkedRecipient && !!selectedEntityInfo && !!condicionIva) ? (
@@ -2465,9 +2627,9 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
           <p className="text-xs text-muted-foreground">Estos importes descuentan lo pendiente de facturar en la habitación y en el grupo.</p>
         </div>}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Label className="text-sm font-semibold">Ítems</Label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {!hideAddItems && !lockItems && catalogOptions.length > 0 && (
                 <Popover open={catalogPickerOpen} onOpenChange={(o) => { setCatalogPickerOpen(o); if (!o) setCatalogSearch(""); }}>
                   <PopoverTrigger asChild>
@@ -2476,62 +2638,29 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent className="w-80 p-0 z-[100] pointer-events-auto" align="end">
-                    <Command shouldFilter={false}>
-                      <CommandInput
-                        placeholder="Buscar por nombre o código..."
-                        value={catalogSearch}
-                        onValueChange={setCatalogSearch}
-                        data-testid="input-catalog-search"
-                      />
-                      <CommandList>
-                        <CommandEmpty>Sin resultados.</CommandEmpty>
-                        {catalogGroups.map(group => {
-                          const term = catalogSearch.trim().toLowerCase();
-                          const matches = term
-                            ? group.options.filter(o => o.descripcion.toLowerCase().includes(term) || o.codigo?.toLowerCase().includes(term))
-                            : group.options;
-                          if (matches.length === 0) return null;
-                          return (
-                            <CommandGroup key={group.label} heading={group.label}>
-                              {matches.slice(0, 50).map(o => (
-                                <CommandItem
-                                  key={o.id}
-                                  value={o.id}
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onSelect={() => {
-                                    addCatalogItem(o);
-                                    setCatalogPickerOpen(false);
-                                    setCatalogSearch("");
-                                  }}
-                                  data-testid={`catalog-item-${o.id}`}
-                                >
-                                  <span className="min-w-0 flex-1 break-words">{o.descripcion}
-                                    {o.codigo && <span className="block text-xs text-muted-foreground">Código: {o.codigo}</span>}
-                                  </span>
-                                  {o.precioUnitario > 0 && (
-                                    <span className="text-xs text-muted-foreground ml-2">${fPeso(o.precioUnitario)}</span>
-                                  )}
-                                </CommandItem>
-                              ))}
-                            </CommandGroup>
-                          );
-                        })}
-                      </CommandList>
-                    </Command>
+                    <BillingCatalogPicker groups={catalogGroups} area={catalogArea} onAreaChange={setCatalogArea} search={catalogSearch} onSearchChange={setCatalogSearch} onSelect={option => {
+                      addCatalogItem(option); setCatalogPickerOpen(false); setCatalogSearch("");
+                    }} />
                   </PopoverContent>
                 </Popover>
               )}
               {!requireLinkedRecipient && !hideAddItems && !lockItems && <Button variant="outline" size="sm" onClick={() => setItems(p => [...p, newItem()])} data-testid="btn-add-item"><Plus className="w-3.5 h-3.5 mr-1" /> Agregar ítem</Button>}
+              {requireLinkedRecipient && !hideAddItems && !lockItems && <Button type="button" variant="outline" size="sm" onClick={addFreeItem} data-testid="btn-add-free-item"><Plus className="w-3.5 h-3.5 mr-1" /> Concepto libre</Button>}
             </div>
           </div>
-          <div className="text-xs text-muted-foreground">{isFA ? "Ingrese precios sin IVA (neto)" : isFC ? "Factura C: no discrimina IVA. Ingrese el precio final (el neto es igual al total)." : "Ingrese precios con IVA incluido"}</div>
+          <div className="text-xs text-muted-foreground">{isFC ? "Factura C: no discrimina IVA. Ingrese el precio final (el neto es igual al total)." : "Ingrese precios con IVA incluido"}</div>
           <div className="space-y-2">
             {items.map((item, idx) => (
               <div key={idx} className="border rounded-lg p-3 space-y-2" data-testid={`item-row-${idx}`}>
                 <div className="grid grid-cols-12 gap-2">
-                  <div className="col-span-6 space-y-1">
-                    <Label className="text-xs">Descripción *</Label>
-                    {requireLinkedRecipient && !lockItems && catalogOptions.length > 0 ? (
+                  <div className="col-span-12 sm:col-span-6 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <Label className="text-xs" htmlFor={`item-description-input-${idx}`}>Descripción *</Label>
+                      {requireLinkedRecipient && !lockItems && <Button type="button" variant="ghost" size="sm" className="h-auto p-0 text-xs text-primary underline" onClick={() => changeItemMode(idx, !item.conceptoLibre)} data-testid={`item-mode-${idx}`}>
+                        {item.conceptoLibre ? "Elegir del catálogo" : "Usar concepto libre"}
+                      </Button>}
+                    </div>
+                    {requireLinkedRecipient && !item.conceptoLibre && !lockItems && catalogOptions.length > 0 ? (
                       <Popover open={rowCatalogPickerOpen === idx} onOpenChange={o => { setRowCatalogPickerOpen(o ? idx : null); if (!o) setRowCatalogSearch(""); }}>
                         <PopoverTrigger asChild>
                           <Button
@@ -2546,63 +2675,25 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-80 p-0 z-[100] pointer-events-auto" align="start">
-                          <Command shouldFilter={false}>
-                            <CommandInput
-                              placeholder="Buscar por nombre o código..."
-                              value={rowCatalogSearch}
-                              onValueChange={setRowCatalogSearch}
-                              data-testid={`input-item-catalog-search-${idx}`}
-                            />
-                            <CommandList>
-                              <CommandEmpty>Sin resultados.</CommandEmpty>
-                              {catalogGroups.map(group => {
-                                const term = rowCatalogSearch.trim().toLowerCase();
-                                const matches = term
-                                  ? group.options.filter(o => o.descripcion.toLowerCase().includes(term) || o.codigo?.toLowerCase().includes(term))
-                                  : group.options;
-                                if (matches.length === 0) return null;
-                                return (
-                                  <CommandGroup key={group.label} heading={group.label}>
-                                    {matches.slice(0, 50).map(o => (
-                                      <CommandItem
-                                        key={o.id}
-                                        value={o.id}
-                                        onMouseDown={(e) => e.preventDefault()}
-                                        onSelect={() => {
-                                          selectCatalogItemForRow(idx, o);
-                                          setRowCatalogPickerOpen(null);
-                                          setRowCatalogSearch("");
-                                        }}
-                                        data-testid={`item-catalog-option-${idx}-${o.id}`}
-                                      >
-                                        <span className="min-w-0 flex-1 break-words">{o.descripcion}
-                                          {o.codigo && <span className="block text-xs text-muted-foreground">Código: {o.codigo}</span>}
-                                        </span>
-                                        {o.precioUnitario > 0 && (
-                                          <span className="text-xs text-muted-foreground ml-2">${fPeso(o.precioUnitario)}</span>
-                                        )}
-                                      </CommandItem>
-                                    ))}
-                                  </CommandGroup>
-                                );
-                              })}
-                            </CommandList>
-                          </Command>
+                          <BillingCatalogPicker groups={catalogGroups} area={catalogArea} onAreaChange={setCatalogArea} search={rowCatalogSearch} onSearchChange={setRowCatalogSearch} rowIndex={idx} onSelect={option => {
+                            selectCatalogItemForRow(idx, option); setRowCatalogPickerOpen(null); setRowCatalogSearch("");
+                          }} />
                         </PopoverContent>
                       </Popover>
                     ) : (
-                      <Input data-testid={`item-description-${idx}`} readOnly={requireLinkedRecipient} value={item.descripcion} onChange={e => { updateItem(idx, "descripcion", e.target.value); if (fieldErrors[`desc_${idx}`]) setFieldErrors(p => ({ ...p, [`desc_${idx}`]: "" })); }} placeholder={requireLinkedRecipient ? "Elegí un concepto del catálogo" : "Hospedaje habitación..."} className={fieldErrors[`desc_${idx}`] || fieldErrors[`catalog_${idx}`] ? "border-red-500" : ""} />
+                      <Input id={`item-description-input-${idx}`} data-testid={`item-description-${idx}`} readOnly={requireLinkedRecipient && (!item.conceptoLibre || !!lockItems)} value={item.descripcion} onChange={e => { updateItem(idx, "descripcion", e.target.value); if (fieldErrors[`desc_${idx}`]) setFieldErrors(p => ({ ...p, [`desc_${idx}`]: "" })); }} placeholder={requireLinkedRecipient ? (item.conceptoLibre ? "Escribí el concepto a facturar" : "Elegí un concepto del catálogo") : "Hospedaje habitación..."} className={fieldErrors[`desc_${idx}`] || fieldErrors[`catalog_${idx}`] ? "border-red-500" : ""} />
                     )}
+                    {requireLinkedRecipient && item.conceptoLibre && <p className="text-xs text-muted-foreground">Se usa sólo en este comprobante; no se guarda en el catálogo.</p>}
                     {fieldErrors[`desc_${idx}`] && <p className="text-xs text-red-500">{fieldErrors[`desc_${idx}`]}</p>}
                     {fieldErrors[`catalog_${idx}`] && <p className="text-xs text-red-500" data-testid={`catalog-error-${idx}`}>{fieldErrors[`catalog_${idx}`]}</p>}
                   </div>
-                   <div className="col-span-2 space-y-1"><Label className="text-xs">Cant.</Label><Input data-testid={`item-quantity-${idx}`} disabled={lockItems} type="number" min="1" value={item.cantidad} onChange={e => updateItem(idx, "cantidad", parseFloat(e.target.value) || 1)} /></div>
-                  <div className="col-span-2 space-y-1">
+                   <div className="col-span-4 sm:col-span-2 space-y-1"><Label className="text-xs">Cant.</Label><Input data-testid={`item-quantity-${idx}`} disabled={lockItems} type="number" min="1" value={item.cantidad} onChange={e => updateItem(idx, "cantidad", parseFloat(e.target.value) || 1)} /></div>
+                  <div className="col-span-4 sm:col-span-2 space-y-1">
                     <Label className="text-xs">P. Unit.</Label>
                      <Input data-testid={`item-price-${idx}`} disabled={lockItems} type="number" step="0.01" value={item.precioUnitario || ""} onChange={e => { updateItem(idx, "precioUnitario", parseFloat(e.target.value) || 0); if (fieldErrors[`precio_${idx}`]) setFieldErrors(p => ({ ...p, [`precio_${idx}`]: "" })); }} placeholder="0.00" className={fieldErrors[`precio_${idx}`] ? "border-red-500" : ""} />
                     {fieldErrors[`precio_${idx}`] && <p className="text-xs text-red-500">{fieldErrors[`precio_${idx}`]}</p>}
                   </div>
-                  <div className="col-span-2 space-y-1">
+                  <div className="col-span-4 sm:col-span-2 space-y-1">
                     <Label className="text-xs">Alíc. IVA</Label>
                     {isFC ? (
                       <div className="h-9 flex items-center text-xs text-muted-foreground border rounded-md px-2 bg-muted/30">Sin IVA</div>
@@ -2663,7 +2754,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
                       ? `Total (sin IVA): $${fPeso(item.subtotal)}`
                       : `Total con IVA: $${fPeso(item.subtotal)} (neto: $${fPeso(item.subtotalNeto)})`}
                   </span>
-                   {!lockItems && (items.length > 1 || (requireLinkedRecipient && !!item.catalogItem)) && <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-700 h-6 text-xs" onClick={() => removeItem(idx)}>Quitar</Button>}
+                   {!lockItems && (items.length > 1 || (requireLinkedRecipient && (!!item.catalogItem || item.conceptoLibre))) && <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-700 h-6 text-xs" onClick={() => removeItem(idx)}>Quitar</Button>}
                 </div>
               </div>
             ))}
@@ -2766,9 +2857,26 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
           <div className="flex justify-between font-bold"><span>TOTAL:</span><span>${fPeso(totalPreview)}</span></div>
         </div>
 
+        {Object.values(fieldErrors).some(Boolean) && (
+          <div ref={validationSummaryRef} tabIndex={-1} role="alert"
+            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200"
+            data-testid="invoice-validation-summary">
+            <p className="font-semibold">Revisá estos datos para continuar</p>
+            <ul className="mt-2 space-y-1">
+              {Object.entries(fieldErrors).filter(([, message]) => message).map(([key, message]) => (
+                <li key={key}>
+                  <button type="button" className="text-left underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => focusInvalidField(key)}>
+                    {`${invoiceValidationField(key).label}: ${message}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={handleClose} data-testid="button-invoice-cancel">Cancelar</Button>
-          <Button onClick={handleSubmit} disabled={mutation.isPending || faNeedsCuit} data-testid="btn-emitir-confirmar">
+          <Button onClick={handleSubmit} disabled={mutation.isPending || faNeedsCuit || advanceRecovery.blocksEmission} data-testid="btn-emitir-confirmar">
             {skipReview ? "Emitir comprobante" : "Revisar →"}
           </Button>
         </DialogFooter>

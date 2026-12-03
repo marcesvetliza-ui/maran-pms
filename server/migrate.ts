@@ -1,4 +1,5 @@
 import {GROUP_PAYMENT_REQUEST_SCHEMA_SQL} from './groupPaymentRequest';
+import { GROUP_ASSIGNMENT_SCHEMA_SQL } from './groupAssignmentSchema';
 import { RATE_PLAN_MISSING_CURRENCY_SQL } from "./ratePlanCurrencyMigration";
 import { BILLING_OPERATION_SCHEMA_SQL } from "./billing/operationJournal";
 import { CASH_CARD_RECTIFICATIONS_SQL } from './billing/cashCardRectifications';
@@ -1268,6 +1269,8 @@ export const FINANCIAL_SCHEMA_REQUIREMENTS = {
       "void_reason",
     ],
     group_account_operations: ["id","fingerprint","group_id","group_payment_id","created_at"],
+    group_assignment_releases: ["operation_id","fingerprint","group_id","reservation_id","replacement_id","result","created_at"],
+    group_personal_advance_origins: ["group_payment_id","payment_id","group_id","reservation_id","operation_id","status","created_at"],
     group_payments: [
       "id",
       "group_id",
@@ -1312,6 +1315,8 @@ export const FINANCIAL_SCHEMA_REQUIREMENTS = {
       "idx_account_movement_allocations_pago",
     ],
     group_payments: ["group_payments_group_id_idx", "group_payments_receipt_number_unique"],
+    group_assignment_releases: ["group_assignment_releases_pkey", "group_assignment_releases_reservation_id_key", "group_assignment_releases_replacement_id_key"],
+    group_personal_advance_origins: ["group_personal_advance_origins_pkey", "group_personal_advance_origins_payment_id_key"],
     payments: ["payments_group_payment_id_idx"],
     invoice_counters: ["invoice_counters_tipo_comprobante_punto_venta_unique"],
     purchase_invoice_lines: ["purchase_invoice_lines_invoice_position_unique"],
@@ -1637,13 +1642,23 @@ export async function runMigrations() {
   // Incremental schema additions — each wrapped in an 8s timeout so a hung
   // DDL lock in Railway/PgBouncer never prevents the app from starting.
   const T = 8_000;
+  // The pre check-in form notifies reception after saving the guest data.
+  // Keep fresh databases consistent with the existing notification schema.
+  await withTimeout("system_notifications.workflow", T, () => db.execute(sql.raw([
+    addColumnWithoutRerunNotice("system_notifications", "status", "text NOT NULL DEFAULT 'pendiente'"),
+    addColumnWithoutRerunNotice("system_notifications", "staff_note", "text"),
+    addColumnWithoutRerunNotice("system_notifications", "resolved_at", "timestamp"),
+    addColumnWithoutRerunNotice("system_notifications", "resolved_by", "text"),
+    addColumnWithoutRerunNotice("system_notifications", "session_id", "text"),
+    addColumnWithoutRerunNotice("system_notifications", "guest_name", "text"),
+  ].join(";\n"))));
   await withTimeout("reservations.nightly_pricing", T, () => db.execute(sql.raw([
     addColumnWithoutRerunNotice("reservations", "pricing_scheme", "text NOT NULL DEFAULT 'legacy'"),
     addColumnWithoutRerunNotice("reservations", "pricing_revision", "integer NOT NULL DEFAULT 0"),
     addColumnWithoutRerunNotice("reservations", "nightly_pricing", "jsonb"),
   ].join(";\n"))));
   await withTimeout("payments.request_identity", T, () =>
-    pool.query(RESERVATION_PAYMENT_REQUEST_SCHEMA_SQL + GROUP_PAYMENT_REQUEST_SCHEMA_SQL)
+    pool.query(RESERVATION_PAYMENT_REQUEST_SCHEMA_SQL + GROUP_PAYMENT_REQUEST_SCHEMA_SQL + GROUP_ASSIGNMENT_SCHEMA_SQL)
   );
   await withTimeout("lost_found_items.shipping_details", T, () =>
     db.execute(sql.raw(addColumnWithoutRerunNotice("lost_found_items", "shipping_details", "jsonb")))
@@ -2019,6 +2034,10 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
 
   await withTimeout("order_items.paid", T, () =>
     db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE order_items ADD COLUMN paid boolean NOT NULL DEFAULT false`)))
+  );
+
+  await withTimeout("order_items.created_at", T, () =>
+    db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE order_items ADD COLUMN created_at timestamp NOT NULL DEFAULT now()`)))
   );
 
   // order_items: course y sent_at — en el schema desde el inicio pero por las dudas los aseguramos
@@ -4846,6 +4865,12 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
     }
   }
 
+  await seedResourcePermissionsOnce({
+    "api:reviews:manage": ["admin", "manager", "ama_de_llaves", "reception", "responsable_area", "jefe_recepcion", "comercial"],
+    "api:reviews:configure": ["admin", "manager", "jefe_recepcion", "comercial"],
+    "api:account-movements:reallocate": ["admin", "manager", "resp_administracion", "reception", "jefe_recepcion"],
+  });
+
   // Seed OTA role permissions once. Later revocations survive every deploy.
   const { CHANNEX_ROLE_DEFAULTS } = await import("@shared/channexAccess");
   await seedResourcePermissionsOnce(Object.fromEntries(
@@ -5039,6 +5064,7 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
 
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE purchase_invoices ADD COLUMN special_details jsonb`)));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE reservations ADD COLUMN housekeeping_preparation jsonb`)));
+  await db.execute(sql.raw(addColumnWithoutRerunNotice("reservations", "ota_room_details", "jsonb")));
   await db.execute(sql.raw(addColumnWithoutRerunNotice("reservations", "housekeeping_bed_preparation", "jsonb")));
   await db.execute(sql.raw(addColumnWithoutRerunNotice("reservations", "room_history", "jsonb")));
   await db.execute(sql.raw(createTableWithoutRerunNotice("reservation_relocations", `CREATE TABLE reservation_relocations (
@@ -5121,6 +5147,9 @@ WHERE status='limpia_ocupada' AND housekeeping_service_date IS NULL;`);
   await ensureHospitalityInclusionsSchema();
   const {ensureRestaurantEventsSchema}=await import('./restaurantEventsSchema');
   await ensureRestaurantEventsSchema();
+  await (await import("./userRoles")).ensureCustomRolesSchema();
+  const { ensureHrSchema } = await import("./hr/schema");
+  await ensureHrSchema();
   const {specialDatesTables} = await import("./hospitalitySpecialDatesSchema");
   for (const table of specialDatesTables)
     await db.execute(sql.raw(createTableWithoutRerunNotice(table.name, table.ddl)));

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen,fireEvent,waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { queryClient } from "@/lib/queryClient";
@@ -15,15 +15,19 @@ import { SidebarProvider } from "@/components/ui/sidebar";
  */
 
 const authState = vi.hoisted(() => ({
+  navigate:vi.fn(),
+  role:"reception",
   hasPermission: ((_resourceKey: string) => true) as (resourceKey: string) => boolean,
 }));
 
 vi.mock("@/App", () => ({
   useAuth: () => ({
-    user: { id: "u1", username: "tester", email: "t@t.com", fullName: "Tester", role: "reception", department: null },
+    user: { id: "u1", username: "tester", email: "t@t.com", fullName: "Tester", role: authState.role, department: null },
     hasPermission: authState.hasPermission,
   }),
 }));
+
+vi.mock('wouter',async original=>({...await original<typeof import('wouter')>(),useLocation:()=>['/',authState.navigate]}));
 
 const { AppSidebar } = await import("./app-sidebar");
 
@@ -39,6 +43,7 @@ function renderSidebar() {
 
 describe("AppSidebar — filtrado por resourceKey", () => {
   beforeEach(() => {
+    authState.role="reception";
     queryClient.clear();
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })));
     // SidebarProvider usa useIsMobile(), que llama matchMedia — jsdom no lo trae.
@@ -105,6 +110,14 @@ describe("AppSidebar — filtrado por resourceKey", () => {
     expect(screen.getByText("Seguridad de claves")).toBeInTheDocument();
   });
 
+  it("never renders the retired quick module even when every permission is granted",()=>{
+    authState.hasPermission=()=>true;renderSidebar();
+    expect(screen.queryByText('Reserva rápida')).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/new-reservation"]')).toBeNull();
+    expect(screen.getByRole('link',{name:'Reservas'})).toHaveAttribute('href','/reservations');
+    expect(screen.getByRole('link',{name:'Planning'})).toHaveAttribute('href','/planning');
+  });
+
   it("devOnly sigue aplicándose además de hasPermission (no se movió al modelo de permisos)", () => {
     authState.hasPermission = () => false;
     renderSidebar();
@@ -114,4 +127,21 @@ describe("AppSidebar — filtrado por resourceKey", () => {
     // extra (devOnly) por fuera del modelo de permisos.
     expect(screen.queryByText("Código fuente")).not.toBeInTheDocument();
   });
+  it("shows Reviews through the sector-specific permission without granting the legacy global entry",()=>{
+    authState.role='spa';authState.hasPermission=key=>key==='api:reviews:sector:spa';renderSidebar();
+    expect(screen.getByText('Reseñas')).toBeInTheDocument();expect(screen.queryByText('Reservas')).not.toBeInTheDocument();
+  });
 });
+
+it.each(['hospitality_alert','hospitality_stay_note'])('opens the exact %s request from the bell and only marks it read',async kind=>{
+ queryClient.clear();authState.hasPermission=()=>true;authState.navigate.mockClear();
+ const n={id:'bell-1',type:'hospitality_alert',title:'Hospitalidad · Pérez Ana · Hab. 802',message:'Ingresa hoy · Preparar cuna',relatedEntityType:kind,relatedEntityId:'source-1',isRead:false,priority:'normal',targetArea:'housekeeping'};
+ vi.stubGlobal('fetch',vi.fn(async(url:any,init?:RequestInit)=>new Response(JSON.stringify(String(url).includes('unread-count')?{count:1}:String(url).includes('/notifications?')?[n]:[]),{status:200,headers:{'Content-Type':'application/json'}})));
+ renderSidebar();fireEvent.click(screen.getByTestId('button-notifications'));await screen.findByText(n.title);fireEvent.click(screen.getByTestId('notification-item-bell-1'));
+ await waitFor(()=>expect(authState.navigate).toHaveBeenCalledWith(kind==='hospitality_alert'?'/hospitality?tab=dashboard&alertId=source-1':'/hospitality?tab=stay-notes&noteId=source-1'));
+ expect(vi.mocked(fetch).mock.calls.filter(([,init])=>init?.method==='PATCH').map(([url])=>String(url))).toEqual(['/api/notifications/bell-1/read']);
+
+
+});
+
+afterEach(()=>{authState.role="reception";queryClient.clear();vi.unstubAllGlobals();});

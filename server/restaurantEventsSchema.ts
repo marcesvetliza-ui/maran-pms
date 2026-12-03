@@ -4,7 +4,7 @@ import { db } from "./db";
 let ready = false;
 export const restaurantEventsSchemaReady = () => ready;
 
-/** Additive pilot schema. Existing events, reservations and legacy advances are untouched. */
+/** Additive schema. Existing events, reservations and legacy advances are untouched. */
 export async function ensureRestaurantEventsSchema() {
   await db.execute(
     sql.raw(`

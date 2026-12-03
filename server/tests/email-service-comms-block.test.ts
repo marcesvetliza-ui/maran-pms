@@ -33,7 +33,7 @@ vi.mock("nodemailer", () => ({
   },
 }));
 
-const { sendEmail, sendEmailWithPdfAttachment, sendBirthdayEmail, birthdayEmailReadiness } = await import("../email-service");
+const { sendEmail, sendEmailWithPdfAttachment, sendBirthdayEmail, birthdayEmailReadiness, sendSurveyInvitationEmail } = await import("../email-service");
 const nodemailer = (await import("nodemailer")).default;
 
 const originalFetch = global.fetch;
@@ -65,6 +65,14 @@ function resendConfig(overrides: Record<string, unknown> = {}) {
 }
 
 describe("email-service — bloqueo por ambiente antes de SMTP/Resend", () => {
+  it("blocks the new survey sender in the pilot before database or provider access", async () => {
+    resetAppEnvForTests();
+    initAppEnv({ APP_ENV: "pilot", NODE_ENV: "production" });
+    state.emailConfigRow = null;
+    const result = await sendSurveyInvitationEmail("synthetic-reservation", "synthetic-token", "guest@example.test", "synthetic-key");
+    expect(result).toEqual({ status: "failed", error: "Envíos de correo deshabilitados en el entorno demo." });
+    expect(nodemailerState.sendMail).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     resetAppEnvForTests();
     state.emailConfigRow = smtpConfig();

@@ -1,4 +1,6 @@
+import { HR_ACCESS } from "@shared/hr";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 
 /**
  * Etapa 1 del ABM de usuarios: role_permissions reemplaza los arrays de
@@ -45,6 +47,18 @@ afterEach(() => {
   dbState.rows = [];
   // Cada test deja el caché en un estado conocido para el siguiente.
   setRolePermissionsCacheForTests([]);
+});
+
+describe("purchase invoice exceptional edit permission", () => {
+  it("seeds only the administration lead, with no implicit administrator access", () => {
+    expect(API_RESOURCE_PERMISSIONS[PURCHASE_INVOICE_EDIT_ALL_PERMISSION]).toEqual(["resp_administracion"]);
+    expect(RESOURCE_KEY_LABELS[PURCHASE_INVOICE_EDIT_ALL_PERMISSION].label).toContain("incluidos pagados");
+    setRolePermissionsCacheForTests([{ role: "resp_administracion", resourceKey: PURCHASE_INVOICE_EDIT_ALL_PERMISSION }]);
+    expect(hasPermission("resp_administracion", PURCHASE_INVOICE_EDIT_ALL_PERMISSION)).toBe(true);
+    expect(hasPermission("admin", PURCHASE_INVOICE_EDIT_ALL_PERMISSION)).toBe(false);
+    setRolePermissionsCacheForTests([]);
+    expect(hasPermission("resp_administracion", PURCHASE_INVOICE_EDIT_ALL_PERMISSION)).toBe(false);
+  });
 });
 
 describe("hasPermission / permissionsForRole", () => {
@@ -108,17 +122,23 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 55 resourceKey del sidebar, incluidos Housekeeping y el soporte piloto", () => {
+  it("tiene los 55 resourceKey del sidebar, incluidos Housekeeping, RRHH y el soporte piloto", () => {
     expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(55);
+  });
+  it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
+    expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);
+    for (const key of Object.values(HR_ACCESS).filter(key => key !== HR_ACCESS.view)) {
+      expect(API_RESOURCE_PERMISSIONS[key]).toEqual(["admin"]);
+    }
   });
   it("habilita la planilla operativa a Housekeeping y Recepción sin otorgarla a roles ajenos",()=>{
     expect(INITIAL_ROLE_PERMISSIONS['sidebar:/housekeeping-daily-report']).toEqual(expect.arrayContaining(['housekeeping','ama_de_llaves','reception']));
     expect(INITIAL_ROLE_PERMISSIONS['sidebar:/housekeeping-daily-report']).not.toContain('restaurant');
   });
 
-  it("CORE_RECEPCION se aplica igual a los 10 ítems que lo comparten hoy", () => {
+  it("CORE_RECEPCION se aplica igual a los 9 ítems que lo comparten hoy", () => {
     const coreRecepcionKeys = [
-      "sidebar:/reservations", "sidebar:/new-reservation", "sidebar:/billing",
+      "sidebar:/reservations", "sidebar:/billing",
       "sidebar:/admin/booking-engine", "sidebar:/ota-channels", "sidebar:/channex",
       "sidebar:/groups", "sidebar:/companies", "sidebar:/agencies", "sidebar:/chatbot",
     ];
@@ -290,4 +310,27 @@ describe("API_RESOURCE_PERMISSIONS — resourceKey propios de Etapa 3 (no ligado
       expect(meta.section.length, key).toBeGreaterThan(0);
     }
   });
+});
+
+
+describe("retired quick-reservation permission",()=>{
+  it.each(ALL_SYSTEM_ROLES)("denies historical quick-reservation grants for %s while preserving other grants",role=>{
+    setRolePermissionsCacheForTests([{role,resourceKey:'sidebar:/new-reservation'},{role,resourceKey:'sidebar:/reservations'}]);
+    expect(hasPermission(role,'sidebar:/new-reservation')).toBe(false);
+    expect(permissionsForRole(role)).toEqual(['sidebar:/reservations']);
+    expect(hasPermission(role,'sidebar:/reservations')).toBe(true);
+  });
+  it("does not seed, advertise or allow re-granting the retired module",async()=>{
+    expect(INITIAL_ROLE_PERMISSIONS['sidebar:/new-reservation']).toBeUndefined();
+    expect(RESOURCE_KEY_LABELS['sidebar:/new-reservation']).toBeUndefined();
+    await expect(grantPermission('admin','sidebar:/new-reservation')).rejects.toThrow('desactivado');
+  });
+});
+
+it("restricts purchase stock corrections to the administration lead and respects revocation",()=>{
+ expect(API_RESOURCE_PERMISSIONS[PURCHASE_INVOICE_STOCK_PERMISSION]).toEqual(["resp_administracion"]);
+ setRolePermissionsCacheForTests([{role:"resp_administracion",resourceKey:PURCHASE_INVOICE_STOCK_PERMISSION}]);
+ expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(true);
+ for(const role of ["admin","manager","resp_deposito","reception"])expect(hasPermission(role,PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
+ setRolePermissionsCacheForTests([]);expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
 });
