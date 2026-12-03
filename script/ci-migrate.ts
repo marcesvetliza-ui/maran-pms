@@ -16,8 +16,11 @@ import { runMigrations, verifyFinancialSchema } from "../server/migrate";
 import { db, pool } from "../server/db";
 import { ensureRateCalendarSchema } from "../server/rates/calendarSchema";
 import { ensureChannexAriSchema } from "../server/channex/ariSchema";
+import { ensureGroupReservationsSchema } from "../server/groupReservationsSchema";
+import { ensureBookingEngineSchema } from "../server/bookingEngineSchema";
 import { sql } from "drizzle-orm";
 import { ensureRoomPreventiveSchema } from "../server/maintenance/roomPreventiveSchema";
+import { ensureReviewsSchema } from "../server/reviews/schema";
 import { ensureSupplierExpenseSchema } from "../server/accounting/supplierExpenseSchema";
 
 const REQUIRED_ACCOUNT_CODES = [
@@ -37,12 +40,15 @@ async function main() {
 
   console.log("[ci-migrate] Ejecutando runMigrations()...");
   await runMigrations();
+  await ensureBookingEngineSchema();
+  await ensureGroupReservationsSchema();
   await ensureRoomPreventiveSchema();
   await ensureSupplierExpenseSchema();
   await ensureRateCalendarSchema(pool);
   await ensureChannexAriSchema(pool);
   const { ensureChannexInboundSchema } = await import("../server/channex/inboundSchema");
   await ensureChannexInboundSchema(pool);
+  await ensureReviewsSchema();
 
   console.log("[ci-migrate] Verificando esquema financiero contra el catálogo real...");
   const status = await verifyFinancialSchema();

@@ -1,3 +1,4 @@
+import { isSelectableGuest } from "@shared/guest-selection";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Plus, Search, Pencil, Trash2, UserRound, Phone, Mail, FileText, Building2, User } from "lucide-react";
@@ -15,6 +16,7 @@ import { ProvinciaCiudadSelect } from "@/components/provincia-ciudad-select";
 import { VAT_CONDITION_LABELS } from "@/pages/guests";
 
 type SpaClient = {
+  active?: boolean;
   id: string;
   tipoPersona: string | null;
   firstName: string;
@@ -78,7 +80,7 @@ export default function SpaClientsPage() {
     queryKey: ["/api/spa/clients"],
   });
 
-  const filteredClients = clients.filter(c => {
+  const filteredClients = clients.filter(isSelectableGuest).filter(c => {
     const s = searchTerm.toLowerCase();
     return !s || c.firstName.toLowerCase().includes(s) ||
       (c.lastName || "").toLowerCase().includes(s) ||
@@ -208,7 +210,7 @@ export default function SpaClientsPage() {
             data-testid="input-search-spa-client"
           />
         </div>
-        <Badge variant="outline" data-testid="badge-client-count">{clients.length} clientes</Badge>
+        <Badge variant="outline" data-testid="badge-client-count">{clients.filter(isSelectableGuest).length} clientes</Badge>
       </div>
 
       {isLoading ? (
@@ -313,12 +315,12 @@ export default function SpaClientsPage() {
             </>) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="grid gap-2">
-                  <Label>Nombre <span className="text-red-500">*</span></Label>
-                  <Input value={form.firstName} onChange={e => setForm({ ...form, firstName: e.target.value })} placeholder="Juan" data-testid="input-client-first-name" />
+                  <Label>Apellido</Label>
+                  <Input value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} placeholder="Pérez" data-testid="input-client-last-name" autoFocus />
                 </div>
                 <div className="grid gap-2">
-                  <Label>Apellido</Label>
-                  <Input value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} placeholder="Pérez" data-testid="input-client-last-name" />
+                  <Label>Nombre <span className="text-red-500">*</span></Label>
+                  <Input value={form.firstName} onChange={e => setForm({ ...form, firstName: e.target.value })} placeholder="Juan" data-testid="input-client-first-name" />
                 </div>
               </div>
             )}

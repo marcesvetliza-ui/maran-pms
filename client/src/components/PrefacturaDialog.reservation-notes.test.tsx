@@ -8,7 +8,7 @@
  * this only adds the missing render.
  */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
@@ -122,7 +122,7 @@ describe("PrefacturaDialog — Notas de la reserva", () => {
 
     const chargesButton = await screen.findByRole("button", { name: /Cargos de la habitación/ });
     expect(chargesButton).toHaveAttribute("aria-expanded", "false");
-    expect(await screen.findByTestId("text-importe-a-facturar")).toHaveTextContent("150,00");
+    await waitFor(()=>expect(screen.getByTestId("text-importe-a-facturar")).toHaveTextContent("150,00"));
     if (mode === "checkout") {
       const checkoutOption = screen.getByText("Hacer check-out al confirmar");
       const submit = screen.getByTestId("button-registrar-emitir");
@@ -137,7 +137,7 @@ describe("PrefacturaDialog — Notas de la reserva", () => {
     expect(checkboxes).toHaveLength(2);
     expect(checkboxes[0]).toBeChecked();
     fireEvent.click(checkboxes[0]);
-    expect(await screen.findByTestId("text-importe-a-facturar")).toHaveTextContent("50,00");
+    await waitFor(()=>expect(screen.getByTestId("text-importe-a-facturar")).toHaveTextContent("50,00"));
 
     const paymentAmount = screen.getByTestId("input-payment-amount-0");
     fireEvent.change(paymentAmount, { target: { value: "20" } });

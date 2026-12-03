@@ -4,6 +4,14 @@ on:
   pull_request:
     branches: [feature/xenia-support-approval-foundation]
     paths:
+      - "server/index.ts"
+      - "server/routes.ts"
+      - "server/auth.ts"
+      - "server/permissions.ts"
+      - "server/customRoleAccess.ts"
+      - "shared/schema.ts"
+      - "package.json"
+      - "package-lock.json"
       - "services/programming-assistant/**"
       - "shared/*support*"
       - "server/routes/programming-support.ts"

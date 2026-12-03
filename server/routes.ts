@@ -1,3 +1,6 @@
+import { customRoleAccess } from "./customRoleAccess";
+import { isKnownUserRole } from "./userRoles";
+import {hospitalityNotificationAreas} from '@shared/hospitalityNotifications';
 import {restaurantEventsSchemaReady} from './restaurantEventsSchema';
 import {registerRestaurantEventsRoutes} from './restaurantEventsRoutes';
 import { purchaseInvoiceMetadataInput, correctPurchaseInvoiceMetadata } from './purchaseInvoiceMetadata';
@@ -14,11 +17,14 @@ import { activeSalesRecord } from "./salesArchive";
 import { getCashDayReport } from "./cash-day-report";
 import { enrichCashDocumentEvidence } from "./cash-document-evidence";
 import { assertPurchaseInvoiceNotDuplicate } from "./purchase-invoice-duplicates";
-import { canEditPurchaseInvoice, purchaseInvoiceBalanceAfterEdit } from "@shared/purchase-invoice-edit";
+import { purchaseDocumentAfterEdit } from "./purchase-invoice-document";
+import { annulPurchaseInvoice, correctPurchaseInvoiceStock } from "./purchase-invoice-corrections";
+import { PURCHASE_INVOICE_STOCK_PERMISSION, canEditPurchaseInvoice, purchaseInvoiceBalanceAfterEdit, PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
 import { requireCashView, cashShiftAccess } from "./cash-user-access";
 import { canViewCash, canOperateCash } from "@shared/cash-user-access";
-import {breakfastEligibility, validCalendarDate} from "./stayEligibility";
+import {breakfastEligibility, inHouseEligibility, validCalendarDate} from "./stayEligibility";
 import {createSpecialPurchase} from './specialPurchase';
+import { assertSpecialPurchaseNumberAvailable, specialPurchasePointInput, specialPurchaseReference } from './specialPurchaseNumbering';
 import {applyPurchaseAdjustments} from "@shared/purchaseInvoiceDiscount";
 import type { Express } from "express";
 import { createServer, type Server } from "http";
@@ -33,6 +39,7 @@ import { payments, spaPayments, eventPayments, cashMovements, cashShifts } from 
 import { stayNotes, hospitalityAlerts, guestPreferences } from "@shared/schema";
 import { requireAuth, requireRole, requirePermission, hashPassword } from "./auth";
 import { permissionsForRole, hasPermission } from "./permissions";
+import { registerDashboardOnlineAssignments } from "./dashboardOnlineAssignments";
 
 // Etapa 3 del ABM de usuarios: resourceKey propios para los pocos endpoints
 // de este archivo cuyo requireRole([...]) no coincidía con ningún
@@ -51,6 +58,7 @@ import { registerDebugAssetsApiRoute } from "./debug-assets-routes";
 import { registerTwoFactorRoutes } from "./routes/twoFactor";
 import { voidSpaPayment } from "./spaCancellation";
 import { db, pool } from "./db";
+import { registerWebCheckinRoutes } from "./routes/web-checkin";
 import { systemUsers, spaProfessionals, spaClients, systemSettings } from "@shared/schema";
 import { lostFoundItems, systemIncidents, events as eventsTable, nightAuditLogs } from "@shared/schema";
 import { eq, sql, desc, asc, gte, lte, and, or, ilike, like, inArray, ne, type SQL } from "drizzle-orm";
@@ -60,6 +68,7 @@ import { enterPurchaseInvoiceStock, parsePurchaseStockRows } from "./purchase-in
 import { updatePurchaseRemito } from "./purchase-remito";
 import { isPurchaseRemito } from "@shared/purchase-remito";
 import { createPaymentOrder } from "./paymentOrder";
+import { registerPaymentOrderEditRoutes } from "./routes/paymentOrderEdits";
 import { registerExportRoutes } from "./exports";
 import { registerAdminCashRoutes } from "./adminCash";
 import { registerBillingRoutes } from "./billing/routes";
@@ -81,6 +90,7 @@ import { registerGuestsRoutes } from "./routes/guests";
 import { registerReservationsRoutes } from "./routes/reservations";
 import { registerReservationWaitlistRoutes } from "./routes/reservationWaitlist";
 import { registerGroupsRoutes } from "./routes/groups";
+import { registerHrRoutes } from "./hr/routes";
 import { registerHousekeepingRoutes } from "./routes/housekeeping";
 import { registerRestaurantRoutes } from "./routes/restaurant";
 import { registerInventoryRoutes } from "./routes/inventory";
@@ -93,6 +103,7 @@ import { registerPresupuestosRoutes } from "./routes/presupuestos";
 import { registerMaintenanceRoutes } from "./routes/maintenance";
 import { registerFolioRoutes } from "./routes/folios";
 import { registerPublicBookingRoutes } from "./routes/publicBooking";
+import { registerReviewRoutes } from "./reviews/routes";
 import { registerEmailRoutes } from "./routes/emails";
 import { registerCountriesRoutes } from "./routes/countries";
 import { buildManualCashMovement } from "./cash-manual-movement";
@@ -323,7 +334,7 @@ export async function registerRoutes(
       // indicador debe verse también en la pantalla de login.
       appEnv: getAppEnv(),
       isPilot: isPilotEnv(),
-      ...(isPilotEnv()?{restaurantEventsReady:restaurantEventsSchemaReady()}:{}),
+      restaurantEventsReady: restaurantEventsSchemaReady(),
       version: "1.0.0",
       revision: BUILD_REVISION,
       financialReady,
@@ -408,8 +419,12 @@ export async function registerRoutes(
       return next();
     }
 
-    // Survey routes are public — guests access them from email links without login
-    if (req.path.startsWith("/api/survey/")) {
+    // Express strips the mounted /api prefix from req.path here. Only the
+    // guest survey GET/POST are public; review management stays authenticated.
+    if (
+      ["GET", "POST"].includes(req.method) &&
+      (/^\/survey\/[^/]+\/?$/.test(req.path) || /^\/survey\/general\/(hotel|spa|events|restaurant)\/?$/.test(req.path))
+    ) {
       return next();
     }
 
@@ -429,6 +444,8 @@ export async function registerRoutes(
   // del alcance de authorizePilotExternalRole por completo.
   registerDebugAssetsApiRoute(app);
   registerProgrammingSupport(app);
+  app.use("/api", customRoleAccess);
+
   app.use(["/api/cash", "/api/admin/cash", "/api/admin-cash"], requireAuth, requireCashView);
   app.use("/api/cash", requireAuth, cashShiftAccess(async id => {
     const [shift] = await db.select({ area: cashShifts.area }).from(cashShifts).where(eq(cashShifts.id, id));
@@ -505,6 +522,7 @@ export async function registerRoutes(
   });
 
   // Dashboard
+  registerDashboardOnlineAssignments(app,pool);
   app.get("/api/dashboard/stats", async (req, res) => {
     try {
       const stats = await storage.getDashboardStats();
@@ -524,7 +542,7 @@ export async function registerRoutes(
     }
   });
 
-  // In-house guests: reservations active on the requested date (by date range)
+  // Current confirmed presence, or the existing historical stay-date interval.
   app.get("/api/dashboard/inhouse", requireAuth, async (req, res) => {
     try {
       const { reservationCompanions } = await import("@shared/schema");
@@ -536,7 +554,7 @@ export async function registerRoutes(
       let activeReservations: typeof reservations.$inferSelect[] = [];
       let roomNumberMap = new Map<string, string>();
 
-      // En casa: check-in realizado y fecha dentro de la estadía, sin habitaciones virtuales.
+      // Current presence includes departures still awaiting actual check-out.
       const rows = await db.select({
         reservation: reservations,
         roomNumber: rooms.roomNumber,
@@ -545,9 +563,7 @@ export async function registerRoutes(
         .innerJoin(rooms, eq(rooms.id, reservations.roomId))
         .where(
           and(
-            eq(reservations.status, "checked_in"),
-            sql`${reservations.checkInDate} <= ${requestedDate}`,
-            sql`${reservations.checkOutDate} > ${requestedDate}`,
+            inHouseEligibility(requestedDate,today,'reservations'),
             sql`(${rooms.isVirtual} IS NULL OR ${rooms.isVirtual} = false)`
           )
         );
@@ -638,7 +654,7 @@ export async function registerRoutes(
         .innerJoin(rooms, eq(rooms.id, reservations.roomId))
         .where(
           mode === "inhouse"
-            ? and(eq(reservations.status, "checked_in"), sql`${reservations.checkInDate} <= ${requestedDate}`, sql`${reservations.checkOutDate} > ${requestedDate}`, sql`(${rooms.isVirtual} IS NULL OR ${rooms.isVirtual} = false)`)
+            ? and(inHouseEligibility(requestedDate,today,'reservations'), sql`(${rooms.isVirtual} IS NULL OR ${rooms.isVirtual} = false)`)
             : and(
                 sql`${reservations.checkInDate} >= ${from}`,
                 sql`${reservations.checkInDate} <= ${to}`,
@@ -822,6 +838,9 @@ export async function registerRoutes(
   app.post("/api/admin/users", requirePermission("api:admin:users"), async (req, res) => {
     try {
       const { password, ...rest } = req.body;
+      if (!await isKnownUserRole(rest.role ?? "reception")) {
+        return res.status(400).json({ error: "Seleccioná un rol válido" });
+      }
       if (!password || password.length < 6) {
         return res.status(400).json({ error: "La contraseña debe tener al menos 6 caracteres" });
       }
@@ -846,6 +865,12 @@ export async function registerRoutes(
   app.patch("/api/admin/users/:id", requirePermission("api:admin:users"), async (req, res) => {
     try {
       const { password, ...rest } = req.body;
+      if (rest.role !== undefined) {
+        const current = await storage.getSystemUser(req.params.id);
+        if (rest.role !== current?.role && !await isKnownUserRole(rest.role)) {
+          return res.status(400).json({ error: "Seleccioná un rol válido" });
+        }
+      }
       // Prevent demoting the last admin
       if (rest.role && rest.role !== "admin") {
         const currentUser = await storage.getSystemUser(req.params.id);
@@ -1157,19 +1182,20 @@ export async function registerRoutes(
   });
 
   // ==================== SYSTEM NOTIFICATIONS ====================
+  const notificationAreas=(req:any)=>hospitalityNotificationAreas(req.user?.role||'',!!req.user&&hasPermission(req.user.role,'sidebar:/hospitality'));
 
-  app.get("/api/notifications", async (req, res) => {
+  app.get("/api/notifications", requireAuth, async (req, res) => {
     try {
       const area = req.query.area as string | undefined;
       const limit = req.query.limit ? parseInt(req.query.limit as string) : 50;
-      const notifications = await storage.getNotifications(area as any, limit);
+      const notifications = await storage.getNotifications(area as any, limit,notificationAreas(req));
       res.json(notifications);
     } catch (error) {
       res.status(500).json({ error: "Error fetching notifications" });
     }
   });
 
-  app.post("/api/notifications", async (req, res) => {
+  app.post("/api/notifications", requireAuth, async (req, res) => {
     try {
       const notification = await storage.createNotification(req.body);
       res.status(201).json(notification);
@@ -1178,10 +1204,10 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/notifications/:id/read", async (req, res) => {
+  app.patch("/api/notifications/:id/read", requireAuth, async (req, res) => {
     try {
       const id = req.params.id;
-      const notification = await storage.markNotificationRead(id);
+      const notification = await storage.markNotificationRead(id,notificationAreas(req));
       if (!notification) return res.status(404).json({ error: "Notification not found" });
       res.json(notification);
     } catch (error) {
@@ -1194,7 +1220,7 @@ export async function registerRoutes(
       const { status, staffNote } = req.body;
       if (!status) return res.status(400).json({ error: "status requerido" });
       const resolvedBy = (req.user as any)?.fullName || (req.user as any)?.username;
-      const notification = await storage.updateNotificationStatus(req.params.id, status, staffNote, resolvedBy);
+      const notification = await storage.updateNotificationStatus(req.params.id, status, staffNote, resolvedBy,notificationAreas(req));
       if (!notification) return res.status(404).json({ error: "Notification not found" });
 
       // Send confirmation back to guest via MARA if sessionId is available
@@ -1212,20 +1238,20 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/notifications/read-all", async (req, res) => {
+  app.patch("/api/notifications/read-all", requireAuth, async (req, res) => {
     try {
       const area = req.query.area as string | undefined;
-      const count = await storage.markAllNotificationsRead(area as any);
+      const count = await storage.markAllNotificationsRead(area as any,notificationAreas(req));
       res.json({ markedRead: count });
     } catch (error) {
       res.status(500).json({ error: "Error marking notifications as read" });
     }
   });
 
-  app.get("/api/notifications/unread-count", async (req, res) => {
+  app.get("/api/notifications/unread-count", requireAuth, async (req, res) => {
     try {
       const area = req.query.area as string | undefined;
-      const count = await storage.getUnreadNotificationCount(area as any);
+      const count = await storage.getUnreadNotificationCount(area as any,notificationAreas(req));
       res.json({ count });
     } catch (error) {
       res.status(500).json({ error: "Error getting unread count" });
@@ -1237,350 +1263,7 @@ export async function registerRoutes(
   // al resto de los registradores de rutas) para poder testearlo aislado
   // sin registrar todo este archivo.
 
-  // ==================== WEB CHECK-IN ====================
-
-  app.post("/api/web-checkin/generate/:reservationId", async (req, res) => {
-    try {
-      const reservation = await storage.getReservation(req.params.reservationId);
-      if (!reservation) {
-        return res.status(404).json({ error: "Reservation not found" });
-      }
-
-      const existing = await storage.getWebCheckinByReservation(req.params.reservationId);
-      if (existing && existing.status !== "expired") {
-        const protocol = req.headers["x-forwarded-proto"] || "https";
-        const host = req.headers.host;
-        const link = `${protocol}://${host}/web-checkin/${existing.token}`;
-        return res.json({ token: existing.token, link, webCheckin: existing });
-      }
-
-      const token = randomUUID();
-      const checkInDate = new Date(reservation.checkInDate);
-      const expiresAt = new Date(checkInDate.getTime() + 24 * 60 * 60 * 1000);
-
-      const webCheckin = await storage.createWebCheckin({
-        reservationId: req.params.reservationId,
-        token,
-        status: "pending",
-        confirmedFirstName: reservation.guest?.firstName || null,
-        confirmedLastName: reservation.guest?.lastName || null,
-        confirmedDocumentType: reservation.guest?.documentType || null,
-        confirmedDocumentNumber: reservation.guest?.documentNumber || null,
-        confirmedNationality: reservation.guest?.nationality || null,
-        confirmedPhone: reservation.guest?.phone || null,
-        confirmedEmail: reservation.guest?.email || null,
-        expiresAt,
-      });
-
-      const protocol = req.headers["x-forwarded-proto"] || "https";
-      const host = req.headers.host;
-      const link = `${protocol}://${host}/web-checkin/${token}`;
-
-      res.status(201).json({ token, link, webCheckin });
-    } catch (error) {
-      res.status(500).json({ error: "Error generating web check-in" });
-    }
-  });
-
-  app.get("/api/web-checkin/list", async (req, res) => {
-    try {
-      const webCheckins = await storage.listWebCheckins();
-      const enriched = [];
-      for (const wc of webCheckins) {
-        const reservation = await storage.getReservation(wc.reservationId);
-        enriched.push({
-          ...wc,
-          reservation: reservation ? {
-            reservationCode: reservation.reservationCode,
-            guestName: `${reservation.guest?.firstName} ${reservation.guest?.lastName}`,
-            roomNumber: reservation.room?.roomNumber,
-            checkInDate: reservation.checkInDate,
-            checkOutDate: reservation.checkOutDate,
-            status: reservation.status,
-          } : null,
-        });
-      }
-      res.json(enriched);
-    } catch (error) {
-      res.status(500).json({ error: "Error listing web check-ins" });
-    }
-  });
-
-  app.get("/api/web-checkin/:reservationId/status", async (req, res) => {
-    try {
-      const webCheckin = await storage.getWebCheckinByReservation(req.params.reservationId);
-      if (!webCheckin) {
-        return res.json({ status: "not_generated" });
-      }
-      res.json(webCheckin);
-    } catch (error) {
-      res.status(500).json({ error: "Error getting web check-in status" });
-    }
-  });
-
-  // Public endpoints (no auth required)
-  // Lookup público: busca la reserva por código + apellido y devuelve el token del web check-in
-  app.get("/api/public/reservation-lookup", async (req, res) => {
-    try {
-      const { code, lastName } = req.query as { code?: string; lastName?: string };
-      if (!code?.trim() || !lastName?.trim()) {
-        return res.status(400).json({ error: "Código de reserva y apellido son requeridos" });
-      }
-      const normalizedCode = code.trim().toUpperCase();
-      const normalizedLast = lastName.trim().toLowerCase();
-
-      const result = await db.execute(sql`
-        SELECT r.id, r.reservation_code, r.status, r.check_in_date, r.check_out_date,
-               g.last_name as guest_last_name
-        FROM reservations r
-        INNER JOIN guests g ON g.id = r.guest_id
-        WHERE UPPER(r.reservation_code) = ${normalizedCode}
-        LIMIT 1
-      `);
-
-      const reservation = result.rows[0];
-      if (!reservation) {
-        return res.status(404).json({ error: "Reserva no encontrada. Verificá el código ingresado." });
-      }
-
-      const resRow = reservation as any;
-      if ((resRow.guest_last_name || "").toLowerCase() !== normalizedLast) {
-        return res.status(403).json({ error: "Los datos no coinciden con los registros de la reserva." });
-      }
-
-      if (resRow.status === "checked_out" || resRow.status === "cancelled") {
-        return res.status(400).json({ error: "Esta reserva no permite pre-ingreso." });
-      }
-
-      // Buscar o crear web check-in
-      let webCheckin = await storage.getWebCheckinByReservation(resRow.id);
-      if (!webCheckin) {
-        const { randomBytes } = await import("crypto");
-        const token = randomBytes(32).toString("hex");
-        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-        webCheckin = await storage.createWebCheckin({
-          reservationId: resRow.id,
-          token,
-          status: "pending",
-          expiresAt,
-        });
-      }
-
-      if (webCheckin.status === "expired") {
-        return res.status(410).json({ error: "El link de pre-ingreso expiró. Contacte recepción." });
-      }
-
-      res.json({ token: webCheckin.token });
-    } catch (error) {
-      console.error("reservation-lookup error:", error);
-      res.status(500).json({ error: "Error interno" });
-    }
-  });
-
-  app.get("/api/public/web-checkin/:token", async (req, res) => {
-    try {
-      const webCheckin = await storage.getWebCheckinByToken(req.params.token);
-      if (!webCheckin) {
-        return res.status(404).json({ error: "Web check-in no encontrado" });
-      }
-
-      if (webCheckin.status === "completed") {
-        return res.status(400).json({ error: "Este web check-in ya fue completado" });
-      }
-
-      if (webCheckin.expiresAt && new Date() > new Date(webCheckin.expiresAt)) {
-        await storage.updateWebCheckin(webCheckin.id, { status: "expired" } as any);
-        return res.status(400).json({ error: "Este enlace ha expirado" });
-      }
-
-      const reservation = await storage.getReservation(webCheckin.reservationId);
-      const existingCompanions = await storage.getReservationCompanions(webCheckin.reservationId);
-
-      res.json({
-        webCheckin: {
-          id: webCheckin.id,
-          status: webCheckin.status,
-          confirmedFirstName: webCheckin.confirmedFirstName,
-          confirmedLastName: webCheckin.confirmedLastName,
-          confirmedDocumentType: webCheckin.confirmedDocumentType,
-          confirmedDocumentNumber: webCheckin.confirmedDocumentNumber,
-          confirmedNationality: webCheckin.confirmedNationality,
-          confirmedPhone: webCheckin.confirmedPhone,
-          confirmedEmail: webCheckin.confirmedEmail,
-        },
-        guest: reservation?.guest ? {
-          firstName: reservation.guest.firstName,
-          lastName: reservation.guest.lastName,
-          documentType: reservation.guest.documentType,
-          documentNumber: reservation.guest.documentNumber,
-          nationality: reservation.guest.nationality,
-          phone: reservation.guest.phone,
-          email: reservation.guest.email,
-        } : null,
-        reservation: reservation ? {
-          checkInDate: reservation.checkInDate,
-          checkOutDate: reservation.checkOutDate,
-          roomType: reservation.room?.roomType?.name,
-          nights: reservation.nights,
-          numberOfGuests: reservation.numberOfGuests,
-        } : null,
-        existingCompanions: existingCompanions.map(c => ({
-          firstName: c.firstName,
-          lastName: c.lastName,
-          documentType: c.documentType,
-          documentNumber: c.documentNumber,
-          nationality: c.nationality,
-        })),
-        hotel: {
-          name: "Maran Suites & Towers",
-          address: "Alameda de la Federación 497, Paraná, Entre Ríos",
-          phone: "+54 343 423-5444",
-        },
-      });
-    } catch (error) {
-      res.status(500).json({ error: "Error loading web check-in" });
-    }
-  });
-
-  app.post("/api/public/web-checkin/:token", async (req, res) => {
-    try {
-      const webCheckin = await storage.getWebCheckinByToken(req.params.token);
-      if (!webCheckin) {
-        return res.status(404).json({ error: "Web check-in no encontrado" });
-      }
-
-      if (webCheckin.status === "completed") {
-        return res.status(400).json({ error: "Este web check-in ya fue completado" });
-      }
-
-      if (webCheckin.expiresAt && new Date() > new Date(webCheckin.expiresAt)) {
-        await storage.updateWebCheckin(webCheckin.id, { status: "expired" } as any);
-        return res.status(400).json({ error: "Este enlace ha expirado" });
-      }
-
-      const {
-        confirmedFirstName, confirmedLastName,
-        confirmedDocumentType, confirmedDocumentNumber,
-        confirmedNationality, confirmedPhone, confirmedEmail,
-        documentPhotoUrl, signatureImage, estimatedArrivalTime,
-        requestEarlyCheckIn, earlyCheckInTime,
-        termsAccepted, requestFacturaA,
-        companions,
-      } = req.body;
-
-      if (!termsAccepted) {
-        return res.status(400).json({ error: "Debe aceptar los términos y condiciones" });
-      }
-
-      if (!confirmedFirstName?.trim() || !confirmedLastName?.trim()) {
-        return res.status(400).json({ error: "Nombre y apellido son obligatorios" });
-      }
-
-      if (documentPhotoUrl && typeof documentPhotoUrl === "string" && documentPhotoUrl.length > 5 * 1024 * 1024) {
-        return res.status(400).json({ error: "La imagen del documento es demasiado grande" });
-      }
-      if (signatureImage && typeof signatureImage === "string" && signatureImage.length > 2 * 1024 * 1024) {
-        return res.status(400).json({ error: "La imagen de firma es demasiado grande" });
-      }
-
-      const ipAddress = req.headers["x-forwarded-for"] as string || req.socket.remoteAddress || "";
-
-      await storage.updateWebCheckin(webCheckin.id, {
-        status: "completed",
-        confirmedFirstName,
-        confirmedLastName,
-        confirmedDocumentType,
-        confirmedDocumentNumber,
-        confirmedNationality,
-        confirmedPhone,
-        confirmedEmail,
-        documentPhotoUrl,
-        signatureImage: signatureImage || null,
-        estimatedArrivalTime,
-        requestEarlyCheckIn: requestEarlyCheckIn || false,
-        earlyCheckInTime: earlyCheckInTime || null,
-        termsAccepted: true,
-        termsAcceptedAt: new Date(),
-        requestFacturaA: requestFacturaA || false,
-        ipAddress,
-        completedAt: new Date(),
-      } as any);
-
-      const reservation = await storage.getReservation(webCheckin.reservationId);
-      if (reservation && reservation.guest) {
-        await storage.updateGuest(reservation.guest.id, {
-          firstName: confirmedFirstName || reservation.guest.firstName,
-          lastName: confirmedLastName || reservation.guest.lastName,
-          documentType: confirmedDocumentType || reservation.guest.documentType,
-          documentNumber: confirmedDocumentNumber || reservation.guest.documentNumber,
-          nationality: confirmedNationality || reservation.guest.nationality,
-          phone: confirmedPhone || reservation.guest.phone,
-          email: confirmedEmail || reservation.guest.email,
-        });
-      }
-
-      // Actualizar status de la reserva a "web_checkin" (Pre Check-In confirmado)
-      if (reservation && reservation.status !== "checked_in" && reservation.status !== "checked_out") {
-        await storage.updateReservation(webCheckin.reservationId, {
-          status: "web_checkin",
-        } as any);
-      }
-
-      if (requestEarlyCheckIn && reservation) {
-        await storage.updateReservation(webCheckin.reservationId, {
-          earlyCheckIn: true,
-          earlyCheckInTime: earlyCheckInTime || null,
-        } as any);
-      }
-
-      // Guardar acompañantes en reservation_companions
-      // Primero eliminar los anteriores del web check-in (pueden cambiar en reenvíos)
-      const prevCompanions = await storage.getReservationCompanions(webCheckin.reservationId);
-      // Solo eliminar los que no tienen sourceType manual (los del web check-in se replican)
-      // Estrategia simple: reemplazar todos con los nuevos si vienen companions en el payload
-      if (Array.isArray(companions) && companions.length > 0) {
-        for (const prev of prevCompanions) {
-          await storage.deleteReservationCompanion(prev.id);
-        }
-        for (const comp of companions) {
-          if (comp.firstName?.trim() && comp.lastName?.trim()) {
-            await storage.addReservationCompanion({
-              reservationId: webCheckin.reservationId,
-              firstName: comp.firstName.trim(),
-              lastName: comp.lastName.trim(),
-              documentType: comp.documentType || "DNI",
-              documentNumber: comp.documentNumber?.trim() || null,
-              nationality: comp.nationality?.trim() || null,
-              dateOfBirth: null,
-            });
-          }
-        }
-      }
-
-      // Notificación mejorada para conserjería/recepción
-      const validCompanions = Array.isArray(companions)
-        ? companions.filter((c: any) => c.firstName?.trim() && c.lastName?.trim())
-        : [];
-      const companionSummary = validCompanions.length > 0
-        ? `\nAcompañantes registrados: ${validCompanions.map((c: any) => `${c.firstName} ${c.lastName} (${c.documentType} ${c.documentNumber})`).join("; ")}`
-        : "\nSin acompañantes registrados en el pre-ingreso.";
-      const termsLine = `\nT&C aceptados: ${new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })} · IP: ${req.headers["x-forwarded-for"] as string || req.socket.remoteAddress || "desconocida"}`;
-
-      await storage.createNotification({
-        type: "web_checkin",
-        title: `Pre-Ingreso completado — ${confirmedFirstName} ${confirmedLastName}`,
-        message: `El huésped completó el Pre-Ingreso online.\nLlegada estimada: ${estimatedArrivalTime || "No especificada"}${requestEarlyCheckIn ? `\n⚡ Solicita EARLY CHECK-IN: ${earlyCheckInTime || "sin hora"}` : ""}${companionSummary}${termsLine}`,
-        targetArea: "reception",
-        relatedEntityType: "reservation",
-        relatedEntityId: webCheckin.reservationId,
-        priority: requestEarlyCheckIn ? "high" : "normal",
-      });
-
-      res.json({ success: true, companionsSaved: validCompanions.length });
-    } catch (error) {
-      res.status(500).json({ error: "Error processing web check-in" });
-    }
-  });
+  registerWebCheckinRoutes(app);
 
   app.get("/api/executive/stats", requireAuth, async (req, res) => {
     try {
@@ -2899,7 +2582,9 @@ export async function registerRoutes(
       const articleLines = await db.execute(sql`
         SELECT l.*,w.name AS warehouse_name FROM purchase_invoice_lines l LEFT JOIN inventory_warehouses w ON w.id=l.warehouse_id WHERE l.invoice_id = ${id} ORDER BY l.line_number
       `);
-      res.json({ ...result.rows[0], asientoLines: entry.rows, ordenesPago: ordenesPago.rows, articleLines: articleLines.rows });
+      const stockImpact = (await db.execute(sql`SELECT EXISTS(SELECT 1 FROM stock_movements WHERE source_type='purchase_invoice' AND source_id=${String(id)})
+        AND NOT EXISTS(SELECT 1 FROM inventory_source_reversals WHERE source_type='purchase_invoice' AND source_id=${String(id)} AND completed_at IS NOT NULL) AS active`)).rows[0];
+      res.json({ ...result.rows[0], asientoLines: entry.rows, ordenesPago: ordenesPago.rows, articleLines: articleLines.rows, stockImpact });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -2920,6 +2605,8 @@ export async function registerRoutes(
       }
       if (["RESUMEN-BANCO", "RETENCION", "LIQ-TARJETA"].includes(req.body.tipoComprobante)) {
         const input = req.body;
+        const point = specialPurchasePointInput.safeParse(input.puntoVenta);
+        if (!point.success) return res.status(400).json({ error: "El punto de venta debe tener entre 1 y 5 dígitos." });
         const supplierId = Number(input.supplierId);
         const numero = typeof input.numeroComprobante === "string" ? input.numeroComprobante.trim() : "";
         const fecha = input.fechaEmision;
@@ -2974,22 +2661,18 @@ export async function registerRoutes(
         }
         const period = `${fecha.slice(5, 7)}/${fecha.slice(0, 4)}`;
         const result = await db.transaction(async (tx) => {
-          const duplicate = await tx.execute(sql`
-            SELECT id FROM purchase_invoices
-            WHERE tipo_comprobante = ${input.tipoComprobante} AND supplier_id = ${supplierId}
-              AND numero_comprobante = ${numero} AND estado != 'anulado' LIMIT 1
-          `);
-          if (duplicate.rows.length) {
-            throw Object.assign(new Error("Este registro ya existe para el emisor y número indicados."), { statusCode: 409 });
-          }
+          await assertSpecialPurchaseNumberAvailable(tx, {
+            tipoComprobante: input.tipoComprobante, puntoVenta: point.data, numeroComprobante: numero,
+            issuerType: 'supplier', issuerId: String(supplierId), sameIssuer: sql`supplier_id=${supplierId}`,
+          });
           const inserted = await tx.execute(sql`
             INSERT INTO purchase_invoices (
               tipo_comprobante, supplier_id, proveedor_nombre, proveedor_cuit,
-              numero_comprobante, fecha_emision, periodo, condicion_pago,
+              punto_venta, numero_comprobante, numero_comprobante_ext, fecha_emision, periodo, condicion_pago,
               monto_neto, monto_total, cuenta_contable_id, estado, observaciones
             ) VALUES (
               ${input.tipoComprobante}, ${supplierId}, ${emitter.rows[0].razon_social}, ${emitter.rows[0].cuit},
-              ${numero}, ${fecha}, ${period}, 'registro',
+              ${point.data ?? null}, ${numero}, ${specialPurchaseReference(point.data, numero)}, ${fecha}, ${period}, 'registro',
               ${amount}, ${amount}, ${emitter.rows[0].account_id}, 'registrado',
               ${typeof input.observaciones === "string" ? input.observaciones.trim() : null}
             ) RETURNING *
@@ -3064,6 +2747,10 @@ export async function registerRoutes(
         return res.status(400).json({ error: "El total del comprobante debe ser mayor a $0,00." });
       }
       const stockRows = parsePurchaseStockRows(body.stockItems);
+      if (/^NC-[ABCM]$/.test(body.tipoComprobante) && stockRows.some(row => row.unitCost > 0) &&
+          n("montoNeto") + n("montoExento") + n("montoNoGravado") <= 0) {
+        return res.status(400).json({ error: "La nota de crédito tiene artículos con importe, pero falta su neto. Actualizá la pantalla y revisá los importes de la devolución antes de guardar." });
+      }
 
       // Las facturas, notas y recibos se pagan desde la cuenta corriente del
       // proveedor. Ignorar "contado" enviado por clientes anteriores: cargar
@@ -3202,7 +2889,7 @@ export async function registerRoutes(
           `);
       }
       await enterPurchaseInvoiceStock(tx, invoice.id, supplierId, stockRows,
-        `Comprobante ${invoice.numeroComprobanteExt || invoice.numeroComprobante} — ${invoice.proveedorNombre}`,req.user?.id);
+        `Comprobante ${invoice.numeroComprobanteExt || invoice.numeroComprobante} — ${invoice.proveedorNombre}`,req.user?.id, body.tipoComprobante);
       if(stockRows.length)rawInvoice.inventoryWarnings=(await tx.execute(sql`
         SELECT id,name,unit_correction_note AS note FROM inventory_items
         WHERE id IN (${sql.join([...new Set(stockRows.map(row=>row.itemId))].map(id=>sql`${id}`),sql`,`)})
@@ -3268,8 +2955,8 @@ export async function registerRoutes(
         const updated = await db.transaction(tx => updatePurchaseRemito(tx, id, req.body, req.user?.id));
         return res.json(updated);
       }
-      if (!canEditPurchaseInvoice(req.user?.role, (existing.rows[0] as any).estado)) {
-        return res.status(403).json({ error: "Solo se pueden editar comprobantes pendientes" });
+      if (!canEditPurchaseInvoice((existing.rows[0] as any).estado, (existing.rows[0] as any).estado !== "pendiente" && !!req.user?.role && hasPermission(req.user.role, PURCHASE_INVOICE_EDIT_ALL_PERMISSION))) {
+        return res.status(403).json({ error: "Para editar este comprobante necesitás el permiso «Editar todos los comprobantes de compra, incluidos pagados»" });
       }
       const tipoComprobante = (existing.rows[0] as any).tipo_comprobante;
       if((existing.rows[0] as any).descuento && req.body.descuentoTipo===undefined)return res.status(409).json({error:'Actualizá la pantalla para conservar o modificar el descuento de este comprobante.'});
@@ -3300,13 +2987,26 @@ export async function registerRoutes(
         return res.status(400).json({ error: "El total del comprobante debe ser mayor a $0,00." });
       }
       const updatedInvoice = await db.transaction(async (tx) => {
-        const locked=(await tx.execute(sql`SELECT estado,envio,descuento,monto_total,saldo_pendiente,condicion_pago,tipo_comprobante FROM purchase_invoices WHERE id=${id} FOR UPDATE`)).rows[0] as any;
-        if(!locked||!canEditPurchaseInvoice(req.user?.role, locked.estado))throw Object.assign(new Error('El comprobante cambió de estado; actualizá la pantalla antes de editarlo'),{statusCode:409});
+        const locked=(await tx.execute(sql`SELECT *,updated_at::text AS metadata_version FROM purchase_invoices WHERE id=${id} FOR UPDATE`)).rows[0] as any;
+        if(!locked||!canEditPurchaseInvoice(locked.estado, locked.estado !== "pendiente" && !!req.user?.role && hasPermission(req.user.role, PURCHASE_INVOICE_EDIT_ALL_PERMISSION)))throw Object.assign(new Error('El comprobante cambió de estado; actualizá la pantalla antes de editarlo'),{statusCode:409});
         if(locked.descuento&&req.body.descuentoTipo===undefined)throw Object.assign(new Error('Actualizá la pantalla para conservar el descuento del comprobante'),{statusCode:409});
         if(locked.envio&&req.body.envioImporte===undefined)throw Object.assign(new Error('Actualizá la pantalla para conservar el envío'),{statusCode:409});
+        if (req.body.stockItems !== undefined) {
+          if (!req.user?.role || !hasPermission(req.user.role, PURCHASE_INVOICE_STOCK_PERMISSION)) throw Object.assign(new Error("Necesitás el permiso de Administración para corregir artículos y stock."), {statusCode:403});
+          await correctPurchaseInvoiceStock(tx, locked, req.body, {id:req.user?.id,name:req.user?.fullName||req.user?.username});
+        }
+        const document = purchaseDocumentAfterEdit(locked, req.body);
+        if (document.identityChanged && locked.estado !== "anulado") {
+          await assertPurchaseInvoiceNotDuplicate(tx, {
+            excludeInvoiceId: id, supplierId: locked.supplier_id, proveedorCuit: locked.proveedor_cuit,
+            tipoComprobante: locked.tipo_comprobante, puntoVenta: document.point, numeroComprobante: document.number,
+          });
+        }
         const balance = purchaseInvoiceBalanceAfterEdit(locked, montoTotal, isSupplierPayableDocument(tipoComprobante));
         const result = await tx.execute(sql`
           UPDATE purchase_invoices SET
+            punto_venta = ${document.point}, numero_comprobante = ${document.number},
+            numero_comprobante_ext = ${document.external}, fecha_emision = ${document.date}, periodo = ${document.period},
             monto_neto = ${n("montoNeto")}, monto_iva21 = ${n("montoIva21")},
             monto_iva105 = ${n("montoIva105")}, monto_iva27 = ${n("montoIva27")},
             monto_iva5 = ${n("montoIva5")}, monto_iva25 = ${n("montoIva25")},
@@ -3374,6 +3074,12 @@ export async function registerRoutes(
         let entryId = previousEntryId ?? null;
         if (tipoComprobante !== "REMITO" && raw.estado !== "anulado") {
           entryId = await generarAsiento(invoiceForEntry, tx);
+          if (["pagado", "parcial"].includes(locked.estado)) {
+            const [totals] = (await tx.execute(sql`SELECT COALESCE(SUM(debe),0) AS debe,COALESCE(SUM(haber),0) AS haber FROM accounting_entry_lines WHERE entry_id=${entryId}`)).rows as any[];
+            if (Math.abs(Number(totals.debe) - Number(totals.haber)) > 0.005) {
+              throw Object.assign(new Error("El asiento contable no cierra. Revisá la cuenta de gasto y las cuentas de impuestos antes de guardar."), { statusCode: 409 });
+            }
+          }
           await tx.execute(sql`UPDATE purchase_invoices SET asiento_id = ${entryId} WHERE id = ${id}`);
           if (previousEntryId && previousEntryId !== entryId) {
             await tx.execute(sql`DELETE FROM accounting_entry_lines WHERE entry_id = ${previousEntryId}`);
@@ -3416,32 +3122,32 @@ export async function registerRoutes(
           }
         }
 
+        // Include the exceptional edit in the same transaction as its accounting correction.
+        if (locked.estado !== "pendiente") {
+          await tx.execute(sql`INSERT INTO audit_logs(user_id,user_name,action,module,entity_type,entity_id,description,details,timestamp)
+            VALUES(${req.user?.id || null},${req.user?.fullName || req.user?.username || "Sistema"},'update','purchase_invoices','purchase_invoice',${String(id)},
+              'Edición de comprobante de compra con permiso especial',${JSON.stringify({ permission: PURCHASE_INVOICE_EDIT_ALL_PERMISSION, before: locked, after: { ...raw, asiento_id: entryId } })},NOW())`);
+        } else if (document.changed) {
+          await tx.execute(sql`INSERT INTO audit_logs(user_id,user_name,action,module,entity_type,entity_id,description,details,timestamp)
+            VALUES(${req.user?.id || null},${req.user?.fullName || req.user?.username || "Sistema"},'update','purchase_invoices','purchase_invoice',${String(id)},
+              'Edición de fecha y numeración de comprobante de compra',${JSON.stringify({ before: locked, after: { ...raw, asiento_id: entryId } })},NOW())`);
+        }
         return { ...raw, asiento_id: entryId };
       });
       res.json(updatedInvoice);
     } catch (e: any) {
-      res.status(e?.statusCode || 500).json({ error: e.message });
+      res.status(e?.statusCode || 500).json({ error: e.message, ...(e?.code === "PURCHASE_INVOICE_DUPLICATE" ? { existingId: e.existingId } : {}) });
     }
   });
 
   app.delete("/api/purchase-invoices/:id", requireAuth, requirePermission(PURCHASE_INVOICES_WRITE_RESOURCE_KEY), async (req, res) => {
     try {
-      const id = parseInt(req.params.id);
-      const changed = await db.transaction(async (tx) => {
-        const invoice = await tx.execute(sql`SELECT id FROM purchase_invoices WHERE id = ${id} FOR UPDATE`);
-        if (!invoice.rows.length) return false;
-        const movements = await tx.execute(sql`
-          SELECT id FROM stock_movements
-          WHERE source_type = 'purchase_invoice' AND source_id = ${String(id)} AND NOT EXISTS(SELECT 1 FROM inventory_source_reversals r WHERE r.source_type='purchase_invoice' AND r.source_id=${String(id)} AND r.completed_at IS NOT NULL) LIMIT 1
-        `);
-        if (movements.rows.length) {
-          throw Object.assign(new Error("Este comprobante ingresó artículos al stock. La anulación requiere revertir primero esos movimientos."), { statusCode: 409 });
-        }
-        await tx.execute(sql`UPDATE purchase_invoices SET estado = 'anulado' WHERE id = ${id}`);
-        return true;
-      });
-      if (!changed) return res.status(404).json({ error: "Comprobante no encontrado" });
-      res.json({ ok: true });
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({error:"Comprobante inválido"});
+      const result = await db.transaction(tx => annulPurchaseInvoice(tx, id, req.body || {},
+        {id:req.user?.id,name:req.user?.fullName||req.user?.username},
+        !!req.user?.role && hasPermission(req.user.role, PURCHASE_INVOICE_STOCK_PERMISSION)));
+      res.json(result);
     } catch (e: any) {
       res.status(e.statusCode || 500).json({ error: e.message });
     }
@@ -3468,6 +3174,8 @@ export async function registerRoutes(
   // ═══════════════════════════════════════════════════════════════
   // MÓDULO CONTABLE — Órdenes de Pago
   // ═══════════════════════════════════════════════════════════════
+
+  registerPaymentOrderEditRoutes(app);
 
   app.get("/api/payment-orders", requireAuth, async (req, res) => {
     try {
@@ -3891,6 +3599,7 @@ export async function registerRoutes(
   registerFolioRoutes(app);
   registerPublicBookingRoutes(app);
   registerEmailRoutes(app);
+  registerReviewRoutes(app);
   registerCountriesRoutes(app);
   registerPosConfigsRoutes(app);
   registerCostCentersRoutes(app);
@@ -3901,6 +3610,7 @@ export async function registerRoutes(
   registerReservationWaitlistRoutes(app);
   registerGroupsRoutes(app);
   registerHousekeepingRoutes(app);
+  registerHrRoutes(app);
   registerRestaurantEventsRoutes(app);
   registerRestaurantRoutes(app);
   registerInventoryRoutes(app);

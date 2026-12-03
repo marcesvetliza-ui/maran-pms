@@ -145,7 +145,7 @@ function ServiceAction({
                           ? "Pendientes retirados"
                           : e.action === "create"
                             ? "Propuesta registrada"
-                            : "Aviso visto"}
+                            : e.action === "charge_created" ? "Cargo e incluidos registrados" : e.action === "charge_voided" ? "Cargo anulado; pendientes retirados" : e.action === "charge_updated" ? "Incluidos del cargo actualizados" : "Aviso visto"}
                   </strong>
                   {e.scheduledAt && (
                     <p>
@@ -312,7 +312,7 @@ function CancelSupplement({
           </Button>
           <Button
             variant="destructive"
-            disabled={save.isPending || reason.trim().length < 10}
+            disabled={save.isPending || reason.trim().length < 5}
             onClick={() => save.mutate()}
           >
             Retirar pendientes
@@ -408,7 +408,7 @@ function AddSupplement({
             disabled={
               save.isPending ||
               title.trim().length < 3 ||
-              reason.trim().length < 10 ||
+              reason.trim().length < 5 ||
               !rules.length ||
               !inclusionRulesSchema.safeParse(rules).success
             }
@@ -696,7 +696,7 @@ export function IncludedServicesPanel({
                 Historial
               </Button>
               {!s.cancelled &&
-                s.sourceKind === "supplement" &&
+                s.sourceKind === "supplement" && !s.originChargeId &&
                 data.data?.canCoordinate && (
                   <Button
                     variant="ghost"

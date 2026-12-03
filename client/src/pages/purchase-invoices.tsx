@@ -1,11 +1,14 @@
 import { PurchaseInvoiceMetadataDialog } from '@/components/purchase-invoice-metadata-dialog';
+import { PaymentOrderEditDialog } from '@/components/payment-order-edit-dialog';
+import { ReceivedRetentionsReport } from '@/components/received-retentions-report';
 import { PurchaseRemitoEditor, type RemitoDraft } from "@/components/purchase-remito-editor";
 import { PURCHASE_CREDIT_NOTE_PAYMENT_METHODS } from '@shared/purchase-credit-note-payment';
 import { iibbRateFromAmount } from '@shared/iibbRate';
 import {matchesPurchaseReport,validatePurchaseReportFilters} from "@shared/purchase-invoice-report";
 import { isPurchaseRemito, purchaseDocumentLabel } from "@shared/purchase-remito";
 import { useAuth } from "@/App";
-import { canCorrectPurchaseInvoiceMetadata, canEditPurchaseInvoice } from "@shared/purchase-invoice-edit";
+import { PurchaseInvoiceStockCorrection, type PurchaseStockDecision } from "@/components/purchase-invoice-stock-correction";
+import { PURCHASE_INVOICE_STOCK_PERMISSION, canCorrectPurchaseInvoiceMetadata, canEditPurchaseInvoice, PURCHASE_INVOICE_EDIT_ALL_PERMISSION } from "@shared/purchase-invoice-edit";
 import { matchesIssuer } from "@/lib/issuer-search";
 import { isActiveWarehouse } from "@/lib/inventory-warehouse";
 import { formatDisplayDate } from "@shared/date-display";
@@ -530,7 +533,13 @@ export function InvoiceDialog({
     });
   };
 
+  const { hasPermission: invoicePermission } = useAuth();
+  const canCorrectStock = !!invoicePermission?.(PURCHASE_INVOICE_STOCK_PERMISSION);
+  const [stockCorrectionEnabled, setStockCorrectionEnabled] = useState(false);
+  const [stockDecision, setStockDecision] = useState<PurchaseStockDecision>({valid:false});
+  useEffect(() => { setStockCorrectionEnabled(false); setStockDecision({valid:false}); }, [open, editingInvoice?.id]);
   const isEditing = !!editingInvoice;
+  const isSettledInvoiceEdit = isEditing && !isPurchaseRemito(editingInvoice?.tipoComprobante) && ["pagado", "parcial"].includes(editingInvoice?.estado || "");
   const isEditingRemito = isEditing && isPurchaseRemito(editingInvoice?.tipoComprobante);
   const [remitoSnapshot, setRemitoSnapshot] = useState<any>(null);
   const [remitoDraft, setRemitoDraft] = useState<RemitoDraft | null>(null);
@@ -647,7 +656,7 @@ export function InvoiceDialog({
 
   const { data: existingInvItems = [] } = useQuery<any[]>({
     queryKey: ["/api/inventory/items"],
-    enabled: open && (unifiedLayout || step === 4),
+    enabled: open && (unifiedLayout || step === 4 || stockCorrectionEnabled),
   });
 
   const selectExistingInvItem = (i: number, id: string) => {
@@ -662,9 +671,10 @@ export function InvoiceDialog({
     } : r));
   };
 
-  const canSuggestArticles = !isEditing && ["FACT-A", "FACT-B", "FACT-M", "FACT-C"].includes(form.tipoComprobante);
+  const isStockReturn = /^NC-[ABCM]$/.test(form.tipoComprobante);
+  const canSuggestArticles = !isEditing && ["FACT-A", "FACT-B", "FACT-M", "FACT-C", "NC-A", "NC-B", "NC-C", "NC-M"].includes(form.tipoComprobante);
   const completedArticles = invItems.filter(row => row.existingItemId && Number(row.quantity) > 0 && Number(row.costPrice) >= 0);
-  const vatSelectionComplete = ["FACT-B", "FACT-C"].includes(form.tipoComprobante) || completedArticles.every(row => row.vatRate);
+  const vatSelectionComplete = ["FACT-B", "FACT-C", "NC-B", "NC-C"].includes(form.tipoComprobante) || completedArticles.every(row => row.vatRate);
   const articleSuggestion = useMemo(() => suggestPurchaseAmountsFromArticles(
     completedArticles.map(row => ({ quantity: row.quantity, unitPrice: row.costPrice, vatRate: row.vatRate })),
     form.tipoComprobante,
@@ -898,7 +908,7 @@ export function InvoiceDialog({
 
   const createMut = useMutation({
     mutationFn: async (data: any) => {
-      if(invItems.some(row=>row.existingItemId && !row.warehouseId))throw new Error('Elegí un depósito de ingreso para cada artículo.');
+      if(invItems.some(row=>row.existingItemId && !row.warehouseId))throw new Error(isStockReturn ? 'Elegí el depósito de origen para cada artículo devuelto.' : 'Elegí un depósito de ingreso para cada artículo.');
       const res = await apiRequest("POST", "/api/purchase-invoices", {
         ...data,
         // Un renglón sin artículo elegido (p. ej. el que arranca precargado
@@ -927,7 +937,7 @@ export function InvoiceDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
       resetDialog();
       const desc = invItems.length > 0
-        ? `Se ingresaron ${invItems.length} artículo(s) al inventario con el comprobante.`
+        ? isStockReturn ? `Se descontaron ${invItems.length} artículo(s) del inventario por devolución al proveedor.` : `Se ingresaron ${invItems.length} artículo(s) al inventario con el comprobante.`
         : "El comprobante fue registrado correctamente.";
       const pendingRecipes = Array.isArray(result?.inventoryWarnings) && result.inventoryWarnings.length > 0;
       toast({ title: pendingRecipes ? "Comprobante registrado; recetas pendientes de revisión" : "Comprobante registrado",
@@ -957,7 +967,7 @@ export function InvoiceDialog({
     mutationFn: ({ invoiceId, data }: { invoiceId: number; view: number; data: any }) => apiRequest("PATCH", `/api/purchase-invoices/${invoiceId}`, data),
     onSuccess: (_response, _variables, context) => {
       queryClient.invalidateQueries({ queryKey: ["/api/purchase-invoices"] });
-      if (isEditingRemito) queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" &&
+      if (isEditingRemito || stockCorrectionEnabled) queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" &&
         (q.queryKey[0].startsWith("/api/inventory/") || q.queryKey[0].startsWith("/api/accounting-suppliers")) });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
@@ -983,11 +993,14 @@ export function InvoiceDialog({
       return;
     }
     if (isEditing) {
+      if (stockCorrectionEnabled && !stockDecision.valid) {
+        toast({title:"Revisá los artículos, la decisión de stock y el motivo antes de guardar.",variant:"destructive"}); return;
+      }
       if (isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError || !form.numeroComprobante.trim())) {
         toast({ title: "Revisá los datos y artículos del remito antes de guardar.", variant: "destructive" });
         return;
       }
-      patchMut.mutate({ invoiceId: editingInvoice!.id, view: editView.current.version, data: { ...form, ...(isEditingRemito ? {
+      patchMut.mutate({ invoiceId: editingInvoice!.id, view: editView.current.version, data: { ...form, ...(stockCorrectionEnabled ? stockDecision.body : {}), ...(isEditingRemito ? {
         expectedRemitoVersion: Number(remitoSnapshot.special_details?.remitoEditVersion ?? 0),
         ...(remitoDraft?.stockItems !== undefined ? { stockItems: remitoDraft.stockItems } : {}),
       } : {}), formaPagoInformativa: /^NC-[ABCM]$/.test(form.tipoComprobante) ? form.formaPagoInformativa : null, cuentaContableId: form.cuentaContableId ? parseInt(form.cuentaContableId) : null } });
@@ -1084,7 +1097,14 @@ export function InvoiceDialog({
       onOpenChange={(v) => { if (!v) resetDialog(); }}
       title={sourceRemito ? `Cargar factura del remito ${sourceRemito.numeroComprobanteExt || sourceRemito.numeroComprobante}` : isEditing ? `Editar Comprobante — ${editingInvoice?.numeroComprobanteExt || editingInvoice?.numeroComprobante}` : "Registrar Comprobante"}
       headerExtra={
-        unifiedLayout ? undefined : (
+        <>
+        {isSettledInvoiceEdit && (
+          <p className="mt-2 text-sm text-muted-foreground" data-testid="settled-invoice-edit-notice">
+            Los pagos y las órdenes de pago se conservan. Al guardar se recalcula el saldo pendiente con el nuevo total.
+            Para corregir fecha o número, usá «Corregir datos» en el listado.
+          </p>
+        )}
+        {unifiedLayout ? undefined : (
         <div className="flex gap-1 mt-2">
           {steps.map((s, i) => (
             <div key={i} className="flex items-center">
@@ -1098,7 +1118,8 @@ export function InvoiceDialog({
             </div>
           ))}
         </div>
-        )
+        )}
+        </>
       }
     >
         <div className="py-2 space-y-4">
@@ -1107,6 +1128,12 @@ export function InvoiceDialog({
             {remitoLoadError ? <p role="alert">No se pudo cargar el remito. Cerrá la ventana y volvé a intentar.</p> : loadingRemito ? <p>Cargando remito…</p> : (storedRemito?.articleLines || []).map((row: any) => <p key={row.id}>{row.item_name}: {row.quantity} × ${fmt(row.unit_price)}</p>)}
             <p>Valor de los artículos: ${fmt(storedSubtotal)}</p>
             {sourceRemito && <p>Pagos registrados: ${fmt((storedRemito?.ordenesPago || []).reduce((sum: number, row: any) => sum + Number(row.importe_cancelado), 0))}. El nuevo saldo se calcula al confirmar.</p>}
+          </div>}
+
+          {isEditing && /^FACT-[ABCM]$/.test(form.tipoComprobante) && editingInvoice?.estado !== "anulado" && canCorrectStock && <div className="space-y-3">
+            <Button type="button" variant="outline" onClick={() => {setStockCorrectionEnabled(!stockCorrectionEnabled);setStockDecision({valid:false});}}>{stockCorrectionEnabled ? "Cancelar corrección de artículos" : "Corregir artículos y stock"}</Button>
+            {stockCorrectionEnabled && <PurchaseInvoiceStockCorrection key={editingInvoice!.id} invoiceId={editingInvoice!.id} expectedVersion={editingInvoice?.metadataVersion}
+              mode="edit" items={existingInvItems} warehouses={invWarehouses} onChange={setStockDecision} />}
           </div>}
 
           {unifiedLayout ? (
@@ -1232,7 +1259,7 @@ export function InvoiceDialog({
                         onChange={(e) => { setSupplierSearch(e.target.value); setSupplierDropdownOpen(true); }}
                         onFocus={() => { setSupplierDropdownOpen(true); }}
                         onClick={() => { if (!supplierDropdownOpen) { setSupplierDropdownOpen(true); } }}
-                        disabled={!!sourceRemito || isEditingRemito && !!remitoSnapshot?.ordenesPago?.length} data-testid="select-supplier"
+                        disabled={isSettledInvoiceEdit || !!sourceRemito || isEditingRemito && !!remitoSnapshot?.ordenesPago?.length} data-testid="select-supplier"
                         autoComplete="off"
                       />
                       {supplierDropdownOpen && (
@@ -1273,19 +1300,19 @@ export function InvoiceDialog({
                 </div>
                 <div>
                   <Label>Punto de Venta</Label>
-                  <Input type="number" value={form.puntoVenta} onChange={(e) => { const v = e.target.value; if (v === "" || (parseInt(v) >= 1 && parseInt(v) <= 99999)) f("puntoVenta", v); }} placeholder="00001" min="1" max="99999" data-testid="input-punto-venta" />
+                  <Input type="number" value={form.puntoVenta} onChange={(e) => { const v = e.target.value; if (v === "" || (parseInt(v) >= 1 && parseInt(v) <= 99999)) f("puntoVenta", v); }} placeholder="00001" min="1" max="99999" disabled={isSettledInvoiceEdit} data-testid="input-punto-venta" />
                 </div>
                 <div>
                   <Label>Número</Label>
-                  <Input value={form.numeroComprobante} onChange={(e) => f("numeroComprobante", e.target.value)} placeholder="00000001" data-testid="input-numero-comprobante" />
+                  <Input value={form.numeroComprobante} onChange={(e) => f("numeroComprobante", e.target.value)} placeholder="00000001" disabled={isSettledInvoiceEdit} data-testid="input-numero-comprobante" />
                 </div>
                 <div>
                   <Label>Fecha de Emisión</Label>
-                  <Input type="date" value={form.fechaEmision} onChange={(e) => { f("fechaEmision", e.target.value); f("periodo", calcPeriodo(e.target.value)); }} data-testid="input-fecha-emision" />
+                  <Input type="date" value={form.fechaEmision} onChange={(e) => { f("fechaEmision", e.target.value); f("periodo", calcPeriodo(e.target.value)); }} disabled={isSettledInvoiceEdit} data-testid="input-fecha-emision" />
                 </div>
                 <div>
                   <Label>Período</Label>
-                  <Input value={form.periodo} onChange={(e) => f("periodo", e.target.value)} placeholder="MM/AAAA" data-testid="input-periodo" />
+                  <Input value={form.periodo} onChange={(e) => f("periodo", e.target.value)} placeholder="MM/AAAA" disabled={isSettledInvoiceEdit} data-testid="input-periodo" />
                 </div>
                 <div className="col-span-2">
                   <Label>{isRetencion ? "Cuenta Contable de Activo" : "Cuenta Contable de Gasto"}</Label>
@@ -1338,7 +1365,7 @@ export function InvoiceDialog({
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-sm text-muted-foreground border rounded-lg p-3 bg-muted/30">
                 <Package className="h-4 w-4 shrink-0" />
-                <span>Si recibiste mercadería, elegí artículos del Inventario para registrar su ingreso. Los servicios se cargan en Importes e impuestos, sin movimiento de stock.</span>
+                <span>{isStockReturn ? "Elegí los artículos devueltos al proveedor y su depósito de origen. Se descontarán del stock al registrar la nota de crédito." : "Si recibiste mercadería, elegí artículos del Inventario para registrar su ingreso. Los servicios se cargan en Importes e impuestos, sin movimiento de stock."}</span>
               </div>
 
               {invItems.length > 0 && (
@@ -1378,7 +1405,7 @@ export function InvoiceDialog({
 
                       {(["caja","paquete"].includes(row.unit) && row.unit !== existingInvItems.find((it:any)=>String(it.id) === row.existingItemId)?.unit) && <div className="space-y-1"><Label>Contenido por {row.unit} en {existingInvItems.find((it:any)=>String(it.id) === row.existingItemId)?.unit || "unidad de stock"}</Label><Input type="number" min="0.001" step="0.001" aria-label={`Contenido de presentación ${i+1}`} value={row.stockUnitsPerInput || ""} onChange={e=>updateInvRow(i,"stockUnitsPerInput",e.target.value)} placeholder="Ej.: 24 o 120 sobres"/><p className="text-xs text-muted-foreground">Si lo indicás, se usa para esta compra y queda registrado en sus cantidades. Vacío: usa la equivalencia del artículo.</p>{Number(row.stockUnitsPerInput)>0 && <p className="text-xs">Ingreso: {Number(row.quantity)*Number(row.stockUnitsPerInput)} unidades de stock · costo por unidad: ${(Number(row.costPrice)/Number(row.stockUnitsPerInput)).toLocaleString("es-AR",{maximumFractionDigits:4})}</p>}</div>}
 
-                      {canSuggestArticles && form.tipoComprobante !== "FACT-C" && (() => {
+                      {canSuggestArticles && !["FACT-C", "NC-C"].includes(form.tipoComprobante) && (() => {
                         const configuredRate = (existingInvItems as any[]).find((it: any) => String(it.id) === row.existingItemId)?.ivaRate;
                         const configuredSuggestion = purchaseVatSuggestion(configuredRate);
                         const locked = !!configuredSuggestion && !vatOverrideRows.has(i);
@@ -1741,7 +1768,7 @@ export function InvoiceDialog({
                         onChange={(e) => { setSupplierSearch(e.target.value); setSupplierDropdownOpen(true); }}
                         onFocus={() => { setSupplierDropdownOpen(true); }}
                         onClick={() => { if (!supplierDropdownOpen) { setSupplierDropdownOpen(true); } }}
-                        disabled={!!sourceRemito || isEditingRemito && !!remitoSnapshot?.ordenesPago?.length} data-testid="select-supplier"
+                        disabled={isSettledInvoiceEdit || !!sourceRemito || isEditingRemito && !!remitoSnapshot?.ordenesPago?.length} data-testid="select-supplier"
                         autoComplete="off"
                       />
                       {supplierDropdownOpen && (
@@ -1782,19 +1809,19 @@ export function InvoiceDialog({
                 </div>
                 <div>
                   <Label>Punto de Venta</Label>
-                  <Input type="number" value={form.puntoVenta} onChange={(e) => { const v = e.target.value; if (v === "" || (parseInt(v) >= 1 && parseInt(v) <= 99999)) f("puntoVenta", v); }} placeholder="00001" min="1" max="99999" data-testid="input-punto-venta" />
+                  <Input type="number" value={form.puntoVenta} onChange={(e) => { const v = e.target.value; if (v === "" || (parseInt(v) >= 1 && parseInt(v) <= 99999)) f("puntoVenta", v); }} placeholder="00001" min="1" max="99999" disabled={isSettledInvoiceEdit} data-testid="input-punto-venta" />
                 </div>
                 <div>
                   <Label>Número</Label>
-                  <Input value={form.numeroComprobante} onChange={(e) => f("numeroComprobante", e.target.value)} placeholder="00000001" data-testid="input-numero-comprobante" />
+                  <Input value={form.numeroComprobante} onChange={(e) => f("numeroComprobante", e.target.value)} placeholder="00000001" disabled={isSettledInvoiceEdit} data-testid="input-numero-comprobante" />
                 </div>
                 <div>
                   <Label>Fecha de Emisión</Label>
-                  <Input type="date" value={form.fechaEmision} onChange={(e) => { f("fechaEmision", e.target.value); f("periodo", calcPeriodo(e.target.value)); }} data-testid="input-fecha-emision" />
+                  <Input type="date" value={form.fechaEmision} onChange={(e) => { f("fechaEmision", e.target.value); f("periodo", calcPeriodo(e.target.value)); }} disabled={isSettledInvoiceEdit} data-testid="input-fecha-emision" />
                 </div>
                 <div>
                   <Label>Período</Label>
-                  <Input value={form.periodo} onChange={(e) => f("periodo", e.target.value)} placeholder="MM/AAAA" data-testid="input-periodo" />
+                  <Input value={form.periodo} onChange={(e) => f("periodo", e.target.value)} placeholder="MM/AAAA" disabled={isSettledInvoiceEdit} data-testid="input-periodo" />
                 </div>
               </div>
               {isRetencion && (
@@ -2060,7 +2087,7 @@ export function InvoiceDialog({
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-sm text-muted-foreground border rounded-lg p-3 bg-muted/30">
                 <Package className="h-4 w-4 shrink-0" />
-                <span>Si recibiste mercadería, elegí artículos del Inventario para registrar su ingreso. Los servicios se cargan en Importes e impuestos, sin movimiento de stock.</span>
+                <span>{isStockReturn ? "Elegí los artículos devueltos al proveedor y su depósito de origen. Se descontarán del stock al registrar la nota de crédito." : "Si recibiste mercadería, elegí artículos del Inventario para registrar su ingreso. Los servicios se cargan en Importes e impuestos, sin movimiento de stock."}</span>
               </div>
 
               {invItems.length > 0 && (
@@ -2100,7 +2127,7 @@ export function InvoiceDialog({
 
                       {(["caja","paquete"].includes(row.unit) && row.unit !== existingInvItems.find((it:any)=>String(it.id) === row.existingItemId)?.unit) && <div className="space-y-1"><Label>Contenido por {row.unit} en {existingInvItems.find((it:any)=>String(it.id) === row.existingItemId)?.unit || "unidad de stock"}</Label><Input type="number" min="0.001" step="0.001" aria-label={`Contenido de presentación ${i+1}`} value={row.stockUnitsPerInput || ""} onChange={e=>updateInvRow(i,"stockUnitsPerInput",e.target.value)} placeholder="Ej.: 24 o 120 sobres"/><p className="text-xs text-muted-foreground">Si lo indicás, se usa para esta compra y queda registrado en sus cantidades. Vacío: usa la equivalencia del artículo.</p>{Number(row.stockUnitsPerInput)>0 && <p className="text-xs">Ingreso: {Number(row.quantity)*Number(row.stockUnitsPerInput)} unidades de stock · costo por unidad: ${(Number(row.costPrice)/Number(row.stockUnitsPerInput)).toLocaleString("es-AR",{maximumFractionDigits:4})}</p>}</div>}
 
-                      {canSuggestArticles && form.tipoComprobante !== "FACT-C" && (() => {
+                      {canSuggestArticles && !["FACT-C", "NC-C"].includes(form.tipoComprobante) && (() => {
                         const configuredRate = (existingInvItems as any[]).find((it: any) => String(it.id) === row.existingItemId)?.ivaRate;
                         const configuredSuggestion = purchaseVatSuggestion(configuredRate);
                         const locked = !!configuredSuggestion && !vatOverrideRows.has(i);
@@ -2183,7 +2210,7 @@ export function InvoiceDialog({
           <Button variant="ghost" onClick={resetDialog}>Cancelar</Button>
           <Button
             onClick={handleSubmit}
-            disabled={isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
+            disabled={stockCorrectionEnabled && !stockDecision.valid || isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
             data-testid="btn-submit-invoice"
           >
             {(createMut.isPending || patchMut.isPending) && <span className="h-4 w-4 mr-2 animate-spin border-2 border-current border-t-transparent rounded-full inline-block" />}
@@ -2204,7 +2231,7 @@ export function InvoiceDialog({
             ) : (
               <Button
                 onClick={handleSubmit}
-                disabled={isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
+                disabled={stockCorrectionEnabled && !stockDecision.valid || isEditingRemito && (!remitoSnapshot || !remitoDraft?.valid || remitoEditLoadError) || !!storedRemitoId && !storedRemito || loadingRemito || createMut.isPending || patchMut.isPending || !isValidPurchaseInvoiceTotal(form.tipoComprobante, total) || (!isEditing && !suppliers.some((supplier) => String(supplier.id) === form.supplierId))}
                 data-testid="btn-submit-invoice"
               >
                 {(createMut.isPending || patchMut.isPending) && <span className="h-4 w-4 mr-2 animate-spin border-2 border-current border-t-transparent rounded-full inline-block" />}
@@ -2873,7 +2900,10 @@ function PagosProveedoresTab({ onEmitirOP }: { onEmitirOP: (prov: CCItem) => voi
 
 // ─── Órdenes de Pago Tab ─────────────────────────────────────────────────────
 
-function OrdenesDePagoTab() {
+export function OrdenesDePagoTab() {
+  const { hasPermission } = useAuth();
+  const canEdit = hasPermission("api:purchase-invoices:write");
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [filterPeriodo, setFilterPeriodo] = useState("");
 
@@ -2936,6 +2966,7 @@ function OrdenesDePagoTab() {
               <TableHead className="text-right">Total Facturas</TableHead>
               <TableHead className="text-right">Total Abonado</TableHead>
               <TableHead className="w-[120px]">Documentos</TableHead>
+              {canEdit && <TableHead>Acciones</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -2975,12 +3006,14 @@ function OrdenesDePagoTab() {
                     )}
                   </div>
                 </TableCell>
+                {canEdit && <TableCell><Button size="sm" variant="outline" onClick={() => setEditingId(op.id)} data-testid={`btn-edit-op-${op.id}`}><Pencil className="h-3.5 w-3.5 mr-1" />Editar</Button></TableCell>}
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
 
+      {editingId !== null && <PaymentOrderEditDialog id={editingId} onClose={() => setEditingId(null)} />}
       {filtered.length > 0 && (
         <div className="flex justify-end gap-6 text-sm border-t pt-3">
           <span className="text-muted-foreground">
@@ -3001,7 +3034,11 @@ function OrdenesDePagoTab() {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function PurchaseInvoices() {
-  const { user } = useAuth();
+  const { hasPermission } = useAuth();
+  const canWrite = hasPermission?.("api:purchase-invoices:write") ?? false;
+  const canEditAll = hasPermission?.(PURCHASE_INVOICE_EDIT_ALL_PERMISSION) ?? false;
+  const canCorrectStock = hasPermission?.(PURCHASE_INVOICE_STOCK_PERMISSION) ?? false;
+  const [annulDecision,setAnnulDecision] = useState<PurchaseStockDecision>({valid:false});
   const [tab, setTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("tab") || "comprobantes";
@@ -3011,6 +3048,7 @@ export default function PurchaseInvoices() {
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [metadataInvoice,setMetadataInvoice] = useState<Invoice|null>(null);
   const [opSupplier, setOpSupplier] = useState<CCItem | null>(null);
+  const [ccSearch, setCcSearch] = useState("");
   const [anularId, setAnularId] = useState<number | null>(null);
   const [anularError, setAnularError] = useState("");
   const [detailInvoice, setDetailInvoice] = useState<Invoice | null>(null);
@@ -3065,13 +3103,14 @@ export default function PurchaseInvoices() {
   const [clearAllOpen, setClearAllOpen] = useState(false);
 
   const anularMut = useMutation({
-    mutationFn: (id: number) => apiRequest("DELETE", `/api/purchase-invoices/${id}`),
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/purchase-invoices/${id}`, canCorrectStock ? annulDecision.body : undefined),
     onMutate: () => setAnularError(""),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/purchase-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
       queryClient.invalidateQueries({ queryKey: ["/api/accounting-suppliers/cuenta-corriente"] });
+      queryClient.invalidateQueries({predicate:q=> typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/inventory/")});
       setAnularId(null);
       setAnularError("");
       toast({ title: "Comprobante anulado" });
@@ -3114,6 +3153,13 @@ export default function PurchaseInvoices() {
   };
 
   const totalSaldo = ccItems.reduce((s, c) => s + $n(c.totalSaldo), 0);
+  const ccSearchText = ccSearch.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+  const ccSearchCuit = /^[\d\s.-]+$/.test(ccSearch.trim()) ? ccSearch.replace(/\D/g, "") : "";
+  const visibleCcItems = ccItems.filter(item => {
+    const name = (item.razonSocial || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+    return !ccSearchText || name.includes(ccSearchText) || (!!ccSearchCuit && (item.cuit || "").replace(/\D/g, "").includes(ccSearchCuit));
+  }).sort((a, b) => (a.razonSocial || "").trim().localeCompare((b.razonSocial || "").trim(), "es", { sensitivity: "base", numeric: true }) || a.id - b.id);
+
 
   const estadoBadge = (estado: string) => {
     if (estado === "pendiente") return <Badge variant="outline" className="border-amber-500 text-amber-600"><Clock className="h-3 w-3 mr-1" />Pendiente</Badge>;
@@ -3127,7 +3173,7 @@ export default function PurchaseInvoices() {
     <div className="min-h-screen bg-background">
       <div className="p-6 max-w-7xl mx-auto">
         {/* Header */}
-        <div className="flex items-center gap-3 mb-6">
+        <div className="flex flex-wrap items-center gap-3 mb-6">
           <Link href="/admin">
             <Button variant="ghost" size="icon" data-testid="btn-back-admin">
               <ArrowLeft className="h-4 w-4" />
@@ -3138,7 +3184,7 @@ export default function PurchaseInvoices() {
             <h1 className="text-2xl font-bold">Comprobantes de Compra</h1>
             <p className="text-sm text-muted-foreground">Facturas, NC, resúmenes bancarios y liquidaciones</p>
           </div>
-          <div className="ml-auto flex gap-2">
+          <div className="ml-auto flex flex-wrap gap-2">
             <Link href="/accounting-suppliers">
               <Button variant="outline" data-testid="btn-go-suppliers">
                 <Building2 className="h-4 w-4 mr-2" />Proveedores
@@ -3181,12 +3227,17 @@ export default function PurchaseInvoices() {
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
+          <TabsList className="h-auto flex-wrap justify-start">
             <TabsTrigger value="comprobantes" data-testid="tab-comprobantes">Comprobantes</TabsTrigger>
             <TabsTrigger value="cc" data-testid="tab-cc">Cuenta Corriente</TabsTrigger>
             <TabsTrigger value="pagos" data-testid="tab-pagos">Pagos a Proveedores</TabsTrigger>
             <TabsTrigger value="ordenes-pago" data-testid="tab-ordenes-pago">Historial de OPs</TabsTrigger>
+            <TabsTrigger value="retenciones" data-testid="tab-retenciones">Retenciones</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="retenciones" className="mt-4 min-w-0">
+            <ReceivedRetentionsReport />
+          </TabsContent>
 
           {/* Tab: Comprobantes */}
           <TabsContent value="comprobantes">
@@ -3281,8 +3332,8 @@ export default function PurchaseInvoices() {
                               >
                                 <Eye className="h-4 w-4" />
                               </Button>
-                              {canCorrectPurchaseInvoiceMetadata(inv.tipoComprobante,inv.estado) && <Button variant="ghost" size="icon" title="Corregir datos" data-testid={`btn-correct-invoice-${inv.id}`} onClick={()=>setMetadataInvoice(inv)}><Pencil className="h-4 w-4 text-muted-foreground"/></Button>}
-                              {(canEditPurchaseInvoice(user?.role, inv.estado) || isPurchaseRemito(inv.tipoComprobante) && inv.estado !== "anulado") && (
+                              {canWrite && canCorrectPurchaseInvoiceMetadata(inv.tipoComprobante,inv.estado) && <Button variant="ghost" size="icon" title="Corregir datos" data-testid={`btn-correct-invoice-${inv.id}`} onClick={()=>setMetadataInvoice(inv)}><Pencil className="h-4 w-4 text-muted-foreground"/></Button>}
+                              {(canWrite && (isPurchaseRemito(inv.tipoComprobante) ? inv.estado !== "anulado" : canEditPurchaseInvoice(inv.estado, canEditAll))) && (
                                 <>
                                   <Button
                                     variant="ghost" size="icon"
@@ -3295,8 +3346,8 @@ export default function PurchaseInvoices() {
                                 </>
                               )}
                               {isPurchaseRemito(inv.tipoComprobante) && inv.estado !== "anulado" && <Button variant="ghost" size="sm" title="Cargar factura del remito" data-testid={`btn-invoice-remito-${inv.id}`} onClick={() => setSourceRemito(inv)}>Cargar factura</Button>}
-                              {(inv.estado === "pendiente" || inv.estado === "registrado") && (
-                                <Button variant="ghost" size="icon" onClick={() => { setAnularError(""); setAnularId(inv.id); }}
+                              {canWrite && (inv.estado === "pendiente" || inv.estado === "registrado" || canCorrectStock && inv.estado !== "anulado") && (
+                                <Button variant="ghost" size="icon" onClick={() => { setAnularError(""); setAnnulDecision({valid:false}); setAnularId(inv.id); }}
                                   title="Anular" data-testid={`btn-anular-invoice-${inv.id}`}>
                                   <Trash2 className="h-4 w-4 text-destructive" />
                                 </Button>
@@ -3318,14 +3369,22 @@ export default function PurchaseInvoices() {
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
                   <span>Proveedores con saldo pendiente</span>
-                  <span className="text-base font-normal text-destructive">Total: ${fmt(totalSaldo)}</span>
+                  <span className="text-base font-normal text-destructive">Total general: ${fmt(totalSaldo)}</span>
                 </CardTitle>
+                <div className="flex flex-wrap items-center gap-2 pt-3">
+                  <div className="relative w-full max-w-md">
+                    <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                    <Input aria-label="Buscar proveedor con saldo pendiente" placeholder="Buscar proveedor o CUIT..." value={ccSearch} onChange={e => setCcSearch(e.target.value)} className="pl-9" data-testid="input-search-cc-suppliers" />
+                  </div>
+                  {ccSearch && <Button variant="ghost" size="sm" onClick={() => setCcSearch("")}>Limpiar búsqueda</Button>}
+                </div>
+                <p className="text-xs text-muted-foreground">{visibleCcItems.length} de {ccItems.length} proveedores · Orden alfabético</p>
               </CardHeader>
               <CardContent className="p-0">
-                {ccItems.length === 0 ? (
+                {visibleCcItems.length === 0 ? (
                   <div className="text-center py-12 text-muted-foreground">
                     <CheckCircle2 className="h-10 w-10 mx-auto mb-2 opacity-30" />
-                    No hay saldos pendientes
+                    {ccItems.length ? "No hay proveedores que coincidan con la búsqueda" : "No hay saldos pendientes"}
                   </div>
                 ) : (
                   <Table>
@@ -3339,7 +3398,7 @@ export default function PurchaseInvoices() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {ccItems.map((item) => (
+                      {visibleCcItems.map((item) => (
                         <TableRow key={item.id} data-testid={`row-cc-${item.id}`}>
                           <TableCell className="font-medium">{item.razonSocial}</TableCell>
                           <TableCell className="font-mono text-sm">{item.cuit}</TableCell>
@@ -3385,16 +3444,17 @@ export default function PurchaseInvoices() {
       <InvoiceDetailDialog invoice={detailInvoice} accounts={accounts} onClose={() => setDetailInvoice(null)} />
 
       <AlertDialog open={!!anularId} onOpenChange={open => { if (!open && !anularMut.isPending) { setAnularId(null); setAnularError(""); } }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>¿Anular comprobante?</AlertDialogTitle>
             <AlertDialogDescription>El comprobante quedará marcado como anulado. Esta acción no se puede revertir.</AlertDialogDescription>
           </AlertDialogHeader>
+          {anularId && canCorrectStock && <PurchaseInvoiceStockCorrection key={anularId} invoiceId={anularId} mode="annul" onChange={setAnnulDecision} />}
           {anularError && <p role="alert" className="text-sm text-destructive" data-testid="purchase-annulment-error">{anularError}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={anularMut.isPending}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              disabled={anularMut.isPending}
+              disabled={anularMut.isPending || canCorrectStock && !annulDecision.valid}
               onClick={event => { event.preventDefault(); if (anularId && !anularMut.isPending) anularMut.mutate(anularId); }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               data-testid="btn-confirm-anular"

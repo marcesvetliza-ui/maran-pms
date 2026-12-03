@@ -1,5 +1,6 @@
 import {ReubicarAction} from "@/components/reubicar-dialog";
 import { planningMoveDates } from "@/lib/planning-move";
+import { blocksPlanningMove } from "@shared/planning-room-occupancy";
 import { formatDisplayDate } from "@shared/date-display";
 import {PreparationBadge} from "@/components/housekeeping-preparation";
 import { useState, useEffect, useRef, Fragment, forwardRef, useMemo } from "react";
@@ -52,8 +53,6 @@ import {
   getSourceColor, getSourceBg, getPlanningCellClasses, getGroupCellStyle, getSourceLabel,
   getPlanningStatusForDate, isPlanningRoomOccupied, ROOM_STATUS_OPTIONS, Legend,
 } from "@/lib/planning-utils";
-import { QuickReservationDialog } from "@/components/planning-quick-reservation";
-import type { QuickReservationData } from "@/components/planning-quick-reservation";
 import { ReservationDetailModal } from "@/components/planning-reservation-detail";
 import {
   PlanningMoveConfirmDialog,
@@ -192,8 +191,6 @@ export default function PlanningPage() {
     };
   });
 
-  const [quickReservationOpen, setQuickReservationOpen] = useState(false);
-  const [selectedCell, setSelectedCell] = useState<QuickReservationData | null>(null);
   const [reservationDetailOpen, setReservationDetailOpen] = useState(false);
   const [selectedReservationId, setSelectedReservationId] = useState<string | null>(null);
 
@@ -390,6 +387,7 @@ export default function PlanningPage() {
 
     for (const [cellDay, existingResId] of Object.entries(data.cellReservations[toRoomId] || {})) {
       if (existingResId === reservationId) continue;
+      if (!blocksPlanningMove(data.reservations[existingResId]?.status)) continue;
       if (cellDay >= newCheckIn && cellDay < newCheckOut) {
         toast({
           title: "Habitación ocupada",

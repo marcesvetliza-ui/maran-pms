@@ -1,3 +1,4 @@
+import {hospitalityChargeFacts,hospitalityChargeUnitPrice,hospitalityChargeEditUnits} from "../roomChargeHospitalityActions";
 import { randomUUID } from "node:crypto";
 import { invoiceSourceConflict } from "../billing/chargeFiscalHistory";
 import type { Express } from "express";
@@ -7,7 +8,7 @@ import { requireAuth, requireRole } from "../auth";
 import { RESERVATION_CHARGE_VOID_ROLES } from "@shared/reservationChargePermissions";
 
 const MANUAL_CHARGE_ROLES = ["admin", "manager", "reception"] as const;
-const MANUAL_CHARGE_EDIT_ROLES = [...MANUAL_CHARGE_ROLES, "jefe_recepcion"] as const;
+const MANUAL_CHARGE_EDIT_ROLES = [...MANUAL_CHARGE_ROLES, "jefe_recepcion", "comercial"] as const;
 const MOTIVE_LIMIT = 500;
 const DESCRIPTION_LIMIT = 500;
 const MONEY_LIMIT_CENTS = 9_999_999_999n;
@@ -24,6 +25,7 @@ type ChargeRow = {
   created_by: string | null;
   is_recurring: boolean;
   unit_amount: string | null;
+  hospitality_units?: number | null;
   anulado_por: string | null;
   motivo_anulacion: string | null;
   anulado_at: Date | null;
@@ -35,13 +37,15 @@ function actionError(statusCode: number, message: string, code?: string): Manual
   return Object.assign(new Error(message), { statusCode, code });
 }
 
-function cents(value: unknown): bigint | null {
+// Existing Restaurant imputations can legitimately be zero. New amounts still
+// require positive money unless the caller explicitly reads a stored snapshot.
+function cents(value: unknown, allowZero = false): bigint | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const text = String(value).trim();
   if (!/^\d{1,8}(?:\.\d{1,2})?$/.test(text)) return null;
   const [whole, fraction = ""] = text.split(".");
   const result = BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
-  return result > 0n && result <= MONEY_LIMIT_CENTS ? result : null;
+  return result >= (allowZero ? 0n : 1n) && result <= MONEY_LIMIT_CENTS ? result : null;
 }
 
 function money(centsValue: bigint): string {
@@ -52,7 +56,7 @@ function money(centsValue: bigint): string {
 
 function assertAllowedBody(body: unknown, operation: "edit" | "void"): asserts body is Record<string, unknown> {
   const allowed = operation === "edit"
-    ? new Set(["description", "amount", "motivo", "expectedDescription", "expectedAmount"])
+    ? new Set(["description", "amount", "motivo", "expectedDescription", "expectedAmount","quantity","expectedQuantity"])
     : new Set(["motivo", "expectedDescription", "expectedAmount"]);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw actionError(400, "El cuerpo de la solicitud no es válido.");
@@ -79,8 +83,8 @@ function parseExpected(body: any): { description: string; amount: bigint } {
   if (typeof body?.expectedDescription !== "string" || !body.expectedDescription.trim()) {
     throw actionError(400, "La descripción esperada es requerida.");
   }
-  const amount = cents(body?.expectedAmount);
-  if (!amount) throw actionError(400, "El importe esperado no es válido.");
+  const amount = cents(body?.expectedAmount, true);
+  if (amount === null) throw actionError(400, "El importe esperado no es válido.");
   return { description: body.expectedDescription, amount };
 }
 
@@ -96,6 +100,7 @@ function publicCharge(row: ChargeRow) {
     createdBy: row.created_by,
     isRecurring: row.is_recurring,
     unitAmount: row.unit_amount,
+    hospitalityUnits: row.hospitality_units??null,
     anuladoPor: row.anulado_por,
     motivoAnulacion: row.motivo_anulacion,
     anuladoAt: row.anulado_at,
@@ -126,14 +131,20 @@ async function getReservation(client: PoolClient, reservationId: string) {
   await client.query('SELECT g.id FROM groups g JOIN group_reservation_links gl ON gl.group_id=g.id WHERE gl.reservation_id=$1 ORDER BY g.id FOR UPDATE OF g',[reservationId]);
 
   const result = await client.query(
-    `SELECT r.id, r.status, f.status AS folio_status, f.closed_at AS folio_closed_at
+    `SELECT r.id, r.status, f.status AS folio_status, f.closed_at AS folio_closed_at,
+            EXISTS(SELECT 1 FROM group_reservation_links gl JOIN groups g ON g.id=gl.group_id WHERE gl.reservation_id=r.id) AS group_linked
        FROM reservations r
        LEFT JOIN folios f ON f.entity_type = 'reservation' AND f.entity_id = r.id
       WHERE r.id = $1
       FOR UPDATE OF r`,
     [reservationId],
   );
-  return result.rows[0] as { id: string; status: string; folio_status: string | null; folio_closed_at: Date | null } | undefined;
+  return result.rows[0] as { id: string; status: string; folio_status: string | null; folio_closed_at: Date | null; group_linked: boolean } | undefined;
+}
+
+function assertChargeEditScope(reservation: {group_linked: boolean}, role?: string) {
+  if (role === "comercial" && !reservation.group_linked)
+    throw actionError(403, "Comercial puede editar cargos de reservas vinculadas a un grupo.");
 }
 
 function reservationIsClosed(reservation: { status: string; folio_status?: string | null; folio_closed_at?: Date | null }) {
@@ -146,7 +157,7 @@ function reservationIsClosed(reservation: { status: string; folio_status?: strin
 async function getCharge(client: PoolClient, reservationId: string, chargeId: string) {
   const result = await client.query(
     `SELECT id, reservation_id, description, amount::text, date::text, category, status,
-            created_by, is_recurring, unit_amount::text, anulado_por, motivo_anulacion, anulado_at
+            created_by, is_recurring, unit_amount::text,hospitality_units, anulado_por, motivo_anulacion, anulado_at
        FROM charges
       WHERE id = $1 AND reservation_id = $2
       FOR UPDATE`,
@@ -162,7 +173,8 @@ async function inspectManualSource(
   charge: ChargeRow,
   operation: "edit" | "void" = "edit",
 ): Promise<{ eligible: boolean; reason?: string; movementId?: string; movementSnapshot?: Record<string, unknown>; supplement?: "early_checkin" | "late_checkout"; legacySupplement?: boolean }> {
-  if (!MANUAL_CHARGE_CATEGORIES.has(charge.category) || (operation === "edit" && (charge.is_recurring || charge.unit_amount != null))) {
+  const hospitality=await hospitalityChargeFacts(client,charge.id);
+  if ((!MANUAL_CHARGE_CATEGORIES.has(charge.category) && !hospitality) || (operation === "edit" && (charge.is_recurring || charge.unit_amount != null) && !hospitality)) {
     return { eligible: false, reason: "El origen del cargo no corresponde a un extra manual editable." };
   }
   if (!charge.description.trim() || !cents(charge.amount)) {
@@ -235,7 +247,8 @@ async function inspectManualSource(
     return { eligible: false, reason: "El cargo tiene otros movimientos financieros vinculados." };
   }
 
-  const fiscalConflict = await invoiceSourceConflict(client, reservationId, charge.id, undefined, operation === 'edit');
+  const groupId=hospitality?(await client.query('SELECT group_id FROM group_reservation_links WHERE reservation_id=$1',[reservationId])).rows[0]?.group_id:undefined;
+  const fiscalConflict = await invoiceSourceConflict(client, reservationId, charge.id, undefined, operation === 'edit',groupId);
   if (fiscalConflict) return { eligible: false, reason: fiscalConflict };
 
   if (charge.status !== "active") {
@@ -313,12 +326,13 @@ async function writeAudit(
   );
 }
 
-async function loadActions(client: PoolClient, reservationId: string) {
+async function loadActions(client: PoolClient, reservationId: string, role?: string) {
   const reservation = await getReservation(client, reservationId);
   if (!reservation) throw actionError(404, "Reserva no encontrada.");
+  assertChargeEditScope(reservation, role);
   const result = await client.query(
     `SELECT id, reservation_id, description, amount::text, date::text, category, status,
-            created_by, is_recurring, unit_amount::text, anulado_por, motivo_anulacion, anulado_at
+            created_by, is_recurring, unit_amount::text,hospitality_units, anulado_por, motivo_anulacion, anulado_at
        FROM charges
       WHERE reservation_id = $1
       ORDER BY date DESC, id
@@ -337,6 +351,7 @@ async function loadActions(client: PoolClient, reservationId: string) {
     charges.push({
       id: row.id,
       roomOnly: row.category==='restaurant',
+      hospitalityUnits:row.hospitality_units??null,isRecurring:row.is_recurring,
       eligible: proof.eligible && !reservationIsClosed(reservation),
       ...(reason ? { reason } : {}),
       description: row.description,
@@ -352,7 +367,7 @@ async function mutateManualCharge(
   chargeId: string,
   operation: "edit" | "void",
   body: any,
-  actor: { id: string; name: string; ipAddress: string },
+  actor: { id: string; name: string; ipAddress: string; role?: string },
 ) {
   assertAllowedBody(body, operation);
   const motivo = parseReason(body);
@@ -380,16 +395,18 @@ async function mutateManualCharge(
     try {
       const reservation = await getReservation(client, reservationId);
       if (!reservation) throw actionError(404, "Reserva no encontrada.");
+      if (operation === "edit") assertChargeEditScope(reservation, actor.role);
       if (reservationIsClosed(reservation)) {
         throw actionError(403, "No se pueden modificar extras de una reserva cerrada o cancelada.");
       }
 
       const charge = await getCharge(client, reservationId, chargeId);
       if (!charge) throw actionError(404, "Cargo no encontrado en esta reserva.");
-      if (charge.description !== expected.description || cents(charge.amount) !== expected.amount) {
+      if (charge.description !== expected.description || cents(charge.amount, true) !== expected.amount) {
         throw actionError(409, "El extra cambió desde que se abrió. Actualizá la pantalla e intentá nuevamente.", "stale_snapshot");
       }
 
+      if(await hospitalityChargeFacts(client,chargeId))await client.query("SELECT set_config('hospitality.actor_id',$1,true),set_config('hospitality.actor_name',$2,true)",[actor.id,actor.name]);
       const proof = await inspectManualSource(client, reservationId, charge, operation);
       if (!proof.movementId && !proof.legacySupplement) {
         throw actionError(409, proof.reason ?? "No se pudo comprobar el origen manual del cargo.", "source_conflict");
@@ -422,15 +439,17 @@ async function mutateManualCharge(
       let result: ChargeRow;
       let afterMovement: unknown;
       if (operation === "edit") {
+        const hospitalityUnitPrice=await hospitalityChargeUnitPrice(client,chargeId,nextAmount!,actor);
+        const hospitalityUnits=await hospitalityChargeEditUnits(client,chargeId,body);
         const updateCharge = await client.query(
           `UPDATE charges
-              SET description = $1, amount = $2
+              SET description = $1, amount = $2, unit_amount=coalesce($7::numeric,unit_amount),hospitality_units=coalesce($8::integer,hospitality_units)
             WHERE id = $3 AND reservation_id = $4
               AND description = $5 AND amount::numeric = $6::numeric
               AND status = 'active'
           RETURNING id, reservation_id, description, amount::text, date::text, category, status,
-                    created_by, is_recurring, unit_amount::text, anulado_por, motivo_anulacion, anulado_at`,
-          [nextDescription, money(nextAmount!), chargeId, reservationId, expected.description, money(expected.amount)],
+                    created_by, is_recurring, unit_amount::text,hospitality_units, anulado_por, motivo_anulacion, anulado_at`,
+          [nextDescription, money(nextAmount!), chargeId, reservationId, expected.description, money(expected.amount),hospitalityUnitPrice,hospitalityUnits],
         );
         if (!updateCharge.rows[0]) {
           throw actionError(409, "El extra cambió desde que se abrió. Actualizá la pantalla e intentá nuevamente.", "stale_snapshot");
@@ -461,7 +480,7 @@ async function mutateManualCharge(
               AND description = $5 AND amount::numeric = $6::numeric
               AND status = 'active'
           RETURNING id, reservation_id, description, amount::text, date::text, category, status,
-                    created_by, is_recurring, unit_amount::text, anulado_por, motivo_anulacion, anulado_at`,
+                    created_by, is_recurring, unit_amount::text,hospitality_units, anulado_por, motivo_anulacion, anulado_at`,
           [actor.name, motivo, chargeId, reservationId, expected.description, money(expected.amount)],
         );
         if (!updateCharge.rows[0]) {
@@ -553,6 +572,7 @@ function requestActor(req: any) {
     id: String(user?.id ?? ""),
     name: String(user?.username ?? user?.fullName ?? ""),
     ipAddress: String(req.ip ?? req.socket?.remoteAddress ?? ""),
+    role: user?.role,
   };
 }
 
@@ -578,7 +598,7 @@ export function registerManualChargeActionRoutes(app: Express) {
         const result = await withReservationInvoiceLock(req.params.reservationId, async (client) => {
           await client.query("BEGIN");
           try {
-            const actions = await loadActions(client, req.params.reservationId);
+            const actions = await loadActions(client, req.params.reservationId, req.user?.role);
             await client.query("COMMIT");
             return actions;
           } catch (error) {
@@ -649,6 +669,6 @@ export const roomChargeActionSupport = {
   actionError, parseReason, parseExpected, cents, money, publicCharge,
   validateEditBody: (body: unknown): void => { assertAllowedBody(body, "edit"); },
   validateVoidBody: (body: unknown): void => { assertAllowedBody(body, "void"); },
-  withReservationInvoiceLock, getReservation, reservationIsClosed, getCharge,
+  withReservationInvoiceLock, getReservation, reservationIsClosed, getCharge, assertChargeEditScope,
   invoiceSourceConflict, recalculateFolio, writeAudit,
 };

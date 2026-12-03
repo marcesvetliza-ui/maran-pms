@@ -1,3 +1,4 @@
+import { useAuth } from "@/App";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { getLocalToday, getArgentinaToday, toArgentinaDateStr } from "@/lib/utils";
@@ -33,6 +34,9 @@ import { BreakfastList } from "@/components/breakfast-list";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { ReservationWithDetails, RoomWithType } from "@shared/schema";
 import { useState as useLocalState } from "react";
+import { useHousekeepingDay as useHotelDay } from '@/hooks/use-housekeeping-day';
+import { inHousePax } from '@shared/inHousePax';
+import {DashboardOnlineAssignments} from '@/components/dashboard-online-assignments';
 
 type DashboardStats = {
   totalRooms: number;
@@ -218,13 +222,12 @@ type InHouseEntry = {
 };
 
 export default function Dashboard() {
+  const { hasPermission } = useAuth();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [inHouseOpen, setInHouseOpen] = useLocalState(false);
   const [breakfastOpen, setBreakfastOpen] = useLocalState(false);
-  const [inHouseDate, setInHouseDate] = useLocalState(() =>
-    getArgentinaToday()
-  );
+  const inHouseDate = useHotelDay();
   const [policeFrom, setPoliceFrom] = useLocalState(() =>
     getArgentinaToday()
   );
@@ -234,6 +237,7 @@ export default function Dashboard() {
 
   const { data: stats, isLoading: statsLoading } = useQuery<DashboardStats>({
     queryKey: ["/api/dashboard/stats"],
+    refetchInterval: 30_000,
   });
 
   const { data: recentReservations, isLoading: reservationsLoading } = useQuery<ReservationWithDetails[]>({
@@ -262,6 +266,9 @@ export default function Dashboard() {
       return res.json();
     },
     enabled: inHouseOpen,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchInterval: 30_000,
   });
 
   const totalInHouse = stats ? stats.inHouseGuests : 0;
@@ -270,7 +277,8 @@ export default function Dashboard() {
     const fmt = (d: string) => d ? new Date(d + "T12:00:00").toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" }) : "—";
     const selectedDateObj = new Date(inHouseDate + "T12:00:00");
     const dateStr = selectedDateObj.toLocaleDateString("es-ES", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
-    const totalPax = inHouseData.reduce((s, e) => s + 1 + (e.companions?.length ?? 0), 0);
+    const totalPax = inHouseData.reduce((s,e)=>s+inHousePax(e.numberOfGuests,e.companions?.length??0),0);
+    const identifiedPax = inHouseData.reduce((s,e)=>s+1+(e.companions?.length??0),0);
 
     const rows = inHouseData.flatMap((entry) => {
       const g = entry.guest;
@@ -315,7 +323,7 @@ export default function Dashboard() {
       @media print { @page { margin: 12mm; size: landscape; } }
     </style></head><body>
     <h1>Listado In House — Maran Suites & Towers</h1>
-    <p class="sub">${dateStr} &nbsp;·&nbsp; ${inHouseData.length} habitación(es) &nbsp;·&nbsp; ${totalPax} persona(s) identificada(s)</p>
+    <p class="sub">${dateStr} &nbsp;·&nbsp; ${inHouseData.length} habitación(es) &nbsp;·&nbsp; ${totalPax} huésped(es) alojado(s) &nbsp;·&nbsp; ${identifiedPax} persona(s) identificada(s)</p>
     <table>
       <thead><tr>
         <th>Hab.</th><th>Apellido y Nombre</th><th>Tipo Doc.</th><th>N° Doc.</th>
@@ -349,6 +357,7 @@ export default function Dashboard() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/inhouse"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/arrivals"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/departures"] });
       queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
@@ -385,6 +394,8 @@ export default function Dashboard() {
         <h1 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h1>
         <p className="text-muted-foreground capitalize">{today}</p>
       </div>
+
+      <DashboardOnlineAssignments/>
 
       {/* Stats Grid */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
@@ -496,7 +507,7 @@ export default function Dashboard() {
             </div>
             <CardDescription>
               Ocupantes actuales (check-in confirmado) ·{" "}
-              {inHouseLoading ? "…" : `${inHouseData.length} habitación(es) · ${inHouseData.reduce((s, e) => s + (e.numberOfGuests || 0), 0)} huéspedes declarados · ${inHouseData.reduce((s, e) => s + 1 + (e.companions?.length ?? 0), 0)} identificados`}
+              {inHouseLoading ? "…" : `${inHouseData.length} habitación(es) · ${inHouseData.reduce((s,e)=>s+inHousePax(e.numberOfGuests,e.companions?.length??0),0)} huéspedes alojados · ${inHouseData.reduce((s, e) => s + 1 + (e.companions?.length ?? 0), 0)} identificados`}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -615,14 +626,14 @@ export default function Dashboard() {
       <div>
         <h2 className="text-xl font-semibold mb-4">Acciones Rápidas</h2>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <QuickActionCard
+          {hasPermission("sidebar:/reservations") && <QuickActionCard
             title="Nueva Reserva"
-            description="Crear una nueva reservación"
+            description="Crear desde el formulario de Reservas"
             icon={CalendarCheck}
-            href="/new-reservation"
+            href="/reservations?new=1"
             variant="primary"
             testId="action-new-reservation"
-          />
+          />}
           <QuickActionCard
             title="Check-in"
             description="Registrar llegada de huésped"

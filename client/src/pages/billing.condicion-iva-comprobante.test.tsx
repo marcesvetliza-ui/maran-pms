@@ -5,7 +5,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import React from "react";
 
 // Regression coverage for the strict Condición IVA → comprobante split
-// (Responsable Inscripto/Exento → FA/MiPyme A only; everyone else → FB
+// (Responsable Inscripto → FA/MiPyme A only; everyone else, including Exento → FB
 // only) directly in the shared EmitirFacturaDialog — this dialog is the
 // single point of invoice emission for reservations, restaurant, spa,
 // groups and events, so a mismatch here reaches every one of those flows,
@@ -109,7 +109,17 @@ describe("EmitirFacturaDialog — split Condición IVA / comprobante", () => {
     renderDialog({ condicionIva: "Exento", cuit: "30545515926" });
     await waitFor(() => expect(screen.getByTestId("select-tipo-factura")).toHaveTextContent("Factura B"));
     expect(screen.getByTestId("select-condicion-iva")).toHaveTextContent("Exento");
+    expect(screen.getByTestId("input-cuit")).toHaveValue("30545515926");
     await user.click(screen.getByTestId("btn-emitir-confirmar"));
     await waitFor(() => expect(apiRequestMock).toHaveBeenCalledWith("POST", "/api/billing/invoices", expect.objectContaining({tipoComprobante: "FB", cliente: expect.objectContaining({condicionIva: "Exento", cuit: "30545515926"})})));
+  });
+  it("permits reviewing an exempt recipient's CUIT on Factura B without changing the tax condition", async () => {
+    const user = userEvent.setup();
+    renderDialog({ condicionIva: "Exento", cuit: "30545515926" });
+    const cuit = screen.getByTestId("input-cuit");
+    await user.clear(cuit); await user.type(cuit, "30716944138");
+    expect(cuit).toHaveValue("30-71694413-8");
+    expect(screen.getByTestId("select-tipo-factura")).toHaveTextContent("Factura B");
+    expect(screen.getByTestId("select-condicion-iva")).toHaveTextContent("Exento");
   });
 });

@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIRMATION_BODY } from "./confirmationEmail";
 import type {InventoryAreaKey} from "./inventoryAreas";
 import type { GuestStayProfile, StaySelection } from "./guestStayProfile";
 import type { LostFoundShippingDetails } from "./lostFoundDelivery";
@@ -281,6 +282,7 @@ export const reservations = pgTable("reservations", {
   stayDetails: jsonb("stay_details").$type<StaySelection>(),
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   housekeepingPreparation: jsonb("housekeeping_preparation").$type<HousekeepingPreparation>(),
+  otaRoomDetails: jsonb("ota_room_details").$type<import("./otaRoomDetails").OtaRoomDetails>(),
   housekeepingBedPreparation: jsonb("housekeeping_bed_preparation").$type<import("./housekeepingPlanning").BedPreparation>(),
   hospitalityPackageId: varchar("hospitality_package_id"),
   reservationCode: text("reservation_code").notNull(),
@@ -374,6 +376,11 @@ export const charges = pgTable("charges", {
   anuladoPor: text("anulado_por"),
   motivoAnulacion: text("motivo_anulacion"),
   anuladoAt: timestamp("anulado_at"),
+  chargeTypeId: varchar("charge_type_id"),
+  hospitalityUnits: integer("hospitality_units"),
+  hospitalityRulesSnapshot: jsonb("hospitality_rules_snapshot").$type<import("./hospitalityInclusions").InclusionRule[]>(),
+  hospitalityRequestId: varchar("hospitality_request_id"),
+  hospitalityCreationSnapshot: jsonb("hospitality_creation_snapshot"),
   isRecurring: boolean("is_recurring").notNull().default(false),
   unitAmount: decimal("unit_amount", { precision: 10, scale: 2 }),
 });
@@ -393,6 +400,7 @@ export const chargeTypes = pgTable("charge_types", {
   sortOrder: integer("sort_order").notNull().default(0),
   allowPriceEdit: boolean("allow_price_edit").notNull().default(false),
   allowRecurring: boolean("allow_recurring").notNull().default(false),
+  hospitalityRules: jsonb("hospitality_rules").$type<import("./hospitalityInclusions").InclusionRule[]>().notNull().default([]),
 });
 export const insertChargeTypeSchema = createInsertSchema(chargeTypes).omit({ id: true });
 export type InsertChargeType = z.infer<typeof insertChargeTypeSchema>;
@@ -837,6 +845,7 @@ export const groupReservationLinks = pgTable("group_reservation_links", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   groupId: varchar("group_id").notNull(),
   reservationId: varchar("reservation_id").notNull(),
+  blockId: varchar("block_id"),
 });
 
 export const insertGroupReservationLinkSchema = createInsertSchema(groupReservationLinks).omit({ id: true });
@@ -854,6 +863,8 @@ export type GroupWithDetails = Group & {
   reservations: ReservationWithDetails[];
   totalRooms: number;
   assignedRooms: number;
+  reservationBlockIds?: Record<string, string | null>;
+  conflictingReservationBlockIds?: string[];
 };
 
 // Group Charges (Cargos del folio grupal)
@@ -1042,6 +1053,17 @@ export const guestReviews = pgTable("guest_reviews", {
   analyzedAt: timestamp("analyzed_at"),
   isPublished: text("is_published").default("false"),
   staffResponse: text("staff_response"),
+  surveyResponseId: varchar("survey_response_id"),
+  guestDisplayName: text("guest_display_name"),
+  areaRatings: jsonb("area_ratings").$type<Record<string,number>>().notNull().default({}),
+  areaQuestions: jsonb("area_questions").$type<Record<string,string>>().notNull().default({}),
+  nps: integer("nps"),
+  contactRequested: boolean("contact_requested").notNull().default(false),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  readBy: text("read_by"),
+  followupStatus: text("followup_status").notNull().default("new"),
+  assignedTo: text("assigned_to"),
+  actionAreas: text("action_areas").array().notNull().default([]),
   respondedAt: timestamp("responded_at"),
   respondedBy: text("responded_by"),
 });
@@ -1481,6 +1503,7 @@ export const orderItems = pgTable("order_items", {
   notes: text("notes"),
   sentAt: timestamp("sent_at"),
   paid: boolean("paid").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export const insertOrderItemSchema = createInsertSchema(orderItems).omit({ id: true });
@@ -2163,11 +2186,7 @@ export type MaintenanceBlock = typeof maintenanceBlocks.$inferSelect;
 // ============== ADMINISTRATION MODULE ==============
 
 // System User Roles (extends existing UserRole with admin roles)
-// "piloto_externo" (Fase 6 del ambiente piloto): rol de acceso limitado para
-// usuarios externos (ej. vendedor de Channel Manager en una demo). Ver
-// server/pilot-external-role.ts para el alcance exacto — solo tiene sentido
-// en el ambiente piloto (APP_ENV=pilot), con datos 100% ficticios.
-export type SystemUserRole = "admin" | "manager" | "ama_de_llaves" | "reception" | "housekeeping" | "maintenance" | "restaurant" | "spa" | "events" | "resp_deposito" | "resp_administracion" | "responsable_area" | "jefe_recepcion" | "comercial" | "piloto_externo";
+export type SystemUserRole = `custom_${string}` | "admin" | "manager" | "ama_de_llaves" | "reception" | "housekeeping" | "maintenance" | "restaurant" | "spa" | "events" | "resp_deposito" | "resp_administracion" | "responsable_area" | "jefe_recepcion" | "comercial" | "piloto_externo";
 
 // System Users (Usuarios del Sistema)
 export const systemUsers = pgTable("system_users", {
@@ -2220,11 +2239,8 @@ export type SystemUser = typeof systemUsers.$inferSelect;
 // del servidor por filas de datos. resourceKey identifica cada superficie de
 // permiso tal como existía en el código (ej. "sidebar.core_recepcion",
 // "server.accounting_admin") — ver server/permissions.ts para el catálogo
-// completo y comentarios sobre qué reemplaza cada resourceKey. Deliberadamente
-// sin una tabla "roles" propia todavía: los 14 valores de SystemUserRole
-// siguen siendo la lista fija de roles; esta tabla solo mueve QUÉ puede ver
-// cada uno de código a datos. Migrar roles a datos (crear/editar roles) es la
-// Etapa 2.
+// completo y comentarios sobre qué reemplaza cada resourceKey.
+// Los roles originales conservan sus claves. Los personalizados se registran en custom_user_roles.
 export const rolePermissions = pgTable("role_permissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   role: text("role").$type<SystemUserRole>().notNull(),
@@ -2362,7 +2378,7 @@ export type PackageWithDetails = Package & {
 };
 
 // System Notifications (base for chatbot + web check-in)
-export type NotificationType = "web_checkin" | "chatbot_request" | "chatbot_housekeeping" | "chatbot_maintenance" | "chatbot_restaurant" | "chatbot_spa" | "hospitality_alert" | "gift_voucher_expiring";
+export type NotificationType = "web_checkin" | "chatbot_request" | "chatbot_housekeeping" | "chatbot_maintenance" | "chatbot_restaurant" | "chatbot_spa" | "hospitality_alert" | "gift_voucher_expiring" | "review_followup";
 export type NotificationArea = "reception" | "housekeeping" | "maintenance" | "restaurant" | "spa" | "all";
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";
 export type NotificationStatus = "pendiente" | "en_proceso" | "completado" | "rechazado";
@@ -3445,15 +3461,17 @@ export const emailConfig = pgTable("email_config", {
   // Confirmation email
   confirmationEnabled: boolean("confirmation_enabled").notNull().default(true),
   confirmationSubject: text("confirmation_subject").notNull().default("Confirmación de tu reserva — Maran Suites & Towers"),
-  confirmationBody: text("confirmation_body").notNull().default("Hola {nombre_huesped},\n\nTu reserva ha sido confirmada. Te esperamos el {fecha_checkin} en la habitación {numero_habitacion}.\n\nCheck-in: {fecha_checkin}\nCheck-out: {fecha_checkout}\nHabitaciones: {numero_habitacion}\n\n¡Nos vemos pronto!\nMaran Suites & Towers"),
+  confirmationBody: text("confirmation_body").notNull().default(DEFAULT_CONFIRMATION_BODY),
   // 2-day reminder email
   reminderEnabled: boolean("reminder_enabled").notNull().default(true),
   reminderSubject: text("reminder_subject").notNull().default("Tu estadía se acerca — Maran Suites & Towers"),
   reminderBody: text("reminder_body").notNull().default("Hola {nombre_huesped},\n\nTe recordamos que en 2 días comenzás tu estadía en Maran Suites & Towers.\n\nCheck-in: {fecha_checkin}\nCheck-out: {fecha_checkout}\nHabitación: {numero_habitacion}\n\n¡Te esperamos!\nMaran Suites & Towers"),
   // Post-checkout + survey email
   checkoutEnabled: boolean("checkout_enabled").notNull().default(true),
+  checkoutDelayDays: integer("checkout_delay_days").notNull().default(1),
+  checkoutSendTime: text("checkout_send_time").notNull().default("10:00"),
   checkoutSubject: text("checkout_subject").notNull().default("Gracias por tu estadía — Contanos tu experiencia"),
-  checkoutBody: text("checkout_body").notNull().default("Hola {nombre_huesped},\n\nGracias por elegir Maran Suites & Towers. Esperamos que hayas disfrutado tu estadía.\n\nNos encantaría conocer tu experiencia. Completá nuestra encuesta rápida (menos de 2 minutos):\n\n{link_encuesta}\n\nSi tu estadía fue excelente, también podés dejarnos una reseña en Google Maps:\n{link_google_maps}\n\n¡Hasta la próxima!\nMaran Suites & Towers"),
+  checkoutBody: text("checkout_body").notNull().default("Hola {nombre_huesped},\n\nGracias por elegir Maran Suites & Towers. Esperamos que hayas disfrutado tu estadía.\n\nNos encantaría conocer tu experiencia. Completá nuestra encuesta rápida (menos de 2 minutos):\n\n{link_encuesta}\n\nTambién podés compartir tu experiencia en Google Maps:\n{link_google_maps}\n\n¡Hasta la próxima!\nMaran Suites & Towers"),
   // Email design images (stored as base64 data URLs, served via /api/public/email-images/:type)
   emailBannerBase64: text("email_banner_base64"),
   emailFooterBase64: text("email_footer_base64"),
@@ -3492,13 +3510,17 @@ export const surveyResponses = pgTable("survey_responses", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   surveyTokenId: varchar("survey_token_id").notNull().references(() => surveyTokens.id),
   ratingOverall: integer("rating_overall").notNull(),    // 1-5
-  ratingRoom: integer("rating_room").notNull(),
-  ratingCleanliness: integer("rating_cleanliness").notNull(),
-  ratingService: integer("rating_service").notNull(),
+  ratingRoom: integer("rating_room"),
+  ratingCleanliness: integer("rating_cleanliness"),
+  ratingService: integer("rating_service"),
   ratingFood: integer("rating_food"),                    // optional
   comment: text("comment"),
   guestName: text("guest_name"),
   submittedAt: timestamp("submitted_at").defaultNow(),
+  areaRatings: jsonb("area_ratings").$type<Record<string,number>>().notNull().default({}),
+  areaQuestions: jsonb("area_questions").$type<Record<string,string>>().notNull().default({}),
+  nps: integer("nps"),
+  contactRequested: boolean("contact_requested").notNull().default(false),
 });
 
 export type SurveyResponse = typeof surveyResponses.$inferSelect;

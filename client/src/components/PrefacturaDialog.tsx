@@ -1,3 +1,11 @@
+import { OperationalCheckoutConfirmation } from './operational-checkout-confirmation';
+import { RoomChargeHospitalityPreview,useRoomChargeHospitality } from "@/components/room-charge-hospitality";
+import type { ChargeType } from "@shared/schema";
+import { CancelledCollectionCorrection } from "./cancelled-collection-correction";
+import { RestaurantConsumptionDetail, restaurantOrderNumberForCharge } from "./restaurant-consumption-detail";
+import { compareReservationsByRoom } from "@/lib/reservation-list-order";
+import { prefacturaCollectionDifference,reservationCollectionReceiptPath } from '@shared/prefacturaCollection';
+import { isPostCheckoutCharge } from "@shared/postCheckout";
 import {GroupRoomAccount} from './group-room-account';
 import { chargeUnits, expandChargeUnitCoverage, unitParent } from '@shared/chargeUnits';
 import { expandAccommodationCoverage, isAccommodationSource, type AccommodationNight } from '@shared/accommodationNights';
@@ -8,9 +16,11 @@ import { ReservationChargeVoid } from "@/components/reservation-charge-void";
 import { nonFiscalCollectionError, isCashMethod } from "@shared/cash-document-classification";
 import { CompanySelector } from "@/components/entity-selector";
 import { ReservationChargeEdit } from "@/components/reservation-charge-edit";
+import { isDebitAnnulmentCredit } from "@shared/debitNoteActions";
 import { calculateCheckoutDiscount, checkoutDiscountFromInvoice } from "@shared/checkoutDiscount";
 import { useState, useMemo, useEffect, useRef } from "react";
-import { createPrefacturaSubmission } from "@/lib/prefactura-submission";
+import { createPrefacturaSubmission, type PrefacturaAttempt } from "@/lib/prefactura-submission";
+import { automaticPrefacturaAction } from "@/lib/prefactura-auto-recovery";
 import { readPrefacturaSelection, savePrefacturaSelection, retainedPrefacturaSelection, pendingPrefacturaSourceIds, originalPrefacturaLines } from "@/lib/prefactura-selection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, parseApiError, parseApiErrorPayload } from "@/lib/queryClient";
@@ -30,7 +40,7 @@ import {
 import {
   LogOut, Receipt, Printer, Plus, Trash2, ChevronLeft, ChevronRight, ChevronDown, ChevronUp,
   CircleCheck, AlertCircle, Loader2, Building2, User,
-   Edit2, Check, X, FileText, AlertTriangle, MinusCircle, PlusCircle, ArrowRightLeft, RotateCcw,
+   Eye, Edit2, Check, X, FileText, AlertTriangle, MinusCircle, PlusCircle, ArrowRightLeft, RotateCcw,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -93,6 +103,7 @@ interface PaymentRow {
   retencionEnabled: boolean;
   retencionTipo: "iibb" | "ganancias";
   retencionMonto: string;
+  date?: string;
 }
 
 function newSettlementOperationId() {
@@ -114,6 +125,10 @@ export interface PrefacturaDialogProps {
   reservation?: ReservationWithDetails | null;
   mode: "checkout" | "billing";
   onCheckoutComplete?: () => void;
+  /** New consumption only; never select historical accommodation on a departed stay. */
+  postCheckoutOnly?: boolean;
+  /** Existing unbilled stay sources; issue only, preserving departure and money. */
+  closedStayOnly?: boolean;
 }
 
 export interface SelectedFolioItem {
@@ -505,7 +520,7 @@ function newRowId() { return `row_${++rowIdCounter}`; }
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function PrefacturaDialog({
-  open, onClose, reservationId, reservation, mode, onCheckoutComplete,
+  open, onClose, reservationId, reservation, mode, onCheckoutComplete, postCheckoutOnly = false, closedStayOnly = false,
 }: PrefacturaDialogProps) {
   const { toast } = useToast();
   const { user } = useAuth();
@@ -521,8 +536,12 @@ export function PrefacturaDialog({
   const [hasPendingAccountCheckout, setHasPendingAccountCheckout] = useState(false);
   const [checkoutAccountKey, setCheckoutAccountKey] = useState('');
   const [standaloneAccountCheckout, setStandaloneAccountCheckout] = useState(false);
+  const [checkoutReviewBalance, setCheckoutReviewBalance] = useState<number | null>(null);
+  const continueDepartureAfterRecovery = useRef(false);
+  const forceOperationalDepartureReview = useRef(false);
 
   // Steps
+  const readOnlyStay = postCheckoutOnly || closedStayOnly;
   const [step, setStep] = useState(1);
 
   // Step 1: which items to include & descriptions
@@ -530,6 +549,17 @@ export function PrefacturaDialog({
   const selectionValue = useRef(new Set<string>());
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const viewScope = useRef({ id: String(reservationId), open, version: 0 });
+  const automaticRecoveryRuns = useRef(new Set<string>());
+  const automaticRecoveryCompleted = useRef(new Set<string>());
+  const automaticRecoveryRetries = useRef(new Map<string, number>());
+  const [automaticRecoveryEpoch, setAutomaticRecoveryEpoch] = useState(0);
+  const automaticRecoveryTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const [automaticRecoveryRunning, setAutomaticRecoveryRunning] = useState(false);
+  const [automaticRecoveryError, setAutomaticRecoveryError] = useState<string | null>(null);
+  useEffect(() => {
+    setAutomaticRecoveryError(null); setAutomaticRecoveryRunning(false);
+    return () => { automaticRecoveryTimers.current.forEach(clearTimeout); automaticRecoveryTimers.current = []; };
+  }, [open, reservationId]);
   if (viewScope.current.id !== String(reservationId) || viewScope.current.open !== open) {
     viewScope.current = { id: String(reservationId), open, version: viewScope.current.version + 1 };
   }
@@ -579,6 +609,8 @@ export function PrefacturaDialog({
   // el diálogo y abrir el folio de la reserva aparte).
   const [showAddCharge, setShowAddCharge] = useState(false);
   const [addChargePresetId, setAddChargePresetId] = useState("manual");
+  const [addChargeHospitalityQty,setAddChargeHospitalityQty]=useState(1);
+  const chargeHospitality=useRoomChargeHospitality();
   const [addChargeDescription, setAddChargeDescription] = useState("");
   const [addChargeAmount, setAddChargeAmount] = useState("");
   const [addChargeCategory, setAddChargeCategory] = useState("otros");
@@ -607,6 +639,7 @@ export function PrefacturaDialog({
 
   // Step 3: result
   const [emittedInvoice, setEmittedInvoice] = useState<any>(null);
+  const [collectionReceiptPath,setCollectionReceiptPath]=useState<string|null>(null);
   const [checkoutDone, setCheckoutDone] = useState(false);
   // True when payment+invoice succeeded but the checkout API call itself failed —
   // staff must complete checkout manually; the folio data is already persisted.
@@ -622,6 +655,8 @@ export function PrefacturaDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const [restaurantVoucher, setRestaurantVoucher] = useState<{ reservationId: string; orderNumber: string } | null>(null);
+
   // Transfer charge sub-dialog (single charge)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const [transferCharge, setTransferCharge] = useState<{ id: string; description: string; maxAmount: number; originalAmount?: number } | null>(null);
@@ -631,7 +666,9 @@ export function PrefacturaDialog({
 
   // Partial payment warning
   const [showPartialWarning, setShowPartialWarning] = useState(false);
+  const [showCollectionWarning, setShowCollectionWarning] = useState(false);
   const [showAccountCheckoutWarning, setShowAccountCheckoutWarning] = useState(false);
+  const [operationalFiscalUnresolved,setOperationalFiscalUnresolved]=useState(false);
 
   // True when a folio re-fetch (after NC/ND/reversal) changed the balance while the
   // user already had multiple payment rows — we leave the rows untouched but surface
@@ -649,7 +686,7 @@ export function PrefacturaDialog({
   const [ndDialogOpen, setNdDialogOpen] = useState(false);
 
   // Queries
-  const { data: folio, isLoading: folioLoading, refetch: refetchFolio } = useQuery<PrefacturaFolioData>({
+  const { data: fullFolio, isLoading: folioLoading, refetch: refetchFolio } = useQuery<PrefacturaFolioData>({
     queryKey: ["/api/reservations", String(reservationId), "folio"],
     queryFn: async () => {
       const res = await fetch(`/api/reservations/${reservationId}/folio`);
@@ -658,6 +695,10 @@ export function PrefacturaDialog({
     },
     enabled: open && !!reservationId,
   });
+  const folio = useMemo(() => fullFolio && postCheckoutOnly ? {
+    ...fullFolio, roomTotal: 0, accommodationNights: [],
+    charges: fullFolio.charges.filter(charge => isPostCheckoutCharge(charge.id)),
+  } : fullFolio, [fullFolio, postCheckoutOnly]);
   const rejectedAttemptKey = ["/api/billing/reservations", reservationId, "rejected-exempt-attempt"];
   const { data: serverRejection, isLoading: rejectionLoading, isError: rejectionError } = useQuery<{ attempt: { operationId: string; recoverable: boolean } | null }>({
     queryKey: rejectedAttemptKey,
@@ -678,12 +719,35 @@ export function PrefacturaDialog({
   });
   useEffect(() => {
     const remote = discoveredOperation?.pending;
-    if (!open || !remote?.attempt || !submission.current!.restore(reservationId, remote.attempt)) return;
+    if (!open || !remote?.attempt || automaticRecoveryCompleted.current.has(remote.operationId) || !submission.current!.restore(reservationId, remote.attempt)) return;
     setHasPendingSubmission(true); setCreditOperationId(remote.operationId);
     const sources = pendingPrefacturaSourceIds(remote.attempt);
     if (sources !== null) setSelectedIds(new Set(sources));
     if (remote.attempt.invoiceRequest?.tipoComprobante) setTipo(remote.attempt.invoiceRequest.tipoComprobante);
   }, [open, reservationId, discoveredOperation]);
+  const finishCancelledAttempt = async (result: any) => {
+        submission.current!.complete(reservationId);
+        setHasPendingSubmission(false); setSubmitError(null);
+        const next = newSettlementOperationId(); setCreditOperationId(next);
+        window.sessionStorage.setItem(settlementOperationKey(reservationId), next);
+        queryClient.invalidateQueries({ queryKey: pendingOperationKey });
+        queryClient.invalidateQueries({ queryKey: operationStatusKey });
+        await Promise.all([refetchFolio(), refetchEmittedInvoices()]);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["/api/reservations"] }),
+          queryClient.invalidateQueries({ queryKey: ["/api/payments"] }),
+          queryClient.invalidateQueries({ queryKey: ["/api/folios"] }),
+          queryClient.invalidateQueries({ queryKey: ["/api/billing/invoices"] }),
+        ]);
+        toast({ title: result.collectionReversed ? "Cobro anulado para refacturar" : "Intento anterior cerrado", description: result.collectionReversed ? "La anulación quedó registrada. Volvé a abrir la prefactura para elegir la forma de pago correcta y emitir la nueva factura." : "Se conserva la factura anulada. Volvé a abrir la habitación para revisar la cuenta vigente; no se emitió ni cobró nada." });
+        onClose(); return;
+  };
+  useEffect(() => {
+    if (open && hasPendingSubmission && receptionStatus?.collectionCorrectionCompleted) {
+      void finishCancelledAttempt({ collectionReversed: true });
+    }
+  }, [open, hasPendingSubmission, receptionStatus?.collectionCorrectionCompleted]);
+  const correctionViewVersion = viewScope.current.version;
   const correctReceptionAttempt = useMutation({
     onMutate: () => ({ version: viewScope.current.version }),
     mutationFn: async () => {
@@ -698,15 +762,7 @@ export function PrefacturaDialog({
         toast({ title: "Factura autorizada verificada", description: "No se volvió a emitir. Completá la operación pendiente para terminar su registro." }); return;
       }
       if (result.closedCancelled) {
-        submission.current!.complete(reservationId);
-        setHasPendingSubmission(false); setSubmitError(null);
-        const next = newSettlementOperationId(); setCreditOperationId(next);
-        window.sessionStorage.setItem(settlementOperationKey(reservationId), next);
-        queryClient.invalidateQueries({ queryKey: pendingOperationKey });
-        queryClient.invalidateQueries({ queryKey: operationStatusKey });
-        await Promise.all([refetchFolio(), refetchEmittedInvoices()]);
-        toast({ title: "Intento anterior cerrado", description: "Se conserva la factura anulada. Volvé a abrir la habitación para revisar la cuenta vigente; no se emitió ni cobró nada." });
-        onClose(); return;
+        await finishCancelledAttempt(result); return;
       }
       if (!result.corrected) return;
       const request = result.request || {};
@@ -730,7 +786,7 @@ export function PrefacturaDialog({
   const { data: posConfigs = [] } = useQuery<any[]>({ queryKey: ["/api/pos-configs"], queryFn: async () => (await apiRequest("GET", "/api/pos-configs")).json(), enabled: open });
   const { data: companies = [] } = useQuery<any[]>({ queryKey: ["/api/companies"], enabled: open });
   const { data: agencies = [] } = useQuery<any[]>({ queryKey: ["/api/agencies"], enabled: open });
-  const { data: chargeTypesData = [] } = useQuery<{ id: string; label: string; description: string; defaultAmount: string; category: string; allowPriceEdit: boolean }[]>({
+  const { data: chargeTypesData = [] } = useQuery<ChargeType[]>({
     queryKey: ["/api/charge-types"],
     enabled: open,
   });
@@ -749,9 +805,9 @@ export function PrefacturaDialog({
   const previousGroupAttempt=submission.current!.pending(reservationId);
   const canChooseGroupBillingAction=!!folio?.groupId && ['FA','FB','FC','FM','FMB'].includes(tipo);
   // A retry always retains the original fiscal request and payment plan.
-  const groupDocumentationOnly=canChooseGroupBillingAction && (previousGroupAttempt
+  const invoiceOnly=closedStayOnly || (canChooseGroupBillingAction && (previousGroupAttempt
     ? previousGroupAttempt.invoiceRequest?.groupDocumentationOnly===true
-    : groupBillingAction==='invoice_only');
+    : groupBillingAction==='invoice_only'));
   const safeEmittedInvoices = Array.isArray(emittedInvoices) ? emittedInvoices : [];
   const groupAccount=useQuery<any>({queryKey:['group-room-account',String(reservationId)],enabled:open&&!!folio?.groupId,queryFn:async()=>(await apiRequest('GET',`/api/reservations/${reservationId}/group-account`)).json()});
   const coverageInvoices=useMemo(()=>{const amounts=groupAccount.data?.groupCoverage||{};return Object.keys(amounts).length?[...safeEmittedInvoices,{id:'group-coverage',tipo_comprobante:'FB',estado:'emitida',monto_total:Object.values(amounts).reduce((n:number,v:any)=>n+Number(v),0),source_charge_ids:Object.keys(amounts),source_charge_amounts:amounts}]:safeEmittedInvoices;},[emittedInvoices,groupAccount.data]);
@@ -792,18 +848,20 @@ export function PrefacturaDialog({
       setHasPendingSubmission(!!submission.current!.pending(reservationId));
       setHasPendingAccountCheckout(!!accountSubmission.current!.pending(reservationId));
       setCheckoutAccountKey(''); setStandaloneAccountCheckout(false);
+      setCheckoutReviewBalance(null); setOperationalFiscalUnresolved(false); continueDepartureAfterRecovery.current = false; forceOperationalDepartureReview.current=false;
       setShowAccountCheckoutWarning(false);
       setStep(1);
       billingRecipientTouched.current = false;
       setShowCreateCompany(false);
-      setDoCheckout(true);
-      setGroupBillingAction('collect_and_invoice');
+      setDoCheckout(!closedStayOnly);
+      setGroupBillingAction(closedStayOnly ? 'invoice_only' : 'collect_and_invoice');
       setGroupNewMoneyConfirmed(false);
       setEmittedInvoice(null);
       setCheckoutDone(false);
       setCheckoutFailed(false);
       setRecoveryPendingWork(null);
       setPaymentRegistered(false);
+      setCollectionReceiptPath(null);
       setIsSubmitting(false);
       setSubmitError(null);
       selectionValue.current = new Set();
@@ -817,25 +875,27 @@ export function PrefacturaDialog({
       setSplitBalanceChanged(false);
       setInvoiceObservations("");
       setShowDiscount(false); setDiscountValue(""); setDiscountReason("");
-      setApplyReleasedCredit(true);
+      setApplyReleasedCredit(!readOnlyStay);
       setShowCreditDetail(false);
       const key = settlementOperationKey(reservationId);
       const persisted = typeof window !== "undefined" ? window.sessionStorage.getItem(key) : null;
       const operationId = persisted || newSettlementOperationId();
       if (typeof window !== "undefined") window.sessionStorage.setItem(key, operationId);
       setCreditOperationId(operationId);
-      setSaleCondition("contado");
+      setSaleCondition(postCheckoutOnly ? "cuenta_corriente" : "contado");
       setTransferDialogOpen(false);
       setTransferCharge(null);
+      setRestaurantVoucher(null);
       setShowBulkTransfer(false);
       setShowPartialWarning(false);
+      setShowCollectionWarning(false);
       setRevertCharge(null);
       setRevertDialogOpen(false);
       setNcDialogOpen(false);
       setNdDialogOpen(false);
       folioInitializedRef.current = false;
     }
-  }, [open, reservationId]);
+  }, [open, reservationId, postCheckoutOnly, closedStayOnly]);
 
   // When folio loads or balance changes: sync selected items and payment amount.
   //
@@ -860,6 +920,7 @@ export function PrefacturaDialog({
         const frozen = pendingPrefacturaSourceIds(submission.current!.pending(reservationId));
         const saved = readPrefacturaSelection(window.sessionStorage, reservationId);
         allIds = frozen !== null ? new Set(frozen)
+          : postCheckoutOnly ? new Set(eligibleIds)
           : retainedPrefacturaSelection(saved ?? eligibleIds, eligibleIds);
         setSelectedIds(allIds);
       } catch (error) {
@@ -984,7 +1045,7 @@ export function PrefacturaDialog({
       setDocumentType(g.documentType || (cuitVal ? "CUIT" : "DNI"));
       setNationality(g.nationality || "");
       setNationalityCode(g.nationalityCode || "");
-      setSaleCondition(g.condicionVentaPredeterminada === "cuenta_corriente" ? "cuenta_corriente" : "contado");
+      setSaleCondition(postCheckoutOnly || g.condicionVentaPredeterminada === "cuenta_corriente" ? "cuenta_corriente" : "contado");
       setTipo(suggestTipo(cuitVal, condVal));
     } else if (comp) {
       setBillingTarget("company");
@@ -1013,7 +1074,7 @@ export function PrefacturaDialog({
       setDocumentType(g.documentType || (cuitVal ? "CUIT" : "DNI"));
       setNationality(g.nationality || "");
       setNationalityCode(g.nationalityCode || "");
-      setSaleCondition(g.condicionVentaPredeterminada === "cuenta_corriente" ? "cuenta_corriente" : "contado");
+      setSaleCondition(postCheckoutOnly || g.condicionVentaPredeterminada === "cuenta_corriente" ? "cuenta_corriente" : "contado");
       setTipo(suggestTipo(cuitVal, condVal));
     }
   }
@@ -1034,7 +1095,7 @@ export function PrefacturaDialog({
     setDocumentType("CUIT");
     setNationality("");
     setNationalityCode("");
-    setSaleCondition(e.condicionVentaPredeterminada === "cuenta_corriente" ? "cuenta_corriente" : "contado");
+    setSaleCondition(postCheckoutOnly || e.condicionVentaPredeterminada === "cuenta_corriente" ? "cuenta_corriente" : "contado");
     setTipo(suggestTipo(cuitVal, condVal));
   }
 
@@ -1133,12 +1194,13 @@ export function PrefacturaDialog({
     String(pendingFiscalAttempt?.invoiceRequest?.cliente?.condicionIva || "").toLowerCase() === "exento" || (!pendingFiscalAttempt && !!serverAttempt?.recoverable);
 
   const addChargePresets = [
-    ...chargeTypesData.map(ct => ({ id: ct.id, label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category, allowPriceEdit: ct.allowPriceEdit ?? false })),
-    { id: "manual", label: "Cargo editable", description: "", amount: "", category: "otros", allowPriceEdit: true },
+    ...chargeTypesData.map(ct => ({ id: ct.id,hospitalityRules:ct.hospitalityRules||[],label: ct.label, description: ct.description, amount: String(ct.defaultAmount), category: ct.category, allowPriceEdit: ct.allowPriceEdit ?? false })),
+    { id: "manual",hospitalityRules:[],label: "Cargo editable", description: "", amount: "", category: "otros", allowPriceEdit: true },
   ];
 
   function handleAddChargePresetSelect(id: string) {
     setAddChargePresetId(id);
+    setAddChargeHospitalityQty(1);
     const preset = addChargePresets.find(p => p.id === id);
     if (!preset) return;
     setAddChargeDescription(preset.description || preset.label);
@@ -1154,13 +1216,15 @@ export function PrefacturaDialog({
     setIsAddingCharge(true);
     try {
       const scope = viewScope.current.version;
-      const response = await apiRequest("POST", "/api/charges", {
+      const preset=addChargePresets.find(p=>p.id===addChargePresetId);
+      const qty=preset?.hospitalityRules?.length?addChargeHospitalityQty:1;
+      const response = await apiRequest("POST", "/api/charges", chargeHospitality.payload({
         description: addChargeDescription.trim(),
-        amount: addChargeAmount,
+        amount: qty===1?addChargeAmount:(Number(addChargeAmount)*qty).toFixed(2),
         category: addChargeCategory,
         reservationId,
         date: getLocalToday(),
-      });
+      },preset,qty));
       const created = await response.json();
       if (scope !== viewScope.current.version) return;
       if (!created?.id) throw new Error("El cargo se guardó, pero no se pudo identificar. Actualizá el folio antes de continuar.");
@@ -1168,6 +1232,8 @@ export function PrefacturaDialog({
       await refetchFolio();
       if (scope !== viewScope.current.version) return;
       toast({ title: "Cargo agregado", description: "Se sumó al folio de esta habitación." });
+      chargeHospitality.reset();setAddChargeHospitalityQty(1);
+      queryClient.invalidateQueries({predicate:q=>typeof q.queryKey[0]==='string'&&q.queryKey[0].startsWith('/api/hospitality/included-services')});
       setShowAddCharge(false);
       setAddChargePresetId("manual");
       setAddChargeDescription("");
@@ -1241,7 +1307,7 @@ export function PrefacturaDialog({
   const allBillableItems = applyFacturaTNetAmount(folio
     ? getAllBillableFolioItems(folio, itemDescriptions, remainingAmountsByCharge)
     : []);
-  const availableAdvancePayments = groupDocumentationOnly?[]:getAvailableReservationAdvancePayments(
+  const availableAdvancePayments = invoiceOnly?[]:getAvailableReservationAdvancePayments(
     folio?.payments || [],
     safeEmittedInvoices,
   );
@@ -1265,7 +1331,7 @@ export function PrefacturaDialog({
     .reduce((sum, application) => sum + application.amount, 0)
     .toFixed(2));
   const appliedCreditForSelection = selectedAlreadyPaid;
-  const selectedBalance = groupDocumentationOnly?0:Number(Math.max(0, totalSelected - selectedAlreadyPaid).toFixed(2));
+  const selectedBalance = invoiceOnly?0:Number(Math.max(0, totalSelected - selectedAlreadyPaid).toFixed(2));
   const selectedSourceIds = selectedItems.map(item => item.id);
   // Uninvoiced advances are linked after emission. Advances released by an NC
   // keep the original invoice reference as immutable fiscal history.
@@ -1287,7 +1353,7 @@ export function PrefacturaDialog({
 
   const totalPayments = selectedBalance > 0.01 ? preparedPayments : 0;
   const saldoRestante = selectedBalance - totalPayments;
-  const invoiceAmount = groupDocumentationOnly ? totalSelected : saleCondition === "cuenta_corriente"
+  const invoiceAmount = invoiceOnly ? totalSelected : saleCondition === "cuenta_corriente"
     ? totalSelected
     : Math.min(totalSelected, selectedAlreadyPaid + totalPayments);
   const invoiceItemsToEmit = projectItemsToInvoiceAmount(selectedItems, invoiceAmount);
@@ -1335,8 +1401,9 @@ export function PrefacturaDialog({
   const checkoutBalance = Number(folio?.financialSummary?.operationalFolioBalance ?? folio?.balance);
   const checkoutBalanceCents = Math.round(checkoutBalance * 100);
   const accountCheckoutAttempt = hasPendingAccountCheckout ? accountSubmission.current!.pending(reservationId)?.accountCheckout : undefined;
-  const canCheckoutWithoutCollection = mode === "checkout" && !!folio && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents <= 0 && !accountCheckoutAttempt;
-  const canTransferCheckout = mode === 'checkout' && !!folio && !folio.groupId && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents > 0;
+  const pendingDepartureRecovery = hasPendingSubmission && !!submission.current!.pending(reservationId)?.checkoutDebtAccount;
+  const canCheckoutWithoutCollection = mode === "checkout" && !!folio && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents <= 0 && !accountCheckoutAttempt && !pendingDepartureRecovery;
+  const canTransferCheckout = mode === 'checkout' && !!folio && Number.isSafeInteger(checkoutBalanceCents) && checkoutBalanceCents > 0;
   const accountCheckoutOnly = mode === "checkout" && doCheckout && !!folio && !folio.groupId &&
     saleCondition === "cuenta_corriente" && checkoutBalanceCents > 0 && allBillableItems.length === 0 &&
     (!hasPendingSubmission || !!accountCheckoutAttempt);
@@ -1346,8 +1413,54 @@ export function PrefacturaDialog({
   if (reservation?.agencyId) checkoutAccounts.push({entityType:'agency',entityId:reservation.agencyId,entityName:agencies.find(a=>String(a.id)===reservation.agencyId)?.name || 'Agencia de la reserva'});
   if (billingEntityId && !checkoutAccounts.some(a=>a.entityType===billingTarget && a.entityId===billingEntityId)) checkoutAccounts.push({entityType:billingTarget,entityId:billingEntityId,entityName:razonSocial || 'Entidad seleccionada'});
   const checkoutAccount = checkoutAccounts.find(a=>`${a.entityType}:${a.entityId}`===checkoutAccountKey) || checkoutAccounts.find(a=>a.entityType===billingTarget && a.entityId===billingEntityId) || checkoutAccounts[0];
-  const accountCheckoutAmount = accountCheckoutAttempt ? Number(accountCheckoutAttempt.expectedBalance) : checkoutBalanceCents / 100;
+  const accountCheckoutAmount = accountCheckoutAttempt ? Number(accountCheckoutAttempt.expectedBalance) : checkoutReviewBalance ?? checkoutBalanceCents / 100;
   const accountCheckoutName = accountCheckoutAttempt?.entityName || checkoutAccount?.entityName || razonSocial || "la entidad elegida";
+  const standaloneCheckoutReview = standaloneAccountCheckout || accountCheckoutOnly || !!accountCheckoutAttempt;
+  const reviewedAccountName = standaloneCheckoutReview ? accountCheckoutName : razonSocial || "la entidad de facturación";
+  const showAccountTransferChoice = !standaloneCheckoutReview || (!folio?.groupId && accountCheckoutAmount > 0);
+
+  async function requestBalanceCheckout() {
+    if(accountCheckoutAttempt)forceOperationalDepartureReview.current=true;
+    if (!submission.current!.acquire()) return;
+    const scope = viewScope.current.version;
+    const assertActive = () => {
+      if (!viewScope.current.open || viewScope.current.version !== scope) throw new Error("La reserva abierta cambió. No se cerrará otra estadía.");
+    };
+    setIsSubmitting(true); setSubmitError(null);
+    try {
+      // Discover again at the action boundary, including attempts from another
+      // computer. The existing recovery verifies and reuses the frozen intent.
+      const discovered = await (await apiRequest('GET', `/api/billing/reservations/${reservationId}/pending-operation`)).json();
+      assertActive();
+      const pending = discovered.pending;
+      setOperationalFiscalUnresolved(discovered.authorizationPending===true);
+      if (pending && !pending.financiallyComplete && !(pending.stage === 'authorized' && pending.paymentConflicts?.length)) {
+        const action = automaticPrefacturaAction(reservationId, pending.operationId, pending);
+        const local = submission.current!.pending(reservationId);
+        if (!action || (local && local.invoiceRequest?.creditOperationId !== pending.operationId) || (!local && !submission.current!.restore(reservationId, pending.attempt))) {
+          throw new Error(pending.paymentConflictMessage || pending.message || 'No se pudo resolver automáticamente la operación fiscal pendiente. Se conserva para revisión; no se trasladó deuda ni se cerró la habitación.');
+        }
+        continueDepartureAfterRecovery.current = true;
+        automaticRecoveryRuns.current.delete(`${scope}:${reservationId}:${pending.operationId}`);
+        setAutomaticRecoveryError(null); setAutomaticRecoveryEpoch(value => value + 1);
+        setHasPendingSubmission(true); setCreditOperationId(pending.operationId);
+        await queryClient.invalidateQueries({queryKey:["/api/billing/reservations",String(reservationId),pending.operationId,"reception-status"]});
+        return;
+      }
+      if(folio?.groupId){forceOperationalDepartureReview.current=false;setStandaloneAccountCheckout(true);setCheckoutReviewBalance(checkoutBalance);setShowAccountCheckoutWarning(true);return;}
+      const result = await performConfirmedDeparture(null, assertActive);
+      if (result) {
+        await Promise.all(["/api/reservations", "/api/reservations/check-out", "/api/rooms", "/api/rooms/in-house", "/api/dashboard/departures", "/api/dashboard/stats", "/api/planning", "/api/housekeeping", "/api/folios"].map(key=>queryClient.invalidateQueries({queryKey:[key]})));
+        assertActive();
+        onCheckoutComplete?.(); onClose();
+      }
+    } catch (error) {
+      if (viewScope.current.open && viewScope.current.version === scope) { setSubmitError(parseApiError(error)); forceOperationalDepartureReview.current=false; setOperationalFiscalUnresolved(true); setStandaloneAccountCheckout(true); setCheckoutReviewBalance(checkoutBalance); setShowAccountCheckoutWarning(true); }
+    } finally {
+      submission.current!.release();
+      if (viewScope.current.open && viewScope.current.version === scope) setIsSubmitting(false);
+    }
+  }
 
   async function doAccountCheckout() {
     const scope = viewScope.current.version;
@@ -1434,6 +1547,23 @@ export function PrefacturaDialog({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, emittedInvoices, groupAccount.data, folio]);
 
+  useEffect(() => {
+    const previous = submission.current!.pending(reservationId);
+    if (!open || !folio || invoicesLoading || !hasPendingSubmission ||
+        !receptionStatus?.financiallyComplete || !receptionStatus?.departureReopened ||
+        previous?.invoiceRequest?.creditOperationId !== receptionStatus.operationId) return;
+    // The original departure already committed before the stay was reopened.
+    // Clear only its local recovery; preserve fiscal documents and ledger rows.
+    // A new departure must use a fresh operation and the current folio balance.
+    submission.current!.complete(reservationId);
+    setHasPendingSubmission(false); setSubmitError(null); setCheckoutFailed(false);
+    setSelectedIds(new Set(allBillableItems.map(item => item.id)));
+    const next = newSettlementOperationId(); setCreditOperationId(next);
+    window.sessionStorage.setItem(settlementOperationKey(reservationId), next);
+    void queryClient.invalidateQueries({ queryKey: pendingOperationKey });
+    toast({ title: 'Operación anterior completada', description: 'La estadía fue reabierta. Revisá los cargos actuales para facturar o realizar un nuevo check-out.' });
+  }, [open, reservationId, folio, invoicesLoading, hasPendingSubmission, receptionStatus]);
+
   // El desplegable de PV nunca debe quedar sin opciones: si no hay pos_configs
   // activas para este hotel (lo normal, es una feature opcional de multi-POR-área),
   // se ofrece igual el PV único de billing_config en vez de dejarlo vacío.
@@ -1444,6 +1574,186 @@ export function PrefacturaDialog({
   const pendingAttempt = hasPendingSubmission ? submission.current!.pending(reservationId) : null;
   const pointError = isFiscalTipo && !pendingAttempt?.invoice && !receptionStatus?.invoice ? billingPointError(billingConfig, posConfigs, pendingAttempt?.invoiceRequest?.puntoVentaOverride ?? puntoVenta) : null;
   const retainedPoint = pendingAttempt?.invoiceRequest?.puntoVentaOverride;
+  const collectionDifference = pendingAttempt?.invoiceRequest
+    ? prefacturaCollectionDifference(pendingAttempt.invoiceRequest)
+    : {documented:invoiceAmount,collected:selectedAlreadyPaid + totalPayments,excess:Math.max(0,totalPayments-selectedBalance)};
+
+
+  async function performConfirmedDeparture(attempt?: PrefacturaAttempt | null, assertActive:()=>void = ()=>{}) {
+    assertActive();
+    const debt = attempt?.checkoutDebtAccount;
+    if (folio?.groupId && !debt && !forceOperationalDepartureReview.current) return apiRequest('POST', `/api/reservations/${reservationId}/check-out`, {});
+    // New departures decide from the persisted balance AFTER fiscal/payment
+    // work. A positive balance is never permission to transfer it silently.
+    if (!debt) {
+      const fresh = await refetchFolio();
+      assertActive();
+      if (fresh.error || !fresh.data) throw new Error('No se pudo verificar el saldo antes del cierre. Los movimientos realizados se conservan.');
+      const balance = Number(fresh.data.financialSummary?.operationalFolioBalance ?? fresh.data.balance);
+      const cents = Math.round(balance * 100);
+      if (!Number.isSafeInteger(cents)) throw new Error('No se pudo verificar el saldo antes del cierre.');
+      if (cents > 0 || forceOperationalDepartureReview.current) {
+        forceOperationalDepartureReview.current=false;
+        setCheckoutReviewBalance(cents / 100); setStandaloneAccountCheckout(true);
+        setShowAccountCheckoutWarning(true); setCheckoutFailed(false);
+        return null;
+      }
+      return apiRequest('POST', `/api/reservations/${reservationId}/check-out`, {requireSettled:true});
+    }
+    const current = await (await apiRequest('GET', `/api/reservations/${reservationId}`)).json();
+    assertActive();
+    if (current.status === 'checked_out') return new Response(JSON.stringify({success:true,alreadyClosed:true}),{status:200});
+    const fresh = await refetchFolio();
+    assertActive();
+    if (fresh.error || !fresh.data) throw new Error('No se pudo verificar el saldo antes del cierre. El cobro original se conserva.');
+    const balance = Number(fresh.data.financialSummary?.operationalFolioBalance ?? fresh.data.balance);
+    if (!Number.isFinite(balance) || balance > debt.maximumBalance + 0.01) throw new Error('El saldo cambió. Revisá el importe pendiente antes de trasladarlo a cuenta corriente.');
+    return balance > 0.01
+      ? apiRequest('POST', `/api/reservations/${reservationId}/check-out-to-account`, {operationId:debt.operationId,entityType:debt.entityType,entityId:debt.entityId,expectedBalance:balance.toFixed(2)})
+      : apiRequest('POST', `/api/reservations/${reservationId}/check-out`, {requireSettled:true});
+  }
+
+  const automaticRecoveryAction = automaticPrefacturaAction(reservationId, localOperationId, receptionStatus);
+  useEffect(() => {
+    if (!open || !hasPendingSubmission || !folio || invoicesLoading || isSubmitting ||
+        correctionViewVersion !== viewScope.current.version || correctReceptionAttempt.isPending ||
+        !automaticRecoveryAction || !localOperationId || submission.current!.isBusy()) return;
+    const scope = viewScope.current.version;
+    const runKey = `${scope}:${reservationId}:${localOperationId}`;
+    if (automaticRecoveryRuns.current.has(runKey)) return;
+    automaticRecoveryRuns.current.add(runKey);
+    if (!submission.current!.acquire()) return;
+    const active = () => viewScope.current.open && viewScope.current.version === scope;
+    const assertActive = () => { if (!active()) throw new Error("La reserva abierta cambió. Se conserva su operación original."); };
+    setAutomaticRecoveryRunning(true); setAutomaticRecoveryError(null); setIsSubmitting(true); setSubmitError(null);
+    void (async () => {
+      try {
+        // Recheck immediately before writes; a query cache is not evidence of
+        // a still-valid operation, nor permission to use another room's plan.
+        const status = await (await apiRequest("GET", `/api/billing/reservations/${reservationId}/operations/${localOperationId}/reception-status`)).json();
+        assertActive();
+        const action = automaticPrefacturaAction(reservationId, localOperationId, status);
+        if (!action) throw new Error(status.paymentConflictMessage || status.message || "La operación requiere revisión de Administración. No se modificaron sus datos.");
+        if (action === "correct") {
+          // Existing correction endpoint proves absence of fiscal/monetary
+          // effects again under its financial locks. Never erase locally first.
+          const corrected = await (await apiRequest("POST", `/api/billing/reservations/${reservationId}/operations/${localOperationId}/correct-reception`, {})).json();
+          assertActive();
+          if (corrected.recovered) {
+            // The verification found an existing CAE. Finish that exact
+            // operation on the next pass, without creating another invoice.
+            await refetchReceptionStatus(); assertActive();
+            automaticRecoveryRuns.current.delete(runKey);
+            setAutomaticRecoveryEpoch(value => value + 1);
+            return;
+          }
+          if (corrected.closedCancelled) { await finishCancelledAttempt(corrected); return; }
+          if (!corrected.corrected) throw new Error("No se pudo actualizar el estado de la operación.");
+          const request = corrected.request;
+          if (!request || String(request.reservaId) !== String(reservationId) || request.creditOperationId !== localOperationId) {
+            throw new Error("La respuesta no corresponde a la operación original. Se conserva su seguimiento.");
+          }
+          automaticRecoveryCompleted.current.add(localOperationId);
+          submission.current!.complete(reservationId); setHasPendingSubmission(false);
+          const next = newSettlementOperationId(); setCreditOperationId(next);
+          window.sessionStorage.setItem(settlementOperationKey(reservationId), next);
+          // A preflight rejection needs editable data, not a fresh automatic
+          // issuance. Restore original recipient, sources and payment method.
+          setTipo(request.tipoComprobante); setPuntoVenta(String(request.puntoVentaOverride || ""));
+          billingRecipientTouched.current = true;
+          setRazonSocial(request.cliente?.razonSocial || ""); setCuit(request.cliente?.cuit || "");
+          setDni(request.cliente?.dni || ""); setCondicionIva(request.cliente?.condicionIva || "Consumidor Final");
+          setDomicilio(request.cliente?.domicilio || "");
+          setDocumentType(request.cliente?.documentType || "");
+          setNationality(request.folioContext?.nationality || ""); setNationalityCode(request.folioContext?.nationalityCode || "");
+          setGroupBillingAction(request.groupDocumentationOnly || request.closedStayDocumentationOnly || request.reservationBillingAction === 'invoice_only' ? 'invoice_only' : 'collect_and_invoice');
+          const originalPayments = request.prefacturaRecovery?.payments;
+          if ((status.preflightCorrection || status.canVerifyRejection) && Array.isArray(originalPayments) && originalPayments.length) {
+            setPaymentRows(originalPayments.map((payment: any) => ({
+              id: newRowId(), amount: String(payment.amount), method: payment.method,
+              date: payment.date, reference: payment.reference || '',
+              retencionEnabled: false, retencionTipo: 'iibb', retencionMonto: '',
+            })));
+            setGroupNewMoneyConfirmed(false);
+            setApplyReleasedCredit(!!(request.ordinaryAdvanceApplications?.length || request.creditReapplications?.length));
+            if (status.preflightCorrection) setSubmitError(status.preflightCorrection.message);
+          }
+          setInvoiceObservations(request.observaciones || "");
+          if (request.checkoutDiscount) {
+            setShowDiscount(true); setDiscountType(request.checkoutDiscount.type);
+            setDiscountValue(String(request.checkoutDiscount.value)); setDiscountReason(request.checkoutDiscount.reason || "");
+          }
+          const originalCc = request.reservationSettlementMethod === "cuenta_corriente" || request.cashFormaPago === "cuenta_corriente";
+          setSaleCondition(originalCc ? "cuenta_corriente" : "contado");
+          if (request.ccEntityType) setBillingTarget(request.ccEntityType);
+          if (request.ccEntityId) setBillingEntityId(request.ccEntityId);
+          setDoCheckout(status.attempt.checkoutRequested === true);
+          if (Array.isArray(request.sourceChargeIds)) setSelectedIds(new Set(request.sourceChargeIds));
+          await Promise.all([refetchFolio(), refetchEmittedInvoices()]); assertActive();
+          queryClient.invalidateQueries({ queryKey: pendingOperationKey });
+          void groupAccount.refetch();
+          if (continueDepartureAfterRecovery.current) {
+            continueDepartureAfterRecovery.current = false;
+            const departed = await performConfirmedDeparture(null, assertActive);
+            if (departed) { onCheckoutComplete?.(); onClose(); }
+          }
+          toast({ title: "Prefactura actualizada", description: "El intento sin emisión quedó resuelto. Revisá los datos originales antes de confirmar." });
+          return;
+        }
+        submission.current!.synchronizeVerified(reservationId, localOperationId, status.attempt);
+        const attempt = submission.current!.pending(reservationId)!;
+        const completed = await submission.current!.run(reservationId, async (url, body) => {
+          assertActive(); return (await apiRequest("POST", url, body)).json();
+        }, assertActive);
+        assertActive();
+        let departureNeedsConfirmation = false;
+        const departureRequested = completed.checkoutRequested || continueDepartureAfterRecovery.current;
+        continueDepartureAfterRecovery.current = false;
+        if (departureRequested) {
+          // The checkout may have committed before its HTTP response was lost.
+          const current = await (await apiRequest("GET", `/api/reservations/${reservationId}`)).json();
+          assertActive();
+          if (current.status !== "checked_out") {
+            departureNeedsConfirmation = !(await performConfirmedDeparture(attempt, assertActive));
+          }
+        }
+        const [freshFolio, freshInvoices] = await Promise.all([refetchFolio(), refetchEmittedInvoices()]);
+        assertActive();
+        if (freshFolio.error || freshInvoices.error) throw new Error("La operación se registró, pero falta actualizar la cuenta. Se conservará su seguimiento sin repetir cobros.");
+        automaticRecoveryCompleted.current.add(localOperationId);
+        submission.current!.complete(reservationId); setHasPendingSubmission(false);
+        window.sessionStorage.removeItem(settlementOperationKey(reservationId));
+        setCreditOperationId(newSettlementOperationId()); setCheckoutFailed(false);
+        await Promise.all(["/api/reservations", "/api/reservations/check-out", "/api/dashboard/departures", "/api/rooms",
+          "/api/rooms/in-house", "/api/dashboard/stats", "/api/planning", "/api/housekeeping", "/api/payments", "/api/billing/invoices",
+          "/api/groups", "group-room-account", "group-advance-availability", "/api/account-movements", "/api/account-summary",
+        ].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
+        assertActive();
+        toast({ title: "Operación completada automáticamente", description: "Se conservaron el comprobante y la modalidad de pago originales." });
+        if (departureNeedsConfirmation) { setEmittedInvoice(completed.invoice); setStep(2); }
+        else if (departureRequested) { onCheckoutComplete?.(); onClose(); }
+      } catch (error) {
+        if (active()) {
+          setAutomaticRecoveryError(parseApiError(error)); void refetchReceptionStatus();
+          if(continueDepartureAfterRecovery.current){continueDepartureAfterRecovery.current=false;forceOperationalDepartureReview.current=false;setOperationalFiscalUnresolved(true);setStandaloneAccountCheckout(true);setCheckoutReviewBalance(checkoutBalance);setShowAccountCheckoutWarning(true);}
+          const retries = automaticRecoveryRetries.current.get(runKey) || 0;
+          if (retries < 2 && /502|503|504|Failed to fetch|NetworkError|network|connection|fetch failed/i.test(String(error))) {
+            automaticRecoveryRetries.current.set(runKey, retries + 1);
+            automaticRecoveryTimers.current.push(setTimeout(() => {
+              if (!active()) return;
+              automaticRecoveryRuns.current.delete(runKey);
+              setAutomaticRecoveryEpoch(value => value + 1);
+            }, retries === 0 ? 2000 : 10000));
+          }
+        }
+      } finally {
+        submission.current!.release();
+        if (active()) { setAutomaticRecoveryRunning(false); setIsSubmitting(false); }
+        else setAutomaticRecoveryEpoch(value => value + 1);
+      }
+    })();
+  }, [open, reservationId, hasPendingSubmission, folio, invoicesLoading, isSubmitting,
+    correctReceptionAttempt.isPending, automaticRecoveryAction, localOperationId, receptionStatus, automaticRecoveryEpoch]);
 
 
   // A linked company/agency is a billing option, never a forced recipient:
@@ -1465,6 +1775,7 @@ export function PrefacturaDialog({
     && !isArgentineNationality(nationality, nationalityCode);
   // Comprobante availability is based on the recipient.
   const filteredTipoOptions = TIPO_OPTIONS.filter(opt => {
+    if (closedStayOnly && !["FA", "FB", "FC", "FM", "FMB"].includes(opt.value)) return false;
     if (opt.value === "cierre_habitacion") return !folio?.groupId || !!previousGroupAttempt;
     if (opt.value === "FT") return canOfferFacturaT;
     if (condicionIva === "Responsable Inscripto") return ["FA", "FM"].includes(opt.value);
@@ -1498,7 +1809,7 @@ export function PrefacturaDialog({
       void doSubmit();
       return;
     }
-    if (accountCheckoutOnly) { setShowAccountCheckoutWarning(true); return; }
+    if (accountCheckoutOnly) { void requestBalanceCheckout(); return; }
     if (totalSelected <= 0.01 && saleCondition !== "cuenta_corriente") {
       setSubmitError("Seleccioná al menos un cargo para facturar.");
       return;
@@ -1523,7 +1834,7 @@ export function PrefacturaDialog({
         setSubmitError("Ingresá un monto en cada forma de pago.");
         return;
       }
-      if (saldoRestante > 0.01) {
+      if (saldoRestante > 0.01 && !(mode === 'checkout' && doCheckout)) {
         setShowPartialWarning(true);
         return;
       }
@@ -1535,7 +1846,7 @@ export function PrefacturaDialog({
     doSubmit();
   }
 
-  async function doSubmit() {
+  async function doSubmit(acknowledgeCollection = false) {
     const scope = viewScope.current.version;
     const isCurrentView = () => viewScope.current.version === scope && viewScope.current.open;
     const assertCurrentView = () => {
@@ -1543,17 +1854,26 @@ export function PrefacturaDialog({
     };
     if (correctExemptRejection.isPending || serverAttempt || rejectionLoading || rejectionError) return;
     if (submission.current!.isBusy()) return;
-    if (accountCheckoutAttempt || accountCheckoutOnly) { await doAccountCheckout(); return; }
+    if (accountCheckoutAttempt) { await doAccountCheckout(); return; }
+    if (accountCheckoutOnly) { await requestBalanceCheckout(); return; }
     const retrying = !!submission.current!.pending(reservationId);
+    if (!acknowledgeCollection && collectionDifference.excess > 0.02) {
+      setShowCollectionWarning(true); return;
+    }
     try {
       savePrefacturaSelection(window.sessionStorage, reservationId,
         pendingPrefacturaSourceIds(submission.current!.pending(reservationId)) ?? selectedIds);
       setSelectionError(null);
     } catch (error) { setSelectionError((error as Error).message); return; }
     if (!retrying && (discoveringOperation || operationDiscoveryError)) { setSubmitError("Estamos verificando si hay una operación anterior. Volvé a intentar cuando termine la consulta."); return; }
+    if (!retrying && canChooseGroupBillingAction && !invoiceOnly && saleCondition === 'contado' && selectedBalance > 0.01 &&
+        !groupNewMoneyConfirmed && (groupAccount.data?.unassigned > 0.009 || groupAccount.data?.reviewReceipts?.length)) {
+      setSubmitError('Confirmá que este pago individual se recibió por separado de los anticipos del grupo. El importe y el medio de pago se conservan.');
+      return;
+    }
     if (correctReceptionAttempt.isPending) return;
     if (retrying && pointError && !alreadyPaidAndInvoiced) { setSubmitError(pointError); return; }
-    const isCcPayment = !groupDocumentationOnly && saleCondition === "cuenta_corriente";
+    const isCcPayment = !invoiceOnly && saleCondition === "cuenta_corriente";
     const appliedPaymentDetails = buildAppliedPaymentMethodDetails(
       applyReleasedCredit ? availableAdvancePayments : [],
       selectedAlreadyPaid,
@@ -1619,7 +1939,7 @@ export function PrefacturaDialog({
       const originalRequest = submission.current!.pending(reservationId)?.invoiceRequest;
       const recoveryOperationId = originalRequest?.creditOperationId || creditOperationId;
       const originalCc = originalRequest?.reservationSettlementMethod === "cuenta_corriente" || originalRequest?.cashFormaPago === "cuenta_corriente";
-      if ((!retrying && !groupDocumentationOnly && saleCondition === "cuenta_corriente" || retrying && originalCc && !submission.current!.pending(reservationId)?.invoice) && recoveryOperationId) {
+      if ((!retrying && !invoiceOnly && saleCondition === "cuenta_corriente" || retrying && originalCc && !submission.current!.pending(reservationId)?.invoice) && recoveryOperationId) {
         let recoveryRes = await fetch(
           `/api/billing/reservations/${reservationId}/operations/${recoveryOperationId}/recover`,
           { method: "POST", headers: { "Content-Type": "application/json" } },
@@ -1674,8 +1994,15 @@ export function PrefacturaDialog({
           if (mode === "checkout" && doCheckout) {
             let checkoutSucceeded = false;
             try {
-              await apiRequest("POST", `/api/reservations/${reservationId}/check-out`, {});
+              const departure = await performConfirmedDeparture(submission.current!.pending(reservationId),assertCurrentView);
               assertCurrentView();
+              if (!departure) {
+                automaticRecoveryCompleted.current.add(recoveryOperationId);
+                submission.current!.complete(reservationId); setHasPendingSubmission(false);
+                const next = newSettlementOperationId(); setCreditOperationId(next);
+                window.sessionStorage.setItem(settlementOperationKey(reservationId),next);
+                setStep(2); return;
+              }
               checkoutSucceeded = true;
               setCheckoutDone(true);
             } catch {
@@ -1794,8 +2121,8 @@ export function PrefacturaDialog({
             hasAccommodation: hasSelectedAccommodation,
           },
           ...invoicePaymentMethods,
-          ...(canChooseGroupBillingAction ? { reservationBillingAction: groupDocumentationOnly ? 'invoice_only' : 'collect_and_invoice', ...(!groupDocumentationOnly && groupNewMoneyConfirmed ? {acknowledgeUnassignedAdvance:true} : {}) } : {}),
-          ...(groupDocumentationOnly?{groupDocumentationOnly:true,cashFormaPago:undefined,cashFormaPagoDetalle:undefined,reservationSettlementMethod:undefined}:{}),
+          ...(canChooseGroupBillingAction ? { reservationBillingAction: invoiceOnly ? 'invoice_only' : 'collect_and_invoice', ...(!invoiceOnly && groupNewMoneyConfirmed ? {acknowledgeUnassignedAdvance:true} : {}) } : {}),
+          ...(invoiceOnly?{...(canChooseGroupBillingAction?{groupDocumentationOnly:true}:{}),...(closedStayOnly?{closedStayDocumentationOnly:true}:{}),cashFormaPago:undefined,cashFormaPagoDetalle:undefined,reservationSettlementMethod:undefined}:{}),
           ...(usesCcEntity ? {
             ccEntityType: billingTarget,
             ccEntityId: billingEntityId,
@@ -1820,7 +2147,7 @@ export function PrefacturaDialog({
       // using creditOperationId. Posting that same row here would duplicate the
       // account movement. Split payments remain row-based because the invoice
       // is classified as pago_dividido and does not settle their CC row.
-      const paymentRowsToRegister = !groupDocumentationOnly&&saleCondition === "contado" && selectedBalance > 0.01
+      const paymentRowsToRegister = !invoiceOnly&&saleCondition === "contado" && selectedBalance > 0.01
         ? paymentRows.filter(row => !(invoiceSettlesCcPayment && row.method === "cuenta_corriente"))
         : [];
       for (const row of paymentRowsToRegister) {
@@ -1838,7 +2165,7 @@ export function PrefacturaDialog({
             reservationId,
             amount: netAmount.toFixed(2),
             method: row.method,
-            date: paymentDate,
+            date: row.date || paymentDate,
             reference: null,
             notes: null,
             receiptType,
@@ -1853,7 +2180,7 @@ export function PrefacturaDialog({
             reservationId,
             amount: retMonto.toFixed(2),
             method: `retencion_${row.retencionTipo}`,
-            date: paymentDate,
+            date: row.date || paymentDate,
             reference: null,
             notes,
             receiptType,
@@ -1870,6 +2197,15 @@ export function PrefacturaDialog({
         if (Array.isArray(status.acknowledgedPaymentIds)) submission.current!.acknowledge(reservationId, status.acknowledgedPaymentIds);
         if (status.attempt?.invoice) submission.current!.acceptInvoice(reservationId, status.attempt.invoice);
       }
+      const unissued = submission.current!.pending(reservationId)!;
+      if (unissued.invoiceRequest && prefacturaCollectionDifference(unissued.invoiceRequest).excess > 0.02) {
+        if (!acknowledgeCollection) throw new Error('Confirmá el aviso antes de continuar con el cobro excedente.');
+        const replacement = await (await apiRequest('POST', `/api/billing/reservations/${reservationId}/prepare-excess-collection`, {acknowledge:true,attempt:unissued})).json();
+        assertCurrentView();
+        submission.current!.replaceUnissued(reservationId, unissued.invoiceRequest.creditOperationId, replacement);
+        setCreditOperationId(replacement.invoiceRequest.creditOperationId);
+        window.sessionStorage.setItem(settlementOperationKey(reservationId), replacement.invoiceRequest.creditOperationId);
+      }
       const submittedAttempt = submission.current!.pending(reservationId)!;
       const submittedSourceIds = pendingPrefacturaSourceIds(submittedAttempt) ?? [...selectedIds];
       const completed = await submission.current!.run(reservationId, async (url, body) => {
@@ -1880,36 +2216,44 @@ export function PrefacturaDialog({
       assertCurrentView();
       invoiceData = completed.invoice;
       if (completed.paymentCount > 0) setPaymentRegistered(true);
+      const receiptPath=submittedAttempt.payments.some(payment=>payment.unlinkedAdvance===true) && submittedAttempt.invoiceRequest?.creditOperationId
+        ? reservationCollectionReceiptPath(reservationId,submittedAttempt.invoiceRequest.creditOperationId) : null;
+      setCollectionReceiptPath(receiptPath);
       if (invoiceData) {
-        setTimeout(() => { if (isCurrentView()) window.open(`/api/billing/invoices/${invoiceData.id}/pdf`, "_blank"); }, 300);
+        setTimeout(() => { if (isCurrentView()) window.open(receiptPath || `/api/billing/invoices/${invoiceData.id}/pdf`, "_blank"); }, 300);
       }
 
       // 3. Checkout if applicable
       // Use a local flag so we can gate onCheckoutComplete reliably within this
       // async function (React state updates are async and not readable immediately).
       let checkoutSucceeded = false;
+      let departureNeedsConfirmation = false;
       if (completed.checkoutRequested) {
         try {
-          const coRes = await apiRequest("POST", `/api/reservations/${reservationId}/check-out`, {});
+          const coRes = await performConfirmedDeparture(submittedAttempt,assertCurrentView);
           assertCurrentView();
-          if (!coRes.ok) {
-            const coBody = await coRes.json().catch(() => ({}));
-            throw new Error(coBody?.error || "Error al realizar check-out");
+          if (!coRes) { departureNeedsConfirmation = true; }
+          else {
+            if (!coRes.ok) {
+              const coBody = await coRes.json().catch(() => ({}));
+              throw new Error(coBody?.error || "Error al realizar check-out");
+            }
+            checkoutSucceeded = true;
+            setCheckoutDone(true);
+            queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/reservations/check-out"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
+            queryClient.invalidateQueries({ predicate: (q) => Array.isArray(q.queryKey) && q.queryKey[0] === "/api/planning" });
+            queryClient.invalidateQueries({ queryKey: ["/api/housekeeping"] });
           }
-          checkoutSucceeded = true;
-          setCheckoutDone(true);
-          queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
-          queryClient.invalidateQueries({ queryKey: ["/api/reservations/check-out"] });
-          queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
-          queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
-          queryClient.invalidateQueries({ predicate: (q) => Array.isArray(q.queryKey) && q.queryKey[0] === "/api/planning" });
-          queryClient.invalidateQueries({ queryKey: ["/api/housekeeping"] });
         } catch (coErr: any) {
           if (!isCurrentView()) return;
           // Payment and invoice already persisted — do NOT re-throw.
           // Advance to step 3 with a warning so staff know to fix checkout manually.
           // checkoutSucceeded remains false, so onCheckoutComplete will NOT fire.
           setCheckoutFailed(true);
+          if (submittedAttempt.checkoutDebtAccount) setSubmitError(parseApiError(coErr));
           console.error("[PrefacturaDialog] checkout failed after payment/invoice:", coErr);
         }
       }
@@ -1930,8 +2274,17 @@ export function PrefacturaDialog({
       if (refreshed.error || refreshedInvoices.error) {
         throw new Error("El cobro se guardó, pero no se pudo actualizar el folio. Reintentá completar la misma operación.");
       }
+      if (completed.checkoutRequested && !checkoutSucceeded && submittedAttempt.checkoutDebtAccount) {
+        setEmittedInvoice(invoiceData); setStep(2); return;
+      }
       submission.current!.complete(reservationId);
       setHasPendingSubmission(false);
+      if (departureNeedsConfirmation) {
+        if (submittedAttempt.invoiceRequest?.creditOperationId) automaticRecoveryCompleted.current.add(submittedAttempt.invoiceRequest.creditOperationId);
+        const next = newSettlementOperationId(); setCreditOperationId(next);
+        window.sessionStorage.setItem(settlementOperationKey(reservationId), next);
+        setEmittedInvoice(invoiceData); setStep(2); return;
+      }
       queryClient.invalidateQueries({ queryKey: pendingOperationKey });
       if (completed.checkoutRequested && !checkoutSucceeded) {
         // Payment and invoice have been saved, but the room must not be treated
@@ -2018,9 +2371,11 @@ export function PrefacturaDialog({
     } catch (err: any) {
       if (!isCurrentView()) return;
       const payload=parseApiErrorPayload(err) as any;
-      if(payload?.code==='GROUP_BILLING_ACTION_REQUIRED'&&payload.safeToReset===true&&!submission.current!.pending(reservationId)?.invoice){
+      if(['GROUP_BILLING_ACTION_REQUIRED','GROUP_ADVANCE_CHOICE_REQUIRED'].includes(payload?.code)&&payload.safeToReset===true&&!submission.current!.pending(reservationId)?.invoice){
         submission.current!.complete(reservationId);setHasPendingSubmission(false);
         const next=newSettlementOperationId();setCreditOperationId(next);window.sessionStorage.setItem(settlementOperationKey(reservationId),next);
+        queryClient.invalidateQueries({ queryKey: pendingOperationKey });
+        void groupAccount.refetch();
       }
       refetchReceptionStatus();
       setSubmitError(parseApiError(err));
@@ -2036,6 +2391,7 @@ export function PrefacturaDialog({
   }
 
   function resetForAnother() {
+    setCollectionReceiptPath(null);
     setStep(1);
     setEmittedInvoice(null);
     setCheckoutDone(false);
@@ -2074,7 +2430,7 @@ export function PrefacturaDialog({
       <DialogContent className="w-[calc(100vw-24px)] max-w-[1200px] max-h-[94dvh] flex flex-col overflow-hidden p-0 gap-0 sm:w-[calc(100vw-48px)]">
         <DialogHeader className="shrink-0 border-b px-6 pt-6 pb-4">
           <DialogTitle className="flex items-center gap-2">
-            {step < 3 && <><FileText className="h-5 w-5" />{canCheckoutWithoutCollection ? "Confirmar Check-out" : "Prefactura"}</>}
+            {step < 3 && <><FileText className="h-5 w-5" />{closedStayOnly ? "Facturar pendientes de la estadía" : postCheckoutOnly ? "Facturar consumos posteriores" : canCheckoutWithoutCollection ? "Confirmar Check-out" : "Prefactura"}</>}
             {step === 3 && <><CircleCheck className="h-5 w-5 text-green-600" />Resultado</>}
             {reservation && (
               <span className="font-normal text-muted-foreground text-sm ml-2">
@@ -2082,22 +2438,12 @@ export function PrefacturaDialog({
               </span>
             )}
           </DialogTitle>
+          {readOnlyStay && <p className="text-sm text-muted-foreground">La estadía permanece cerrada. Esta operación no modifica la ocupación actual de la habitación.</p>}
         </DialogHeader>
 
 
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3 sm:px-7">
-          {step < 3 && canTransferCheckout && <section className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3 dark:border-amber-700 dark:bg-amber-950/30" data-testid="checkout-outstanding-balance">
-            <p className="font-semibold">Queda un saldo de ${fmtMoney(checkoutBalanceCents / 100)}.</p>
-            <p className="text-sm">Podés saldarlo desde el folio o cerrar la habitación trasladando la deuda a Cuenta Corriente. Los comprobantes y las operaciones anteriores se conservan para su revisión.</p>
-            <label className="block text-sm">Cuenta corriente que recibirá el saldo
-              <select className="mt-1 block w-full rounded-md border bg-background p-2" aria-label="Cuenta corriente para el saldo" value={checkoutAccount ? `${checkoutAccount.entityType}:${checkoutAccount.entityId}` : ''} onChange={event=>setCheckoutAccountKey(event.target.value)} disabled={isSubmitting || !!accountCheckoutAttempt}>
-                {!checkoutAccount && <option value="">Seleccioná una cuenta</option>}
-                {checkoutAccounts.map(account=><option key={`${account.entityType}:${account.entityId}`} value={`${account.entityType}:${account.entityId}`}>{({guest:'Huésped',company:'Empresa',agency:'Agencia'})[account.entityType]} · {account.entityName}</option>)}
-              </select>
-            </label>
-            <Button onClick={()=>{setStandaloneAccountCheckout(true);setShowAccountCheckoutWarning(true);}} disabled={isSubmitting || folioLoading || !checkoutAccount || !!accountCheckoutAttempt} data-testid="button-checkout-balance-to-account">Cerrar y pasar a Cuenta Corriente</Button>
-          </section>}
           {step < 3 && canCheckoutWithoutCollection && <div className="space-y-4" data-testid="checkout-settled-confirmation">
             {reservationData?.notes && <div className="text-sm bg-muted/30 rounded-md p-3" data-testid="prefactura-reservation-notes"><div className="text-muted-foreground mb-1">Notas de la reserva:</div><div style={{whiteSpace:"pre-wrap"}}>{reservationData.notes}</div></div>}
             <div className="rounded-lg border border-green-300 bg-green-50 dark:bg-green-950/40 p-4 space-y-2">
@@ -2112,7 +2458,7 @@ export function PrefacturaDialog({
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={checkoutOnly.isPending} onClick={handleClose}>Cancelar</Button>
               <Button variant="outline" onClick={()=>window.open(`/api/reservations/${reservationId}/folio/pdf`,"_blank")}>Imprimir resumen</Button>
-              <Button onClick={()=>checkoutOnly.mutate()} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : "Dar check-out"}</Button>
+              <Button onClick={()=>{if(reservation?.checkOutDate && reservation.checkOutDate>getLocalToday()){forceOperationalDepartureReview.current=true;void requestBalanceCheckout();}else checkoutOnly.mutate();}} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : "Dar check-out"}</Button>
             </div>
           </div>}
           {/* ── Prefactura (cargos + cobro en una sola pantalla) ──────────── */}
@@ -2161,24 +2507,24 @@ export function PrefacturaDialog({
                 </div>
               </div>
             )}
-            {mode === "checkout" && isEarlyCheckout && (
+            {(mode === "checkout" || doCheckout) && isEarlyCheckout && (
               <div className="flex items-start gap-3 rounded-lg border border-orange-300 bg-orange-50 dark:border-orange-800 dark:bg-orange-950/40 px-4 py-3">
                 <AlertCircle className="h-4 w-4 text-orange-600 mt-0.5 shrink-0" />
                 <p className="text-sm text-orange-800 dark:text-orange-300">Salida anticipada — la salida programada era {formatDateAR(reservationData?.checkOutDate)}.</p>
               </div>
             )}
 
-            {folio?.groupId&&<GroupRoomAccount key={String(reservationId)} reservationId={String(reservationId)} disabled={hasPendingSubmission||isSubmitting} onSaved={async()=>{await refetchFolio();await refetchEmittedInvoices();}}/>}
-            {groupDocumentationOnly&&<p className="rounded border p-3 text-sm">Facturación de conceptos pendientes del grupo. Esta acción no registra dinero nuevo ni traslada deuda a otra cuenta. Para cobrar o aplicar un anticipo, usá las acciones de la cuenta de arriba.</p>}
+            {folio?.groupId&&!closedStayOnly&&<GroupRoomAccount key={String(reservationId)} reservationId={String(reservationId)} disabled={hasPendingSubmission||isSubmitting} onSaved={async()=>{await refetchFolio();await refetchEmittedInvoices();}}/>}
+            {invoiceOnly&&<p className="rounded border p-3 text-sm">{closedStayOnly ? "Se facturan únicamente los conceptos pendientes. Los pagos, el saldo por cobrar y el check-out se conservan; la habitación puede seguir ocupada por otro huésped." : "Facturación de conceptos pendientes del grupo. Esta acción no registra dinero nuevo ni traslada deuda a otra cuenta. Para cobrar o aplicar un anticipo, usá las acciones de la cuenta de arriba."}</p>}
             <fieldset disabled={hasPendingSubmission || hasPendingAccountCheckout || isSubmitting || correctReceptionAttempt.isPending} className={`space-y-4 ${hasPendingSubmission || hasPendingAccountCheckout ? "pointer-events-none opacity-70" : ""}`} data-testid="prefactura-editable-fields">
-            {canChooseGroupBillingAction && <section className="rounded-lg border p-3">
+            {canChooseGroupBillingAction && !closedStayOnly && <section className="rounded-lg border p-3">
               <Label htmlFor="group-billing-action">Qué querés hacer con estos cargos</Label>
-              <select id="group-billing-action" className="mt-1 block w-full rounded border bg-background p-2 text-sm" value={groupDocumentationOnly ? 'invoice_only' : 'collect_and_invoice'} onChange={event => { setGroupBillingAction(event.target.value as typeof groupBillingAction); setSaleCondition('contado'); setSubmitError(null); }}>
+              <select id="group-billing-action" className="mt-1 block w-full rounded border bg-background p-2 text-sm" value={invoiceOnly ? 'invoice_only' : 'collect_and_invoice'} onChange={event => { setGroupBillingAction(event.target.value as typeof groupBillingAction); setSaleCondition('contado'); setSubmitError(null); }}>
                 <option value="collect_and_invoice">Cobrar y facturar estos cargos</option>
                 <option value="invoice_only">Sólo facturar</option>
               </select>
-              <p className="mt-1 text-xs text-muted-foreground">{groupDocumentationOnly ? 'Emite la factura y conserva el saldo por cobrar. No registra dinero en Caja.' : 'Registra el medio de pago y el dinero recibido ahora en Caja, además de emitir la factura.'}</p>
-              {!groupDocumentationOnly&&(groupAccount.data?.unassigned>0||groupAccount.data?.reviewReceipts?.length>0)&&<label className="mt-2 flex items-center gap-2 text-sm"><Checkbox checked={groupNewMoneyConfirmed} onCheckedChange={value=>setGroupNewMoneyConfirmed(value===true)}/>Confirmo que recibo dinero nuevo; los anticipos del grupo siguen sin asignar.</label>}
+              <p className="mt-1 text-xs text-muted-foreground">{invoiceOnly ? 'Emite la factura y conserva el saldo por cobrar. No registra dinero en Caja.' : 'Registra el medio de pago y el dinero recibido ahora en Caja, además de emitir la factura.'}</p>
+              {!invoiceOnly&&(groupAccount.data?.unassigned>0||groupAccount.data?.reviewReceipts?.length>0)&&<label className="mt-2 flex items-center gap-2 text-sm"><Checkbox checked={groupNewMoneyConfirmed} onCheckedChange={value=>setGroupNewMoneyConfirmed(value===true)}/>Este pago individual se recibió por separado del grupo. No utilizar los anticipos grupales.</label>}
             </section>}
             <section className="rounded-lg border bg-card/50 px-4 py-3" aria-label="Identidad y comprobante">
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Identidad y comprobante</h2>
@@ -2233,21 +2579,21 @@ export function PrefacturaDialog({
                   {pointError && <p role="status" data-testid="billing-point-error" className="mt-1 text-xs text-amber-700 dark:text-amber-400">{pointError}</p>}
                 </div>
                 <div>
-                  <Label className="mb-1 block text-[11px] text-muted-foreground">{groupDocumentationOnly?"Registro económico":"Condición de venta"}</Label>
-                  {groupDocumentationOnly?<Input readOnly value="Solo facturación; conserva los pagos" className="h-8 text-sm"/>:<Select disabled={groupDocumentationOnly} value={groupDocumentationOnly?"contado":saleCondition} onValueChange={(value) => { setSubmitError(null); setSaleCondition(value as SaleCondition); }}>
+                  <Label className="mb-1 block text-[11px] text-muted-foreground">{invoiceOnly?"Registro económico":"Condición de venta"}</Label>
+                  {invoiceOnly?<Input readOnly value="Solo facturación; conserva los pagos" className="h-8 text-sm"/>:<Select disabled={invoiceOnly} value={invoiceOnly?"contado":saleCondition} onValueChange={(value) => { setSubmitError(null); setSaleCondition(value as SaleCondition); }}>
                     <SelectTrigger className="h-8 text-sm" data-testid="select-sale-condition"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="contado">{SALE_CONDITION_LABELS.contado}</SelectItem><SelectItem value="cuenta_corriente" disabled={!billingEntityId}>{SALE_CONDITION_LABELS.cuenta_corriente}</SelectItem></SelectContent>
                   </Select>}
-                  {!groupDocumentationOnly && saleCondition === "cuenta_corriente" && <p className="mt-1 text-xs text-muted-foreground">Se registra como cargo a la cuenta de la entidad; no genera cobro de caja.</p>}
+                  {!invoiceOnly && saleCondition === "cuenta_corriente" && <p className="mt-1 text-xs text-muted-foreground">Se registra como cargo a la cuenta de la entidad; no genera cobro de caja.</p>}
                 </div>
               </div>
               {isFiscalTipo && ambiente === "ficticio" && <p className="mt-2 flex items-center gap-1 text-xs text-yellow-700"><AlertTriangle className="h-3 w-3" />Modo ficticio — CAE simulado</p>}
               {!isFiscalTipo && <p className="mt-2 text-xs text-muted-foreground">Comprobante interno, sin CAE</p>}
             </section>
 
-            {!hasPendingSubmission && !alreadyPaidAndInvoiced && !canCheckoutWithoutCollection && (
+            {!readOnlyStay && !hasPendingSubmission && !alreadyPaidAndInvoiced && !canCheckoutWithoutCollection && (
               <div className="rounded-lg border p-3 space-y-3">
-                <Button variant="outline" size="sm" onClick={() => setShowDiscount(!showDiscount)} disabled={isSubmitting || tipo === "FT" || !isFiscalTipo}>
+                <Button variant="outline" size="sm" onClick={() => setShowDiscount(!showDiscount)} disabled={readOnlyStay || isSubmitting || tipo === "FT" || !isFiscalTipo}>
                   {showDiscount ? <X className="mr-1 h-4 w-4" /> : <Plus className="mr-1 h-4 w-4" />}
                   {showDiscount ? "Quitar descuento" : "Agregar descuento"}
                 </Button>
@@ -2289,10 +2635,10 @@ export function PrefacturaDialog({
                     <div className="font-semibold text-green-700">${fmtMoney(appliedCreditForSelection)}</div>
                   </div>
                   <div className="px-3 py-2.5 sm:px-4">
-                    {groupDocumentationOnly || saleCondition === "cuenta_corriente" ? (
+                    {invoiceOnly || saleCondition === "cuenta_corriente" ? (
                       <>
                         <div className="text-[10px] text-muted-foreground">Cobro de caja</div>
-                        <div className="font-semibold text-muted-foreground">{groupDocumentationOnly ? '$0,00 · sin cobro nuevo' : 'No corresponde'}</div>
+                        <div className="font-semibold text-muted-foreground">{invoiceOnly ? '$0,00 · sin cobro nuevo' : 'No corresponde'}</div>
                       </>
                     ) : (
                       <>
@@ -2310,10 +2656,10 @@ export function PrefacturaDialog({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-2">
                   <div>
                     <div className="text-[10px] font-semibold uppercase text-muted-foreground">
-                      {saleCondition === "cuenta_corriente" && !groupDocumentationOnly ? "Cargo a cuenta corriente" : canChooseGroupBillingAction ? "Dinero que se recibe ahora" : "Nuevo cobro requerido"}
+                      {closedStayOnly ? "Cobro nuevo en esta operación" : saleCondition === "cuenta_corriente" && !invoiceOnly ? "Cargo a cuenta corriente" : canChooseGroupBillingAction ? "Dinero que se recibe ahora" : "Nuevo cobro requerido"}
                     </div>
                     <div className="text-xl font-bold text-amber-800" data-testid="new-charge-required">${fmtMoney(accountCheckoutOnly || accountCheckoutAttempt ? accountCheckoutAmount : selectedBalance)}</div>
-                    {saleCondition === "cuenta_corriente" && <div className="text-xs text-muted-foreground">No es dinero de caja: se registra en la cuenta de la entidad.</div>}
+                    {saleCondition === "cuenta_corriente" && !invoiceOnly && <div className="text-xs text-muted-foreground">No es dinero de caja: se registra en la cuenta de la entidad.</div>}
                   </div>
                   <div className="flex items-center gap-2">
                     <Checkbox
@@ -2363,7 +2709,7 @@ export function PrefacturaDialog({
               {chargesOpen && <div id="prefactura-charges-panel" className="border-t p-3">
             {/* Agregar cargo sin salir del check-out */}
             <div className="flex items-center justify-end">
-              {!showAddCharge && (
+              {!showAddCharge && !readOnlyStay && (
                 <Button
                   type="button"
                   variant="outline"
@@ -2410,6 +2756,8 @@ export function PrefacturaDialog({
                     data-testid="input-add-charge-description"
                   />
                 </div>
+                {!!addChargePresets.find(p=>p.id===addChargePresetId)?.hospitalityRules?.length&&<label className="block text-sm">Cantidad<Input type="number" min={1} max={10000} value={addChargeHospitalityQty} onChange={e=>setAddChargeHospitalityQty(Number(e.target.value))} aria-label="Cantidad de unidades del cargo"/></label>}
+                <RoomChargeHospitalityPreview preset={addChargePresets.find(p=>p.id===addChargePresetId)} quantity={addChargeHospitalityQty}/>
                 <div className="flex justify-end gap-2 pt-1">
                   <Button
                     type="button"
@@ -2458,7 +2806,7 @@ export function PrefacturaDialog({
                         alreadyPaid={Math.max(0,item.originalAmount-(remainingAmountsByCharge[item.id]??item.originalAmount))} alreadyInvoiced={fullyInvoicedChargeIds.has(item.id)} selected={selectedIds.has(item.id)}
                         onToggle={()=>{if(fullyInvoicedChargeIds.has(item.id))return;setSelectedIds(prev=>{const next=new Set(prev);next.has(item.id)?next.delete(item.id):next.add(item.id);return next;});}}
                         editing={editingId===item.id} editingValue={editingValue} onStartEdit={()=>startEdit(item.id,item.description)} onEditChange={setEditingValue} onSaveEdit={saveEdit} onCancelEdit={()=>setEditingId(null)}
-                        editAction={<PrefacturaNightEdit reservationId={String(reservationId)} date={night.date} amount={night.amount} total={folio.roomTotal} revision={folio.pricingRevision||0} disabled={isSubmitting||hasPendingSubmission||!!serverAttempt||discoveringOperation||!!operationDiscoveryError||(getInvoicedAmountsByCharge(coverageInvoices).accommodation||0)>0.005||(invoicedAmountsByCharge[item.id]||0)>0.005} onSaved={async()=>{await refetchFolio();await refetchEmittedInvoices();setItemDescriptions(prev=>{const next={...prev};delete next[item.id];return next;});}}/>}/>;
+                        editAction={!closedStayOnly && <PrefacturaNightEdit reservationId={String(reservationId)} date={night.date} amount={night.amount} total={folio.roomTotal} revision={folio.pricingRevision||0} disabled={isSubmitting||hasPendingSubmission||!!serverAttempt||discoveringOperation||!!operationDiscoveryError||(getInvoicedAmountsByCharge(coverageInvoices).accommodation||0)>0.005||(invoicedAmountsByCharge[item.id]||0)>0.005} onSaved={async()=>{await refetchFolio();await refetchEmittedInvoices();setItemDescriptions(prev=>{const next={...prev};delete next[item.id];return next;});}}/>}/>;
                     })}
                     {/* Accommodation row */}
                     {folio.roomTotal > 0 && !folio.accommodationNights?.length && (
@@ -2476,7 +2824,7 @@ export function PrefacturaDialog({
                         onEditChange={setEditingValue}
                         onSaveEdit={saveEdit}
                         onCancelEdit={() => setEditingId(null)}
-                        onTransfer={() => { setTransferCharge({ id: "accommodation", description: `Alojamiento Hab. ${folio.roomNumber}`, maxAmount: transferRemaining?.accommodation ?? folio.roomTotal, originalAmount: folio.roomTotal }); setTransferDialogOpen(true); }}
+                        onTransfer={readOnlyStay ? undefined : () => { setTransferCharge({ id: "accommodation", description: `Alojamiento Hab. ${folio.roomNumber}`, maxAmount: transferRemaining?.accommodation ?? folio.roomTotal, originalAmount: folio.roomTotal }); setTransferDialogOpen(true); }}
                       />
                     )}
                     {(folio.charges || []).some((charge:any)=>chargeUnits(charge).length>1 && (getInvoicedAmountsByCharge(coverageInvoices)[String(charge.id)]||0)>0.005) && <TableRow><TableCell colSpan={6} className="text-sm text-muted-foreground">Los importes facturados antes de separar unidades se distribuyen sobre las unidades disponibles, conservando el saldo pendiente del cargo original.</TableCell></TableRow>}
@@ -2490,14 +2838,16 @@ export function PrefacturaDialog({
                       });
                       return (folio.charges || []).filter((charge: any) => !isReservationCreditNoteAdjustment(charge)).flatMap(chargeUnits).map((charge: any) => {
                         const isUnit = !!unitParent(String(charge.id));
+                        const restaurantOrderNum = restaurantOrderNumberForCharge(charge);
                         const isTransfer = charge.category === "transfer_out" || charge.category === "transfer_in";
                         const isReversal = charge.description?.includes("[rev:") ?? false;
                         const alreadyReversed = reversedIds.has(String(charge.id));
                         return (
                           <ChargeRow
                             key={charge.id}
-                            editAction={!isUnit && !isSubmitting && !hasPendingSubmission && !isTransfer && !fullyInvoicedChargeIds.has(String(charge.id)) ? <ReservationChargeEdit reservationId={String(reservationId)} chargeId={String(charge.id)} onEditDescription={charge.category === "restaurant" ? () => startEdit(String(charge.id), itemDescriptions[String(charge.id)] || charge.description) : undefined} onSaved={() => { setItemDescriptions(prev => { const next = { ...prev }; delete next[String(charge.id)]; return next; }); }} /> : undefined}
-                            voidAction={!isUnit && !isSubmitting && !hasPendingSubmission && !isTransfer && charge.status !== "anulado" && !(invoicedAmountsByCharge[String(charge.id)] > 0.005) ? <ReservationChargeVoid reservationId={String(reservationId)} charge={{id:String(charge.id),description:charge.description,amount:String(charge.amount),category:charge.category}} role={user?.role} onSaved={()=>{setItemDescriptions(prev=>{const next={...prev};delete next[String(charge.id)];return next;});}}/> : undefined}
+                            onViewOrigin={restaurantOrderNum ? () => setRestaurantVoucher({reservationId:String(reservationId),orderNumber:restaurantOrderNum}) : undefined}
+                            editAction={!readOnlyStay && !isUnit && !isSubmitting && !hasPendingSubmission && !isTransfer && !fullyInvoicedChargeIds.has(String(charge.id)) ? <ReservationChargeEdit reservationId={String(reservationId)} chargeId={String(charge.id)} onEditDescription={charge.category === "restaurant" ? () => startEdit(String(charge.id), itemDescriptions[String(charge.id)] || charge.description) : undefined} onSaved={() => { setItemDescriptions(prev => { const next = { ...prev }; delete next[String(charge.id)]; return next; }); }} /> : undefined}
+                            voidAction={!readOnlyStay && !isUnit && !isSubmitting && !hasPendingSubmission && !isTransfer && charge.status !== "anulado" && !(invoicedAmountsByCharge[String(charge.id)] > 0.005) ? <ReservationChargeVoid reservationId={String(reservationId)} charge={{id:String(charge.id),description:charge.description,amount:String(charge.amount),category:charge.category}} role={user?.role} onSaved={()=>{setItemDescriptions(prev=>{const next={...prev};delete next[String(charge.id)];return next;});}}/> : undefined}
                             id={String(charge.id)}
                             amount={Number(charge.amount)}
                             description={itemDescriptions[String(charge.id)] || charge.description}
@@ -2512,8 +2862,8 @@ export function PrefacturaDialog({
                             onEditChange={setEditingValue}
                             onSaveEdit={saveEdit}
                             onCancelEdit={() => setEditingId(null)}
-                            onTransfer={isTransfer || isUnit ? undefined : () => { setTransferCharge({ id: String(charge.id), description: charge.description, maxAmount: transferRemaining?.charges?.[String(charge.id)] ?? parseFloat(charge.amount), originalAmount: parseFloat(charge.amount) }); setTransferDialogOpen(true); }}
-                            onRevert={(isTransfer && !isReversal && !alreadyReversed) ? () => { setRevertCharge({ id: String(charge.id), description: charge.description, amount: Math.abs(parseFloat(charge.amount)), category: charge.category }); setRevertDialogOpen(true); } : undefined}
+                            onTransfer={readOnlyStay || isTransfer || isUnit ? undefined : () => { setTransferCharge({ id: String(charge.id), description: charge.description, maxAmount: transferRemaining?.charges?.[String(charge.id)] ?? parseFloat(charge.amount), originalAmount: parseFloat(charge.amount) }); setTransferDialogOpen(true); }}
+                            onRevert={(!closedStayOnly && isTransfer && !isReversal && !alreadyReversed) ? () => { setRevertCharge({ id: String(charge.id), description: charge.description, amount: Math.abs(parseFloat(charge.amount)), category: charge.category }); setRevertDialogOpen(true); } : undefined}
                             alreadyReversed={alreadyReversed}
                             category={charge.category}
                           />
@@ -2594,7 +2944,7 @@ export function PrefacturaDialog({
           <div className="space-y-0">
             <fieldset disabled={hasPendingSubmission || hasPendingAccountCheckout || isSubmitting || correctReceptionAttempt.isPending} className={hasPendingSubmission || hasPendingAccountCheckout ? "pointer-events-none opacity-70" : ""}>
             {/* Zero-balance notice: no new payment required */}
-            {!groupDocumentationOnly && totalSelected > 0.01 && selectedBalance <= 0.01 && (
+            {!invoiceOnly && totalSelected > 0.01 && selectedBalance <= 0.01 && (
               <div className="flex items-start gap-3 rounded-lg border border-green-300 bg-green-50 dark:border-green-700 dark:bg-green-950/40 px-4 py-3">
                 <CircleCheck className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
                 <p className="text-sm text-green-800 dark:text-green-300">
@@ -2727,10 +3077,15 @@ export function PrefacturaDialog({
               </div>
             )}
 
-            {(hasPendingSubmission || hasPendingAccountCheckout || serverAttempt || rejectionError) && (
+            {hasPendingSubmission && (!receptionStatus || automaticRecoveryAction || automaticRecoveryError) && (
+              <div role={automaticRecoveryError ? "alert" : "status"} className="rounded-md border p-3 text-sm" data-testid="prefactura-automatic-recovery">
+                {automaticRecoveryError || (automaticRecoveryRunning ? "Actualizando automáticamente la operación original…" : "Verificando el estado de la operación…")}
+              </div>
+            )}
+            {((hasPendingSubmission && !!receptionStatus && !automaticRecoveryAction && !automaticRecoveryError) || hasPendingAccountCheckout || serverAttempt || rejectionError) && (
               <div role="alert" className="rounded-md border border-amber-300 p-3 space-y-2">
                 {folio?.groupId&&<p className="text-sm">Podés completar el cobro y el cierre de esta habitación desde esta prefactura. Se conservan los datos del intento original; las otras habitaciones del grupo no se cierran.</p>}
-                <p className="text-sm">{rejectionError ? "No se pudo consultar el intento fiscal. Volvé a abrir la prefactura antes de emitir." : serverAttempt ? "Hay un intento A rechazado por la condición IVA Exento. Verificá el rechazo para recuperar los datos originales y preparar una Factura B sin emitir ni cobrar." : "Hay una operación pendiente. El reintento conserva sus importes, formas de pago y comprobante originales, sin repetir lo ya registrado."}</p>
+                <p className="text-sm">{rejectionError ? "No se pudo consultar el intento fiscal. Volvé a abrir la prefactura antes de emitir." : serverAttempt ? "Hay un intento A rechazado por la condición IVA Exento. Verificá el rechazo para recuperar los datos originales y preparar una Factura B sin emitir ni cobrar." : "La operación requiere revisión antes de continuar. Se conservan el comprobante y los pagos originales."}</p>
                 {accountCheckoutAttempt && <div className="rounded border bg-background p-3 text-sm" data-testid="account-checkout-original-intent">
                   Cierre con traslado a Cuenta Corriente: ${fmtMoney(Number(accountCheckoutAttempt.expectedBalance))} a {accountCheckoutAttempt.entityName}. Se conserva el pedido original al reintentar.
                 </div>}
@@ -2748,10 +3103,11 @@ export function PrefacturaDialog({
                 </div>}
                 {serverAttempt && !canCorrectExemptRejection && <p className="text-sm">Este intento requiere conciliación antes de continuar.</p>}
                 {hasPendingSubmission && receptionStatus && <p className="my-2 text-sm" data-testid="billing-operation-state">
-                  {receptionStatus.paymentConflictMessage || receptionStatus.message || (receptionStatus.stage === "authorized" ? "La factura ya está emitida. Completá el registro pendiente sin volver a facturar." : receptionStatus.stage === "rejected" ? "ARCA rechazó este intento. Podés verificar el rechazo y corregir los datos." : receptionStatus.safeToCorrect ? "Este intento no llegó a solicitar autorización. Podés reintentar la misma operación o corregir los datos." : receptionStatus.stage === "uncertain" || receptionStatus.stage === "submitting" ? "Hay que verificar el resultado fiscal. Se conservará el mismo comprobante y los pagos originales." : "El intento original se conserva para una recuperación segura.")}
+                  {(receptionStatus.cancelledCollection ? "La factura está anulada. Si el cobro se cargó por error, anulalo para poder refacturar con la forma de pago correcta." : receptionStatus.paymentConflictMessage) || receptionStatus.message || (receptionStatus.stage === "authorized" ? "La factura ya está emitida. Completá el registro pendiente sin volver a facturar." : receptionStatus.stage === "rejected" ? "ARCA rechazó este intento. Podés verificar el rechazo y corregir los datos." : receptionStatus.safeToCorrect ? "Este intento no llegó a solicitar autorización. Podés reintentar la misma operación o corregir los datos." : receptionStatus.stage === "uncertain" || receptionStatus.stage === "submitting" ? "Hay que verificar el resultado fiscal. Se conservará el mismo comprobante y los pagos originales." : "El intento original se conserva para una recuperación segura.")}
                 </p>}
+                {hasPendingSubmission && receptionStatus?.cancelledCollection && <CancelledCollectionCorrection key={`${reservationId}:${localOperationId}`} reservationId={String(reservationId)} operationId={localOperationId!} plan={receptionStatus.cancelledCollection} role={user?.role} disabled={isSubmitting || correctReceptionAttempt.isPending} onCompleted={result=>{if(viewScope.current.version===correctionViewVersion)void finishCancelledAttempt(result);}} />}
                 {hasPendingSubmission && (receptionStatus?.safeToCorrect || receptionStatus?.canVerifyRejection || receptionStatus?.canCloseCancelled) && <Button type="button" variant="outline" onClick={() => correctReceptionAttempt.mutate()} disabled={isSubmitting || correctReceptionAttempt.isPending} data-testid="button-correct-reception-attempt">{correctReceptionAttempt.isPending ? "Verificando…" : receptionStatus.canCloseCancelled ? "Cerrar intento de factura anulada" : receptionStatus.canVerifyRejection ? "Verificar rechazo y corregir datos" : "Corregir datos del intento"}</Button>}
-                {(hasPendingSubmission || hasPendingAccountCheckout) && (!serverAttempt || accountCheckoutAttempt) && (receptionStatus?.stage !== "cancelled" || accountCheckoutAttempt) && <Button onClick={() => {if(accountCheckoutAttempt)void doAccountCheckout();else void doSubmit();}} disabled={isSubmitting || (!accountCheckoutAttempt && (correctExemptRejection.isPending || correctReceptionAttempt.isPending || !!receptionStatus?.paymentConflicts?.length)) || (!accountCheckoutAttempt && (!!pointError || (receptionStatus?.stage === "blocked" && !receptionStatus?.canRetryNumberConflict) || receptionStatus?.canVerifyRejection === true || receptionStatus?.stage === "corrected"))} data-testid="button-retry-prefactura">
+                {(hasPendingSubmission || hasPendingAccountCheckout) && (!serverAttempt || accountCheckoutAttempt) && (receptionStatus?.stage !== "cancelled" || accountCheckoutAttempt) && <Button onClick={() => {if(accountCheckoutAttempt)void doAccountCheckout();else void doSubmit();}} disabled={isSubmitting || folioLoading || !folio || (!accountCheckoutAttempt && (correctExemptRejection.isPending || correctReceptionAttempt.isPending || !!receptionStatus?.paymentConflicts?.length)) || (!accountCheckoutAttempt && (!!pointError || (receptionStatus?.stage === "blocked" && !receptionStatus?.canRetryNumberConflict) || receptionStatus?.canVerifyRejection === true || (receptionStatus?.stage === "corrected" && receptionStatus?.code !== "EXCESS_COLLECTION_SEPARATED")))} data-testid="button-retry-prefactura">
                   {isSubmitting ? "Procesando..." : "Completar operación pendiente"}
                 </Button>}
                 {canCorrectExemptRejection && <Button type="button" variant="outline" className="mt-2 sm:ml-2" disabled={isSubmitting || folioLoading || correctExemptRejection.isPending} onClick={() => correctExemptRejection.mutate()} data-testid="button-correct-exempt-rejection">
@@ -2770,7 +3126,7 @@ export function PrefacturaDialog({
             <div className="sticky bottom-0 z-10 mt-3 flex flex-col flex-wrap gap-2 border-t bg-background/95 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-end">
               {mode === "checkout" && (
                 <div className="mr-auto flex items-center gap-2">
-                  <Checkbox id="do-checkout" checked={doCheckout} onCheckedChange={value => setDoCheckout(!!value)} />
+                  <Checkbox id="do-checkout" checked={doCheckout} onCheckedChange={value => {setDoCheckout(!!value);if(!value)continueDepartureAfterRecovery.current=false;}} />
                   <Label htmlFor="do-checkout" className="cursor-pointer text-xs">Hacer check-out al confirmar</Label>
                 </div>
               )}
@@ -2806,10 +3162,11 @@ export function PrefacturaDialog({
               <Button variant="outline" size="sm" onClick={() => window.open(`/api/reservations/${reservationId}/folio/pdf`, "_blank")}>
                 <Printer className="h-4 w-4 mr-1" />Imprimir resumen
               </Button>
-              <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" onClick={() => setShowBulkTransfer(true)} disabled={folioLoading || !folio || totalSelected <= 0.01}>
+              {!readOnlyStay && <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" onClick={() => setShowBulkTransfer(true)} disabled={folioLoading || !folio || totalSelected <= 0.01}>
                 <ArrowRightLeft className="h-4 w-4 mr-1" />Transferir a otra hab.
-              </Button>
-              {canCheckoutWithoutCollection && <Button onClick={()=>checkoutOnly.mutate()} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : <><LogOut className="h-4 w-4 mr-1" />Dar check-out</>}</Button>}
+              </Button>}
+              {canCheckoutWithoutCollection && <Button onClick={()=>{if(reservation?.checkOutDate && reservation.checkOutDate>getLocalToday()){forceOperationalDepartureReview.current=true;void requestBalanceCheckout();}else checkoutOnly.mutate();}} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : <><LogOut className="h-4 w-4 mr-1" />Dar check-out</>}</Button>}
+              {(canTransferCheckout || (mode === "checkout" && !!accountCheckoutAttempt)) && <Button variant="outline" onClick={()=>void requestBalanceCheckout()} disabled={isSubmitting || folioLoading} data-testid="button-review-checkout"><LogOut className="h-4 w-4 mr-1" />Hacer check-out</Button>}
               {!hasPendingSubmission && alreadyPaidAndInvoiced && mode !== "checkout" && <Button variant="outline" onClick={handleClose}>Cerrar</Button>}
               {!alreadyPaidAndInvoiced && !canCheckoutWithoutCollection && !accountCheckoutOnly && (
                 <Button
@@ -2820,7 +3177,7 @@ export function PrefacturaDialog({
                   {isSubmitting ? (
                     <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Procesando...</>
                   ) : (
-                    <><Receipt className="h-4 w-4 mr-1" />{accountCheckoutOnly ? 'Cerrar y pasar a Cuenta Corriente' : groupDocumentationOnly ? 'Emitir factura sin cobrar' : 'Registrar y emitir'}</>
+                    <><Receipt className="h-4 w-4 mr-1" />{accountCheckoutOnly ? 'Cerrar y pasar a Cuenta Corriente' : invoiceOnly ? 'Emitir factura sin cobrar' : 'Registrar y emitir'}</>
                   )}
                 </Button>
               )}
@@ -2957,7 +3314,8 @@ export function PrefacturaDialog({
               </div>
             )}
 
-            {emittedInvoice && (
+            {collectionReceiptPath && <Button variant="outline" size="sm" onClick={()=>window.open(collectionReceiptPath,'_blank')}><Printer className="h-4 w-4 mr-1"/>Ver / reimprimir recibo del cobro completo</Button>}
+            {emittedInvoice && (!collectionReceiptPath || !NON_FISCAL.has(emittedInvoice.tipo_comprobante ?? emittedInvoice.tipoComprobante)) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -2995,6 +3353,11 @@ export function PrefacturaDialog({
         </DialogContent>
       </Dialog>
 
+      <RestaurantConsumptionDetail
+        orderNumber={open && restaurantVoucher?.reservationId === String(reservationId) ? restaurantVoucher.orderNumber : null}
+        onClose={() => setRestaurantVoucher(null)}
+      />
+
       {/* Transfer charge sub-dialog (single charge) */}
       <TransferChargeDialog
         open={transferDialogOpen}
@@ -3028,18 +3391,42 @@ export function PrefacturaDialog({
       />
 
       <Dialog open={showAccountCheckoutWarning} onOpenChange={open=>{setShowAccountCheckoutWarning(open);if(!open)setStandaloneAccountCheckout(false);}}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Check-out con deuda en cuenta corriente</DialogTitle></DialogHeader>
-          <p className="text-sm">La habitación tiene saldo pendiente. Se trasladarán <strong>${fmtMoney(standaloneAccountCheckout || accountCheckoutOnly || accountCheckoutAttempt ? accountCheckoutAmount : selectedBalance)}</strong> a la cuenta corriente de <strong>{accountCheckoutName}</strong> para cobrar después.</p>
-          <p className="text-sm text-muted-foreground">{standaloneAccountCheckout || accountCheckoutOnly || accountCheckoutAttempt ? "Se registrará el traslado y se realizará el check-out sin emitir otra factura. La deuda seguirá pendiente en la cuenta corriente." : "Se registrará el cierre no fiscal y se realizará el check-out. Este traslado no es un cobro: la deuda seguirá pendiente en la cuenta corriente."}</p>
+        <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{standaloneCheckoutReview ? "Confirmar check-out" : "Check-out con deuda en cuenta corriente"}</DialogTitle><DialogDescription>Revisá el saldo y registrá la salida de la habitación.</DialogDescription></DialogHeader>
+          <div data-testid="checkout-outstanding-balance" className="space-y-3">
+          {standaloneCheckoutReview && accountCheckoutAmount<=0 ? <p className="text-sm">Confirmá la salida conservando el alojamiento contratado y la cuenta existente.</p> : <p className="text-sm">Quedan <strong>${fmtMoney(standaloneAccountCheckout || accountCheckoutOnly || accountCheckoutAttempt ? accountCheckoutAmount : selectedBalance)}</strong> pendientes. Podés volver a la cuenta para saldarlos o confirmar la salida conservando el pendiente en el folio. El traslado a Cuenta Corriente es opcional.</p>}
+          {accountCheckoutAttempt&&<p role="status" className="text-sm">Un traslado previo a Cuenta Corriente sigue pendiente de verificar. Su seguimiento se conserva al registrar la salida.</p>}
+          {standaloneCheckoutReview && <OperationalCheckoutConfirmation key={String(reservationId)} reservationId={String(reservationId)} acquire={()=>submission.current!.acquire()} release={()=>submission.current!.release()} disabled={isSubmitting} fiscalWarning={operationalFiscalUnresolved} onFiscalReview={pending=>{if(pending)setOperationalFiscalUnresolved(true);}} onComplete={async()=>{
+            const scope=viewScope.current.version;
+            await Promise.all(["/api/reservations","/api/reservations/check-out","/api/dashboard/departures","/api/rooms","/api/rooms/in-house","/api/dashboard/stats","/api/planning","/api/housekeeping","/api/folios"].map(key=>queryClient.invalidateQueries({queryKey:[key]})));
+            if(!viewScope.current.open || viewScope.current.version!==scope)return;
+            setShowAccountCheckoutWarning(false);onCheckoutComplete?.();onClose();toast({title:"Check-out realizado",description:"La habitación quedó liberada y la cuenta conserva sus importes y pendientes."});
+          }}/>}
+          {standaloneCheckoutReview && showAccountTransferChoice && <label className="block text-sm">Cuenta corriente para el saldo (opcional)
+            <select className="mt-1 block w-full rounded-md border bg-background p-2" aria-label="Cuenta corriente para el saldo" value={checkoutAccount ? `${checkoutAccount.entityType}:${checkoutAccount.entityId}` : ''} onChange={event=>setCheckoutAccountKey(event.target.value)} disabled={isSubmitting || !!accountCheckoutAttempt}>
+              {!checkoutAccount && <option value="">Seleccioná una cuenta</option>}
+              {checkoutAccounts.map(account=><option key={`${account.entityType}:${account.entityId}`} value={`${account.entityType}:${account.entityId}`}>{({guest:'Huésped',company:'Empresa',agency:'Agencia'})[account.entityType]} · {account.entityName}</option>)}
+            </select>
+          </label>}
+          {showAccountTransferChoice&&<p className="text-sm">Si elegís el traslado a Cuenta Corriente, la deuda quedará a nombre de <strong>{reviewedAccountName}</strong> para cobrar después.</p>}
+          </div>
+          {!standaloneCheckoutReview&&<p className="text-sm text-muted-foreground">Se registrará el cierre no fiscal y se realizará el check-out. Este traslado no es un cobro: la deuda seguirá pendiente en la cuenta corriente.</p>}
+
           <DialogFooter>
-            <Button variant="outline" onClick={() => {setShowAccountCheckoutWarning(false);setStandaloneAccountCheckout(false);}}>Volver a revisar</Button>
-            <Button onClick={() => { setShowAccountCheckoutWarning(false); if(standaloneAccountCheckout || accountCheckoutAttempt)void doAccountCheckout();else void doSubmit(); }} data-testid="confirm-account-checkout">Confirmar traslado y check-out</Button>
+            <Button variant="outline" onClick={() => {setShowAccountCheckoutWarning(false);setStandaloneAccountCheckout(false);}}>Volver a la cuenta</Button>
+            {showAccountTransferChoice&&<Button variant={standaloneCheckoutReview?"outline":"default"} disabled={isSubmitting || (standaloneCheckoutReview && !!folio?.groupId) || (standaloneCheckoutReview && operationalFiscalUnresolved) || (!checkoutAccount && !accountCheckoutAttempt)} onClick={() => { setShowAccountCheckoutWarning(false); if(standaloneAccountCheckout || accountCheckoutAttempt)void doAccountCheckout();else void doSubmit(); }} data-testid="confirm-account-checkout">Confirmar traslado y check-out</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Partial payment warning dialog */}
+      <Dialog open={showCollectionWarning} onOpenChange={setShowCollectionWarning}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Revisar cobro y comprobante</DialogTitle><DialogDescription>Confirmá los importes para continuar con la operación.</DialogDescription></DialogHeader>
+          {collectionDifference.excess > 0.02 && <p className="text-sm">Se está cobrando o aplicando <strong>${fmtMoney(collectionDifference.collected)}</strong>, mientras que el comprobante incluye <strong>${fmtMoney(collectionDifference.documented)}</strong>. La diferencia de <strong>${fmtMoney(collectionDifference.excess)}</strong> quedará como anticipo disponible de esta reserva para otros cargos. No se agregarán conceptos al comprobante.</p>}
+          <DialogFooter><Button variant="outline" onClick={()=>setShowCollectionWarning(false)}>Volver a revisar</Button><Button data-testid="confirm-collection-difference" onClick={()=>{setShowCollectionWarning(false);void doSubmit(true);}}>Confirmar y continuar</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={showPartialWarning} onOpenChange={o => { if (!o) setShowPartialWarning(false); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -3552,7 +3939,7 @@ function NotaDebitoDialog({
     if (open) {
       setSelectedCreditNoteId(creditNotes.length === 1 ? String(creditNotes[0].id) : "");
       setMotivo("");
-      setMonto("");
+      setMonto(creditNotes.length === 1 && isDebitAnnulmentCredit(creditNotes[0]) ? String(Number(creditNotes[0].monto_total) - Number(creditNotes[0].monto_revertido || 0)) : "");
       setEmittedNd(null);
       setDialogError(null);
     }
@@ -3580,12 +3967,18 @@ function NotaDebitoDialog({
     setIsSubmitting(true);
     setDialogError(null);
     try {
+      const correctionKey = `prefactura-nd-correction:${selectedCreditNote.id}`;
+      const isDebitRestoration = isDebitAnnulmentCredit(selectedCreditNote);
+      const operationId = isDebitRestoration ? window.sessionStorage.getItem(correctionKey) || crypto.randomUUID() : undefined;
+      if (operationId) window.sessionStorage.setItem(correctionKey, operationId);
       const res = await apiRequest("POST", `/api/billing/invoices/${selectedCreditNote.id}/nota-debito`, {
         motivo: motivo.trim(),
         monto: montoNum,
+        ...(operationId ? { operationId } : {}),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error || body?.message || "Error al emitir ND");
+      if (operationId) window.sessionStorage.removeItem(correctionKey);
 
       setEmittedNd(body);
       toast({ title: `ND emitida: ${body.tipoComprobante ?? body.tipo_comprobante} ${String(body.puntoVenta ?? body.punto_venta ?? 0).padStart(4,"0")}-${String(body.numero ?? 0).padStart(8,"0")}` });
@@ -3646,7 +4039,7 @@ function NotaDebitoDialog({
 
         <div className="space-y-4 py-1">
           <div className="rounded-lg border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/20 px-4 py-3 text-sm text-blue-800 dark:text-blue-300">
-            Esta Nota de Débito revierte total o parcialmente una Nota de Crédito. Restaura la factura original sin registrar un nuevo cobro.
+            {isDebitAnnulmentCredit(selectedCreditNote) ? "Esta Nota de Crédito anuló una Nota de Débito. Su reversión restaura esa Nota de Débito por el total y conserva el historial y el cobro." : "Esta Nota de Débito revierte total o parcialmente una Nota de Crédito. Restaura la factura original sin registrar un nuevo cobro."}
             (Para sumar un importe nuevo que no revierte nada, se emite desde el Centro de Comprobantes.)
           </div>
 
@@ -3654,7 +4047,7 @@ function NotaDebitoDialog({
           {creditNotes.length > 1 ? (
             <div>
               <Label className="text-xs text-muted-foreground mb-1 block">Nota de Crédito a revertir</Label>
-              <Select value={selectedCreditNoteId} onValueChange={setSelectedCreditNoteId}>
+              <Select value={selectedCreditNoteId} onValueChange={value => { setSelectedCreditNoteId(value); const note = creditNotes.find(row => String(row.id) === value); setMonto(isDebitAnnulmentCredit(note) ? String(Number(note?.monto_total) - Number(note?.monto_revertido || 0)) : ""); }}>
                 <SelectTrigger>
                   <SelectValue placeholder="Seleccionar Nota de Crédito..." />
                 </SelectTrigger>
@@ -3723,6 +4116,7 @@ function NotaDebitoDialog({
                   min="0.01"
                   max={reversibleBalance}
                   value={monto}
+                  readOnly={isDebitAnnulmentCredit(selectedCreditNote)}
                   onChange={e => setMonto(e.target.value)}
                   placeholder="0.00"
                   className="text-sm"
@@ -3776,8 +4170,9 @@ function NotaDebitoDialog({
 function ChargeRow({
   id, amount, description, date, alreadyPaid, selected, onToggle,
   editing, editingValue, onStartEdit, onEditChange, onSaveEdit, onCancelEdit,
-  onTransfer, onRevert, alreadyReversed, alreadyInvoiced, category, editAction, voidAction, selectionDisabled,
+  onTransfer, onRevert, alreadyReversed, alreadyInvoiced, category, editAction, voidAction, selectionDisabled, onViewOrigin,
 }: {
+  onViewOrigin?: () => void;
   editAction?: React.ReactNode;
   voidAction?: React.ReactNode;
   selectionDisabled?: boolean;
@@ -3916,6 +4311,7 @@ function ChargeRow({
         {isTransfer ? "—" : `$${fmtMoney(pending)}`}
       </TableCell>
       <TableCell className="w-20 whitespace-nowrap text-right">
+        {onViewOrigin && <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" title="Ver detalle del consumo" data-testid={`button-view-origin-prefactura-charge-${id}`} onClick={event => { event.stopPropagation(); onViewOrigin(); }}><Eye className="h-3 w-3 mr-1" />Ver origen</Button>}
         {editAction}
         {voidAction}
         {!isTransfer && onTransfer ? (
@@ -4121,7 +4517,7 @@ function BulkTransferDialog({
       return all.filter((r: any) =>
         r.status === "checked_in" &&
         String(r.id) !== String(reservationId)
-      );
+      ).sort(compareReservationsByRoom);
     },
     enabled: open,
   });
@@ -4350,7 +4746,7 @@ function TransferChargeDialog({
       return all.filter((r: any) =>
         r.status === "checked_in" &&
         String(r.id) !== String(reservationId)
-      );
+      ).sort(compareReservationsByRoom);
     },
     enabled: open,
   });

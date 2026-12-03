@@ -1,6 +1,7 @@
 import { assertExternalCommAllowed } from "../external-comms-policy";
 import { randomUUID } from "node:crypto";
-import {fiscalDocumentCode} from "../../shared/fiscal-document-types";
+import { explainArcaRejection } from "@shared/arcaRejection";
+import {fiscalDocumentCode} from '../../shared/fiscal-document-types';
 import { assertBillingPoint, BillingPreflightError, fiscalRecipientError } from "./preflight";
 import { beginBillingOperation, billingOperationStage, billingOperationNumber, operationForInvoice, operationSnapshot, payloadHash, type BillingOperation, type FiscalIdentity } from "./operationJournal";
 import { resolveFiscalRecipientDocument } from "./fiscalDocument";
@@ -28,7 +29,9 @@ export interface InvoiceItem {
   subtotalNeto: number;
   subtotal: number;
   /** Fuente elegida al emitir desde el Centro de Comprobantes. */
-  catalogItem?: { source: "accommodation" | "restaurant" | "spa"; id: string };
+  catalogItem?: { source: "accommodation" | "charge_type" | "restaurant" | "spa"; id: string };
+  /** Descripción manual elegida explícitamente, sin vínculo con el catálogo. */
+  conceptoLibre?: boolean;
   /** Tratamiento de spa_treatments elegido del catálogo — permite registrar
    * la venta como "turno vendido" pendiente de agendar. */
   spaTreatmentId?: string;
@@ -356,6 +359,12 @@ export async function emitirFactura(data: NewInvoiceData): Promise<typeof salesI
     if(Object.entries(data.expectedFiscalIdentity).some(([key,value])=>actual[key as keyof typeof actual]!==value))throw Object.assign(new Error('La configuración fiscal cambió desde este intento. Conservamos sus datos originales.'),{statusCode:409,code:'BILLING_IDENTITY_CHANGED'});
   }
   if(isNonFiscalTipo(data.tipoComprobante)) return emitirFacturaUnlocked(data,config);
+  // Discounts may be negative lines; each resulting fiscal bucket must still
+  // be nonnegative. Reject before a journal, number or draft can be reserved.
+  if (data.items.some(item => !Number.isFinite(Number(item.subtotal)))
+    || Object.values(calcularMontos(data.items, data.tipoComprobante)).some(amount => !Number.isFinite(amount) || amount < 0)) {
+    throw new BillingPreflightError("Los importes fiscales no pueden ser negativos ni inválidos. Revisá los consumos, descuentos y anticipos antes de emitir.");
+  }
   const environment=(config as any).arcaAmbiente??"ficticio";
   if (!["ficticio", "homologacion", "produccion"].includes(environment)) throw new BillingPreflightError("El ambiente de facturación configurado no es válido. No se emitió ningún comprobante.");
   // Funding never uses ficticio. Preserve the existing synthetic emitter and
@@ -398,7 +407,14 @@ export async function emitirFactura(data: NewInvoiceData): Promise<typeof salesI
     let operation: BillingOperation | undefined;
     if (data.recoveryInvoiceId) {
       operation = await operationForInvoice(database, data.recoveryInvoiceId);
-      if (operation?.stage === "rejected" || operation?.stage === "corrected") throw Object.assign(new Error("ARCA rechazó este intento. Verificá el rechazo y corregí los datos antes de preparar una nueva emisión."), {statusCode:409,code:"BILLING_CORRECTION_REQUIRED"});
+      if (operation?.stage === "rejected" || operation?.stage === "corrected") {
+        const draft = (await database.execute(sql`SELECT reconciliation_error FROM sales_invoices WHERE id=${data.recoveryInvoiceId}`)).rows[0] as any;
+        const detail = explainArcaRejection(draft?.reconciliation_error, operation.fiscal_identity.environment);
+        throw Object.assign(new Error(detail
+          ? `${detail.original} ${detail.explanation}`
+          : "ARCA rechazó este intento. Verificá el rechazo antes de preparar una nueva emisión."),
+        { statusCode: 409, code: "BILLING_CORRECTION_REQUIRED" });
+      }
       if (operation && payloadHash(operation.fiscal_identity) !== payloadHash(identity)) throw Object.assign(new Error("El ambiente, emisor o punto de venta cambió desde la emisión original. Conservamos el intento sin reenviarlo."), { statusCode: 409, code: "BILLING_IDENTITY_CHANGED" });
     } else {
       operation = await beginBillingOperation(database, data, identity);

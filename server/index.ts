@@ -7,6 +7,7 @@ import { registerDebugPdfDownloadRoute } from "./debug-assets-routes";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import {createApiLimiter} from "./apiRateLimit";
+import { installStartupReadiness } from "./startup-readiness";
 import { logger } from "./logger";
 import { initSentry, Sentry } from "./sentry";
 import { InvalidAppEnvError, initAppEnv } from "./app-env";
@@ -37,19 +38,10 @@ const serveBuiltFrontend = process.env.NODE_ENV === "production" || (
 );
 let startupReady = false;
 
-app.get("/health", (_req, res) => {
-  res.status(200).json({ status: startupReady ? "ready" : "starting" });
-});
-app.use((req, res, next) => {
-  if (startupReady) return next();
-  if (req.path === "/") {
-    return res.status(200).json({ status: "starting" });
-  }
-  return res.status(503).json({ message: "La aplicación se está iniciando" });
-});
+installStartupReadiness(app, () => startupReady);
 
 if (serveBuiltFrontend) {
-  serveStaticFiles(app); // serves index.html → healthcheck returns 200
+  serveStaticFiles(app); // Startup gate waits for required initialization
 }
 httpServer.listen({ port: PORT, host: "0.0.0.0", reusePort: true }, () => {
   log(`serving on port ${PORT}`);
@@ -156,7 +148,7 @@ app.use((req, res, next) => {
 
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
+    if (!/^\/api\/hr(?:\/|$)/i.test(path)) capturedJsonResponse = bodyJson;
     return originalResJson.apply(res, [bodyJson, ...args]);
   };
 
@@ -228,6 +220,10 @@ app.use((req, res, next) => {
 
     try {
       await runMigrations();
+      const { ensureBookingEngineSchema } = await import("./bookingEngineSchema");
+      await ensureBookingEngineSchema();
+      const { ensureGroupReservationsSchema } = await import("./groupReservationsSchema");
+      await ensureGroupReservationsSchema();
       const { ensureSupplierExpenseSchema } = await import("./accounting/supplierExpenseSchema");
       await ensureSupplierExpenseSchema();
       const { ensureRoomPreventiveSchema } = await import("./maintenance/roomPreventiveSchema");
@@ -251,6 +247,18 @@ app.use((req, res, next) => {
       logger.warn("[rate-calendar] Calendario no disponible: no se pudo preparar el esquema");
     }
     startupReady = true;
+    try {
+      const {startRestaurantInvoiceReconciliation}=await import('./billing/restaurantInvoiceReconciliation');
+      httpServer.once('close',startRestaurantInvoiceReconciliation());
+    } catch { logger.warn('[Restaurant] No se pudo iniciar la conciliación administrativa automática; las operaciones continúan disponibles.'); }
+    try {
+      const {ensureReviewsSchema}=await import('./reviews/schema');await ensureReviewsSchema();
+      await (await import('./permissions')).loadRolePermissionsCache();
+      const {backfillSurveyReviews}=await import('./reviews/service');await backfillSurveyReviews();
+      const {startSurveyScheduler}=await import('./reviews/dispatch');httpServer.once('close',startSurveyScheduler());
+      log('Reseñas y encuestas posestadía preparadas; cola automática iniciada');
+    } catch(error:any){logger.warn('[reviews] No se pudo preparar encuestas: '+error?.message);}
+
     try {
       const {pool}=await import('./db');
       const {ensureChannexAccessSchema}=await import('./channex/access');
@@ -372,6 +380,9 @@ app.use((req, res, next) => {
     const { setupBirthdayEmailQueue } = await import("./hospitalitySpecialDates");
     setupBirthdayEmailQueue();
 
+    const {setupHospitalityNotificationScheduler}=await import('./hospitalityNotifications');
+    httpServer.once('close',setupHospitalityNotificationScheduler());
+
     const { setupHousekeepingServiceDayScheduler } = await import("./housekeepingServiceDay");
     setupHousekeepingServiceDayScheduler();
 
@@ -388,6 +399,12 @@ app.use((req, res, next) => {
       log("Backup scheduler iniciado (03:00 ARG)");
     } catch (err: any) {
       logger.warn("[startup] Backup scheduler: " + err.message);
+    }
+    try {
+      const { setupHrBackupScheduler } = await import("./hr/backup");
+      httpServer.once("close", setupHrBackupScheduler());
+    } catch {
+      logger.warn("[startup] Respaldo privado de RRHH no disponible; los demás módulos continúan operativos.");
     }
   })().catch((err) => logger.error("Background startup error", err));
 })();

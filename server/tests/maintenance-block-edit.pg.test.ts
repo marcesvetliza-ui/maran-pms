@@ -16,9 +16,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("../auth", () => ({
   requireAuth: (req: any, _res: any, next: () => void) => {
-    req.user = { username: "mantenimiento-pg-tester" };
+    req.user = { username: "mantenimiento-pg-tester", role: 'maintenance' };
     next();
   },
+  requirePermission: () => (_req: any, _res: any, next: () => void) => next(),
 }));
 
 const runIfDatabaseIsConfigured = process.env.DATABASE_URL ? describe : describe.skip;

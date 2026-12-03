@@ -1,8 +1,10 @@
+import { isSelectableGuest } from "@shared/guest-selection";
 import { IncludedServicesPanel } from "@/components/included-services";
 import { allowedInclusionAreas } from "@shared/hospitalityInclusions";
 import {HospitalitySpecialDates} from "@/components/hospitality-special-dates";
 import { formatDisplayDate } from "@shared/date-display";
-import { useState } from "react";
+import { useState,useEffect } from "react";
+import {useSearch} from "wouter";
 import { formatHotelDateTime } from "@/lib/hotelTime";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -341,6 +343,8 @@ function DashboardTab() {
 
 // ========== ALERTS LIST COMPONENT ==========
 function AlertsList({ alerts }: { alerts: HospitalityAlert[] }) {
+  const focusedId=new URLSearchParams(useSearch()).get('alertId');
+  useEffect(()=>{if(focusedId)document.getElementById('hospitality-alert-'+focusedId)?.scrollIntoView?.({block:'center'});},[focusedId,alerts]);
   const { toast } = useToast();
   const { user } = useAuth();
   const currentUsername = (user as any)?.username || (user as any)?.firstName || "Recepción";
@@ -352,6 +356,8 @@ function AlertsList({ alerts }: { alerts: HospitalityAlert[] }) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/hospitality/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hospitality/alerts"] });
+      queryClient.invalidateQueries({queryKey:["/api/notifications"]});
+      queryClient.invalidateQueries({queryKey:["/api/notifications/unread-count"]});
       toast({ title: "Alerta marcada en proceso" });
     },
   });
@@ -363,6 +369,8 @@ function AlertsList({ alerts }: { alerts: HospitalityAlert[] }) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/hospitality/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hospitality/alerts"] });
+      queryClient.invalidateQueries({queryKey:["/api/notifications"]});
+      queryClient.invalidateQueries({queryKey:["/api/notifications/unread-count"]});
       toast({ title: "Alerta completada" });
     },
   });
@@ -382,9 +390,10 @@ function AlertsList({ alerts }: { alerts: HospitalityAlert[] }) {
         return (
         <div
           key={alert.id}
+          id={'hospitality-alert-'+alert.id}
           className={`flex items-start justify-between gap-3 p-3 border rounded-lg ${
             (alert as any).status === "completed" ? "opacity-60 bg-muted/30" : ""
-          } ${isAdvance ? "border-amber-300 dark:border-amber-700 bg-amber-50/30 dark:bg-amber-900/10" : ""}`}
+          } ${alert.id===focusedId?"ring-2 ring-primary":""} ${isAdvance ? "border-amber-300 dark:border-amber-700 bg-amber-50/30 dark:bg-amber-900/10" : ""}`}
           data-testid={`alert-${alert.id}`}
         >
           <div className="flex items-start gap-2 flex-1 min-w-0">
@@ -399,7 +408,7 @@ function AlertsList({ alerts }: { alerts: HospitalityAlert[] }) {
                 {isAdvance && (
                   <Badge className="text-xs px-1.5 py-0 h-5 bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300 border-0">
                     <CalendarClock className="h-3 w-3 mr-1" />
-                    Llegada mañana
+                    Ingreso {formatDisplayDate(enriched.checkInDate)}
                   </Badge>
                 )}
                 {guestName && (
@@ -644,7 +653,7 @@ function PreferencesTab() {
     },
   });
 
-  const filteredGuests = guests.filter((g) => {
+  const filteredGuests = guests.filter(isSelectableGuest).filter((g) => {
     const q = search.toLowerCase();
     return (
       g.firstName.toLowerCase().includes(q) ||
@@ -820,6 +829,7 @@ function PreferencesTab() {
 
 // ========== STAY NOTES TAB ==========
 function StayNotesTab() {
+  const focusedId=new URLSearchParams(useSearch()).get('noteId');
   const { toast } = useToast();
   const [filterArea, setFilterArea] = useState("all");
   const [showResolved, setShowResolved] = useState(false);
@@ -851,6 +861,7 @@ function StayNotesTab() {
   const [noteDescription, setNoteDescription] = useState("");
   const [notePriority, setNotePriority] = useState("normal");
 
+  useEffect(()=>{if(focusedId)document.getElementById('hospitality-note-'+focusedId)?.scrollIntoView?.({block:'center'});},[focusedId,notes]);
   const checkedInReservations = allReservations.filter((r) => r.status === "checked_in");
 
   const resolveMutation = useMutation({
@@ -859,6 +870,8 @@ function StayNotesTab() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/hospitality/stay-notes/active"] });
+      queryClient.invalidateQueries({queryKey:["/api/notifications"]});
+      queryClient.invalidateQueries({queryKey:["/api/notifications/unread-count"]});
       toast({ title: "Nota resuelta" });
     },
   });
@@ -928,7 +941,7 @@ function StayNotesTab() {
       ) : (
         <div className="space-y-3">
           {filteredNotes.map((note) => (
-            <Card key={note.id} className={note.isResolved ? "opacity-60" : ""} data-testid={`note-${note.id}`}>
+            <Card key={note.id} id={'hospitality-note-'+note.id} className={`${note.isResolved ? "opacity-60" : ""} ${note.id===focusedId?"ring-2 ring-primary":""}`} data-testid={`note-${note.id}`}>
               <CardContent className="p-4">
                 <div className="flex items-start justify-between">
                   <div className="flex items-start gap-3">
@@ -1076,7 +1089,7 @@ function HistoryTab() {
     enabled: !!selectedGuestId,
   });
 
-  const filteredGuests = guests.filter((g) => {
+  const filteredGuests = guests.filter(isSelectableGuest).filter((g) => {
     const q = search.toLowerCase();
     return g.firstName.toLowerCase().includes(q) || g.lastName.toLowerCase().includes(q) ||
       (g.documentNumber && g.documentNumber.toLowerCase().includes(q));
@@ -1254,6 +1267,9 @@ function HistoryTab() {
 // ========== MAIN PAGE ==========
 export default function HospitalityPage() {
   const {hasPermission,user}=useAuth();
+  const search=useSearch();
+  const [tab,setTab]=useState(()=>new URLSearchParams(search).get('tab')==='stay-notes'?'stay-notes':'dashboard');
+  useEffect(()=>setTab(new URLSearchParams(search).get('tab')==='stay-notes'?'stay-notes':'dashboard'),[search]);
   const canInclusions=!!user&&allowedInclusionAreas(user.role).length>0;
   const canCampaign=hasPermission("api:hospitality:campaigns");
   return (
@@ -1266,7 +1282,7 @@ export default function HospitalityPage() {
         </div>
       </div>
 
-      <Tabs defaultValue="dashboard">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex h-auto flex-wrap justify-start gap-1" data-testid="hospitality-tabs">
           <TabsTrigger value="dashboard" data-testid="tab-dashboard">Dashboard</TabsTrigger>
           <TabsTrigger value="preferences" data-testid="tab-preferences">Preferencias</TabsTrigger>

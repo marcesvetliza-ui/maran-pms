@@ -1,4 +1,10 @@
-import {requireChannex} from './access';
+import { inboundBookingDetail } from './bookingDetail';
+import { registerOtaOriginAgencyRoutes } from './agencyOrigin';
+import { inboxQuerySchema, listInboundBookings, inboundBookingHistory } from './inbox';
+import {requireChannex, channexAccess} from './access';
+import { assignmentRequestSchema, getInboundAssignmentOptions } from './manualAssignment';
+import { applyInboundRevision } from './inbound';
+import { BookingReviewError } from './bookingRevision';
 import {workerEnvironment,operationAllowed,PRODUCTION_URL} from './connectionPolicy';
 import type { Express } from "express";
 import type { Pool } from "pg";
@@ -30,6 +36,7 @@ export function registerChannexInboundWebhook(app: Express, pool: Pool) {
   });
 }
 export function registerChannexInboundRoutes(app: Express, pool: Pool) {
+  registerOtaOriginAgencyRoutes(app, pool);
   const permission = requireChannex("config");
   const root = "/api/channex/connections/:id/inbound";
   app.get("/api/reservations/:id/channex-settlement", requireChannex("read"), async (req, res) => {
@@ -39,6 +46,63 @@ export function registerChannexInboundRoutes(app: Express, pool: Pool) {
         FROM channex_inbound_settlements WHERE reservation_id=$1 ORDER BY created_at DESC,revision_id DESC LIMIT 1`, [req.params.id])).rows[0];
       res.json(row || null);
     } catch { res.status(503).json({ error: "No se pudo consultar el importe original del canal" }); }
+  });
+  app.get(`${root}/bookings`, requireChannex("read"), async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const parsed = inboxQuerySchema.safeParse(req.query);
+    if (!parsed.success) return res.status(400).json({ error: "Filtro o página inválidos" });
+    try { res.type("application/json").send(JSON.stringify(await listInboundBookings(pool, req.params.id, parsed.data.view, parsed.data.page, parsed.data))); }
+    catch { res.status(503).json({ error: "No se pudo consultar la bandeja de reservas" }); }
+  });
+  app.get(`${root}/booking-detail/:revisionId`, requireChannex("read"), async (req,res)=>{
+    res.setHeader("Cache-Control","private, no-store");
+    if(req.params.revisionId.length>160)return res.status(400).json({error:"Revisión inválida"});
+    try{
+      const detail=await inboundBookingDetail(pool,req.params.id,req.params.revisionId,{id:req.user?.id,name:req.user?.username||req.user?.fullName||"Sistema",ip:req.ip});
+      if(!detail)return res.status(404).json({error:"Reserva no encontrada"});
+      res.type("application/json").send(JSON.stringify(detail));
+    }catch{res.status(503).json({error:"No se pudo consultar el detalle de la reserva"});}
+  });
+  app.get(`${root}/history/:revisionId`, requireChannex("read"), async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const parsed = inboxQuerySchema.safeParse(req.query);
+    if (!parsed.success || req.params.revisionId.length > 160) return res.status(400).json({ error: "Página o revisión inválidas" });
+    try { res.type("application/json").send(JSON.stringify(await inboundBookingHistory(pool, req.params.id, req.params.revisionId, parsed.data.page))); }
+    catch { res.status(503).json({ error: "No se pudo consultar el historial de la reserva" }); }
+  });
+  const assignmentError = (res: any, error: any) => {
+    if (error?.response && error?.statusCode) return res.status(error.statusCode).json(error.response);
+    if (error instanceof BookingReviewError) {
+      const messages: Record<string, string> = {
+        INVALID_BOOKING: 'La reserva recibida tiene datos incompletos o con un formato no compatible. Revisá los datos de origen en Channex.',
+        ROOM_TAX_TOTAL_REQUIRES_REVIEW: 'El total de la habitación no coincide con las tarifas y el IVA informado por el canal. Revisá el desglose antes de asignar.',
+        TOTAL_REQUIRES_REVIEW: 'El total de la reserva no coincide con la suma de sus habitaciones. Revisá los importes recibidos del canal.',
+        SETTLEMENT_RATE_REQUIRED: 'Guardá una cotización válida de pesos por dólar en Configuración y mapeos → Cotización antes de asignar.',
+      };
+      return res.status(409).json({ error: messages[error.code] || 'La reserva necesita revisión antes de asignarse.', code: error.code });
+    }
+    if (error?.code?.startsWith('ASSIGNMENT_') || ['NOT_FOUND','CATEGORY_CHANGE_CONFIRMATION_REQUIRED','MANUAL_SCOPE_CONFIRMATION_REQUIRED'].includes(error?.code))
+      return res.status(error.statusCode || 409).json({ error: error.message, code: error.code });
+    return res.status(409).json({ error: 'No se pudo asignar la reserva. Actualizá las habitaciones disponibles y revisá la configuración.' });
+  };
+  app.get(`${root}/assignment/:revisionId`, requireChannex('bookings'), async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.params.revisionId.length > 160) return res.sendStatus(400);
+    try {
+      const access = await channexAccess(req.user!.id);
+      res.json(await getInboundAssignmentOptions(req.params.id, req.params.revisionId, access.config));
+    } catch (error) { assignmentError(res, error); }
+  });
+  app.post(`${root}/assign/:revisionId`, requireChannex('bookings'), async (req, res) => {
+    const parsed = assignmentRequestSchema.safeParse(req.body);
+    if (!parsed.success || req.params.revisionId.length > 160) return res.status(400).json({error:'Revisá las habitaciones, las confirmaciones y el motivo de la asignación.'});
+    try {
+      const access = await channexAccess(req.user!.id);
+      const result = await applyInboundRevision(req.params.id, req.params.revisionId, {...parsed.data,
+        actor: {id:req.user!.id,name:req.user!.username || req.user!.fullName || 'Sistema',ip:req.ip},canOverrideScope:access.config});
+      if (!result?.applied) return res.status(409).json({error:'La reserva cambió. Actualizá la bandeja antes de asignarla.'});
+      res.json(result);
+    } catch (error) { assignmentError(res, error); }
   });
   app.patch(`${root}/settlement-rate`, permission, async (req, res) => {
     const parsed = settlementSettingsSchema.safeParse(req.body);

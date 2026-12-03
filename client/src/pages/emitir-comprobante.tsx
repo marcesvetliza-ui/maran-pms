@@ -352,10 +352,9 @@ function ComprobanteSelectionPage() {
                     }
                   }}
                   showPaymentMethod
-                  // Las facturas fiscales (FA/FB/FM/FMB) sí deben salir de una
-                  // ficha registrada. Los comprobantes no fiscales (vouchers
-                  // internos, ticket) son habituales con clientes no
-                  // registrados — ahí se permite tipear el nombre a mano.
+                  // Las facturas fiscales exigen elegir explícitamente una ficha,
+                  // Cliente ocasional o Consumidor Final, y conciliar catálogo y cobros.
+                  // Los comprobantes no fiscales conservan su entrada libre habitual.
                   requireLinkedRecipient={!NON_FISCAL_TIPOS_SET.has(tipo)}
                   operationKey={`centro-comprobantes-venta-${area}-${tipo}`}
                 />

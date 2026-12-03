@@ -11,6 +11,7 @@ import {
   money,
   type RestaurantEventInput,
   type EventBookingInput,
+  type EventBookingEditInput,
   type EventAdvanceInput,
   type EventAssignmentInput,
 } from "@shared/restaurant-events";
@@ -75,6 +76,21 @@ export async function listRestaurantEvents() {
  COALESCE((SELECT sum(b.adults+b.children)::int FROM restaurant_event_bookings b JOIN table_reservations r ON r.id=b.reservation_id WHERE b.event_id=e.id AND r.status NOT IN ('cancelled','no_show')),0) AS persons
  FROM restaurant_events re JOIN events e ON e.id=re.event_id JOIN restaurant_areas ra ON ra.id=re.area_id ORDER BY e.start_date,e.start_time,e.name`);
 }
+function bookingEditVersion(b: Row): string {
+  return hash({
+    id: b.reservation_id,
+    name: b.guest_name ?? b.guestName ?? "",
+    phone: b.guest_phone ?? b.phone ?? "",
+    email: b.guest_email ?? b.email ?? "",
+    notes: b.notes ?? "",
+    adults: b.adults,
+    children: b.children,
+    status: b.status,
+    adultPrice: String(b.adult_price),
+    childPrice: String(b.child_price),
+    total: String(b.contracted_total),
+  });
+}
 export async function restaurantEventDetail(id: string) {
   const event = (await listRestaurantEvents()).find((e) => e.id === id);
   if (!event) fail("No se encontró el evento.", 404);
@@ -86,7 +102,7 @@ export async function restaurantEventDetail(id: string) {
  FROM restaurant_event_bookings b JOIN table_reservations r ON r.id=b.reservation_id LEFT JOIN restaurant_event_services s ON s.reservation_id=b.reservation_id LEFT JOIN restaurant_orders ro ON ro.id=s.order_id LEFT JOIN restaurant_event_final_documents fd ON fd.order_id=s.order_id WHERE b.event_id=${id} ORDER BY r.created_at,b.reservation_id`);
   return {
     event,
-    bookings,
+    bookings: bookings.map(b => ({...b, editVersion: bookingEditVersion(b)})),
     tables: await rows(
       sql`SELECT id,table_number AS number,capacity,status FROM restaurant_tables WHERE area_id=${event.area_id} AND is_active='true' ORDER BY table_number`,
     ),
@@ -106,8 +122,6 @@ export async function createRestaurantEvent(
         fail("Elegí hoy o una fecha futura.");
       const area = await storage.getRestaurantArea(input.areaId);
       if (!area || area.isActive !== "true") fail("Elegí un salón activo.");
-      if (input.capacity > area.capacity)
-        fail("El cupo supera la capacidad configurada del salón.");
       for (const line of input.menu) {
         const item = await storage.getMenuItem(line.menuItemId);
         if (!item || item.isActive === "false" || item.isAvailable === "false")
@@ -170,13 +184,11 @@ export async function updateRestaurantEvent(
           "El evento ya tiene reservas. Conservamos su fecha, horario y salón.",
         );
       const area = await storage.getRestaurantArea(input.areaId);
-      if (
-        !area ||
-        area.isActive !== "true" ||
-        input.capacity > area.capacity ||
-        input.capacity < event.persons
-      )
-        fail("Revisá el cupo y la capacidad del salón.");
+      if (!area || area.isActive !== "true") fail("Elegí un salón activo.");
+      if (input.capacity < event.persons)
+        fail(
+          `Ya hay ${event.persons} comensales confirmados. El cupo no puede quedar por debajo de esa cantidad.`,
+        );
       for (const line of input.menu) {
         const item = await storage.getMenuItem(line.menuItemId);
         if (!item || item.isActive === "false" || item.isAvailable === "false")
@@ -214,7 +226,7 @@ async function booking(id: string, lock = false) {
     );
   const b = (
     await rows(
-      sql`SELECT b.*,r.guest_name,r.guest_phone,r.notes,r.status,e.start_date::text AS date,e.start_time,e.end_time,e.end_date::text AS "endDate",e.name,e.status AS event_status,re.area_id,re.capacity FROM restaurant_event_bookings b JOIN table_reservations r ON r.id=b.reservation_id JOIN events e ON e.id=b.event_id JOIN restaurant_events re ON re.event_id=e.id WHERE b.reservation_id=${id}`,
+      sql`SELECT b.*,r.guest_name,r.guest_phone,r.guest_email,r.notes,r.status,e.start_date::text AS date,e.start_time,e.end_time,e.end_date::text AS "endDate",e.name,e.status AS event_status,re.area_id,re.capacity FROM restaurant_event_bookings b JOIN table_reservations r ON r.id=b.reservation_id JOIN events e ON e.id=b.event_id JOIN restaurant_events re ON re.event_id=e.id WHERE b.reservation_id=${id}`,
     )
   )[0];
   if (!b) fail("No se encontró la reserva del evento.", 404);
@@ -271,6 +283,142 @@ export async function createRestaurantEventBooking(
         sql`INSERT INTO restaurant_event_bookings(reservation_id,event_id,adults,children,adult_price,child_price,contracted_total,menu,includes) VALUES(${r.id},${eventId},${input.adults},${input.children},${event.adult_price},${event.child_price},${money(total)},${JSON.stringify(event.menu)}::jsonb,${event.includes})`,
       );
       return { id: r.id };
+    },
+    true,
+  );
+}
+/** Frozen prices, menus, advances and existing service documents remain with the same reservation. */
+export async function updateRestaurantEventBooking(
+  id: string,
+  input: EventBookingEditInput,
+  actor: string,
+) {
+  return mutate(
+    input.operationId,
+    "update-booking",
+    { id, ...input },
+    actor,
+    async () => {
+      const b = await booking(id, true);
+      if (bookingEditVersion(b) !== input.expectedVersion)
+        fail(
+          "La reserva cambió mientras la editabas. Cerrá y volvé a abrirla para revisar los datos actuales.",
+        );
+      const changedCount =
+        b.adults !== input.adults || b.children !== input.children;
+      let total = cents(b.contracted_total);
+      if (changedCount) {
+        const started =
+          (
+            await rows(
+              sql`SELECT 1 FROM restaurant_event_services WHERE reservation_id=${id}`,
+            )
+          ).length > 0;
+        if (
+          b.status !== "confirmed" ||
+          started ||
+          b.event_status !== "confirmed" ||
+          getArgentinaToday() > b.endDate
+        )
+          fail(
+            "Los comensales se cambian antes de iniciar el servicio y con una reserva confirmada. Podés corregir sus datos de contacto y observaciones.",
+          );
+        const event = (await listRestaurantEvents()).find(
+          (e) => e.id === b.event_id,
+        )!;
+        if (
+          event.persons -
+            b.adults -
+            b.children +
+            input.adults +
+            input.children >
+          event.capacity
+        )
+          fail("La modificación supera los lugares disponibles del evento.");
+        for (const audience of ["adult", "child"])
+          if (
+            (audience === "adult" ? input.adults : input.children) > 0 &&
+            !b.menu.some(
+              (line: Row) =>
+                line.audience === "all" || line.audience === audience,
+            )
+          )
+            fail(
+              "El menú acordado de esta reserva no incluye productos para esos comensales. Revisá su composición antes de cambiarla.",
+            );
+        total =
+          cents(b.adult_price) * input.adults +
+          cents(b.child_price) * input.children;
+        if (total > 9999999999)
+          fail(
+            "El total supera el importe admitido para una cuenta de Restaurant.",
+          );
+      }
+      const payments = (
+        await rows(
+          sql`SELECT COALESCE(sum(amount),0)::text AS total FROM restaurant_reservation_advances WHERE reservation_id=${id}`,
+        )
+      )[0];
+      const credit = changedCount
+        ? Math.max(0, cents(payments.total) - total)
+        : 0;
+      await storage.updateTableReservation(id, {
+        guestName: input.guestName,
+        guestPhone: input.guestPhone,
+        guestEmail: input.guestEmail || null,
+        notes: input.notes,
+        partySize: input.adults + input.children,
+      });
+      if (changedCount)
+        await db.execute(
+          sql`UPDATE restaurant_event_bookings SET adults=${input.adults},children=${input.children},contracted_total=${money(total)} WHERE reservation_id=${id}`,
+        );
+      const assigned = await rows(
+        sql`SELECT t.capacity FROM restaurant_event_assignments a JOIN restaurant_tables t ON t.id=a.table_id WHERE a.reservation_id=${id}`,
+      );
+      const tablesNeedReview =
+        assigned.length > 0 &&
+        assigned.reduce((sum, t) => sum + t.capacity, 0) <
+          input.adults + input.children;
+      await audit(actor, "reserva editada", id, {
+        eventId: b.event_id,
+        before: {
+          guestName: b.guest_name,
+          guestPhone: b.guest_phone,
+          guestEmail: b.guest_email,
+          notes: b.notes,
+          adults: b.adults,
+          children: b.children,
+          total: b.contracted_total,
+        },
+        after: {
+          guestName: input.guestName,
+          guestPhone: input.guestPhone,
+          guestEmail: input.guestEmail,
+          notes: input.notes,
+          adults: input.adults,
+          children: input.children,
+          total: money(total),
+        },
+        advanceCredit: money(credit),
+      });
+      return {
+        id,
+        contractedTotal: money(total),
+        advanceCredit: money(credit),
+        tablesNeedReview,
+        message: [
+          "Reserva actualizada. Se conservan sus anticipos y comprobantes.",
+          credit > 0
+            ? `Quedan ${money(credit)} de anticipos a favor para revisar; no se generó una devolución.`
+            : "",
+          tablesNeedReview
+            ? "Revisá las mesas asignadas antes de iniciar el servicio."
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
     },
     true,
   );

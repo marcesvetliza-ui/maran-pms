@@ -10,14 +10,14 @@ const fail = (message: string, statusCode = 409) => Object.assign(new Error(mess
 const key = (itemId: string, warehouseId: string) => JSON.stringify([itemId, warehouseId]);
 
 /** Called inside the document transaction, with the remito already locked. */
-export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, input: unknown, actor?: string) {
+export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, input: unknown, actor?: string, correction?: { action: "keep" | "adjust"; detached: boolean; reference: string }) {
   const rows = parsePurchaseStockRows(input);
-  if (!rows.length) throw fail("El remito debe conservar al menos un artículo. Para anularlo usá la anulación.", 400);
+  if (!rows.length && !correction) throw fail("El remito debe conservar al menos un artículo. Para anularlo usá la anulación.", 400);
   const original = (await tx.execute(sql`
     SELECT * FROM purchase_invoice_lines WHERE invoice_id=${invoiceId} ORDER BY line_number FOR UPDATE
   `)).rows as any[];
-  if (!original.length || original.some(line => !line.warehouse_id || line.stock_quantity == null || !line.stock_unit)) {
-    throw fail("Este remito no tiene un detalle de stock completo. Necesita conciliación antes de editar sus artículos.");
+  if ((!original.length && !correction) || original.some(line => !line.warehouse_id || line.stock_quantity == null || !line.stock_unit)) {
+    throw fail(correction ? "Esta factura no tiene un detalle de stock completo. Necesita conciliación antes de editar sus artículos." : "Este remito no tiene un detalle de stock completo. Necesita conciliación antes de editar sus artículos.");
   }
   const baseline = new Map<string, number>();
   for (const line of original) {
@@ -31,20 +31,20 @@ export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, i
     GROUP BY item_id,warehouse_id
   `)).rows as any[];
   const recorded = new Map(ledger.map(line => [key(line.item_id, line.warehouse_id), stockUnits(line.quantity)]));
-  for (const k of new Set([...baseline.keys(), ...recorded.keys()])) {
+  for (const k of correction?.detached || correction?.action === "keep" ? [] : new Set([...baseline.keys(), ...recorded.keys()])) {
     if ((baseline.get(k) || 0) !== (recorded.get(k) || 0)) {
-      throw fail("El detalle del remito no coincide con su ingreso de stock. Revisá la conciliación antes de editarlo.");
+      throw fail(correction ? "El detalle de la factura no coincide con su ingreso de stock. Revisá la conciliación antes de editarla." : "El detalle del remito no coincide con su ingreso de stock. Revisá la conciliación antes de editarlo.");
     }
   }
   const items = new Map<string, any>();
-  for (const id of [...new Set([...original.map(line => line.item_id), ...rows.map(row => row.itemId)])].sort()) {
+  for (const id of [...new Set([...original.map(line => line.item_id), ...ledger.map(line => line.item_id), ...rows.map(row => row.itemId)])].sort()) {
     const item = (await tx.execute(sql`SELECT * FROM inventory_items WHERE id=${id} FOR UPDATE`)).rows[0] as any;
-    if (!item) throw fail("Un artículo del remito ya no existe.");
+    if (!item) throw fail(correction ? "Un artículo de la factura ya no existe." : "Un artículo del remito ya no existe.");
     items.set(id, item);
   }
   for (const line of original) {
     if (line.stock_unit !== items.get(line.item_id).unit) {
-      throw fail("Cambió la unidad base de un artículo. Conciliá el remito antes de modificar sus cantidades.");
+      throw fail(correction ? "Cambió la unidad base de un artículo. Conciliá la factura antes de modificar sus cantidades." : "Cambió la unidad base de un artículo. Conciliá el remito antes de modificar sus cantidades.");
     }
   }
   const warehouses = new Map<string, any>();
@@ -60,7 +60,7 @@ export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, i
     const lineId = (input as any[])[index]?.originalLineId;
     const previous = lineId == null ? undefined : original.find(line => Number(line.id) === Number(lineId));
     if (lineId != null && (!previous || originalIds.has(Number(lineId)))) {
-      throw fail("El detalle original cambió o pertenece a otro remito. Volvé a abrirlo.");
+      throw fail(correction ? "El detalle original cambió o pertenece a otra factura. Volvé a abrirla." : "El detalle original cambió o pertenece a otro remito. Volvé a abrirlo.");
     }
     if (lineId != null) originalIds.add(Number(lineId));
     if (item.is_active !== "true" || item.purchase_enabled === false || item.item_kind === "plato") {
@@ -87,7 +87,8 @@ export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, i
       stockUnit: item.unit, lineTotal: Math.round((row.quantity * row.unitCost + Number.EPSILON) * 100) / 100 });
   }
   const changes = new Map<string, { itemId: string; warehouseId: string; delta: number }>();
-  for (const line of original) {
+  const stockBaseline = correction ? ledger.map(line => ({ item_id: line.item_id, warehouse_id: line.warehouse_id, stock_quantity: line.quantity })) : original;
+  for (const line of stockBaseline) {
     const k = key(line.item_id, line.warehouse_id);
     const existing = changes.get(k);
     changes.set(k, { itemId: line.item_id, warehouseId: line.warehouse_id,
@@ -99,6 +100,7 @@ export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, i
     changes.set(k, { itemId: line.itemId, warehouseId: line.warehouseId,
       delta: (existing?.delta || 0) + stockUnits(line.stockQuantity) });
   }
+  if (correction?.action === "keep") changes.clear();
   const totals = new Map<string, number>();
   const movements: Array<{ itemId: string; warehouseId: string; delta: number; previous: number; next: number }> = [];
   for (const [_, change] of [...changes].sort(([a], [b]) => a.localeCompare(b))) {
@@ -128,7 +130,7 @@ export async function editPurchaseRemitoStock(tx: Executor, invoiceId: number, i
     await tx.execute(sql`
       INSERT INTO stock_movements(item_id,movement_type,quantity,previous_stock,new_stock,notes,source_type,source_id,warehouse_id,created_at,created_by)
       VALUES(${movement.itemId},${movement.delta > 0 ? "entrada" : "salida"},${stockAmount(Math.abs(movement.delta))},
-        ${stockAmount(movement.previous)},${stockAmount(movement.next)},${"Corrección de remito #" + invoiceId},
+        ${stockAmount(movement.previous)},${stockAmount(movement.next)},${correction?.reference || "Corrección de remito #" + invoiceId},
         'purchase_invoice',${String(invoiceId)},${movement.warehouseId},now(),${actor || null})
     `);
   }

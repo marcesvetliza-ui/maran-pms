@@ -2,12 +2,12 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
-import { getAppEnv } from "./app-env";
 import { requireAuth, requirePermission } from "./auth";
 import { storage } from "./db-storage";
 import {
   restaurantEventInput,
   eventBookingInput,
+  eventBookingEditInput,
   eventAdvanceInput,
   eventAssignmentInput,
 } from "@shared/restaurant-events";
@@ -24,11 +24,6 @@ const error = (res: Response, e: any) =>
 export function registerRestaurantEventsRoutes(app: Express) {
   const prefix = "/api/restaurant/events",
     access = [requireAuth, requirePermission("sidebar:/restaurant")];
-  app.use(prefix, (_req, res, next) =>
-    getAppEnv() === "production"
-      ? res.status(404).json({ error: "No disponible." })
-      : next(),
-  );
   app.get(prefix, ...access, async (_req, res) => {
     try {
       res.json(await service.listRestaurantEvents());
@@ -113,6 +108,19 @@ export function registerRestaurantEventsRoutes(app: Express) {
       error(res, e);
     }
   });
+  app.patch(prefix + "/bookings/:id", ...access, async (req, res) => {
+    try {
+      res.json(
+        await service.updateRestaurantEventBooking(
+          req.params.id,
+          eventBookingEditInput.parse(req.body),
+          req.user!.id,
+        ),
+      );
+    } catch (e) {
+      error(res, e);
+    }
+  });
   app.patch(prefix + "/bookings/:id/tables", ...access, async (req, res) => {
     try {
       res.json(
@@ -188,11 +196,7 @@ export function registerRestaurantEventsRoutes(app: Express) {
   });
   // Prevent the old editors from mutating event accounts behind their reservation ledger.
   const guard = async (req: Request, res: Response, next: NextFunction) => {
-    if (
-      ["GET", "HEAD", "OPTIONS"].includes(req.method) ||
-      getAppEnv() === "production"
-    )
-      return next();
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
     try {
       const id = req.params.eventId || req.params.id;
       const found = await db.execute(

@@ -107,7 +107,13 @@ async function buildServer(outfile: string, mode: "production" | "development") 
     entryPoints: ["script/install-spa-funding.ts"], platform: "node", bundle: true,
     format: "esm", outfile: "dist/install-spa-funding.mjs", packages: "external",
   });
+  await esbuild({
+    entryPoints: ["script/hr-backup.ts"], platform: "node", bundle: true,
+    format: "esm", outfile: "dist/hr-backup.mjs", packages: "external",
+  });
+  await writeFile("dist/hr-clock-connector.py", await readFile("script/hr-clock-connector.py"));
   await writeFile("dist/hospitality-inclusions.sql", await readFile("migrations/20261124_hospitality_inclusions.sql"));
+  await writeFile("dist/room-charge-hospitality.sql", await readFile("migrations/20261124_room_charge_hospitality.sql"));
   await mkdir("dist/funding-sql/operational", { recursive: true });
   for (const file of ["schema.sql", "operational/schema.sql"]) {
     await writeFile(`dist/funding-sql/${file}`, await readFile(`server/billing/funding/${file}`));

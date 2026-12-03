@@ -1,6 +1,6 @@
 import express from "express";
 import type { Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   hasFinancialActivity: false,
@@ -141,36 +141,8 @@ describe("Group rate errors and permissions", () => {
   });
 });
 
-describe("DELETE /api/group-blocks/:id financial activity guard", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    state.hasFinancialActivity = true;
-    state.routeExecuteResults = [];
-  });
-
-  afterEach(() => {
-    state.hasFinancialActivity = false;
-  });
-
-  it.each(["a parent group payment", "a sales invoice"])(
-    "returns 409 without mutating reservations, rooms, or the block when activity is %s",
-    async () => {
-      await withServer(async (baseUrl) => {
-        const response = await fetch(`${baseUrl}/api/group-blocks/${block.id}`, { method: "DELETE" });
-
-        expect(response.status).toBe(409);
-        expect(await response.json()).toEqual({
-          error: "No se puede modificar el bloqueo ni desasignar habitaciones: el grupo ya tiene cobros o comprobantes fiscales registrados.",
-        });
-      });
-
-      expect(state.updateReservation).not.toHaveBeenCalled();
-      expect(state.update).not.toHaveBeenCalled();
-      expect(state.deleteGroupBlock).not.toHaveBeenCalled();
-      expect(state.delete).not.toHaveBeenCalled();
-    },
-  );
-});
+// Block cancellation financial guards now run against real PostgreSQL in
+// group-block-lifecycle.pg.test.ts, including rollback and reviewed confirmations.
 
 describe("DELETE /api/groups/:groupId/reservations/:reservationId transactional guard", () => {
   it("preserva la reserva y el bloque cuando el folio tiene cargos extra", async () => {

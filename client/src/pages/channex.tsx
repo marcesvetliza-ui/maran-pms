@@ -555,6 +555,7 @@ export default function ChannexPage() {
                   {(ratePlanMappings ?? []).map((m) => (
                     <ChannexRateMappingRow key={m.id} id={m.id} title={m.channexRatePlanTitle}
                       roomTitle={roomTypeTitleFor(m.channexRoomTypeId)} selected={m.ratePlanId}
+                      roomTypeId={roomTypeMappings?.find(room => room.channexRoomTypeId === m.channexRoomTypeId)?.roomTypeId ?? null}
                       plans={allRatePlans ?? []} roomTypes={allRoomTypes ?? []}
                       onChange={ratePlanId => updateRatePlanMappingMutation.mutate({ id: m.id, ratePlanId })} />
                   ))}

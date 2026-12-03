@@ -444,6 +444,9 @@ export interface IStorage {
       agreedRate?: string;
       ratePlanId?: string | null;
       guestId?: string | null;
+      canonicalRoomTypeId?: string;
+      blockId?: string;
+      overrideTentativeGroupWarning?: boolean;
     }
   ): Promise<Reservation | undefined>;
 
@@ -453,6 +456,8 @@ export interface IStorage {
   deleteGroupCharge(id: string): Promise<boolean>;
   createGroupPayment(payment: InsertGroupPayment): Promise<GroupPayment>;
   recordGroupPayment(input: {
+    roomInvoiceBatchId?: string;
+    creditAdvanceAuthorization?: import("@shared/groupCreditAdvance").GroupCreditAdvanceConfirmation & { userId: string };
     paymentRequest?: import("./reservationPaymentRequest").ReservationPaymentRequest;
     groupId: string;
     destination: GroupPaymentDestination;
@@ -811,12 +816,12 @@ export interface IStorage {
   deletePackageItem(id: string): Promise<boolean>;
 
   // System Notifications
-  getNotifications(area?: NotificationArea, limit?: number): Promise<SystemNotification[]>;
+  getNotifications(area?: NotificationArea, limit?: number, hospitalityAreas?:string[]|null): Promise<SystemNotification[]>;
   createNotification(notification: InsertSystemNotification): Promise<SystemNotification>;
-  markNotificationRead(id: string): Promise<SystemNotification | undefined>;
-  markAllNotificationsRead(area?: NotificationArea): Promise<number>;
-  getUnreadNotificationCount(area?: NotificationArea): Promise<number>;
-  updateNotificationStatus(id: string, status: string, staffNote?: string, resolvedBy?: string): Promise<SystemNotification | undefined>;
+  markNotificationRead(id: string, hospitalityAreas?:string[]|null): Promise<SystemNotification | undefined>;
+  markAllNotificationsRead(area?: NotificationArea, hospitalityAreas?:string[]|null): Promise<number>;
+  getUnreadNotificationCount(area?: NotificationArea, hospitalityAreas?:string[]|null): Promise<number>;
+  updateNotificationStatus(id: string, status: string, staffNote?: string, resolvedBy?: string, hospitalityAreas?:string[]|null): Promise<SystemNotification | undefined>;
 
   // Web Check-in
   createWebCheckin(data: InsertWebCheckin): Promise<WebCheckin>;
@@ -932,6 +937,8 @@ export type AtomicGroupUpdateInput = {
   patch: Partial<InsertGroup>;
   roomReassignments?: Record<string, string | null>;
   overrideTentativeGroupWarning?: boolean;
+  dateChangeConfirmation?: { fingerprint: string; addedRates?: import("@shared/groupStayDates").GroupStayRates };
+  actor?: { id?: string; name: string };
   /** Test-only failure injection, never supplied by the HTTP route. */
   failAfterFirstWrite?: boolean;
 };

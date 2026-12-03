@@ -1,4 +1,5 @@
 import { formatDisplayDate } from "../shared/date-display";
+import { groupRetentionLabel } from "@shared/groupRetentions";
 import PDFDocument from "pdfkit";
 import { applyPilotPdfWatermark } from "./utils/pilotPdfWatermark";
 
@@ -64,7 +65,7 @@ export async function generateGroupPaymentReceiptPdf(data: GroupPaymentReceiptDa
     const conceptTotal = concepts.reduce((sum: number, concept: any) => sum + (Number(concept?.amount) || 0), 0);
     const documentTotal = Number(storedBreakdown.documentTotal)
       || (Object.keys(invoice).length ? conceptTotal : Number(data.payment.amount) || 0);
-    const newCollection = Number(storedBreakdown.newCollection) || Number(data.payment.amount) || 0;
+    const newCollection = Number(storedBreakdown.newCollection ?? data.payment.amount) || 0;
     const appliedAdvances = Number(storedBreakdown.appliedAdvances)
       || Math.max(0, documentTotal - newCollection);
 
@@ -96,7 +97,7 @@ export async function generateGroupPaymentReceiptPdf(data: GroupPaymentReceiptDa
       write(`${label(String(row.method || ""))}: ${money(row.amount)}${row.reference ? ` — Ref. ${row.reference}` : ""}`));
     if (retentions.length) {
       heading("Retenciones");
-      retentions.forEach((row: any) => write(`${row.tipo || "Retención"}: ${money(row.monto)}`));
+      retentions.forEach((row: any) => write(`${groupRetentionLabel(row.tipo) || "Retención"}: ${money(row.monto)}`));
     }
     heading("Conceptos");
     (concepts.length ? concepts : [{ description: "Conceptos no disponibles en recibos históricos", amount: data.payment.amount }])

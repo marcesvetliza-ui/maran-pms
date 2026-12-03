@@ -1,15 +1,28 @@
+import { registerGroupBlockLifecycleRoutes } from "./group-block-lifecycle";
+import { normalizeGroupPaymentRows, groupRetentionItems, groupRetentionLabel, type GroupRetentionSummary } from "@shared/groupRetentions";
+import { registerGroupRoomInvoiceBatchRoutes } from './group-room-invoice-batches';
+import { parseGroupCreditAdvanceConfirmation } from "@shared/groupCreditAdvance";
+import { associateReservationBlock } from '../groupBlockAssignments';
+import { summarizeGroupBlocks } from '@shared/groupBlockAssignments';
+import { previewReservationImport, importExistingReservation } from '../groupReservationImport';
 import {normalizeToSpanishPaymentMethod} from '../payment-method';
 import {parseReservationPaymentRequest} from '../reservationPaymentRequest';
 import {getGroupPaymentRequest,replayGroupPayment} from '../groupPaymentRequest';
 import {allocateGroupMoney} from '@shared/groupAccount';
 import { registerGroupOccupantRoutes } from "./group-occupant";
+import { registerGroupAssignmentReleaseRoutes } from "./group-assignment-release";
+import { reverseTransferredPersonalAdvance } from '../groupPersonalAdvance';
+import { withFinancialScopeLock } from '../nightlyPricingGuard';
+import { groupStayTarget } from '@shared/groupStayDates';
+import { groupStayInputSchema, groupStayConfirmationSchema, previewGroupStayDates } from '../groupStayDates';
 import type { Express } from "express";
 import { randomUUID } from "crypto";
 import { storage, getArgentinaToday } from "../db-storage";
-import { db, pool } from "../db";
+import { db, pool, withDatabaseTransaction, withReadOnlyDatabaseTransaction } from "../db";
+import { withLodgingInventoryMutationLock } from "../inventoryMutationLock";
 import { reservationChangelog, housekeepingTasks, groupReservationLinks, rooms as roomsTable, reservations as reservationsTable, guests as guestsTable, groupRoomBlocks, groupCharges as groupChargesTable, groupPayments as groupPaymentsTable, payments as paymentsTable, groupInvoices as groupInvoicesTable, salesInvoices as salesInvoicesTable, accountMovements as accountMovementsTable, accountMovementAllocations, cashMovements as cashMovementsTable } from "@shared/schema";
 import { eq, and, sql, desc, inArray } from "drizzle-orm";
-import { requireAuth } from "../auth";
+import { requireAuth, requirePermission } from "../auth";
 import { audit } from "../audit";
 import PDFDocument from "pdfkit";
 import { generateGroupPaymentReceiptPdf } from "../groupPaymentReceiptPdf";
@@ -21,7 +34,7 @@ import { exposeInvoiceReconciliation } from "../billing/reconciliationPresentati
 import { applyPilotPdfWatermark } from "../utils/pilotPdfWatermark";
 import { buildGroupRoomFinancialSnapshot, groupInvoiceCollectionMatches, requiredGroupInvoiceCollection } from "@shared/groupFinancial";
 import { allocateBalanceCappedGroupRooms } from "@shared/groupRoomAllocation";
-import { hasCanonicalRoomType, isRoomAvailableForInterval } from "@shared/room-availability";
+import { hasCanonicalRoomType, isRoomAvailableForInterval, isOperationalInventoryRoom } from "@shared/room-availability";
 import { formatArgentinaDateTime } from "../utils/argentinaDateTime";
 import { emitirFactura } from "../billing/invoiceService";
 import { assertInvoiceEmittedForLink, canonicalInvoiceReference } from "../billing/invoiceLinkIntegrity";
@@ -34,13 +47,13 @@ import { moneyCents } from "@shared/nightlyPricing";
 // same shape the single-reservation billing flow writes. Every group view
 // that lists individual payments must parse and surface it, or the withheld
 // amount stays invisible outside the database.
-function parsePaymentRetention(notes: unknown): { tipo: string; monto: number } | null {
+function parsePaymentRetention(notes: unknown): GroupRetentionSummary | null {
   if (!notes) return null;
   try {
     const parsed = typeof notes === "string" ? JSON.parse(notes) : notes;
     const ret = (parsed as any)?.retencion;
     if (!ret || !Number(ret.monto)) return null;
-    return { tipo: String(ret.tipo || ""), monto: Number(ret.monto) || 0 };
+    return { tipo: String(ret.tipo || ""), monto: Number(ret.monto) || 0, ...(ret.detalle ? { detalle: groupRetentionItems(ret) } : {}) };
   } catch {
     return null;
   }
@@ -144,26 +157,8 @@ function parentAllocationsByReservation(groupPayments: any[]): Map<string, numbe
 // crediting — the same convention the single-reservation Prefactura flow
 // already uses (payments.amount = cash + retención, notes keeps the split).
 // Reject malformed payloads here instead of trusting the client.
-function validateAndNormalizePaymentRows<T extends { method: string; retention?: any }>(rows: T[]): T[] {
-  return rows.map((row) => {
-    const amount = Number((row as any).amount);
-    if (!Number.isFinite(amount) || amount < 0) {
-      throw Object.assign(new Error("Cada importe de cobro debe ser un número mayor o igual a cero."), { statusCode: 400 });
-    }
-    if (row.retention == null) return { ...row, retention: undefined };
-    if (row.method === "cuenta_corriente") {
-      throw Object.assign(new Error("Las retenciones no aplican a pagos por Cuenta Corriente."), { statusCode: 400 });
-    }
-    const tipo = row.retention.tipo;
-    const monto = Number(row.retention.monto);
-    if (tipo !== "iibb" && tipo !== "ganancias") {
-      throw Object.assign(new Error("Tipo de retención inválido."), { statusCode: 400 });
-    }
-    if (!Number.isFinite(monto) || monto <= 0) {
-      throw Object.assign(new Error("El monto de la retención debe ser un número positivo."), { statusCode: 400 });
-    }
-    return { ...row, retention: { tipo, monto } };
-  });
+function validateAndNormalizePaymentRows<T extends { method: string; amount: string; retention?: any; retentions?: any }>(rows: T[]): T[] {
+  return normalizeGroupPaymentRows(rows);
 }
 
 function paymentRowsGrossTotal(rows: Array<{ amount: string; retention?: { monto: number } | null }>): number {
@@ -225,12 +220,12 @@ function validateGroupPaymentEvidence(
   if (!supportedGroupReceiptTypes.has(normalizedReceiptType)) {
     throw Object.assign(new Error("Tipo de comprobante no admitido para cobros grupales."), { statusCode: 400 });
   }
-  if (!rows.some((row) => Number(row.amount) > 0)) {
+  if (!rows.some((row) => Number(row.amount) + Number((row as any).retention?.monto || 0) > 0)) {
     throw Object.assign(new Error("Debe informar al menos un detalle de cobro con importe positivo."), { statusCode: 400 });
   }
   const isFiscal = ["factura_a", "factura_b", "factura_mipyme_a", "factura_mipyme_b", "factura_t"].includes(normalizedReceiptType);
   for (const row of rows) {
-    if (!isFiscal && Number(row.amount) > 0 && !String(row.reference || "").trim()) {
+    if (!isFiscal && (Number(row.amount) > 0 || Number((row as any).retention?.monto || 0) > 0) && !String(row.reference || "").trim()) {
       throw Object.assign(new Error("Cada medio de pago debe incluir una referencia no vacía."), { statusCode: 400 });
     }
   }
@@ -352,7 +347,39 @@ async function getOrCreatePlaceholderGuest(groupId: string, groupName: string) {
 }
 
 export function registerGroupsRoutes(app: Express) {
+  registerGroupBlockLifecycleRoutes(app);
+  registerGroupRoomInvoiceBatchRoutes(app);
   registerGroupOccupantRoutes(app);
+  registerGroupAssignmentReleaseRoutes(app);
+  app.get('/api/groups/:groupId/reservation-candidates', requireAuth, requirePermission('sidebar:/groups'), async(req,res)=>{
+    try {
+      const q=String(req.query.q||'').trim().slice(0,120);
+      if(q.length<2)return res.json([]);
+      const pattern=`%${q}%`;
+      const rows=await db.execute(sql`SELECT r.id,r.reservation_code AS "code",r.check_in_date AS "checkInDate",r.check_out_date AS "checkOutDate",r.room_type_id AS "roomTypeId",r.status,
+        rm.room_number AS "roomNumber",concat_ws(' ',g.last_name,g.first_name) AS "guestName"
+        FROM reservations r LEFT JOIN guests g ON g.id=r.guest_id LEFT JOIN rooms rm ON rm.id=r.room_id
+        WHERE r.status IN ('tentative','pending','confirmed','web_checkin','checked_in')
+          AND NOT EXISTS(SELECT 1 FROM group_reservation_links gl WHERE gl.reservation_id=r.id)
+          AND (r.reservation_code ILIKE ${pattern} OR rm.room_number ILIKE ${pattern} OR concat_ws(' ',g.last_name,g.first_name) ILIKE ${pattern})
+        ORDER BY r.check_in_date DESC,r.reservation_code LIMIT 25`);
+      res.json(rows.rows);
+    }catch{res.status(503).json({error:'No se pudieron buscar las reservas.'});}
+  });
+  app.post('/api/groups/:groupId/import-reservation/preview', requireAuth, requirePermission('sidebar:/groups'), async(req,res)=>{
+    try{res.json(await previewReservationImport(req.params.groupId,String(req.body.reservationId||''),req.body));}
+    catch(error:any){res.status(error.statusCode||500).json({error:error.message||'No se pudo revisar la reserva.'});}
+  });
+  app.post('/api/groups/:groupId/import-reservation', requireAuth, requirePermission('sidebar:/groups'), async(req,res)=>{
+    try{res.json(await importExistingReservation(req.params.groupId,String(req.body.reservationId||''),req.body,req.user||{}));}
+    catch(error:any){res.status(error.statusCode||500).json({error:error.message||'No se pudo incorporar la reserva.',notApplied:!!error.statusCode&&error.statusCode<500});}
+  });
+  app.post('/api/groups/:groupId/reservations/:reservationId/block', requireAuth, requirePermission('sidebar:/groups'), async(req,res)=>{
+    try {
+      if(typeof req.body.blockId!=='string')return res.status(400).json({error:'Seleccioná el bloque.'});
+      res.json(await associateReservationBlock(req.params.groupId,req.params.reservationId,req.body.blockId,req.user||{}));
+    } catch(error:any){res.status(error.statusCode||500).json({error:error.message||'No se pudo identificar el bloque.'});}
+  });
   // Groups
   app.get("/api/groups", async (req, res) => {
     try {
@@ -466,16 +493,18 @@ export function registerGroupsRoutes(app: Express) {
         const room = allRooms.find(r => r.id === linked.roomId);
         if (!room) continue;
         const roomType = allRoomTypes.find(rt => rt.id === room.roomTypeId);
+        const block = group.blocks.find(b => b.id === link.blockId);
+        const targetDates = groupStayTarget(group, { checkInDate: checkIn, checkOutDate: checkOut }, linked, block).dates;
 
         // Does this room have a conflict in the NEW date range? (exclude self)
         const hasResConflict = allReservations.some(res => {
           if (!activeStatuses.includes(res.status)) return false;
           if (res.roomId !== room.id) return false;
           if (res.id === linked.id) return false;
-          return res.checkInDate < checkOut && res.checkOutDate > checkIn;
+          return res.checkInDate < targetDates.checkOutDate && res.checkOutDate > targetDates.checkInDate;
         });
         const hasBlockConflict = maintenanceBlocks.some(blk =>
-          blk.roomId === room.id && blk.blockFrom < checkOut && blk.blockTo > checkIn
+          blk.roomId === room.id && blk.blockFrom < targetDates.checkOutDate && blk.blockTo > targetDates.checkInDate
         );
 
         if (!hasResConflict && !hasBlockConflict) continue; // no conflict, skip
@@ -502,11 +531,11 @@ export function registerGroupsRoutes(app: Express) {
               if (!activeStatuses.includes(res.status)) return false;
               if (res.roomId !== r.id) return false;
               if (groupResIds.has(res.id)) return false;
-              return res.checkInDate < checkOut && res.checkOutDate > checkIn;
+              return res.checkInDate < targetDates.checkOutDate && res.checkOutDate > targetDates.checkInDate;
             });
             if (resConflict) return false;
             const blockConflict = maintenanceBlocks.find(blk =>
-              blk.roomId === r.id && blk.blockFrom < checkOut && blk.blockTo > checkIn
+              blk.roomId === r.id && blk.blockFrom < targetDates.checkOutDate && blk.blockTo > targetDates.checkInDate
             );
             if (blockConflict) return false;
             return true;
@@ -531,8 +560,17 @@ export function registerGroupsRoutes(app: Express) {
     }
   });
 
+  app.post('/api/groups/:id/date-change-preview', requireAuth, requirePermission('sidebar:/groups'), async (req, res) => {
+    const input = groupStayInputSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Revisá las fechas y las tarifas de las noches nuevas.' });
+    try { res.json(await previewGroupStayDates(req.params.id, input.data)); }
+    catch (error: any) { res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'No se pudo preparar la vista previa. No se guardaron cambios.' }); }
+  });
+
   app.patch("/api/groups/:id", async (req, res) => {
     try {
+      const confirmation = groupStayConfirmationSchema.optional().safeParse(req.body.dateChangeConfirmation);
+      if (!confirmation.success) return res.status(400).json({ error: 'La confirmación de noches e importes no es válida. Volvé a revisar la vista previa.' });
       const { name, contactName, contactPhone, contactEmail, eventDate, eventSalon, eventTime, checkInDate, checkOutDate, status, releaseDate, notes, color, masterFolioConfig, billingEntityType, billingEntityId, roomReassignments } = req.body;
       const nullIfEmpty = (v: any) => (v === "" || v === null || v === undefined) ? null : v;
       const updateData: Record<string, unknown> = {};
@@ -573,6 +611,8 @@ export function registerGroupsRoutes(app: Express) {
         patch: updateData as any,
         roomReassignments: roomReassignments && typeof roomReassignments === "object" ? roomReassignments : undefined,
         overrideTentativeGroupWarning: req.body.overrideTentativeGroupWarning === true,
+        dateChangeConfirmation: confirmation.data,
+        actor: { id: req.user?.id, name: req.user?.username || 'Sistema' },
       });
       if (!atomicGroup) return res.status(404).json({ error: "Group not found" });
       return res.json(atomicGroup);
@@ -643,21 +683,29 @@ export function registerGroupsRoutes(app: Express) {
         return res.status(400).json({ error: "roomTypeId and quantity are required" });
       }
 
-      const qty = typeof quantity === 'number' ? quantity : parseInt(quantity, 10);
+      const qty = typeof quantity === "number" || typeof quantity === "string" ? Number(quantity) : NaN;
+      if (!Number.isSafeInteger(qty) || qty <= 0) {
+        return res.status(400).json({ error: "La cantidad de habitaciones debe ser un entero positivo." });
+      }
+      const overrideTentativeGroupWarning = req.body.overrideTentativeGroupWarning === true;
+      // One inventory lock and transaction cover the block, placeholder guest,
+      // reservations, group links and room projections. A warning/error must
+      // not leave a partial block behind for the client's confirmed retry.
+      const result = await withLodgingInventoryMutationLock(() => withDatabaseTransaction(async () => {
+        const group = await storage.getGroup(req.params.groupId);
+        if (!group) throw Object.assign(new Error("Grupo no encontrado"), { statusCode: 404 });
 
-      const block = await storage.createGroupBlock({
-        groupId: req.params.groupId,
-        roomTypeId,
-        quantity: qty,
-        ratePlanId: ratePlanId || null,
-        agreedRate: agreedRate ? String(agreedRate) : null,
-        blockCheckInDate: blockCheckInDate || null,
-        blockCheckOutDate: blockCheckOutDate || null,
-      }, { overrideTentativeGroupWarning: req.body.overrideTentativeGroupWarning === true });
+        const block = await storage.createGroupBlock({
+          groupId: req.params.groupId,
+          roomTypeId,
+          quantity: qty,
+          ratePlanId: ratePlanId || null,
+          agreedRate: agreedRate ? String(agreedRate) : null,
+          blockCheckInDate: blockCheckInDate || null,
+          blockCheckOutDate: blockCheckOutDate || null,
+        }, { overrideTentativeGroupWarning });
 
-      // Auto-assign available rooms and create placeholder reservations
-      const group = await storage.getGroup(req.params.groupId);
-      if (group) {
+        // Auto-assign available rooms and create placeholder reservations
         const checkIn = blockCheckInDate || group.checkInDate;
         const checkOut = blockCheckOutDate || group.checkOutDate;
 
@@ -686,6 +734,9 @@ export function registerGroupsRoutes(app: Express) {
           const placeholderGuest = await getOrCreatePlaceholderGuest(group.id, group.name);
           const reservation = await storage.createReservation({
             _inventoryContextGroupId: group.id,
+            // Acceptance covers unassigned commitments for every reservation
+            // in this operation. Physical room overlaps are still checked.
+            _inventoryOverrideTentativeGroupWarning: overrideTentativeGroupWarning,
             reservationCode: `G${group.groupCode}-${room.roomNumber}`,
             guestId: placeholderGuest.id,
             guestName: "",
@@ -712,15 +763,14 @@ export function registerGroupsRoutes(app: Express) {
             lastModifiedBy: null,
           } as any);
 
-          await storage.createGroupReservationLink({ groupId: group.id, reservationId: reservation.id });
+          await storage.createGroupReservationLink({ groupId: group.id, reservationId: reservation.id, blockId: block.id });
           await db.update(roomsTable).set({ status: "occupied" }).where(eq(roomsTable.id, room.id));
           autoAssigned++;
         }
 
-        return res.status(201).json({ ...block, autoAssigned, totalRequested: qty });
-      }
-
-      res.status(201).json(block);
+        return { ...block, autoAssigned, totalRequested: qty };
+      }));
+      res.status(201).json(result);
     } catch (error: any) {
       res.status(error?.statusCode || 500).json(error?.response || { error: "Error creating group block" });
     }
@@ -740,70 +790,8 @@ export function registerGroupsRoutes(app: Express) {
     }
   });
 
-  app.delete("/api/group-blocks/:id", async (req, res) => {
-    try {
-      // Get block info before deletion to cancel its placeholder reservations
-      const [block] = await db.select().from(groupRoomBlocks).where(eq(groupRoomBlocks.id, req.params.id));
-      if (!block) return res.status(404).json({ error: "Group block not found" });
-      await assertGroupStructureCanChange(block.groupId);
-
-      // Determine the placeholders to release before removing the block. The
-      // destructive block operation itself is deliberately performed first:
-      // its storage-level transaction repeats the financial guard, so a
-      // concurrent receipt cannot leave reservations/rooms mutated after the
-      // endpoint returns a 409.
-      const reservationsToCancel: any[] = [];
-      const group = await storage.getGroup(block.groupId);
-      if (group) {
-        const placeholderCode = `GROUP-${block.groupId}`;
-        const remainingBlocks = group.blocks.filter(b => b.id !== req.params.id && b.roomTypeId === block.roomTypeId);
-        const remainingCapacity = remainingBlocks.reduce((sum, b) => sum + b.quantity, 0);
-
-        const allPlaceholders = group.reservations.filter((r: any) =>
-          r.room?.roomTypeId === block.roomTypeId &&
-          // Placeholder = no real guest assigned (null guestId) OR legacy shared placeholder guest
-          (!r.guestId || r.guest?.codigo === placeholderCode) &&
-          !["cancelled", "checked_out"].includes(r.status)
-        );
-
-        // Cancel excess placeholder reservations (beyond remaining capacity)
-        reservationsToCancel.push(...allPlaceholders.slice(remainingCapacity));
-      }
-
-      const deleted = await db.transaction(async (tx) => {
-        // Serialize the activity recheck with group-payment recording before
-        // changing either the block or its placeholder reservations.
-        await tx.execute(sql`SELECT id FROM groups WHERE id = ${block.groupId} FOR UPDATE`);
-        const activity = await tx.execute(sql`
-          SELECT (
-            EXISTS (SELECT 1 FROM group_payments WHERE group_id = ${block.groupId})
-            OR EXISTS (SELECT 1 FROM sales_invoices WHERE group_id = ${block.groupId})
-          ) AS has_financial_activity
-        `);
-        if ((activity.rows[0] as any)?.has_financial_activity) {
-          throw Object.assign(
-            new Error("No se puede modificar el bloqueo ni desasignar habitaciones: el grupo ya tiene cobros o comprobantes fiscales registrados."),
-            { statusCode: 409 },
-          );
-        }
-        for (const reservation of reservationsToCancel) {
-          await tx.update(reservationsTable).set({ status: "cancelled" }).where(eq(reservationsTable.id, reservation.id));
-          if (reservation.roomId) {
-            await tx.update(roomsTable).set({ status: "available" }).where(eq(roomsTable.id, reservation.roomId));
-          }
-        }
-        const result = await tx.delete(groupRoomBlocks).where(eq(groupRoomBlocks.id, req.params.id));
-        return (result.rowCount ?? 0) > 0;
-      });
-      if (!deleted) return res.status(404).json({ error: "Group block not found" });
-      res.status(204).send();
-    } catch (error: any) {
-      res.status(error?.statusCode || 500).json({ error: error?.message || "Error deleting group block" });
-    }
-  });
-
   // Assign real guest to a pre-blocked (placeholder) reservation, optionally changing room
-  app.patch("/api/groups/:groupId/placeholder-reservations/:reservationId", async (req, res) => {
+  app.patch("/api/groups/:groupId/placeholder-reservations/:reservationId", requireAuth, requirePermission('sidebar:/groups'), async (req, res) => {
     try {
       const { guestId, guestFirstName, guestLastName, roomId, roomTypeId } = req.body;
       const { groupId, reservationId } = req.params;
@@ -843,24 +831,13 @@ export function registerGroupsRoutes(app: Express) {
       if (!currentRes) {
         return res.status(404).json({ error: "Reserva no encontrada" });
       }
+      const [currentGuest] = await db.select().from(guestsTable).where(eq(guestsTable.id, currentRes.guestId)).limit(1);
+      if (!['confirmed','pending','tentative'].includes(currentRes.status) || (currentGuest?.codigo !== `GROUP-${groupId}` && guestId !== currentRes.guestId)) {
+        return res.status(409).json({ error: 'Esta reserva ya tiene pasajero o inició su estadía. Usá Reemplazar huésped para revisar sus anticipos antes de cambiarlo.' });
+      }
       const effectiveRoomTypeId = roomTypeId || currentRes.roomTypeId;
       const changesInventoryType = effectiveRoomTypeId !== currentRes.roomTypeId;
-      // Replacing the placeholder guest does not alter room demand. Revalidating
-      // the whole group here used to block harmless guest updates whenever the
-      // group already had an unrelated inventory shortage.
-      if (changesInventoryType) {
-        const inventoryConflict = await storage.evaluateReservationInventory({
-          roomTypeId: effectiveRoomTypeId,
-          checkInDate: currentRes.checkInDate,
-          checkOutDate: currentRes.checkOutDate,
-          excludeReservationId: reservationId,
-          contextGroupId: groupId,
-        });
-        if (inventoryConflict?.code === "GROUP_BLOCK_SHORTAGE") {
-          return res.status(409).json({ error: "El bloque grupal excede el inventario operativo", code: "GROUP_BLOCK_SHORTAGE", warning: inventoryConflict, canOverride: false });
-        }
-      }
-
+      let verifiedRoom = false;
       if (roomId) {
         if (roomId !== currentRes.roomId) {
           const hasConflict = await storage.checkOverbooking(roomId, currentRes.checkInDate, currentRes.checkOutDate, reservationId);
@@ -873,10 +850,32 @@ export function registerGroupsRoutes(app: Express) {
           if (!hasCanonicalRoomType(newRoom, canonicalRoomTypeId)) {
             return res.status(400).json({ error: "La habitación no corresponde al tipo del bloque" });
           }
+          if (!isOperationalInventoryRoom(newRoom) || ["maintenance", "oos"].includes(newRoom.status)) {
+            return res.status(409).json({ error: "La habitación no está habilitada para asignaciones.", code: "PHYSICAL_ROOM_UNAVAILABLE", canOverride: false });
+          }
+          verifiedRoom = true;
           reservationUpdates.roomId = roomId;
           reservationUpdates.roomTypeId = canonicalRoomTypeId;
           oldRoomId = currentRes.roomId || null;
           newRoomId = roomId;
+        }
+      }
+
+      // Guest-only edits consume no new inventory. A room/type change must
+      // obtain acceptance before creating a guest, and carry it to storage.
+      const overrideGroupWarning = req.body.overrideTentativeGroupWarning === true;
+      if (changesInventoryType || newRoomId) {
+        const inventoryConflict = await storage.evaluateReservationInventory({
+          roomTypeId: effectiveRoomTypeId,
+          checkInDate: currentRes.checkInDate,
+          checkOutDate: currentRes.checkOutDate,
+          excludeReservationId: reservationId,
+          contextGroupId: groupId,
+          hasSpecificRoom: verifiedRoom,
+          override: overrideGroupWarning,
+        });
+        if (inventoryConflict && !(inventoryConflict.code === "GROUP_BLOCK_WARNING" && overrideGroupWarning)) {
+          return res.status(409).json({ error: "La asignación consume cupos de grupos pendientes de asignar.", code: inventoryConflict.code, warning: inventoryConflict, canOverride: inventoryConflict.canOverride });
         }
       }
 
@@ -909,6 +908,7 @@ export function registerGroupsRoutes(app: Express) {
       const updated = await storage.updateReservation(reservationId, {
         ...reservationUpdates,
         _inventoryContextGroupId: groupId,
+        _inventoryOverrideTentativeGroupWarning: overrideGroupWarning,
       } as any);
 
       if (!updated) {
@@ -934,7 +934,7 @@ export function registerGroupsRoutes(app: Express) {
   // Group Room Assignment
   app.post("/api/groups/:groupId/assign-room", async (req, res) => {
     try {
-      const { roomId, roomTypeId, guestId, guestFirstName, guestLastName, checkInDate, checkOutDate, agreedRate, ratePlanId } = req.body;
+      const { roomId, roomTypeId, guestId, guestFirstName, guestLastName, checkInDate, checkOutDate, agreedRate, ratePlanId, blockId } = req.body;
       if (!roomId || (!guestId && !guestFirstName)) {
         return res.status(400).json({ error: "Room ID and guest first name are required" });
       }
@@ -949,14 +949,18 @@ export function registerGroupsRoutes(app: Express) {
         return res.status(404).json({ error: "Grupo no encontrado" });
       }
       const activeAssigned = (group.reservations || []).filter(
-        (r: any) => r.status !== "cancelled" && r.status !== "checked_out"
+        (r: any) => !["cancelled","no_show"].includes(r.status)
       ).length;
       if (activeAssigned >= group.totalRooms) {
         return res.status(400).json({
           error: `El grupo ya tiene todas sus habitaciones asignadas (${group.totalRooms}). Para agregar más, primero agregue un bloque adicional.`
         });
       }
-      const reservation = await storage.assignRoomToGroup(
+      const reservation = await withLodgingInventoryMutationLock(()=>withDatabaseTransaction(async()=>{
+        await db.execute(sql`SELECT id FROM groups WHERE id=${req.params.groupId} FOR UPDATE`);
+        const fresh=await storage.getGroup(req.params.groupId);
+        if(!fresh || fresh.reservations.filter(r=>!['cancelled','no_show'].includes(r.status)).length>=fresh.totalRooms)throw Object.assign(new Error('El grupo ya tiene todos sus cupos asignados.'),{statusCode:409});
+        return storage.assignRoomToGroup(
         req.params.groupId,
         roomId,
         guestFirstName || "",
@@ -968,15 +972,18 @@ export function registerGroupsRoutes(app: Express) {
           ratePlanId: ratePlanId !== undefined ? ratePlanId : undefined,
           guestId: guestId || undefined,
           canonicalRoomTypeId: roomTypeId || undefined,
+          blockId: typeof blockId==='string' ? blockId : undefined,
+          overrideTentativeGroupWarning: req.body.overrideTentativeGroupWarning === true,
         }
-      );
+        );
+      }));
       if (!reservation) {
         return res.status(400).json({ error: "Could not assign room to group" });
       }
       res.status(201).json(reservation);
     } catch (error: any) {
       const msg = error?.message || "Error assigning room to group";
-      res.status(error?.statusCode || 400).json({
+      res.status(error?.statusCode || 400).json(error?.response || {
         error: msg,
         ...(error?.statusCode === 409 ? { code: "GROUP_BLOCK_SHORTAGE", canOverride: false } : {}),
       });
@@ -1431,6 +1438,7 @@ export function registerGroupsRoutes(app: Express) {
         supplied: rawSettlementBreakdown,
       });
       const recorded = await storage.recordGroupPayment({
+        roomInvoiceBatchId: req.body.groupRoomInvoiceBatchId,
         paymentRequest,
         groupId: req.params.groupId,
         destination: "group_distribution",
@@ -1830,8 +1838,7 @@ export function registerGroupsRoutes(app: Express) {
       // retention lives on the parent. Combine them only for presentation.
       const roomRetentions = ledger.flatMap((line) => line.payments
         .filter((row: any) => row.groupPaymentId === payment.id)
-        .map((row: any) => parsePaymentRetention(row.notes))
-        .filter((retention): retention is { tipo: string; monto: number } => Boolean(retention)));
+        .flatMap((row: any) => groupRetentionItems(parsePaymentRetention(row.notes))));
       const pdf = await generateGroupPaymentReceiptPdf({
         receiptNumber: (payment as any).receiptNumber ?? null,
         legacyId: payment.id,
@@ -2004,23 +2011,19 @@ export function registerGroupsRoutes(app: Express) {
   // GET master folio data — breakdown for the organizer's folio
   app.get("/api/groups/:groupId/master-folio", requireAuth, async (req, res) => {
     try {
+      const data = await withReadOnlyDatabaseTransaction(async () => {
       const group = await storage.getGroup(req.params.groupId);
-      if (!group) return res.status(404).json({ error: "Grupo no encontrado" });
+      if (!group) throw Object.assign(new Error('Grupo no encontrado'), {statusCode:404});
 
       const config = (group as any).masterFolioConfig || "accommodation";
       const gCharges = await storage.getGroupCharges(req.params.groupId);
       const allGroupPayments = await storage.getGroupPayments(req.params.groupId);
-      // Only master-folio receipts reduce and appear on this folio. Group
-      // payments distributed directly to rooms are a different destination.
+      // List master-destined receipts here. The consolidated balance below
+      // counts all parent receipts once, including released/unassigned money.
       const gPayments = allGroupPayments.filter((payment: any) =>
         payment.destination === "master_folio" || payment.distribution === "master_folio"
       );
-      const allParentPaymentIds = new Set(allGroupPayments.map((payment: any) => payment.id));
-      const distributedParentAllocations = parentAllocationsByReservation(
-        allGroupPayments.filter((payment: any) =>
-          payment.destination !== "master_folio" && payment.distribution !== "master_folio"
-        ),
-      );
+
 
       // Same batched, filtered per-reservation facts used by the group folio
       // (/folio) and the group invoice summary (/invoice), so the three views
@@ -2033,24 +2036,16 @@ export function registerGroupsRoutes(app: Express) {
       let masterAccommodation = 0;
       let masterExtras = 0;
       let masterTransferred = 0;
-       let directAllPaid = 0;
 
       for (const line of ledgerLines) {
         const accommodation = line.accommodationTotal;
         const activeCharges = line.charges;
         const extras = line.extrasTotal;
         const paid = line.paymentsTotal;
-        const directPaid = line.payments
-          .filter((p: any) => !p.groupPaymentId || !allParentPaymentIds.has(p.groupPaymentId))
-          .reduce((s: number, p: any) => s + parseFloat(p.amount), 0)
-          + (distributedParentAllocations.get(line.reservationId) || 0);
+
 
         masterAccommodation += accommodation;
         masterExtras += extras;
-         directAllPaid += directPaid;
-         // Direct room receipts have an explicit extras-first scope. This
-         // keeps a payment for extras from reducing an accommodation-only
-         // master folio while still preventing duplicate room collection.
 
         const roomSourcePrefix = `reservation:${line.reservationId}:`;
         const roomSources = billing.sources.filter((source) => source.id.startsWith(roomSourcePrefix));
@@ -2099,11 +2094,12 @@ export function registerGroupsRoutes(app: Express) {
       // Total master folio charges
       const masterTotal = masterAccommodation + masterExtras + groupChargesTotal + masterTransferred;
 
-      const masterParentPaid = gPayments.reduce((sum: number, payment: any) => sum + parseFloat(payment.amount), 0);
-      const masterPaid = masterParentPaid + directAllPaid;
+      // A distributed receipt still belongs to the group when an application
+      // is released. Count the parent once, including its unassigned portion.
+      const masterPaid = computeGroupOperationalLedger(ledgerLines, gCharges, allGroupPayments).payments;
       const masterBalance = masterTotal - masterPaid;
 
-      res.json({
+      return {
         config,
         masterTotal,
         masterAccommodation,
@@ -2115,10 +2111,12 @@ export function registerGroupsRoutes(app: Express) {
         groupPayments: gPayments,
         rooms,
         billing,
+      };
       });
+      res.json(data);
     } catch (error: any) {
       console.error("master-folio error:", error);
-      res.status(500).json({ error: "Error al obtener folio maestro" });
+      res.status(error?.statusCode || 500).json({ error: error?.statusCode ? error.message : "Error al obtener folio maestro" });
     }
   });
 
@@ -2170,13 +2168,7 @@ export function registerGroupsRoutes(app: Express) {
         return res.status(400).json({ error: "Sólo se pueden cerrar habitaciones activas de este grupo." });
       }
       const allGroupPayments = await storage.getGroupPayments(req.params.groupId);
-      const masterPaymentIds = new Set(allGroupPayments
-        .filter((payment: any) => payment.destination === "master_folio" || payment.distribution === "master_folio")
-        .map((payment: any) => payment.id));
       const allParentPaymentIds = new Set(allGroupPayments.map((payment: any) => payment.id));
-      const distributedParentAllocations = parentAllocationsByReservation(
-        allGroupPayments.filter((payment: any) => !masterPaymentIds.has(payment.id)),
-      );
       const allParentAllocations = parentAllocationsByReservation(allGroupPayments);
 
       // Use the same filtered room facts as /folio, /invoice and the GET
@@ -2197,7 +2189,6 @@ export function registerGroupsRoutes(app: Express) {
       const roomAmounts = new Map<string, number>();
       let masterAccommodation = 0;
       let masterExtras = 0;
-      let directAllPaid = 0;
       for (const line of ledgerLines) {
         const accommodation = line.accommodationTotal;
         masterAccommodation += accommodation;
@@ -2208,19 +2199,20 @@ export function registerGroupsRoutes(app: Express) {
           .filter((payment: any) => !payment.groupPaymentId || !allParentPaymentIds.has(payment.groupPaymentId))
           .reduce((sum: number, payment: any) => sum + parseFloat(payment.amount), 0);
         const alreadyApplied = unparentedPaid + (allParentAllocations.get(line.reservationId) || 0);
-        const directPaid = unparentedPaid + (distributedParentAllocations.get(line.reservationId) || 0);
-        directAllPaid += directPaid;
         // Use the actual remaining room saldo for a new master distribution.
         roomAmounts.set(line.reservationId, Math.max(0, roomAmount - alreadyApplied));
       }
       const groupChargesTotal = (await storage.getGroupCharges(req.params.groupId))
         .reduce((sum, charge) => sum + parseFloat(charge.amount), 0);
       const masterTotal = masterAccommodation + masterExtras + groupChargesTotal;
-      const masterParentPaid = allGroupPayments
-        .filter((payment: any) => masterPaymentIds.has(payment.id))
-        .reduce((sum: number, payment: any) => sum + parseFloat(payment.amount), 0);
-      const masterBalance = masterTotal - masterParentPaid - directAllPaid;
-      if (closeReservationIds.length === 0 && totalAmount > masterBalance + 0.009) {
+      const masterBalance = masterTotal - computeGroupOperationalLedger(ledgerLines, [], allGroupPayments).payments;
+      // The authenticated actor is supplied by the server, never from the body.
+      // Storage checks current permissions and the confirmed balance under lock.
+      const creditAdvanceAuthorization = req.body.creditAdvance == null ? undefined : {
+        ...parseGroupCreditAdvanceConfirmation(req.body.creditAdvance),
+        userId: String((req.user as any)?.id || ""),
+      };
+      if (!creditAdvanceAuthorization && closeReservationIds.length === 0 && totalAmount > masterBalance + 0.009) {
         return res.status(400).json({
           error: `El cobro de $${totalAmount.toFixed(2)} supera el saldo del Folio Maestro de $${Math.max(0, masterBalance).toFixed(2)}.`,
         });
@@ -2281,9 +2273,9 @@ export function registerGroupsRoutes(app: Express) {
          allocationEntries.push({ id: "__master_balance__", weight: historicalMasterBalance });
        }
        if (allocationEntries.length === 0) allocationEntries.push({ id: "__master_balance__", weight: 1 });
-      if(leaveUnassigned&&rows.some(row=>!['efectivo','transferencia','tarjeta_debito','tarjeta_credito','mercadopago'].includes(normalizeToSpanishPaymentMethod(row.method))||Number(row.retention?.monto||0)>0))return res.status(400).json({error:'Para dejar un anticipo sin asignar, usá efectivo, transferencia o tarjeta sin retenciones. Las liquidaciones con retención o cuenta corriente requieren indicar su destino.'});
-      if(leaveUnassigned&&(closeReservationIds.length||isFiscalGroupReceipt(evidence.receiptType)))return res.status(400).json({error:'El anticipo sin asignar no cierra habitaciones ni emite una factura.'});
-      const allocation = leaveUnassigned ? {'__unassigned__':totalAmount} : confirmedAllocation
+      if((leaveUnassigned||creditAdvanceAuthorization)&&rows.some(row=>!['efectivo','transferencia','tarjeta_debito','tarjeta_credito','mercadopago'].includes(normalizeToSpanishPaymentMethod(row.method))||Number(row.retention?.monto||0)>0))return res.status(400).json({error:'Para dejar un anticipo sin asignar, usá efectivo, transferencia o tarjeta sin retenciones. Las liquidaciones con retención o cuenta corriente requieren indicar su destino.'});
+      if((leaveUnassigned||creditAdvanceAuthorization)&&(closeReservationIds.length||isFiscalGroupReceipt(evidence.receiptType)))return res.status(400).json({error:'El anticipo sin asignar no cierra habitaciones ni emite una factura.'});
+      const allocation = (leaveUnassigned||creditAdvanceAuthorization) ? {'__unassigned__':totalAmount} : confirmedAllocation
         ?? distributeCents(Math.round(totalAmount * 100), allocationEntries);
       const destination = closeReservationIds.length > 0 ? "group_distribution" : "master_folio";
       const persistedConcepts = normalizeConceptsForGroupPaymentDestination({
@@ -2305,6 +2297,7 @@ export function registerGroupsRoutes(app: Express) {
 
       const recorded = await storage.recordGroupPayment({
         paymentRequest,
+        creditAdvanceAuthorization,
         groupId: req.params.groupId,
         // A directed checkout is launched from the Master Folio UI, but its
         // explicit room allocations are operational room payments. Keeping
@@ -2359,11 +2352,11 @@ export function registerGroupsRoutes(app: Express) {
   });
 
   // ─── DELETE NON-INVOICED MASTER FOLIO PAYMENT ────────────────────────────────
-  app.delete("/api/groups/:groupId/master-payments/:paymentId", requireAuth, async (req, res) => {
+  app.delete("/api/groups/:groupId/master-payments/:paymentId", requireAuth, requirePermission('sidebar:/groups'), async (req, res) => {
     try {
       assertFinancialSchemaReady();
       const { groupId, paymentId } = req.params;
-      const gp = await db.transaction(async (tx) => {
+      const gp = await withFinancialScopeLock(`group-invoice:${groupId}`, () => db.transaction(async (tx) => {
         // Serialize reversal with invoice emission/linking. The invoice route
         // uses this same group lock before validating and persisting fiscal
         // source amounts, closing the emit-before-PATCH(invoiceRef) window.
@@ -2373,7 +2366,8 @@ export function registerGroupsRoutes(app: Express) {
         if (!(groupLock.rows as any[])[0]) {
           throw Object.assign(new Error("Grupo no encontrado"), { statusCode: 404 });
         }
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"group-invoice:" + groupId}))`);
+        // The outer financial scope precedes the group row, matching emission
+        // and advance allocation. Do not reacquire it on another connection.
         const [payment] = await tx.select()
           .from(groupPaymentsTable)
           .where(and(eq(groupPaymentsTable.id, paymentId), eq(groupPaymentsTable.groupId, groupId)))
@@ -2419,6 +2413,7 @@ export function registerGroupsRoutes(app: Express) {
           }
           await tx.delete(accountMovementsTable).where(inArray(accountMovementsTable.id, cargoIds));
         }
+        await reverseTransferredPersonalAdvance(tx, groupId, paymentId, (req.user as any)?.username || 'Sistema');
         await tx.delete(paymentsTable).where(eq((paymentsTable as any).groupPaymentId, paymentId));
         await tx.delete(groupPaymentsTable).where(eq(groupPaymentsTable.id, paymentId));
 
@@ -2440,7 +2435,7 @@ export function registerGroupsRoutes(app: Express) {
           .where(and(eq(cashMovementsTable.paymentId, paymentId), eq(cashMovementsTable.anulado, false)));
 
         return payment;
-      });
+      }));
       await audit(req, "delete", "groups", `Pago maestro eliminado: $${(gp as any).amount} (${(gp as any).method})`, { entityType: "group", entityId: groupId });
       res.json({ success: true });
     } catch (error: any) {
@@ -2577,8 +2572,15 @@ export function registerGroupsRoutes(app: Express) {
   // ─── MASTER FOLIO PDF ────────────────────────────────────────────────────────
   app.get("/api/groups/:groupId/master-folio/pdf", requireAuth, async (req, res) => {
     try {
-      const group = await storage.getGroup(req.params.groupId);
-      if (!group) return res.status(404).json({ error: "Grupo no encontrado" });
+      const { group, gCharges, allGroupPayments, folioData, ledgerLines } = await withReadOnlyDatabaseTransaction(async () => {
+        const group = await storage.getGroup(req.params.groupId);
+        if (!group) throw Object.assign(new Error('Grupo no encontrado'), {statusCode:404});
+        const [gCharges, allGroupPayments, folioData, ledgerLines] = await Promise.all([
+          storage.getGroupCharges(req.params.groupId), storage.getGroupPayments(req.params.groupId),
+          storage.getGroupFolio(req.params.groupId), storage.getGroupReservationLedger(req.params.groupId),
+        ]);
+        return { group, gCharges, allGroupPayments, folioData, ledgerLines };
+      });
 
       const config = (group as any).masterFolioConfig || "accommodation";
 
@@ -2598,46 +2600,32 @@ export function registerGroupsRoutes(app: Express) {
         } catch { /* non-fatal */ }
       }
 
-      const gCharges = await storage.getGroupCharges(req.params.groupId);
-      const allGroupPayments = await storage.getGroupPayments(req.params.groupId);
       const gPayments = allGroupPayments.filter((payment: any) =>
         payment.destination === "master_folio" || payment.distribution === "master_folio"
       );
-      const allParentPaymentIds = new Set(allGroupPayments.map((payment: any) => payment.id));
-      const distributedParentAllocations = parentAllocationsByReservation(
-        allGroupPayments.filter((payment: any) =>
-          payment.destination !== "master_folio" && payment.distribution !== "master_folio"
-        ),
-      );
+
 
       // Fetch void movements via the group folio helper
-      const folioData = await storage.getGroupFolio(req.params.groupId);
       const voidMovements = folioData?.voidMovements ?? [];
       const voidMovementsTotal = folioData?.voidMovementsTotal ?? 0;
 
       // Same batched, filtered per-reservation facts used by /folio, /master-folio
       // and /invoice, so the printed PDF can never disagree with the on-screen
       // master folio or Resumen del Grupo.
-      const ledgerLines = await storage.getGroupReservationLedger(req.params.groupId);
 
       // Build per-room data
       let masterAccommodation = 0;
       let masterExtras = 0;
-      let directAllPaid = 0;
       const roomRows: any[] = [];
 
       for (const line of ledgerLines) {
         const accommodation = line.accommodationTotal;
         const extras = line.extrasTotal;
         const paid = line.paymentsTotal;
-        const directPaid = line.payments
-          .filter((p: any) => !p.groupPaymentId || !allParentPaymentIds.has(p.groupPaymentId))
-          .reduce((s: number, p: any) => s + parseFloat(p.amount), 0)
-          + (distributedParentAllocations.get(line.reservationId) || 0);
+
 
         masterAccommodation += accommodation;
         masterExtras += extras;
-        directAllPaid += directPaid;
 
         const individualPayments = line.payments.map((p: any) => ({
           amount: parseFloat(p.amount),
@@ -2662,11 +2650,10 @@ export function registerGroupsRoutes(app: Express) {
 
       const groupChargesTotal = gCharges.reduce((s: number, c: any) => s + parseFloat(c.amount), 0);
       const masterTotal = masterAccommodation + masterExtras + groupChargesTotal;
-      // Same formula as the on-screen master folio: master-destined group
-      // payments plus each room's direct payment, independently of the
-      // commercial agreement with the organizer.
-      const masterParentPaid = gPayments.reduce((sum: number, payment: any) => sum + parseFloat(payment.amount), 0);
-      const masterPaid = masterParentPaid + directAllPaid;
+      // Same consolidated receipt ledger as the on-screen master folio.
+      // A distributed receipt still belongs to the group when an application
+      // is released. Count the parent once, including its unassigned portion.
+      const masterPaid = computeGroupOperationalLedger(ledgerLines, gCharges, allGroupPayments).payments;
       const masterBalance = masterTotal - masterPaid;
       const roomRetentionsTotal = roomRows.reduce((sum: number, row: any) =>
         sum + row.individualPayments.reduce((s: number, p: any) => s + (p.retention?.monto || 0), 0), 0);
@@ -2828,12 +2815,12 @@ export function registerGroupsRoutes(app: Express) {
             y += 12;
 
             // Retención (IIBB/Ganancias) withheld by the payer on this payment
-            if (pmt.retention && pmt.retention.monto > 0) {
+            for (const ret of groupRetentionItems(pmt.retention)) {
               if (y > 740) { doc.addPage(); y = 40; }
-              const retLabel = pmt.retention.tipo === "iibb" ? "Ret. IIBB" : pmt.retention.tipo === "ganancias" ? "Ret. Ganancias" : `Ret. ${pmt.retention.tipo}`;
+              const retLabel = `Ret. ${groupRetentionLabel(ret.tipo)}`;
               doc.fontSize(7.2).font("Helvetica-Oblique").fillColor("#b45309")
                 .text(`    ↳ ${retLabel}`, 90, y, { width: 300 })
-                .text(`$${pmt.retention.monto.toLocaleString("es-AR")}`, 505, y, { align: "right", width: 50 });
+                .text(`$${ret.monto.toLocaleString("es-AR")}`, 505, y, { align: "right", width: 50 });
               doc.fillColor("#000000");
               y += 11;
             }
@@ -2957,7 +2944,7 @@ export function registerGroupsRoutes(app: Express) {
           }
           for (const ret of parseGroupPaymentRetentions((p as any).retentionDetail)) {
             if (y > 740) { doc.addPage(); y = 40; }
-            const retLabel = ret.tipo === "iibb" ? "Ret. IIBB" : ret.tipo === "ganancias" ? "Ret. Ganancias" : `Ret. ${ret.tipo}`;
+            const retLabel = `Ret. ${groupRetentionLabel(ret.tipo)}`;
             doc.fontSize(7.2).font("Helvetica-Oblique").fillColor("#b45309")
               .text(`    ↳ ${retLabel}`, 60, y, { width: 300 })
               .text(`$${ret.monto.toLocaleString("es-AR")}`, 455, y, { align: "right", width: 100 });
