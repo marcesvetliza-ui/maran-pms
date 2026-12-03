@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { KitchenPrintingSettings } from "@shared/kitchen-printing";
+import { LocalPrinterConnection } from './local-printer-connection';
 
 const url = "/api/kitchen-printing/settings";
 export function KitchenPrintingSettingsPanel() {
@@ -27,7 +28,7 @@ export function KitchenPrintingSettingsPanel() {
     </CardHeader>
     <CardContent className="space-y-6">
       <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-        Conexión con las impresoras pendiente. Estos controles guardan la configuración; la impresión automática y las pruebas estarán disponibles cuando se instale el servicio local en la computadora del chef.
+        La impresión automática y los tickets de prueba desde el PMS todavía no están implementados. Los interruptores guardan preferencias; no activan el envío de comandas. Podés comprobar abajo la conexión con el programa local de esta computadora.
       </div>
       {query.isError ? <div role="alert">No se pudo consultar la configuración. <Button variant="outline" onClick={() => query.refetch()}>Reintentar</Button></div> : query.data ?
         (Object.entries({ restaurant: "Restaurant", spaJusto: "SPA–Justo" }) as [keyof KitchenPrintingSettings, string][]).map(([key, title]) =>
@@ -36,7 +37,7 @@ export function KitchenPrintingSettingsPanel() {
             <Switch id={`printing-${key}`} checked={query.data![key]} disabled={save.isPending} onCheckedChange={(checked) => save.mutate({ ...query.data!, [key]: checked })} />
           </div>) : <p>Cargando configuración…</p>}
       <p className="text-sm text-muted-foreground">Comida y postres a cocina fría y caliente. Bebidas y cafetería sin impresión. Al habilitar, no deben imprimirse pedidos anteriores.</p>
-      <div className="grid gap-3 sm:grid-cols-3">{[["Cocina fría", "190.168.0.186"], ["Cocina caliente", "190.168.0.187"], ["Barra Justo", "190.168.0.253"]].map(([name, ip]) => <div key={ip} className="rounded-lg border p-4 space-y-2"><p className="font-medium">{name}</p><p className="text-sm text-muted-foreground">{ip} · /16</p><Button variant="outline" disabled title="Requiere instalar el servicio local">Imprimir prueba</Button></div>)}</div>
+      <LocalPrinterConnection />
     </CardContent>
   </Card>;
 }
