@@ -3,6 +3,7 @@ import * as http from "node:http";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { computeGroupOperationalLedger } from "../billing/groupOperationalLedger";
 
 const testDatabaseUrl = process.env.MANUAL_CHARGE_ACTIONS_TEST_DATABASE_URL;
 const databaseName = testDatabaseUrl ? new URL(testDatabaseUrl).pathname.replace(/^\//, "") : "";
@@ -166,6 +167,70 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     return Promise.all(queries.map(async sql => (await testPool.query(sql)).rows));
   }
 
+  async function zeroRestaurantFixture(legacy = false) {
+    const f = await restaurantFixture(legacy);
+    await testPool.query("UPDATE charges SET amount=0 WHERE id=$1", [f.chargeId]);
+    if (!legacy) await testPool.query("UPDATE folio_movements SET amount=0 WHERE id=$1", [f.movementId]);
+    await testPool.query("UPDATE folios SET total_charges=0,balance=0 WHERE id=$1", [f.folioId]);
+    return f;
+  }
+  const zeroEditBody = { ...bodyFor({ amount: "0.00" }), description: "Consumo Justo corregido", amount: "42000.00" };
+
+  it.each([false, true])('offers and corrects a zero Restaurant imputation without changing its source sale or payments (legacy=%s)', async legacy => {
+    const f=await zeroRestaurantFixture(legacy), before=await restaurantSnapshot();
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`);
+    expect(actions.body.charges[0]).toMatchObject({id:f.chargeId,amount:'0.00',eligible:true,canEdit:true,roomOnly:true});
+    const result=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody);
+    expect(result.status,JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toMatchObject({id:f.chargeId,amount:'42000.00',description:zeroEditBody.description});
+    expect(await restaurantSnapshot()).toEqual(before);
+    const movements=(await testPool.query('SELECT amount::text,description FROM folio_movements WHERE source_id=$1',[f.chargeId])).rows;
+    expect(movements).toEqual(legacy?[]:[{amount:'42000.00',description:zeroEditBody.description}]);
+    expect((await testPool.query('SELECT total_charges::text,total_payments::text,balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0]).toEqual({total_charges:legacy?'0.00':'42000.00',total_payments:'0.00',balance:legacy?'0.00':'42000.00'});
+    const audit=(await testPool.query('SELECT details FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows;
+    expect(audit).toHaveLength(1);expect(JSON.parse(audit[0].details).before.charge.amount).toBe('0.00');
+  });
+  it.each([false,true])('annuls a zero Restaurant imputation exactly once and preserves all totals and money (legacy=%s)',async legacy=>{
+    const f=await zeroRestaurantFixture(legacy),before=await restaurantSnapshot();
+    const results=await Promise.all([voidRestaurant(f,'reception',{expectedAmount:'0.00'}),voidRestaurant(f,'jefe_recepcion',{expectedAmount:0})]);
+    for(const result of results)expect(result.status,JSON.stringify(result.body)).toBe(200);
+    expect((await testPool.query('SELECT status,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'anulado',amount:'0.00'});
+    expect(await restaurantSnapshot()).toEqual(before);
+    const reversals=(await testPool.query("SELECT amount::text FROM folio_movements WHERE source_type='restaurant_room_charge_void' AND source_id=$1",[f.chargeId])).rows;
+    expect(reversals).toEqual(legacy?[]:[{amount:'0.00'}]);
+    expect((await testPool.query('SELECT total_charges::text,total_payments::text,balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0]).toEqual({total_charges:'0.00',total_payments:'0.00',balance:'0.00'});
+    expect((await testPool.query('SELECT id FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows).toHaveLength(1);
+  });
+  it.each(['edit','void'])('rejects an obsolete zero snapshot during %s',async operation=>{
+    const f=await zeroRestaurantFixture();await testPool.query('UPDATE charges SET amount=1 WHERE id=$1',[f.chargeId]);
+    const result=operation==='edit'?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody):await voidRestaurant(f,'reception',{expectedAmount:'0.00'});
+    expect(result.status).toBe(409);expect(result.body.error).toMatch(/cambió/);
+    expect((await testPool.query('SELECT status,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'active',amount:'1.00'});
+  });
+  it.each(['edit','void'])('protects fiscal history of a zero charge during %s',async operation=>{
+    const f=await zeroRestaurantFixture();await testPool.query("INSERT INTO sales_invoices(reserva_id,estado,source_charge_ids,source_charge_amounts) VALUES($1,'emitida',$2,$3)",[f.reservationId,JSON.stringify([f.chargeId]),JSON.stringify({[f.chargeId]:0})]);const before=await restaurantSnapshot();
+    const result=operation==='edit'?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody):await voidRestaurant(f,'reception',{expectedAmount:'0.00'});
+    expect(result.status).toBe(409);expect(result.body.error).toMatch(/fiscal|comprobante|factura/);
+    expect((await testPool.query('SELECT status,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'active',amount:'0.00'});expect(await restaurantSnapshot()).toEqual(before);
+  });
+  it.each([-1,'-0.01','NaN','Infinity','','0.001','100000000.00'])('rejects an invalid expected amount %j instead of treating it as zero',async expectedAmount=>{
+    const f=await zeroRestaurantFixture();expect((await voidRestaurant(f,'reception',{expectedAmount})).status).toBe(400);expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');
+  });
+  it.each(['0.00','-1.00'])('keeps invalid replacement amount %s blocked when correcting a zero charge',async amount=>{
+    const f=await zeroRestaurantFixture();expect((await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...zeroEditBody,amount})).status).toBe(400);expect((await testPool.query('SELECT amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0].amount).toBe('0.00');
+  });
+  it('corrects an unfactured zero imputation when the existing paid invoice only covers other concepts',async()=>{
+    const f=await zeroRestaurantFixture();await testPool.query("INSERT INTO sales_invoices(tipo_comprobante,reserva_id,estado,monto_total,source_charge_ids,source_charge_amounts) VALUES('FA',$1,'emitida',867500,$2,$3)",[f.reservationId,JSON.stringify(['accommodation:2026-11-26','charge-unit:parking:1']),JSON.stringify({'accommodation:2026-11-26':830000,'charge-unit:parking:1':37500})]);
+    const fiscal=(await testPool.query('SELECT * FROM sales_invoices ORDER BY id')).rows,before=await restaurantSnapshot();
+    const result=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,zeroEditBody);
+    expect(result.status,JSON.stringify(result.body)).toBe(200);expect(await restaurantSnapshot()).toEqual(before);expect((await testPool.query('SELECT * FROM sales_invoices ORDER BY id')).rows).toEqual(fiscal);
+  });
+  it('refuses a zero charge whose linked folio movement has a different value',async()=>{
+    const f=await zeroRestaurantFixture();await testPool.query('UPDATE folio_movements SET amount=1 WHERE id=$1',[f.movementId]);const before=await restaurantSnapshot();
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`);expect(actions.body.charges[0].eligible).toBe(false);
+    expect((await voidRestaurant(f,'reception',{expectedAmount:'0.00'})).status).toBe(409);expect(await restaurantSnapshot()).toEqual(before);expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');
+  });
+
   it.each(['reception','jefe_recepcion','manager','admin'])('%s edits Restaurant room charges while retaining the originating sale',async role=>{
     const f=await restaurantFixture(),before=await restaurantSnapshot();
     const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`,undefined,{'x-test-role':role});
@@ -325,16 +390,67 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     expect((await testPool.query('SELECT balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0].balance).toBe('0.00');
     expect((await voidRestaurant(f)).body.alreadyAnulado).toBe(true);
   });
-  it.each(['room-payment','master-payment','room-distribution','fiscal-source','unknown-invoice','unknown-allocation','finished-group'])('keeps a covered or ambiguous group charge unchanged (%s)',async mode=>{
+  it.each(['fiscal-source','unknown-invoice','finished-group'])('keeps a billed or closed group charge unchanged (%s)',async mode=>{
     const f=await groupRestaurantFixture();
-    if(mode==='room-payment')await testPool.query('INSERT INTO payments(id,reservation_id,amount)VALUES($1,$2,10)',[randomUUID(),f.reservationId]);
-    if(mode==='master-payment'||mode==='room-distribution')await testPool.query("INSERT INTO group_payments(id,group_id,amount,destination,distribution_detail)VALUES($1,$2,10,$3,$4)",[randomUUID(),f.groupId,mode==='master-payment'?'master_folio':'group_distribution',JSON.stringify({[f.reservationId]:10})]);
     if(mode==='fiscal-source'||mode==='unknown-invoice')await testPool.query("INSERT INTO sales_invoices(group_id,estado,source_charge_amounts)VALUES($1,'emitida',$2)",[f.groupId,mode==='fiscal-source'?JSON.stringify({[`reservation:${f.reservationId}:charge:${f.chargeId}`]:300.50}):null]);
-    if(mode==='unknown-allocation')await testPool.query("INSERT INTO group_payments(id,group_id,amount,destination)VALUES($1,$2,10,'group_distribution')",[randomUUID(),f.groupId]);
     if(mode==='finished-group')await testPool.query("UPDATE groups SET status='finished' WHERE id=$1",[f.groupId]);
     const before=await restaurantSnapshot();const result=await voidRestaurant(f);expect(result.status,JSON.stringify(result.body)).toBe(409);
     expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');
     expect(await restaurantSnapshot()).toEqual(before);
+  });
+  it.each(['room-payment','master-payment','room-distribution','unknown-allocation'].flatMap(funding=>['edit','void'].map(operation=>({funding,operation}))))('allows reception to $operation a group Restaurant charge with $funding without changing money',async({funding,operation})=>{
+    const f=await groupRestaurantFixture();
+    if(funding==='room-payment')await testPool.query('INSERT INTO payments(id,reservation_id,amount)VALUES($1,$2,400)',[randomUUID(),f.reservationId]);
+    else await testPool.query('INSERT INTO group_payments(id,group_id,amount,destination,distribution_detail)VALUES($1,$2,400,$3,$4)',[randomUUID(),f.groupId,funding==='master-payment'?'master_folio':'group_distribution',funding==='unknown-allocation'?null:JSON.stringify({[f.reservationId]:400})]);
+    // The folio retains its payment when correcting the charge creates credit.
+    if(funding==='room-payment'){
+      await testPool.query("INSERT INTO folio_movements(folio_id,type,amount,description,source_type)VALUES($1,'payment',400,'Anticipo anterior','payment')",[f.folioId]);
+      await testPool.query('UPDATE folios SET total_payments=400,balance=-99.50 WHERE id=$1',[f.folioId]);
+    }
+    const before=await restaurantSnapshot(),parents=(await testPool.query('SELECT * FROM group_payments ORDER BY id')).rows;
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`);
+    expect(actions.body.charges[0]).toMatchObject({eligible:true,canEdit:true,roomOnly:true});
+    const result=operation==='edit'
+      ?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor(),description:'Importe corregido contra ticket',amount:'200.25'})
+      :await voidRestaurant(f);
+    expect(result.status,JSON.stringify(result.body)).toBe(200);
+    expect(await restaurantSnapshot()).toEqual(before);
+    expect((await testPool.query('SELECT * FROM group_payments ORDER BY id')).rows).toEqual(parents);
+    const folio=(await testPool.query('SELECT total_charges::text,total_payments::text,balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0];
+    expect(folio).toEqual({total_charges:operation==='edit'?'200.25':'0.00',total_payments:funding==='room-payment'?'400.00':'0.00',balance:funding==='room-payment'?(operation==='edit'?'-199.75':'-400.00'):(operation==='edit'?'200.25':'0.00')});
+    const roomPayments=(await testPool.query("SELECT * FROM payments WHERE reservation_id=$1 AND coalesce(status,'active')<>'anulado'",[f.reservationId])).rows;
+    const groupLedger=computeGroupOperationalLedger([{accommodationTotal:0,extrasTotal:Number(folio.total_charges),payments:roomPayments} as any],[],parents.filter(p=>p.group_id===f.groupId) as any);
+    expect(groupLedger.payments).toBe(400);
+    expect(groupLedger.balance).toBe(operation==='edit'?-199.75:-400);
+    const audit=(await testPool.query('SELECT details FROM audit_logs WHERE entity_id=$1 ORDER BY timestamp DESC',[f.chargeId])).rows[0];
+    expect(JSON.parse(audit.details).after).toMatchObject({scope:'room_only',restaurantConsumptionPreserved:true});
+    if(operation==='void')expect((await voidRestaurant(f)).body.alreadyAnulado).toBe(true);
+  });
+  it.each(['edit','void'])('allows %s when the group invoice covers accommodation or a different room only',async operation=>{
+    const f=await groupRestaurantFixture();
+    await testPool.query("INSERT INTO sales_invoices(group_id,estado,source_charge_amounts)VALUES($1,'emitida',$2)",[f.groupId,JSON.stringify({[`reservation:${f.reservationId}:accommodation`]:1000,'reservation:another-room:charge:other-charge':200})]);
+    const result=operation==='edit'?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor(),description:'Extra personal corregido',amount:'200'}):await voidRestaurant(f);
+    expect(result.status,JSON.stringify(result.body)).toBe(200);
+  });
+  it.each(['edit','void'].flatMap(operation=>['charge','unit','unknown'].map(coverage=>({operation,coverage}))))('preserves group fiscal protection for $operation with $coverage coverage',async({operation,coverage})=>{
+    const f=await groupRestaurantFixture(),source=coverage==='unit'?`reservation:${f.reservationId}:charge:charge-unit:${f.chargeId}:1`:`reservation:${f.reservationId}:charge:${f.chargeId}`;
+    await testPool.query("INSERT INTO sales_invoices(group_id,estado,source_charge_amounts)VALUES($1,'emitida',$2)",[f.groupId,coverage==='unknown'?null:JSON.stringify({[source]:300.50})]);
+    const before=await restaurantSnapshot();
+    const result=operation==='edit'?await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor(),description:'No guardar',amount:'200'}):await voidRestaurant(f);
+    expect(result.status).toBe(409);
+    expect((await testPool.query('SELECT amount::text,status FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({amount:'300.50',status:'active'});
+    expect(await restaurantSnapshot()).toEqual(before);
+  });
+  it.each(['completed','partial','pending'])('permits a group charge edit only after a fully reconciled credit (%s)',async mode=>{
+    const f=await groupRestaurantFixture();
+    const original=(await testPool.query("INSERT INTO sales_invoices(group_id,tipo_comprobante,estado,source_charge_amounts,monto_total,monto_acreditado)VALUES($1,'FB',$2,$3,300.50,$4)RETURNING id",[f.groupId,mode==='partial'?'parcial':'anulada',JSON.stringify({[`reservation:${f.reservationId}:charge:${f.chargeId}`]:300.50}),mode==='partial'?'100':'300.50'])).rows[0].id;
+    const nc=(await testPool.query("INSERT INTO sales_invoices(tipo_comprobante,estado,nota_credito_id,monto_total,reconciliation_status)VALUES('NCB','emitida',$1,$2,$3)RETURNING id",[original,mode==='partial'?'100':'300.50',mode==='pending'?'pendiente':'conciliada'])).rows[0].id;
+    await testPool.query('UPDATE sales_invoices SET nota_credito_id=$2 WHERE id=$1',[original,nc]);
+    const fiscal=(await testPool.query('SELECT * FROM sales_invoices WHERE id=ANY($1) ORDER BY id',[[original,nc]])).rows;
+    const result=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor(),description:'Consumo corregido tras NC',amount:'200'});
+    expect(result.status,JSON.stringify(result.body)).toBe(mode==='completed'?200:409);
+    expect((await testPool.query('SELECT * FROM sales_invoices WHERE id=ANY($1) ORDER BY id',[[original,nc]])).rows).toEqual(fiscal);
+    expect((await testPool.query('SELECT amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0].amount).toBe(mode==='completed'?'200.00':'300.50');
   });
   it('allows this room when other rooms alone have explicit payments and invoices',async()=>{
     const f=await groupRestaurantFixture();
@@ -406,6 +522,11 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
         created_by varchar,
         is_recurring boolean NOT NULL DEFAULT false,
         unit_amount numeric(10,2),
+        charge_type_id varchar,
+        hospitality_units integer,
+        hospitality_rules_snapshot jsonb,
+        hospitality_request_id varchar,
+        hospitality_creation_snapshot jsonb,
         anulado_por text,
         motivo_anulacion text,
         anulado_at timestamp
@@ -499,6 +620,45 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
       .toMatchObject({ eligible: false });
     expect((await request("GET", `/api/reservations/${unknownOrigin.reservationId}/manual-charge-actions`)).body.charges[0])
       .toMatchObject({ eligible: false, reason: expect.stringContaining("origen manual único") });
+  });
+
+  async function commercialGroupFixture() {
+    const f=await createFixture({amount:'7500.00'}),groupId=randomUUID();
+    await testPool.query("INSERT INTO groups(id,status) VALUES($1,'inhouse')",[groupId]);
+    await testPool.query('INSERT INTO group_reservation_links(id,reservation_id,group_id) VALUES($1,$2,$3)',[randomUUID(),f.reservationId,groupId]);
+    return {...f,groupId};
+  }
+  it("lets Commercial edit a group's manual charge with ledger and audit updates, without void access",async()=>{
+    const f=await commercialGroupFixture(),headers={'x-test-role':'comercial'},path=`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`;
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`,undefined,headers);
+    expect(actions.status).toBe(200);expect(actions.body.charges[0]).toMatchObject({eligible:true,canEdit:true});
+    const changed=await request('PATCH',path,{...bodyFor({amount:'7500.00'}),description:'Cochera comercial',amount:'8000.00'},headers);
+    expect(changed.status,JSON.stringify(changed.body)).toBe(200);expect(changed.body).toMatchObject({description:'Cochera comercial',amount:'8000.00'});
+    expect((await testPool.query('SELECT amount::text,description FROM folio_movements WHERE id=$1',[f.movementId])).rows[0]).toEqual({amount:'8000.00',description:'Cochera comercial'});
+    expect((await testPool.query('SELECT balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0].balance).toBe('8000.00');
+    expect((await testPool.query("SELECT id FROM audit_logs WHERE entity_type='reservation_manual_extra' AND entity_id=$1",[f.chargeId])).rows).toHaveLength(1);
+    expect((await request('POST',path+'/anular',{...bodyFor({description:'Cochera comercial',amount:'8000.00'})},headers)).status).toBe(403);
+    expect((await request('PATCH',`/api/charges/${f.chargeId}/anular`,{motivoAnulacion:'No autorizado'},headers)).status).toBe(403);
+  });
+  it.each(['manual','restaurant','orphan-link'])('keeps Commercial editing restricted to real groups (%s)',async mode=>{
+    const f=mode==='restaurant'?await restaurantFixture():await createFixture(),headers={'x-test-role':'comercial'};
+    if(mode==='orphan-link')await testPool.query('INSERT INTO group_reservation_links(id,reservation_id) VALUES($1,$2)',[randomUUID(),f.reservationId]);
+    const before=(await testPool.query('SELECT description,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0];
+    expect((await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`,undefined,headers)).status).toBe(403);
+    const changed=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor(before),description:'No debería guardar',amount:'100.00'},headers);
+    expect(changed.status).toBe(403);expect((await testPool.query('SELECT description,amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual(before);
+  });
+  it('allows the existing Commercial group edit permission for Restaurant imputations',async()=>{
+    const f=await groupRestaurantFixture(),headers={'x-test-role':'comercial'},before=await restaurantSnapshot();
+    const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`,undefined,headers);expect(actions.status).toBe(200);expect(actions.body.charges[0].canEdit).toBe(true);
+    const changed=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor(),description:'Restaurant grupo corregido',amount:'250.00'},headers);expect(changed.status,JSON.stringify(changed.body)).toBe(200);expect(await restaurantSnapshot()).toEqual(before);
+  });
+  it.each(['closed-room','closed-folio','invoiced'])('retains existing Commercial group protections (%s)',async mode=>{
+    const f=await commercialGroupFixture(),headers={'x-test-role':'comercial'};
+    if(mode==='closed-room')await testPool.query("UPDATE reservations SET status='checked_out' WHERE id=$1",[f.reservationId]);
+    if(mode==='closed-folio')await testPool.query("UPDATE folios SET status='closed' WHERE id=$1",[f.folioId]);
+    if(mode==='invoiced')await testPool.query("INSERT INTO sales_invoices(estado,reserva_id,source_charge_ids,monto_total,monto_acreditado) VALUES('emitida',$1,$2,7500,0)",[f.reservationId,JSON.stringify([f.chargeId])]);
+    const changed=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor({amount:'7500.00'}),description:'No debería guardar',amount:'8000.00'},headers);expect(changed.status).toBe(mode==='invoiced'?409:403);expect((await testPool.query('SELECT amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0].amount).toBe('7500.00');
   });
 
   it("allows Jefe de Recepción to inspect and edit charges without extending void permissions", async () => {

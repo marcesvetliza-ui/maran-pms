@@ -10,7 +10,7 @@ it("advierte, permite cancelar y traslada a CC sin crear un segundo pago de caja
  const fetcher=vi.fn(async(url: any, options?:RequestInit)=>{
   const path=String(url), method=options?.method || "GET";
   if(path.endsWith('/recover'))return Response.json({error:'No existe operación'},{status:404});
-  if(path.includes('/folio')) return Response.json({reservationCode:'NF-CC',guestName:'Cliente Prueba',roomNumber:'202',nights:1,roomRate:'100',roomTotal:100,charges:[],payments:[],grandTotal:100,totalCharges:0,totalPayments:0,balance:100});
+  if(path.includes('/folio')) return Response.json({reservationCode:'NF-CC',guestName:'Cliente Prueba',roomNumber:'202',nights:1,roomRate:'100',roomTotal:100,charges:[],payments:[],grandTotal:100,totalCharges:0,totalPayments:emitted?100:0,balance:emitted?0:100});
   if(path==='/api/billing/config')return Response.json({puntoVenta:1,arcaAmbiente:'ficticio'});
   if(path==='/api/billing/invoices'&&method==='POST') {emitted=true;return Response.json({id:9901,tipoComprobante:'cierre_habitacion',puntoVenta:1,numero:9901,montoTotal:'100.00',paymentId:'cc-settlement',cae:null},{status:201});}
   if(path.endsWith('/check-out')&&method==='POST')return Response.json({ok:true});
@@ -26,7 +26,7 @@ it("advierte, permite cancelar y traslada a CC sin crear un segundo pago de caja
  await user.click(screen.getByTestId('button-registrar-emitir'));
  await screen.findByRole('heading',{name:'Check-out con deuda en cuenta corriente'});
  expect(emitted).toBe(false);
- await user.click(screen.getByRole('button',{name:'Volver a revisar'}));
+ await user.click(screen.getByRole('button',{name:'Volver a la cuenta'}));
  expect(emitted).toBe(false);
  await user.click(screen.getByTestId('button-registrar-emitir'));
  await user.click(await screen.findByTestId('confirm-account-checkout'));

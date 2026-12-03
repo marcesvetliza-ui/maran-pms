@@ -1,6 +1,7 @@
+import {hospitalityChargeFacts,hospitalityChargeUnitPrice,hospitalityChargeEditUnits} from "../roomChargeHospitalityActions";
 import { roomChargeActionSupport as support } from "./manual-charge-actions";
 
-type Actor = { id: string; name: string; ipAddress: string };
+type Actor = { id: string; name: string; ipAddress: string; role?: string };
 
 /**
  * Cancels only a Restaurant charge's imputation to a room.
@@ -38,21 +39,23 @@ export async function anularRestaurantRoomCharge(
 
       const charge = await support.getCharge(client, reservationId, chargeId);
       if (!charge) throw support.actionError(404, "Cargo no encontrado en esta reserva.");
-      if (charge.description !== expected.description || support.cents(charge.amount) !== expected.amount) {
+      if (charge.description !== expected.description || support.cents(charge.amount, true) !== expected.amount) {
         throw support.actionError(409, "El cargo cambió desde que se abrió. Actualizá la pantalla.", "stale_snapshot");
       }
-      if (charge.category !== "restaurant" || charge.is_recurring || charge.unit_amount != null) {
+      const hospitality=await hospitalityChargeFacts(client,chargeId);
+      if(hospitality)await client.query("SELECT set_config('hospitality.actor_id',$1,true),set_config('hospitality.actor_name',$2,true)",[actor.id,actor.name]);
+      if (charge.category !== "restaurant" || ((charge.is_recurring || charge.unit_amount != null) && !hospitality)) {
         throw support.actionError(409, "Esta acción solo anula la imputación de un cargo de Restaurante.", "source_conflict");
       }
       if (charge.status === "anulado") {
         await client.query("COMMIT");
-        return { ...support.publicCharge(charge), roomOnly: true, alreadyAnulado: true };
+        return { ...support.publicCharge(charge), roomOnly: true, alreadyAnulado: true,...(hospitality?{hospitalityCancelled:true}:{}) };
       }
       if (charge.status !== "active") {
         throw support.actionError(409, "Solo se pueden anular cargos activos.");
       }
 
-      const movement = await inspectRestaurantRoomCharge(client, reservationId, charge, false, true);
+      const movement = await inspectRestaurantRoomCharge(client, reservationId, charge);
 
       const updated = await client.query(
         `UPDATE charges SET status = 'anulado', anulado_por = $1,
@@ -60,7 +63,7 @@ export async function anularRestaurantRoomCharge(
           WHERE id = $3 AND reservation_id = $4 AND status = 'active'
             AND description = $5 AND amount = $6::numeric
           RETURNING id, reservation_id, description, amount::text, date::text, category,
-                    status, created_by, is_recurring, unit_amount::text,
+                    status, created_by, is_recurring, unit_amount::text,hospitality_units,
                     anulado_por, motivo_anulacion, anulado_at`,
         [actor.name, motivo, chargeId, reservationId, expected.description, support.money(expected.amount)],
       );
@@ -85,13 +88,13 @@ export async function anularRestaurantRoomCharge(
       await support.writeAudit(client, {
         actorId: actor.id, actorName: actor.name, ipAddress: actor.ipAddress,
         action: "delete", reservationId, chargeId, entityType: "reservation_room_charge",
-        description: "Anulación de cargo en habitación; consumo de Restaurante conservado",
+        description: hospitality?"Anulación de cargo con incluidos; atenciones conservadas":"Anulación de cargo en habitación; consumo de Restaurante conservado",
         before: { charge: support.publicCharge(charge), folioMovement: movement ?? null },
         after: { charge: result, reversal, scope: "room_only", restaurantConsumptionPreserved: true },
         motivo,
       });
       await client.query("COMMIT");
-      return { ...result, roomOnly: true };
+      return { ...result, roomOnly: true,...(hospitality?{hospitalityCancelled:true}:{}) };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
@@ -100,19 +103,20 @@ export async function anularRestaurantRoomCharge(
 }
 
 /** Verifies the room imputation without touching the Restaurant sale. */
-export async function inspectRestaurantRoomCharge(client: import('pg').PoolClient, reservationId: string, charge: NonNullable<Awaited<ReturnType<typeof support.getCharge>>>, allowReversed = false, allowGroupVoid = false) {
-  if (charge.category !== 'restaurant' || charge.status !== 'active' || charge.is_recurring || charge.unit_amount != null || !support.cents(charge.amount)) throw support.actionError(409,'Solo se pueden corregir cargos activos de Restaurante sin cálculo recurrente.');
-  const chargeId = charge.id, expected = {amount:support.cents(charge.amount)!};
+export async function inspectRestaurantRoomCharge(client: import('pg').PoolClient, reservationId: string, charge: NonNullable<Awaited<ReturnType<typeof support.getCharge>>>, allowReversed = false) {
+  if (charge.category !== 'restaurant' || charge.status !== 'active' || ((charge.is_recurring || charge.unit_amount != null) && !await hospitalityChargeFacts(client,charge.id)) || support.cents(charge.amount, true) === null) throw support.actionError(409,'Solo se pueden corregir cargos activos de Restaurante sin cálculo recurrente.');
+  const chargeId = charge.id, expected = {amount:support.cents(charge.amount, true)!};
       const group = await client.query(
         'SELECT gl.group_id,g.status FROM group_reservation_links gl LEFT JOIN groups g ON g.id=gl.group_id WHERE gl.reservation_id=$1',
         [reservationId],
       );
       if(group.rows.length){
         const link=group.rows[0];
-        if(!allowGroupVoid||group.rows.length!==1||!link.group_id||!['tentative','blocked','confirmed','inhouse','checked_in','in_house'].includes(link.status))throw support.actionError(409,'La edición o el vínculo grupal de este cargo requiere revisión en el Folio Maestro.','group_scope_review');
-        await assertUnfundedGroupRoomCharge(client,link.group_id,reservationId,chargeId);
+        if(group.rows.length!==1||!link.group_id||!['tentative','blocked','confirmed','inhouse','checked_in','in_house'].includes(link.status))throw support.actionError(409,'El vínculo o estado del grupo requiere revisión antes de corregir el cargo.','group_scope_review');
       }
-      const fiscal = await support.invoiceSourceConflict(client, reservationId, chargeId, undefined, allowReversed);
+      // Payments remain intact. Group membership or an advance does not freeze
+      // Reception's charge corrections; only the charge's fiscal scope matters.
+      const fiscal = await support.invoiceSourceConflict(client, reservationId, chargeId, undefined, allowReversed, group.rows[0]?.group_id);
       if (fiscal) throw support.actionError(409, fiscal, "fiscal_history");
 
       const transfer = await client.query(
@@ -138,7 +142,7 @@ export async function inspectRestaurantRoomCharge(client: import('pg').PoolClien
       if (linked.rows.length > 1 || (movement && (
         movement.type !== "charge" || movement.source_type !== "charge"
         || movement.entity_type !== "reservation" || movement.entity_id !== reservationId
-        || support.cents(movement.amount) !== expected.amount
+        || support.cents(movement.amount, true) !== expected.amount
         || movement.description !== charge.description || movement.voided_movement_id
       ))) {
         throw support.actionError(409, "Los movimientos vinculados al cargo requieren revisión.", "source_conflict");
@@ -174,15 +178,18 @@ export async function editRestaurantRoomCharge(reservationId:string, chargeId:st
     try {
       const reservation=await support.getReservation(client,reservationId);
       if(!reservation)throw support.actionError(404,'Reserva no encontrada.');
+      support.assertChargeEditScope(reservation, actor.role);
       if(support.reservationIsClosed(reservation))throw support.actionError(403,'No se pueden editar cargos de una reserva o folio cerrado.');
       const folios=await client.query("SELECT id,status,closed_at FROM folios WHERE entity_type='reservation' AND entity_id=$1 FOR UPDATE",[reservationId]);
       if(folios.rows.length>1 || folios.rows.some(f=>f.status!=='open'||f.closed_at))throw support.actionError(409,'El folio requiere revisión antes de editar cargos.');
       const charge=await support.getCharge(client,reservationId,chargeId);
       if(!charge)throw support.actionError(404,'Cargo no encontrado en esta reserva.');
-      if(charge.description!==expected.description || support.cents(charge.amount)!==expected.amount)throw support.actionError(409,'El cargo cambió desde que se abrió. Actualizá la pantalla.','stale_snapshot');
+      if(charge.description!==expected.description || support.cents(charge.amount, true)!==expected.amount)throw support.actionError(409,'El cargo cambió desde que se abrió. Actualizá la pantalla.','stale_snapshot');
       const movement=await inspectRestaurantRoomCharge(client,reservationId,charge,true);
-      const updated=(await client.query(`UPDATE charges SET description=$1,amount=$2 WHERE id=$3 AND reservation_id=$4
-        RETURNING id,reservation_id,description,amount::text,date::text,category,status,created_by,is_recurring,unit_amount::text,anulado_por,motivo_anulacion,anulado_at`,[description,support.money(amount),chargeId,reservationId])).rows[0];
+      const hospitalityUnitPrice=await hospitalityChargeUnitPrice(client,chargeId,amount,actor);
+      const hospitalityUnits=await hospitalityChargeEditUnits(client,chargeId,body);
+      const updated=(await client.query(`UPDATE charges SET description=$1,amount=$2,unit_amount=coalesce($5::numeric,unit_amount),hospitality_units=coalesce($6::integer,hospitality_units) WHERE id=$3 AND reservation_id=$4
+        RETURNING id,reservation_id,description,amount::text,date::text,category,status,created_by,is_recurring,unit_amount::text,hospitality_units,anulado_por,motivo_anulacion,anulado_at`,[description,support.money(amount),chargeId,reservationId,hospitalityUnitPrice,hospitalityUnits])).rows[0];
       let afterMovement=null;
       if(movement){
         afterMovement=(await client.query('UPDATE folio_movements SET description=$1,amount=$2 WHERE id=$3 RETURNING *',[description,support.money(amount),movement.id])).rows[0];
@@ -192,28 +199,4 @@ export async function editRestaurantRoomCharge(reservationId:string, chargeId:st
       await client.query('COMMIT');return {...support.publicCharge(updated),roomOnly:true};
     }catch(error){await client.query('ROLLBACK');throw error;}
   });
-}
-
-/** No billing or receipt is reversed here; an already covered charge needs its fiscal/account circuit. */
-async function assertUnfundedGroupRoomCharge(client:import('pg').PoolClient,groupId:string,reservationId:string,chargeId:string){
- const roomPaid=await client.query("SELECT 1 FROM payments WHERE reservation_id=$1 AND coalesce(status,'active')<>'anulado' AND amount::numeric>0 LIMIT 1",[reservationId]);
- const parents=await client.query('SELECT amount::text,destination,distribution,distribution_detail FROM group_payments WHERE group_id=$1 AND amount::numeric>0',[groupId]);
- let funded=roomPaid.rows.length>0;
- for(const parent of parents.rows){
-  if(parent.destination==='master_folio'||parent.distribution==='master_folio'){funded=true;continue;}
-  let detail=parent.distribution_detail;try{if(typeof detail==='string')detail=JSON.parse(detail);}catch{detail=null;}
-  const values=detail&&typeof detail==='object'&&!Array.isArray(detail)?Object.values(detail).map(Number):[];
-  if(!values.length||values.some(v=>!Number.isFinite(v)||v<0)||values.reduce((n,v)=>n+Math.round(v*100),0)!==Math.round(Number(parent.amount)*100))throw support.actionError(409,'Hay un cobro grupal sin distribución verificable por habitación. Revisá su aplicación antes de anular el cargo.','group_charge_funding_unknown');
-  if(Number(detail[reservationId]||0)>0)funded=true;
- }
- if(funded)throw support.actionError(409,'La habitación o el Folio Maestro ya tienen pagos aplicados. Revisá la imputación antes de anular este cargo; no se modificaron cobros ni Caja.','group_charge_funded');
- const invoices=await client.query(`SELECT id,source_charge_ids,source_charge_amounts FROM sales_invoices WHERE group_id=$1 AND estado IN ('emitida','parcial','autorizacion_pendiente','anulada')`,[groupId]);
- const target=`reservation:${reservationId}:charge:${chargeId}`;
- const parse=(v:any)=>{try{return typeof v==='string'?JSON.parse(v):v;}catch{return null;}};
- for(const invoice of invoices.rows){
-  const ids=parse(invoice.source_charge_ids),amounts=parse(invoice.source_charge_amounts);
-  const keys=[...(Array.isArray(ids)?ids:[]),...(amounts&&typeof amounts==='object'&&!Array.isArray(amounts)?Object.keys(amounts):[])];
-  if(!keys.length)throw support.actionError(409,`El comprobante grupal ${invoice.id} no identifica sus conceptos. Requiere revisión antes de anular el cargo.`,'group_fiscal_history');
-  if(keys.some(id=>id===target||id===chargeId||String(id).startsWith(`charge-unit:${chargeId}:`)||String(id).startsWith(target+':')))throw support.actionError(409,`El cargo está asociado al comprobante grupal ${invoice.id}. Corregí primero su facturación; no se anuló la imputación.`,'group_fiscal_history');
- }
 }

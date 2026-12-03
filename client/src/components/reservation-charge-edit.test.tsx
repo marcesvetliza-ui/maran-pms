@@ -15,7 +15,7 @@ beforeEach(()=>{
   const url=String(input);const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
   if(url.endsWith('/manual-charges/parking')&&init?.method==='PATCH'){
    if(fail)return json({error:'El cargo cambió desde que se abrió.'},409);
-   const body=JSON.parse(String(init.body));charge={...charge,description:body.description,amount:body.amount};return json(charge);
+   const body=JSON.parse(String(init.body));charge={...charge,description:body.description,amount:body.amount,...(body.quantity!==undefined?{hospitalityUnits:body.quantity}:{})};return json(charge);
   }
   if(url.endsWith('/manual-charge-actions'))return json({charges:[{...charge,eligible,reason:eligible?undefined:'El cargo tiene comprobantes asociados.'}]});
   if(url===`/api/reservations/${reservation.id}`)return json(reservation);
@@ -35,12 +35,15 @@ async function open(view:'folio'|'checkout'){
  await user.click(screen.getByTestId('button-edit-charge-parking'));return user;
 }
 it.each(['folio','checkout'] as const)('persists description/amount and refreshes totals from %s',async(view)=>{
+ const groupKeys=[['/api/groups','group','folio'],['/api/groups/group/master-folio'],['group-room-account',reservation.id]];
+ for(const key of groupKeys)queryClient.setQueryData(key,{balance:2500});
  const user=await open(view);
  const description=screen.getByLabelText('Descripción'),amount=screen.getByLabelText('Importe total');
  await user.clear(description);await user.type(description,'Cochera acordada');await user.clear(amount);await user.type(amount,'2000,50');
  expect(screen.getByRole('button',{name:'Guardar cargo'})).toBeDisabled();
  await user.type(screen.getByLabelText('Motivo del cambio'),'Corrección de importe');await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
  await waitFor(()=>expect(toast).toHaveBeenCalledWith(expect.objectContaining({title:'Cargo actualizado'})));
+ for(const key of groupKeys)expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
  expect(screen.queryByRole('heading',{name:'Editar cargo'})).not.toBeInTheDocument();
  const patch=(fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url,init])=>String(url).endsWith('/manual-charges/parking')&&init?.method==='PATCH');
  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({description:'Cochera acordada',amount:'2000.50',motivo:'Corrección de importe',expectedDescription:'Cochera',expectedAmount:'2500.00'});
@@ -69,4 +72,23 @@ it.each(['folio','checkout'] as const)('edits a Restaurant imputation from %s wi
  await user.type(screen.getByLabelText('Motivo del cambio'),'Consumo cargado de más');
  await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
  await waitFor(()=>expect(charge.amount).toBe('1500'));
+});
+it.each(['folio','checkout'] as const)('corrects a zero Restaurant amount from %s while preserving the zero confirmation snapshot',async view=>{
+ charge={...charge,category:'restaurant',description:'Restaurante - Pedido ORD-CERO',amount:'0.00',roomOnly:true};
+ const user=await open(view);expect(screen.getByLabelText('Importe total')).toHaveValue('0.00');
+ await user.clear(screen.getByLabelText('Importe total'));await user.type(screen.getByLabelText('Importe total'),'42000');
+ await user.type(screen.getByLabelText('Motivo del cambio'),'Importe confirmado contra ticket');await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
+ await waitFor(()=>expect(charge.amount).toBe('42000'));
+ const patch=(fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url,init])=>String(url).endsWith('/manual-charges/parking')&&init?.method==='PATCH');
+ expect(JSON.parse(String(patch?.[1]?.body))).toEqual({description:'Restaurante - Pedido ORD-CERO',amount:'42000',motivo:'Importe confirmado contra ticket',expectedDescription:'Restaurante - Pedido ORD-CERO',expectedAmount:'0.00'});
+});
+
+it('permite corregir la cantidad vendida de un cargo con incluidos conservando la revisión original',async()=>{
+ charge={...charge,category:'restaurant',description:'Media pensión',hospitalityUnits:4,isRecurring:false};
+ const user=await open('folio');expect(screen.getByText(/Este cargo habilita servicios de Hospitalidad/)).toBeInTheDocument();
+ await user.clear(screen.getByLabelText('Cantidad vendida'));await user.type(screen.getByLabelText('Cantidad vendida'),'2');
+ await user.type(screen.getByLabelText('Motivo del cambio'),'Se vendieron dos unidades');await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
+ await waitFor(()=>expect(charge.hospitalityUnits).toBe(2));
+ const patch=(fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url,init])=>String(url).endsWith('/manual-charges/parking')&&init?.method==='PATCH');
+ expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({quantity:2,expectedQuantity:4,motivo:'Se vendieron dos unidades'});
 });

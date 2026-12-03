@@ -1,3 +1,9 @@
+import { validateOccasionalRecipient, saveOccasionalRecipient } from "./occasionalRecipient";
+import { assertClosedStayInvoiceRequest } from "./closedStayInvoice";
+import { registerAdvanceInvoiceReviewRoute } from "./registeredAdvanceInvoiceReview";
+import { assertNewGroupCollectionPreflight } from './groupCollectionPreflight';
+import { groupRetentionTotals } from "@shared/groupRetentions";
+import { assertRoomBatchInvoice } from '../groupRoomInvoiceBatch';
 import { groupRoomAdvanceInvoicePreview } from './groupRoomAdvanceInvoice';
 import {isStandaloneSpaCashReceipt,settleStandaloneSpaCashReceipt} from './spaReceiptSettlement';
 import {validateIndividualGroupPlan,assertIndividualGroupInvoice,assertGroupBillingAction} from './individualGroupFolio';
@@ -5,6 +11,8 @@ import { reconcileClosedCorrectionAccount } from './closedCorrectionAccount';
 import { closedCorrectionProof, loadClosedCorrection, correctionInvoiceBody, correctionError } from './closedReservationCorrection';
 import { requireCreditNoteAccess } from './restaurantCreditNoteAccess';
 import { restaurantInvoiceScope } from './restaurantInvoiceScope';
+import { registerDebitNoteActionRoutes, restoreAnnulledDebitCredit, resumeDebitAnnulment } from './debitNoteActions';
+import { isDebitAnnulmentCredit } from '@shared/debitNoteActions';
 import { annulNonFiscalInvoice, nonFiscalAnnulmentProof, nonFiscalAnnulmentArea, canAnnulNonFiscalInvoice, validateNonFiscalAnnulmentReason, NON_FISCAL_VOID_PERMISSION } from "./nonFiscalAnnulment";
 import { directInvoiceOperationProof } from "./directInvoiceReconciliation";
 import { centerInvoiceRecoveryRequest } from "./centerInvoiceRecovery";
@@ -50,6 +58,7 @@ import { requireAuth, requireRole, requirePermission } from "../auth";
 import { hasPermission } from "../permissions";
 import { normalizeToSpanishPaymentMethod } from "../payment-method";
 import { registerArcaCredentialDiagnosticRoutes } from "./credentialDiagnosticRoutes";
+import { registerHomologationProbeRoutes } from "./homologationProbeRoutes";
 import { audit } from "../audit";
 import { assertExternalCommAllowed } from "../external-comms-policy";
 import { registerWsaaDebugRoute } from "./wsaaDebug";
@@ -613,6 +622,7 @@ async function withSpaInvoiceLock<T>(spaAccountId: string, action: () => Promise
 }
 
 export function registerBillingRoutes(app: Express) {
+  registerDebitNoteActionRoutes(app);
   // Historical references stay readable for vouchers and folios, but an
   // archived document cannot start a new settlement or fiscal correction.
   const requireActiveInvoice = async (req: any, res: any, next: any) => {
@@ -629,6 +639,7 @@ export function registerBillingRoutes(app: Express) {
   app.post('/api/billing/credit-notes/:id/reconcile', requireAuth, requirePermission(NC_RECONCILIATION_RESOURCE_KEY), requireActiveInvoice);
   registerGroupFiscalCashRecoveryRoutes(app);
   registerArcaCredentialDiagnosticRoutes(app);
+  registerHomologationProbeRoutes(app);
 
   // GET /api/billing/config
   app.get("/api/billing/config", requireAuth, async (req, res) => {
@@ -835,6 +846,7 @@ export function registerBillingRoutes(app: Express) {
                CASE
                  WHEN ${area === "restaurant"} THEN 'restaurant'
                  WHEN si.reserva_id IS NOT NULL THEN 'recepcion'
+                 WHEN si.restaurant_order_id IS NOT NULL THEN 'restaurant'
                  WHEN EXISTS(SELECT 1 FROM restaurant_event_collections rec WHERE rec.invoice_id IN (si.id,orig.id)) THEN 'restaurant'
                  ELSE pc.area
                END AS area_name,
@@ -960,6 +972,7 @@ export function registerBillingRoutes(app: Express) {
       `);
       const nc = initialNc.rows[0] as any;
       const original = initialOriginal.rows[0] as any;
+      if (original && isDebitAnnulmentCredit(nc)) return res.json(await resumeDebitAnnulment(original, nc, req));
       if(original)requireFiscalInvoiceForCredit(original.tipo_comprobante);
       if (nc?.group_id && !nc.reserva_id && original?.group_id === nc.group_id) {
         return res.json(await recoverGroupCreditNote(ncId,(req as any).user));
@@ -1159,6 +1172,7 @@ export function registerBillingRoutes(app: Express) {
 
   // POST /api/billing/invoices
   registerReceptionOperationRoutes(app);
+  registerAdvanceInvoiceReviewRoute(app);
   registerCashCardRectificationRoutes(app);
 
   app.get('/api/reservations/:id/payments/:paymentId/invoice-preview', requireAuth, requirePermission('sidebar:/reservations'), async (req, res) => {
@@ -1173,16 +1187,20 @@ export function registerBillingRoutes(app: Express) {
       let { tipoComprobante, cliente, items, recipientMode, recipientConsumerFinal, recipientEntity, reservaId, paymentId: rawPaymentId, groupId: rawGroupId, groupPaymentId: rawGroupPaymentId, groupPaymentIntent, spaAccountId: rawSpaAccountId, folioId, puntoVenta: pvBody, puntoVentaOverride, cashArea, cashFormaPago, cashFormaPagoDetalle, cashLabel: cashLabelBody, ccEntityType, ccEntityId, sourceChargeIds, sourceChargeAmounts, observaciones, folioContext, creditReapplications, ordinaryAdvanceApplications, creditOperationId, reservationSettlementMethod } = req.body;
       const giftExpiryError = giftVoucherItemsExpiryError(items);
       if (giftExpiryError) return res.status(400).json({ error: giftExpiryError });
+      await assertRoomBatchInvoice(req.body);
       await assertGroupBillingAction(req.body);
       if (req.body.prefacturaRecovery?.version === 2 && !isNonFiscalTipo(String(tipoComprobante)) && reservaId && typeof creditOperationId === "string" && /^[0-9a-f-]{20,}$/i.test(creditOperationId)) {
         assertFinancialSchemaReady();
         const config = await getBillingConfig();
-        if (["homologacion", "produccion"].includes(String(config.arcaAmbiente))) {
-          const selected = puntoVentaOverride ?? pvBody ?? (config.arcaAmbiente === "homologacion" ? config.puntoVentaHomolog : config.puntoVenta);
-          await beginBillingOperation(db, { ...req.body, requestSnapshot: req.body, creditReapplicationIntent: { operationId: creditOperationId } }, {
-            environment: String(config.arcaAmbiente), issuer: String(config.arcaCuit || config.cuit).replace(/\D/g, ""), pointOfSale: Number(selected), type: String(tipoComprobante),
-          });
-        }
+        await withReservationFinancialLock(String(reservaId), async () => {
+          await assertNewGroupCollectionPreflight(req.body);
+          if (["homologacion", "produccion"].includes(String(config.arcaAmbiente))) {
+            const selected = puntoVentaOverride ?? pvBody ?? (config.arcaAmbiente === "homologacion" ? config.puntoVentaHomolog : config.puntoVenta);
+            await beginBillingOperation(db, { ...req.body, requestSnapshot: req.body, creditReapplicationIntent: { operationId: creditOperationId } }, {
+              environment: String(config.arcaAmbiente), issuer: String(config.arcaCuit || config.cuit).replace(/\D/g, ""), pointOfSale: Number(selected), type: String(tipoComprobante),
+            });
+          }
+        });
       }
       const collectionError = nonFiscalCollectionError(tipoComprobante, Array.isArray(cashFormaPagoDetalle) && cashFormaPagoDetalle.length ? cashFormaPagoDetalle.filter((row:any)=>Number(row?.amount)>0).map((row:any)=>row.method) : [cashFormaPago]);
       if (collectionError) return res.status(400).json({error:collectionError});
@@ -1193,19 +1211,26 @@ export function registerBillingRoutes(app: Express) {
       if (!tipoComprobante || !cliente || !items?.length) {
         return res.status(400).json({ error: "tipoComprobante, cliente e items son requeridos" });
       }
-      if (recipientMode === "centro_comprobantes" && !recipientEntity && !(
+      validateOccasionalRecipient(req.body);
+      if (recipientMode === "centro_comprobantes" && !recipientEntity && req.body.recipientOccasional !== true && !(
         recipientConsumerFinal === true
         && ["FB", "FMB"].includes(tipoComprobante)
         && String(cliente.razonSocial || "").trim().toLowerCase() === "consumidor final"
         && String(cliente.condicionIva || "").trim().toLowerCase().replace(/[\s-]+/g, "_") === "consumidor_final"
         && !cliente.cuit && !cliente.dni
       )) {
-        return res.status(400).json({ error: "Elegí una ficha real o Consumidor Final para Factura B antes de emitir" });
+        return res.status(400).json({ error: "Elegí una ficha real, Cliente ocasional o Consumidor Final para Factura B antes de emitir" });
       }
       if (recipientMode === "centro_comprobantes") {
         const catalogError = await verifySaleCatalog(items);
         if (catalogError) return res.status(400).json({ error: catalogError });
         validateCenterSalePaymentDetail(cashFormaPagoDetalle, calcularMontos(items, tipoComprobante).montoTotal, cashArea, recipientEntity);
+      }
+      if (req.body.recipientOccasional === true && req.body.saveOccasionalRecipient) {
+        const saved = await saveOccasionalRecipient(req.body, String(req.user?.role || ""));
+        recipientEntity = { type: saved.type, id: saved.id };
+        req.body.recipientEntity = recipientEntity;
+        if (saved.created) await audit(req, "create", "billing", "Cliente guardado desde una emisión ocasional", { entityType: saved.type, entityId: saved.id });
       }
       let verifiedRecipientEntity: NewInvoiceData["recipientEntity"];
       if (recipientEntity !== undefined) {
@@ -1277,7 +1302,7 @@ export function registerBillingRoutes(app: Express) {
       const reservationId = reservaId === undefined || reservaId === null
         ? ""
         : String(reservaId).trim();
-      if (reservationId && req.body.groupDocumentationOnly!==true) {
+      if (reservationId && req.body.groupDocumentationOnly!==true && req.body.closedStayDocumentationOnly!==true) {
         const invoiceTotal = calcularMontos(items, tipoComprobante).montoTotal;
         validateReservationInvoicePaymentDetail(normalizedCashFormaPagoDetalle, invoiceTotal);
       }
@@ -1287,13 +1312,17 @@ export function registerBillingRoutes(app: Express) {
       let individualGroupId:string|undefined;
       let individualGroupPayments:any[]|undefined;
       const groupDocumentationOnly=req.body.groupDocumentationOnly===true;
+      const closedStayDocumentationOnly = req.body.closedStayDocumentationOnly === true;
+      if (closedStayDocumentationOnly && !hasPermission(String(req.user?.role || ""), "sidebar:/billing")) {
+        return res.status(403).json({ error: "No tenés permiso para facturar la estadía." });
+      }
       if(groupDocumentationOnly){
         if(!reservationId||groupId||!['FA','FB','FC','FM','FMB'].includes(tipoComprobante)||req.body.prefacturaRecovery?.version!==2||req.body.prefacturaRecovery.payments?.length||rawPaymentId||cashArea||cashFormaPago||reservationSettlementMethod||normalizedCashFormaPagoDetalle?.length||!creditOperationId||creditReapplications?.length||ordinaryAdvanceApplications?.length)throw new FolioInvoiceValidationError('La documentación grupal no admite cobros, aplicaciones de crédito ni traslados de deuda.',400);
         const membership=(await db.execute(sql`SELECT group_id FROM group_reservation_links WHERE reservation_id=${reservationId}`)).rows as any[];
         if(membership.length!==1)throw new FolioInvoiceValidationError('La reserva debe pertenecer a un único grupo.',409);
         individualGroupId=String(membership[0].group_id);individualGroupPayments=[];
       }
-      if (reservationId && !paymentId && !groupDocumentationOnly) {
+      if (reservationId && !paymentId && !groupDocumentationOnly && !closedStayDocumentationOnly) {
         const directSettlementMethods = new Set([
           "efectivo", "cash", "tarjeta", "tarjeta_debito", "tarjeta_credito",
           "debito", "transferencia", "mercadopago", "cheque", "echeq",
@@ -1527,6 +1556,8 @@ export function registerBillingRoutes(app: Express) {
       let reusedExistingClaim = false;
       let paymentRecoveryInvoiceId: number | undefined;
       const emitInvoice = async () => {
+        if (closedStayDocumentationOnly) assertClosedStayInvoiceRequest(await storage.getReservation(reservationId), req.body);
+        await assertRoomBatchInvoice(req.body);
         if (groupRoomAdvance) {
           // Recover the receipt's exact document before recalculating mutable
           // capacity. Pending drafts already reserve their original sources.
@@ -1792,7 +1823,8 @@ export function registerBillingRoutes(app: Express) {
               : {}),
           };
           creditIntent = {
-            ...(groupDocumentationOnly?{groupDocumentationOnly:true}:{}),
+            ...(closedStayDocumentationOnly ? { closedStayDocumentationOnly: true } : {}),
+            ...(groupDocumentationOnly?{groupDocumentationOnly:true,...(req.body.groupRoomInvoiceBatchId?{groupRoomInvoiceBatchId:req.body.groupRoomInvoiceBatchId}:{})}:{}),
             ...(individualGroupId&&!groupDocumentationOnly?{individualGroupSettlement:{groupId:individualGroupId,payments:individualGroupPayments,acknowledgeUnassignedAdvance:req.body.acknowledgeUnassignedAdvance===true}}:{}),
             ...(req.body.correctionOriginalInvoiceId ? {correctionOriginalInvoiceId:Number(req.body.correctionOriginalInvoiceId)} : {}),
             operationId: creditOperationId,
@@ -2125,6 +2157,7 @@ export function registerBillingRoutes(app: Express) {
           tipoComprobante,
           operationId: typeof req.body.operationId === "string" ? req.body.operationId : creditOperationId,
           requestSnapshot: req.body,
+          expectedFiscalIdentity: req.body.expectedFiscalIdentity,
           cliente: persistedCliente,
           recipientEntity: fallbackRecipientEntity,
           centerSettlementArea: recipientMode === "centro_comprobantes" ? String(cashArea) : undefined,
@@ -3212,23 +3245,7 @@ export function registerBillingRoutes(app: Express) {
               numberOfGuests: rsv.numberOfGuests ?? null,
             };
           }
-          // Extract retention amounts from payment notes JSON
-          // Format: { retencion: { tipo: "iibb"|"ganancias", monto: number, neto: number } }
-          let retIibb = 0, retGanancias = 0, retIva = 0;
-          for (const p of (pmts ?? [])) {
-            if (!p.notes) continue;
-            try {
-              const parsed = typeof p.notes === "string" ? JSON.parse(p.notes) : p.notes;
-              const ret = parsed?.retencion;
-              if (!ret || !ret.monto) continue;
-              if (ret.tipo === "iibb")      retIibb      += Number(ret.monto) || 0;
-              else if (ret.tipo === "ganancias") retGanancias += Number(ret.monto) || 0;
-              else if (ret.tipo === "iva")  retIva       += Number(ret.monto) || 0;
-            } catch { /* unparseable notes — skip */ }
-          }
-          if (retIibb + retGanancias + retIva > 0) {
-            retenciones = { iibb: retIibb, ganancias: retGanancias, iva: retIva };
-          }
+          retenciones = groupRetentionTotals(pmts ?? []);
         } catch { /* non-fatal — guest data is optional */ }
       } else if (factura.group_id && factura.group_payment_id) {
         // Group invoices carry no reserva_id, so the retención withheld by
@@ -3243,30 +3260,7 @@ export function registerBillingRoutes(app: Express) {
             db.execute(sql`SELECT notes FROM payments WHERE group_payment_id = ${factura.group_payment_id}`),
             db.execute(sql`SELECT retention_detail FROM group_payments WHERE id = ${factura.group_payment_id}`),
           ]);
-          let retIibb = 0, retGanancias = 0, retIva = 0;
-          for (const p of pmtRows.rows as any[]) {
-            if (!p.notes) continue;
-            try {
-              const parsed = typeof p.notes === "string" ? JSON.parse(p.notes) : p.notes;
-              const ret = parsed?.retencion;
-              if (!ret || !ret.monto) continue;
-              if (ret.tipo === "iibb")           retIibb      += Number(ret.monto) || 0;
-              else if (ret.tipo === "ganancias") retGanancias += Number(ret.monto) || 0;
-              else if (ret.tipo === "iva")       retIva       += Number(ret.monto) || 0;
-            } catch { /* unparseable notes — skip */ }
-          }
-          const retentionDetail = (gpRows.rows[0] as any)?.retention_detail;
-          if (Array.isArray(retentionDetail)) {
-            for (const ret of retentionDetail) {
-              if (!ret || !ret.monto) continue;
-              if (ret.tipo === "iibb")           retIibb      += Number(ret.monto) || 0;
-              else if (ret.tipo === "ganancias") retGanancias += Number(ret.monto) || 0;
-              else if (ret.tipo === "iva")       retIva       += Number(ret.monto) || 0;
-            }
-          }
-          if (retIibb + retGanancias + retIva > 0) {
-            retenciones = { iibb: retIibb, ganancias: retGanancias, iva: retIva };
-          }
+          retenciones = groupRetentionTotals(pmtRows.rows as any[], (gpRows.rows[0] as any)?.retention_detail);
         } catch { /* non-fatal — retención display is optional */ }
       }
 
@@ -3992,6 +3986,7 @@ export function registerBillingRoutes(app: Express) {
           if (nc.reconciliation_status && nc.reconciliation_status !== "conciliada") {
             throw new Error("La Nota de Crédito todavía no está conciliada con el Folio");
           }
+          if (isDebitAnnulmentCredit(nc)) return restoreAnnulledDebitCredit(nc, req.body, req);
 
           const sourceInvoiceResult = await db.execute(sql`
             SELECT * FROM sales_invoices WHERE id = ${Number(nc.nota_credito_id)} LIMIT 1

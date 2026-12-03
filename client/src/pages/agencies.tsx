@@ -1,3 +1,5 @@
+import { AgencyProductionReport } from '@/components/agency-production-report';
+import { CcCorrectAllocationsAction } from "@/components/cc-correct-allocations-action";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect } from "react";
 import { fmtMoney } from "@/lib/utils";
@@ -19,11 +21,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Search, Plane, Pencil, Loader2, Trash2, BarChart3, DollarSign, CalendarDays, TrendingUp, Receipt, Eye, Users, Calendar, ChevronDown, ChevronUp, Hotel, FileText, Ban, CheckCircle } from "lucide-react";
-import { insertAgencySchema, type Agency, type AccountMovement, type ReservationWithDetails, type ReservationStatus } from "@shared/schema";
+import { insertAgencySchema, type Agency, type ReservationWithDetails, type ReservationStatus } from "@shared/schema";
 import { ProvinciaCiudadSelect } from "@/components/provincia-ciudad-select";
 import { CCPaymentDialog } from "@/components/cc-payment-dialog";
 import { CcVoidReceiptAction } from "@/components/cc-void-receipt-action";
 import { cleanAccountMovementDescription } from "@/lib/account-movement-display";
+import { AccountMovementReference } from "@/components/account-movement-reference";
+import type { AccountMovementWithReservation } from "@shared/account-movement-reference";
 import { TARIFA_CONVENIO_LABEL, TARIFA_CONVENIO_SHORT } from "@/lib/tarifa-convenio";
 import { isOverdue } from "@/lib/account-aging";
 
@@ -33,15 +37,6 @@ const agencyFormSchema = insertAgencySchema.extend({
 });
 
 type AgencyFormData = z.infer<typeof agencyFormSchema>;
-
-interface AgencyReportItem {
-  agency: Agency;
-  totalReservations: number;
-  totalRevenue: number;
-  commissionRate: number;
-  totalCommission: number;
-  totalNights: number;
-}
 
 interface AgencyStats {
   totalReservations: number;
@@ -172,8 +167,6 @@ export default function AgenciesPage() {
     }
   }, []);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
-  const [reportFrom, setReportFrom] = useState("");
-  const [reportTo, setReportTo] = useState("");
   const [viewingAccountAgency, setViewingAccountAgency] = useState<Agency | null>(null);
   const [viewingAgencyDetail, setViewingAgencyDetail] = useState<Agency | null>(null);
   const [registerPaymentOpen, setRegisterPaymentOpen] = useState(false);
@@ -200,19 +193,8 @@ export default function AgenciesPage() {
     enabled: !!selectedAgencyId,
   });
 
-  const { data: reportData = [], isLoading: reportLoading } = useQuery<AgencyReportItem[]>({
-    queryKey: ["/api/agencies/report", reportFrom, reportTo],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      if (reportFrom) params.set("from", reportFrom);
-      if (reportTo) params.set("to", reportTo);
-      const res = await fetch(`/api/agencies/report?${params}`);
-      return res.json();
-    },
-  });
-
   const { data: accountData, refetch: refetchAccount } = useQuery<{
-    movements: AccountMovement[];
+    movements: AccountMovementWithReservation[];
     balance: number;
   }>({
     queryKey: ["/api/agencies", viewingAccountAgency?.id, "account"],
@@ -424,7 +406,7 @@ export default function AgenciesPage() {
           </TabsTrigger>
           <TabsTrigger value="report" data-testid="tab-agencies-report">
             <BarChart3 className="h-4 w-4 mr-2" />
-            Reporte de Comisiones
+            Producción por agencia
           </TabsTrigger>
         </TabsList>
 
@@ -588,14 +570,14 @@ export default function AgenciesPage() {
                   <div className="p-4 rounded-lg bg-accent/50">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground mb-1">
                       <CalendarDays className="h-4 w-4" />
-                      Reservas Totales
+                      Reservas Realizadas
                     </div>
                     <p className="text-2xl font-bold" data-testid="text-agency-total-reservations">{agencyStats.totalReservations}</p>
                   </div>
                   <div className="p-4 rounded-lg bg-accent/50">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground mb-1">
                       <DollarSign className="h-4 w-4" />
-                      Facturación Total
+                      Importe de Alojamiento
                     </div>
                     <p className="text-2xl font-bold" data-testid="text-agency-total-revenue">
                       ${agencyStats.totalRevenue.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
@@ -613,7 +595,7 @@ export default function AgenciesPage() {
                   <div className="p-4 rounded-lg bg-accent/50">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground mb-1">
                       <CalendarDays className="h-4 w-4" />
-                      Noches Totales
+                      Noches Realizadas
                     </div>
                     <p className="text-2xl font-bold" data-testid="text-agency-total-nights">{agencyStats.totalNights}</p>
                   </div>
@@ -623,107 +605,11 @@ export default function AgenciesPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="report" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <BarChart3 className="h-5 w-5" />
-                Reporte Global de Comisiones
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center gap-4">
-                <div className="space-y-1">
-                  <label className="text-sm text-muted-foreground">Desde</label>
-                  <Input
-                    type="date"
-                    value={reportFrom}
-                    onChange={(e) => setReportFrom(e.target.value)}
-                    data-testid="input-report-from"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-sm text-muted-foreground">Hasta</label>
-                  <Input
-                    type="date"
-                    value={reportTo}
-                    onChange={(e) => setReportTo(e.target.value)}
-                    data-testid="input-report-to"
-                  />
-                </div>
-              </div>
-
-              {reportLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin" />
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Agencia</TableHead>
-                      <TableHead className="text-right">Reservas</TableHead>
-                      <TableHead className="text-right">Noches</TableHead>
-                      <TableHead className="text-right">Facturación</TableHead>
-                      <TableHead className="text-right">Comisión %</TableHead>
-                      <TableHead className="text-right">Comisión $</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {reportData.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                          No hay datos para el período seleccionado
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      <>
-                        {reportData.map((item) => (
-                          <TableRow key={item.agency.id} data-testid={`row-report-${item.agency.id}`}>
-                            <TableCell className="font-medium">
-                              {item.agency.nombreFantasia || item.agency.razonSocial}
-                            </TableCell>
-                            <TableCell className="text-right">{item.totalReservations}</TableCell>
-                            <TableCell className="text-right">{item.totalNights}</TableCell>
-                            <TableCell className="text-right">
-                              ${item.totalRevenue.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <Badge variant="secondary">{item.commissionRate}%</Badge>
-                            </TableCell>
-                            <TableCell className="text-right font-medium">
-                              ${item.totalCommission.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                        <TableRow className="bg-accent/30 font-bold">
-                          <TableCell>TOTAL</TableCell>
-                          <TableCell className="text-right">
-                            {reportData.reduce((s, i) => s + i.totalReservations, 0)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {reportData.reduce((s, i) => s + i.totalNights, 0)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            ${reportData.reduce((s, i) => s + i.totalRevenue, 0).toLocaleString("es-AR", { minimumFractionDigits: 2 })}
-                          </TableCell>
-                          <TableCell className="text-right">-</TableCell>
-                          <TableCell className="text-right">
-                            ${reportData.reduce((s, i) => s + i.totalCommission, 0).toLocaleString("es-AR", { minimumFractionDigits: 2 })}
-                          </TableCell>
-                        </TableRow>
-                      </>
-                    )}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+        <TabsContent value="report" className="space-y-4"><AgencyProductionReport /></TabsContent>
       </Tabs>
 
       <Sheet open={!!viewingAccountAgency} onOpenChange={(open) => { if (!open) setViewingAccountAgency(null); }}>
-        <SheetContent className="w-full sm:max-w-2xl overflow-y-auto">
+        <SheetContent className="w-full sm:w-[95vw] sm:max-w-[1200px] overflow-y-auto p-4 sm:p-6">
           <SheetHeader className="mb-4">
             <SheetTitle className="flex items-center gap-2">
               <Plane className="h-5 w-5" />
@@ -732,7 +618,7 @@ export default function AgenciesPage() {
             <SheetDescription>Cuenta corriente — movimientos y saldo</SheetDescription>
           </SheetHeader>
 
-          <div className={`rounded-md p-4 mb-4 flex items-center justify-between gap-4 ${
+          <div className={`rounded-md p-4 mb-4 flex flex-wrap items-center justify-between gap-4 ${
             (accountData?.balance || 0) > 0
               ? "bg-red-50 border border-red-200 dark:bg-red-950/30 dark:border-red-800"
               : "bg-green-50 border border-green-200 dark:bg-green-950/30 dark:border-green-800"
@@ -768,29 +654,27 @@ export default function AgenciesPage() {
 
           {accountData?.movements && accountData.movements.length > 0 ? (
             <div className="border rounded-md overflow-hidden">
-              <Table>
+              <Table className="table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Fecha</TableHead>
-                    <TableHead>Descripción</TableHead>
-                    <TableHead>Ref.</TableHead>
-                    <TableHead className="text-right">Monto</TableHead>
+                    <TableHead className="w-24 p-2 sm:w-28 sm:p-4">Fecha</TableHead>
+                    <TableHead className="p-2 sm:p-4">Descripción</TableHead>
+                    <TableHead className="hidden w-1/4 p-4 md:table-cell">Reserva / referencia</TableHead>
+                    <TableHead className="w-36 p-2 text-right sm:w-72 sm:p-4">Monto / acciones</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {accountData.movements.map((mov) => (
                     <TableRow key={mov.id} data-testid={`movement-row-${mov.id}`}>
-                      <TableCell className="text-sm">{formatDisplayDate(mov.date)}</TableCell>
-                      <TableCell>
+                      <TableCell className="p-2 text-sm whitespace-nowrap sm:p-4">{formatDisplayDate(mov.date)}</TableCell>
+                      <TableCell className="p-2 sm:p-4 [overflow-wrap:anywhere]">
                         <div>
                           <p className="text-sm">{cleanAccountMovementDescription(mov.description, mov.reservationCode)}</p>
-                          {mov.guestName && (
-                            <p className="text-xs text-muted-foreground">{mov.guestName}</p>
-                          )}
+                          <div className="mt-1 md:hidden"><AccountMovementReference movement={mov} /></div>
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground font-mono">{mov.reservationCode || mov.reference || "—"}</TableCell>
-                      <TableCell className={`text-right font-medium tabular-nums ${
+                      <TableCell className="hidden p-4 md:table-cell"><AccountMovementReference movement={mov} /></TableCell>
+                      <TableCell className={`p-2 sm:p-4 text-right font-medium tabular-nums ${
                         parseFloat(mov.amount) > 0 ? "text-red-600" : "text-green-600"
                       }`}>
                         {parseFloat(mov.amount) > 0 ? "+" : ""}${fmtMoney(Math.abs(parseFloat(mov.amount)))}
@@ -798,7 +682,7 @@ export default function AgenciesPage() {
                           {parseFloat(mov.amount) > 0 ? "cargo" : "pago"}
                         </span>
                         {parseFloat(mov.amount) < 0 && (
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="mt-1 flex flex-wrap items-center justify-end gap-1">
                             {mov.voided && <Badge variant="destructive" className="text-[9px]">ANULADO</Badge>}
                             <a
                               href={`/api/account-movements/${mov.id}/receipt-pdf`}
@@ -809,6 +693,7 @@ export default function AgenciesPage() {
                             >
                               <FileText className="h-3 w-3" /> Recibo PDF
                             </a>
+                            <CcCorrectAllocationsAction className="h-auto max-w-full whitespace-normal text-right" movement={mov} entityLabel={viewingAccountAgency?.nombreFantasia || viewingAccountAgency?.razonSocial || ""} />
                             <CcVoidReceiptAction movement={mov} entityLabel={viewingAccountAgency?.nombreFantasia || viewingAccountAgency?.razonSocial || ""} />
                           </div>
                         )}

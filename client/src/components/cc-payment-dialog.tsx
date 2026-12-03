@@ -1,3 +1,5 @@
+import { AccountMovementReference } from "@/components/account-movement-reference";
+import type { AccountMovementWithReservation } from "@shared/account-movement-reference";
 import { formatDisplayDate } from "@shared/date-display";
 import { useEffect, useRef, useState } from "react";
 import { fmtMoney, getArgentinaToday } from "@/lib/utils";
@@ -12,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import type { AccountMovement, AccountEntityType } from "@shared/schema";
+import type { AccountEntityType } from "@shared/schema";
 
 const RETENTION_CONCEPTS = ["IIBB", "Ganancias", "IVA", "SUSS", "TISHPYS", "Otras"];
 
@@ -36,7 +38,7 @@ const PAYMENT_METHODS = [
   { value: "otro",          label: "Otro" },
 ];
 
-type PendingCharge = AccountMovement & { saldoPendiente: number };
+type PendingCharge = AccountMovementWithReservation & { saldoPendiente: number };
 
 interface RetentionRow {
   concepto: string;
@@ -116,13 +118,16 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
   // retention reduces only the cash portion while preserving total applied.
   useEffect(() => {
     const suggestedCash = Math.max(0, allocationsTotal - retentionsTotal);
+    // Capture the prior values before queuing a React state updater. It may
+    // execute after the refs below have advanced to the new selection.
+    const allocationChanged = allocationsTotal !== previousAllocationsTotalRef.current;
+    const previousSuggestion = previousSuggestedCashRef.current;
     setPaymentRows((previousRows) => {
       if (allocationsTotal <= 0 || previousRows.length === 0) return previousRows;
       const currentAmount = parseMoneyInput(previousRows[0].amount);
-      const allocationChanged = allocationsTotal !== previousAllocationsTotalRef.current;
       const canApplySuggestion = allocationChanged
         || currentAmount === 0
-        || currentAmount === previousSuggestedCashRef.current;
+        || currentAmount === previousSuggestion;
       if (!canApplySuggestion) return previousRows;
       return previousRows.map((row, index) =>
         index === 0 ? { ...row, amount: moneyInputValue(suggestedCash) } : row
@@ -267,7 +272,7 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] sm:max-w-2xl lg:max-w-4xl max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="w-[95vw] grid-cols-1 sm:max-w-2xl lg:max-w-4xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Registrar pago recibido</DialogTitle>
           <DialogDescription>
@@ -279,11 +284,12 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
         {/* En pantallas anchas, comprobantes a la izquierda y cobro a la
             derecha aprovechan el ancho disponible en vez de apilar todo en
             una sola columna angosta con mucho scroll vertical. */}
-        <div className="grid gap-4 py-2 lg:grid-cols-2 lg:items-start">
+        <div className="grid grid-cols-1 gap-4 py-2 lg:grid-cols-2 lg:items-start">
           {/* Comprobantes a cancelar */}
           {pendingCharges.length > 0 && (
             <div>
-              <Label>Comprobantes a cancelar</Label>
+              <Label>Comprobantes con saldo pendiente</Label>
+              <p className="text-xs text-muted-foreground mt-1">Los comprobantes ya pagados no aparecen para abonarlos nuevamente.</p>
               <div className="border rounded-md mt-1 divide-y max-h-56 lg:max-h-[26rem] overflow-y-auto">
                 {pendingCharges.map((charge) => {
                   const isChecked = charge.id in selected;
@@ -295,7 +301,8 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
                         data-testid={`checkbox-charge-${charge.id}`}
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm truncate">{charge.description}</p>
+                        <p className="text-sm truncate" title={charge.description}>{charge.description}</p>
+                        <AccountMovementReference movement={charge} />
                         <p className="text-xs text-muted-foreground">{formatDisplayDate(charge.date)} · Pendiente: ${fmtMoney(charge.saldoPendiente)}</p>
                       </div>
                       <Input

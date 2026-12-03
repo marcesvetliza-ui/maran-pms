@@ -157,6 +157,25 @@ describe("group payment retentions settle the debt they claim to cover", () => {
     reservationRows = [];
   });
 
+  it("keeps all six retention types across rooms while Caja receives only the one net transfer", async () => {
+    reservationRows = [room(ROOM_A, 7500, "101"), room(ROOM_B, 2500, "102")];
+    const { storage } = await import("../db-storage");
+    const { groupRetentionItems } = await import("@shared/groupRetentions");
+    const retentions = ["ganancias", "iibb", "suss", "thispys", "iva", "otros"].map(tipo => ({ tipo, monto: 5 }));
+    const recorded = await storage.recordGroupPayment({
+      groupId: GROUP_ID, destination: "group_distribution",
+      paymentRows: [{ method: "transferencia", amount: "70.00", retentions }],
+      date: "2026-12-02", reference: "Synthetic tax settlement", distribution: "proportional",
+      distributionDetail: { [ROOM_A]: 75, [ROOM_B]: 25 },
+    });
+    expect(recorded.groupPayment.amount).toBe("100.00");
+    expect(state.cashMovements).toEqual([expect.objectContaining({ amount: "70.00", paymentId: recorded.groupPayment.id })]);
+    const details = recorded.reservationPayments.map(p => JSON.parse(p.notes as string).retencion);
+    for (const item of retentions) expect(details.flatMap(groupRetentionItems).filter(r => r.tipo === item.tipo).reduce((s, r) => s + r.monto, 0)).toBe(5);
+    expect(details.reduce((s, r) => s + r.neto, 0)).toBe(70);
+    expect(recorded.reservationPayments.reduce((s, p) => s + Number(p.amount), 0)).toBe(100);
+  });
+
   it("applies the gross (cash + retención) amount to a single room's balance, not just the cash received", async () => {
     reservationRows = [room(ROOM_A, 10000, "101")]; // $100.00 balance
 

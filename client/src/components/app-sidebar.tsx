@@ -1,3 +1,7 @@
+import { isCustomRole } from "@shared/user-roles";
+import { HR_ACCESS } from "@shared/hr";
+import { canReadReviews } from "@shared/survey-sectors";
+import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
 import {useChannexAccess} from '@/hooks/use-channex-access';
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef } from "react";
@@ -11,7 +15,6 @@ import {
   FileBarChart2,
   CalendarDays,
   BookOpen,
-  Zap,
   LogIn,
   LogOut,
   BedDouble,
@@ -102,7 +105,6 @@ const menuSections = [
       { label: "Dashboard",      icon: LayoutDashboard, href: "/",                resourceKey: "sidebar:/" },
       { label: "Planning",       icon: CalendarDays,    href: "/planning",        resourceKey: "sidebar:/planning" },
       { label: "Reservas",       icon: BookOpen,        href: "/reservations",    resourceKey: "sidebar:/reservations" },
-      { label: "Reserva rápida", icon: Zap,             href: "/new-reservation", resourceKey: "sidebar:/new-reservation" },
       { label: "Check in",       icon: LogIn,           href: "/check-in",        resourceKey: "sidebar:/check-in" },
       { label: "Check out",      icon: LogOut,          href: "/check-out",       resourceKey: "sidebar:/check-out" },
       { label: "Habitaciones",   icon: BedDouble,       href: "/rooms",           resourceKey: "sidebar:/rooms" },
@@ -154,6 +156,7 @@ const menuSections = [
     titulo: "Operaciones",
     items: [
       { label: "Housekeeping",  icon: Brush,   href: "/housekeeping", resourceKey: "sidebar:/housekeeping" },
+      { label: "Recursos Humanos", icon: Users, href: "/rrhh", resourceKey: HR_ACCESS.view },
       { label: "Mantenimiento", icon: Wrench,  href: "/maintenance",  resourceKey: "sidebar:/maintenance" },
       { label: "Inventario",    icon: Package, href: "/inventory",    resourceKey: "sidebar:/inventory" },
       { label: "Recetas y Costos", icon: ChefHat, href: "/restaurant/recetas", resourceKey: "sidebar:/restaurant/recetas" },
@@ -246,6 +249,7 @@ function getAreaLabel(area: string): string {
 }
 
 function NotificationBell() {
+  const {hasPermission,user}=useAuth();
   const [open, setOpen] = useState(false);
   const [, navigate] = useLocation();
 
@@ -261,6 +265,7 @@ function NotificationBell() {
       return res.json();
     },
     enabled: open,
+    refetchInterval: open?30000:false,
   });
 
   const markReadMutation = useMutation({
@@ -290,6 +295,7 @@ function NotificationBell() {
       <PopoverTrigger asChild>
         <button
           className="relative p-1.5 rounded-md hover:bg-sidebar-accent transition-colors"
+          aria-label="Notificaciones"
           data-testid="button-notifications"
         >
           <Bell className="h-5 w-5 text-sidebar-foreground" />
@@ -331,6 +337,9 @@ function NotificationBell() {
                   }`}
                   onClick={() => {
                     if (!n.isRead) markReadMutation.mutate(n.id);
+                    if(n.type==='review_followup'&&canReadReviews(user?.role,hasPermission)){setOpen(false);navigate(`/reviews?review=${encodeURIComponent(n.relatedEntityId || '')}`);}
+                    const hospitalityLink=hospitalityNotificationLink(n);
+                    if(hospitalityLink){setOpen(false);navigate(hospitalityLink);}
                     if (n.type.startsWith("chatbot_")) {
                       setOpen(false);
                       navigate("/chatbot");
@@ -414,8 +423,8 @@ const SUB_COLLAPSED_KEY = "sidebar_collapsed_subgroups";
 export function AppSidebar() {
   const [location] = useLocation();
   const { user, hasPermission: roleHasPermission } = useAuth();
-  const {data:otaAccess}=useChannexAccess();
-  const hasPermission=(key:string)=>key==='sidebar:/ota-channels'?!!otaAccess?.entry:roleHasPermission(key);
+  const {data:otaAccess}=useChannexAccess({poll:true});
+  const hasPermission=(key:string)=>key==='sidebar:/ota-channels'?!!otaAccess?.entry:key==='sidebar:/reviews'?canReadReviews(user?.role,roleHasPermission):roleHasPermission(key);
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
@@ -494,7 +503,7 @@ export function AppSidebar() {
             <span className="text-xs text-muted-foreground">Sistema de Gestión</span>
           </div>
           <TurnoAlert />
-          <NotificationBell />
+          {!isCustomRole(user?.role??"")&&<NotificationBell />}
         </div>
       </SidebarHeader>
 

@@ -1,6 +1,18 @@
-import {roomAssignments, assignmentOn, historyAfterMove} from "@shared/roomAssignments";
+import { assertGroupRestoreReviewed } from "./groupReservationRestoreGuard";
+import { normalizeGroupPaymentRows, groupRetentionSummary, splitGroupRetentions, type GroupRetention, type GroupRetentionSummary } from "@shared/groupRetentions";
+import { assertRoomBatchPayment } from './groupRoomInvoiceBatch';
+import { voidReservationPaymentWithLedger } from "./reservationPaymentVoid";
+import { restaurantTablePlacement } from '@shared/restaurant-layout';
+import { lodgingOccupancy } from '@shared/lodgingOccupancy';
+import { guardGroupGuestReplacement, lockGroupAssignmentFinancialWriter } from './groupGuestReplacement';
+import {hospitalityNotificationVisibility,applyHospitalityNotificationStatus,requestHospitalityNotificationRefresh,closeHospitalityBellItem,lockHospitalityNotifications} from './hospitalityNotifications';
+import { normalizeToSpanishPaymentMethod } from "./payment-method";
+import { GROUP_CREDIT_ADVANCE_PERMISSION, parseGroupCreditAdvanceConfirmation, supportsGroupCreditAdvance, groupCreditAdvanceSummary } from "@shared/groupCreditAdvance";
+import {roomAssignments, historyAfterMove} from "@shared/roomAssignments";
+import { planningAssignmentOn } from "@shared/planning-room-occupancy";
 import {getGroupPaymentRequest} from './groupPaymentRequest';
 import {lockRoomInvoiceCollection,finishRoomInvoiceCollection} from './billing/reservationInvoiceCollection';
+import { lockPostCheckoutInvoicePayment } from "./billing/postCheckoutInvoicePayment";
 import {loadLodging,lodgingChannels,lodgingByRoomType,previousYearDate} from "./reports/lodging";
 import {withLodgingInventoryMutationLock} from './inventoryMutationLock';
 import { lockAccountTransferGroup, assertGroupAccountTransferBalance } from "./reservationAccountTransfer";
@@ -9,7 +21,7 @@ import { activeSalesRecord } from "./salesArchive";
 import { inventoryUnitCorrectionWindow } from './inventoryUnitCorrection';
 import { validateInventoryConversions } from './inventoryConversionValidation';
 import { INVENTORY_UNITS } from '@shared/inventoryUnits';
-import {breakfastEligibility} from "./stayEligibility";
+import {breakfastEligibility,inHouseEligibility} from "./stayEligibility";
 import {preparationMoveWarning} from "./housekeepingPreparation";
 import { protectInventoryItemDeactivation, requireActiveInventoryReferences } from "./inventoryLifecycle";
 import { stockUnits } from "./inventorySafety";
@@ -60,8 +72,10 @@ function parseGiftVoucherValueType(value: string): GiftVoucher["valueType"] {
 }
 
 import { eq, and, or, desc, asc, sql, ilike, count, ne, lt, gt, lte, gte, inArray, not, isNull, isNotNull, getTableColumns } from "drizzle-orm";
-import { db, pool, withDatabaseTransaction } from "./db";
-import { initializeNightlyPricing, guardPricingUpdate, mayChangePricing, withReservationFinancialLock } from "./nightlyPricingGuard";
+import { db, pool, withDatabaseTransaction, withReadOnlyDatabaseTransaction } from "./db";
+import { initializeNightlyPricing, guardPricingUpdate, mayChangePricing, withReservationFinancialLock, withFinancialScopeLock, withReservationFinancialLocks, hasFinancialScopeLock } from "./nightlyPricingGuard";
+import { groupStayTarget } from "@shared/groupStayDates";
+import { planGroupStayDates } from "./groupStayDates";
 import { archiveCancelledReservationFolio } from "./reservation-folio-lifecycle";
 import { IStorage, type AtomicGroupUpdateInput, type AtomicGroupUpdateResult } from "./storage";
 import {
@@ -809,6 +823,8 @@ export class DatabaseStorage implements IStorage {
     return (result.rowCount ?? 0) > 0;
   }
 
+  // Includes inactive records for existing reservation/account references.
+  // New selections must use searchGuests() or filter with isSelectableGuest().
   async getGuests(): Promise<Guest[]> {
     return db.select().from(guests).where(visibleGuestCondition());
   }
@@ -839,6 +855,7 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(guests).where(
       and(
         visibleGuestCondition(),
+        eq(guests.active, true),
         ...wordConditions
       )
     ).limit(20);
@@ -1212,6 +1229,7 @@ export class DatabaseStorage implements IStorage {
     excludeReservationId?: string;
     contextGroupId?: string;
     hasSpecificRoom?: boolean;
+    operationalInventoryByDate?: Record<string, number>;
     override?: boolean;
   }): Promise<GroupInventoryConflict | null> {
     const [roomRows, groupRows, blockRows, linkRows, reservationRows] = await Promise.all([
@@ -1245,6 +1263,7 @@ export class DatabaseStorage implements IStorage {
     const inventoryReservations=[...new Map([...reservationRows,...departed].map(row=>[row.id,row])).values()];
     return evaluateGroupInventory({
       roomTypeId: input.roomTypeId,
+      operationalInventoryByDate: input.operationalInventoryByDate,
       checkIn: input.checkInDate,
       checkOut: input.checkOutDate,
       operationalInventory: roomRows.filter(room => room.roomTypeId===input.roomTypeId && isOperationalInventoryRoom(room) && room.status !== "maintenance" && room.status !== "oos").length,
@@ -1322,6 +1341,12 @@ export class DatabaseStorage implements IStorage {
       await db.execute(sql`SELECT id FROM reservations WHERE id=${id} FOR UPDATE`);
       const existing = await this.getReservation(id);
       if (!existing) return undefined;
+      if (existing.status === 'cancelled' && reservation.status && reservation.status !== 'cancelled') {
+        const released = await db.execute(sql`SELECT replacement_id FROM group_assignment_releases WHERE reservation_id=${id}`);
+        if (released.rows.length) throw Object.assign(new Error('Esta asignación ya fue liberada y tiene un cupo de reemplazo en el grupo. Asigná el pasajero en ese cupo; el historial cancelado se conserva.'), { statusCode: 409 });
+        await assertGroupRestoreReviewed(id);
+      }
+      await guardGroupGuestReplacement(existing, reservation.guestId);
       delete (reservation as any).roomHistory;
       await guardPricingUpdate(existing, reservation);
       if(existing.roomHistory?.length && reservation.checkInDate && reservation.checkInDate!==existing.checkInDate)
@@ -1360,7 +1385,8 @@ export class DatabaseStorage implements IStorage {
       delete safeReservation._inventoryOverrideTentativeGroupWarning;
       const inventoryRelevant = ["roomId", "roomTypeId", "checkInDate", "checkOutDate", "status"]
         .some(key => Object.prototype.hasOwnProperty.call(safeReservation, key));
-      if (inventoryRelevant && finalRoomId && finalCheckIn && finalCheckOut) {
+      // Departure releases occupancy; it does not require availability through the contracted departure.
+      if (inventoryRelevant && finalStatus !== "checked_out" && finalRoomId && finalCheckIn && finalCheckOut) {
         const physicalFrom = (reservation as any).roomHistory?.at(-1)?.to || existing.roomHistory?.at(-1)?.to || finalCheckIn;
         const physicalConflict = await this.checkOverbooking(finalRoomId, physicalFrom, finalCheckOut, id);
         if (physicalConflict) {
@@ -1406,7 +1432,7 @@ export class DatabaseStorage implements IStorage {
     const safeData: Record<string, any> = {};
     const protectedFields = ["id", "createdAt", "reservationCode", "housekeepingBedPreparation"];
     const fkFields = ["guestId", "roomId", "roomTypeId"];
-    const validStatuses = ["tentative", "pending", "confirmed", "checked_in", "checked_out", "cancelled", "no_show"];
+    const validStatuses = ["tentative", "pending", "confirmed", "web_checkin", "checked_in", "checked_out", "cancelled", "no_show"];
     for (const [key, value] of Object.entries(reservation)) {
       if (protectedFields.includes(key)) continue;
       if (value === undefined) continue;
@@ -1535,8 +1561,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createCharge(charge: InsertCharge): Promise<Charge> {
-    const [created] = await db.insert(charges).values(charge as any).returning();
-    return created;
+    return withDatabaseTransaction(async () => {
+      await lockGroupAssignmentFinancialWriter(charge.reservationId);
+      const [created] = await db.insert(charges).values(charge as any).returning();
+      return created;
+    });
   }
 
   async updateCharge(id: string, charge: Partial<InsertCharge>): Promise<Charge | undefined> {
@@ -1631,8 +1660,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createPayment(payment: InsertPayment): Promise<Payment> {
-    const [created] = await db.insert(payments).values(payment as any).returning();
-    return created;
+    return withDatabaseTransaction(async () => {
+      await lockGroupAssignmentFinancialWriter(payment.reservationId);
+      const [created] = await db.insert(payments).values(payment as any).returning();
+      return created;
+    });
   }
 
   async getReservationPaymentRequest(request: ReservationPaymentRequest): Promise<Payment | undefined> {
@@ -1649,165 +1681,13 @@ export class DatabaseStorage implements IStorage {
    * idempotency gate.
    */
   async voidReservationPaymentAtomic(paymentId: string, operator: string, reason: string): Promise<{ alreadyVoided: boolean; paymentId: string }> {
-    return db.transaction(async (tx) => {
-      // Shift lock comes first, matching closeShift/payment creation. The
-      // payment/event are re-read only after the owning shift is stable.
-      await tx.execute(sql`
-        SELECT cs.id FROM cash_shifts cs
-        JOIN cash_movements cm ON cm.shift_id = cs.id
-        WHERE cm.payment_id = ${paymentId}
-        ORDER BY cs.id FOR UPDATE OF cs
-      `);
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`reservation-payment-void:${paymentId}`}))`);
-      const paymentResult = await tx.execute(sql`SELECT * FROM payments WHERE id = ${paymentId} FOR UPDATE`);
-      const payment = paymentResult.rows[0] as any;
-      if (!payment) throw Object.assign(new Error("Pago no encontrado"), { statusCode: 404 });
-      const classification = classifyReservationPaymentMethod(payment.method);
-      const linked = await tx.execute(sql`
-        SELECT * FROM cash_movements WHERE payment_id = ${paymentId} FOR UPDATE
-      `);
-      if (payment.status === "anulado") {
-        return { alreadyVoided: true, paymentId };
-      }
-      const informational = classification.informational;
-      if (informational) {
-        const activeInfo = (linked.rows as any[]).filter((m) => m.movement_type === "informational" && !m.anulado);
-        if (!activeInfo.length) {
-          throw Object.assign(new Error("La liquidación no monetaria no tiene movimiento informativo activo"), { statusCode: 409 });
-        }
-        if (classification.method === "current_account") {
-          const durableReferences = new Set<string>();
-          if (payment.reference) durableReferences.add(String(payment.reference));
-          if (payment.invoice_ref) {
-            durableReferences.add(String(payment.invoice_ref));
-            try {
-              const invoice = JSON.parse(payment.invoice_ref);
-              if (invoice.reference) durableReferences.add(String(invoice.reference));
-              if (invoice.tipoComprobante && invoice.puntoVenta != null && invoice.numero != null) {
-                durableReferences.add(`${invoice.tipoComprobante}-${String(invoice.puntoVenta).padStart(4, "0")}-${String(invoice.numero).padStart(8, "0")}`);
-              }
-            } catch {
-              throw Object.assign(new Error("La referencia de factura del pago CC es inválida"), { statusCode: 409 });
-            }
-          }
-          if (!durableReferences.size) {
-            throw Object.assign(new Error("El pago CC no tiene referencia documental durable"), { statusCode: 409 });
-          }
-          const refs = Array.from(durableReferences);
-          const cargo = await tx.execute(sql`
-            SELECT * FROM account_movements
-            WHERE reservation_id = ${payment.reservation_id} AND type = 'cargo'
-              AND amount::numeric = ${payment.amount}::numeric
-              AND reference IN (${sql.join(refs.map((reference) => sql`${reference}`), sql`, `)})
-            FOR UPDATE
-          `);
-          if (cargo.rows.length !== 1) {
-            throw Object.assign(new Error("El cargo CC exacto no existe o no es unívoco"), { statusCode: 409 });
-          }
-          const c = cargo.rows[0] as any;
-          const voidReference = `void:${paymentId}`;
-          const reversal = await tx.execute(sql`
-            SELECT id FROM account_movements
-            WHERE entity_type = ${c.entity_type} AND entity_id = ${c.entity_id}
-              AND reference = ${voidReference} FOR UPDATE
-          `);
-          if (!reversal.rows.length) {
-            await tx.execute(sql`
-              INSERT INTO account_movements
-                (entity_type, entity_id, date, type, description, amount, reservation_id,
-                 reference, payment_method, created_by)
-              VALUES (${c.entity_type}, ${c.entity_id}, CURRENT_DATE, 'ajuste',
-                ${`Anulación cargo CC — ${reason}`}, (-${c.amount}::numeric),
-                ${payment.reservation_id}, ${voidReference}, 'current_account', ${operator})
-            `);
-          }
-        }
-        await tx.execute(sql`
-          UPDATE cash_movements
-          SET anulado = true, motivo_anulacion = ${reason}, anulado_por = ${operator}, anulado_at = NOW()
-          WHERE payment_id = ${paymentId} AND movement_type = 'informational' AND anulado = false
-        `);
-        for (const event of activeInfo) {
-          const shift = await tx.execute(sql`SELECT status FROM cash_shifts WHERE id = ${event.shift_id} FOR UPDATE`);
-          if ((shift.rows[0] as any)?.status === "closed") {
-            await tx.execute(sql`
-              UPDATE cash_closing_summaries SET
-                total_current_account = GREATEST(0, COALESCE(total_current_account, 0) - CASE WHEN ${classification.method} = 'current_account' THEN ${event.amount}::numeric ELSE 0 END),
-                total_voucher = GREATEST(0, COALESCE(total_voucher, 0) - CASE WHEN ${classification.method} = 'voucher' THEN ${event.amount}::numeric ELSE 0 END),
-                non_cash_settlements_total = GREATEST(0, COALESCE(non_cash_settlements_total, 0) - ${event.amount}::numeric),
-                non_cash_settlements_count = GREATEST(0, COALESCE(non_cash_settlements_count, 0) - 1)
-              WHERE shift_id = ${event.shift_id}
-            `);
-          }
-        }
-      } else {
-        // Existing physical-cash behavior: preserve a linked expense reversal.
-        const activeIncome = (linked.rows as any[]).find((m) => m.movement_type === "income" && !m.anulado);
-        if (activeIncome) {
-          await tx.insert(cashMovements).values({
-            id: randomUUID(), shiftId: activeIncome.shift_id, area: activeIncome.area,
-            sourceType: "payment_void", sourceId: paymentId,
-            sourceLabel: `Anulación pago ${payment.method}`, paymentMethod: classification.method,
-            amount: payment.amount, movementType: "expense", registeredBy: operator,
-            paymentId,
-          } as any);
-        }
-      }
-      const folio = await tx.execute(sql`
-        SELECT id FROM folios WHERE entity_type = 'reservation' AND entity_id = ${payment.reservation_id}
-        LIMIT 1 FOR UPDATE
-      `);
-      if (folio.rows[0]) {
-        const originalFolioPayment = await tx.execute(sql`
-          SELECT id FROM folio_movements
-          WHERE folio_id = ${(folio.rows[0] as any).id}
-            AND type = 'payment'
-            AND source_type = 'payment'
-            AND source_id = ${paymentId}
-          LIMIT 2 FOR UPDATE
-        `);
-        if (originalFolioPayment.rows.length !== 1) {
-          throw Object.assign(new Error("El movimiento de pago original del folio no existe o no es unívoco"), { statusCode: 409 });
-        }
-        const originalFolioMovementId = (originalFolioPayment.rows[0] as any).id;
-        const existingVoid = await tx.execute(sql`
-          SELECT id FROM folio_movements
-          WHERE folio_id = ${(folio.rows[0] as any).id} AND type = 'void'
-            AND voided_movement_id = ${originalFolioMovementId} FOR UPDATE
-        `);
-        if (!existingVoid.rows.length) {
-          await tx.execute(sql`
-            INSERT INTO folio_movements
-              (folio_id, type, amount, description, voided_movement_id, void_reason, registered_by)
-            VALUES (${(folio.rows[0] as any).id}, 'void', ${(-Number(payment.amount)).toFixed(2)},
-              ${`Anulación pago — ${reason}`}, ${originalFolioMovementId}, ${reason}, ${operator})
-          `);
-        }
-        await tx.execute(sql`
-          UPDATE folios f SET
-            total_charges = COALESCE((SELECT SUM(amount::numeric) FROM folio_movements
-              WHERE folio_id = f.id AND type IN ('charge','transfer_in')), 0),
-            total_payments = COALESCE((SELECT SUM(amount::numeric) FROM folio_movements
-              WHERE folio_id = f.id AND type IN ('payment','advance','discount','transfer_out','void')), 0)
-          WHERE f.id = ${(folio.rows[0] as any).id}
-        `);
-        await tx.execute(sql`
-          UPDATE folios SET balance = total_charges::numeric - total_payments::numeric
-          WHERE id = ${(folio.rows[0] as any).id}
-        `);
-      }
-      await tx.execute(sql`
-        UPDATE payments SET status = 'anulado', anulado_por = ${operator},
-          motivo_anulacion = ${reason}, anulado_at = NOW()
-        WHERE id = ${paymentId} AND status IS DISTINCT FROM 'anulado'
-      `);
-      return { alreadyVoided: false, paymentId };
-    });
+    return db.transaction(tx => voidReservationPaymentWithLedger(tx, paymentId, operator, reason));
   }
 
   async createReservationPaymentWithLedger(input: {
     paymentRequest?: ReservationPaymentRequest;
     expectedReservationStatus?: string;
+    postCheckoutInvoiceId?: number;
     invoiceCollection?: {invoiceId:number;acknowledgeUnassignedAdvance:boolean;userId?:string};
     payment: Omit<InsertPayment, "method"> & { method: string };
     sourceLabel: string;
@@ -1906,6 +1786,10 @@ export class DatabaseStorage implements IStorage {
         if ((current.rows[0] as any)?.status !== input.expectedReservationStatus) {
           throw Object.assign(new Error("La estadía cambió mientras se preparaba el pago. Actualizá el folio antes de continuar."), { statusCode: 409 });
         }
+      }
+      if (input.postCheckoutInvoiceId !== undefined) {
+        if (!input.paymentRequest) throw Object.assign(new Error("El cobro necesita una clave de operación."), { statusCode: 400 });
+        await lockPostCheckoutInvoicePayment(tx, input.payment.reservationId, input.postCheckoutInvoiceId, canonicalAmount);
       }
       // A payment can be retried after the payment/folio/account transaction
       // committed but before its Caja event was observed. Serialize this
@@ -2353,14 +2237,14 @@ export class DatabaseStorage implements IStorage {
     const breakfastsTomorrow = Number((tonightRows.rows[0] as any)?.pax ?? 0);
     const roomsTonight = Number((tonightRows.rows[0] as any)?.rooms_count ?? 0);
 
-    // Personas in house = sum(numberOfGuests) de reservas checked_in activas hoy
+    // Presence lasts until actual check-out, including today's/overdue departures.
+    // Companions are already part of declared pax; use the greater known count.
     const inHouseRows = await db.execute(sql`
-      SELECT COALESCE(SUM(r.number_of_guests), 0) AS pax
+      SELECT COALESCE(SUM(GREATEST(COALESCE(r.number_of_guests,1),1+
+        (SELECT COUNT(*)::int FROM reservation_companions c WHERE c.reservation_id=r.id))),0) AS pax
       FROM reservations r
       JOIN rooms rm ON rm.id = r.room_id
-      WHERE r.check_in_date <= ${today}
-        AND r.check_out_date > ${today}
-        AND r.status = 'checked_in'
+      WHERE ${inHouseEligibility(today,today)}
         AND (rm.is_virtual IS NULL OR rm.is_virtual = false)
     `);
     const inHouseGuests = Number((inHouseRows.rows[0] as any)?.pax ?? 0);
@@ -2481,7 +2365,7 @@ export class DatabaseStorage implements IStorage {
           movedFromRoomNumber: (res as any).movedFromRoomNumber ?? null,
           color: (res as any).color ?? null,
           numberOfGuests: res.numberOfGuests ?? null,
-          bedTypeName: res.bedTypeId ? (bedTypeMap.get(res.bedTypeId) ?? null) : null,
+          bedTypeName: res.bedTypeId ? (bedTypeMap.get(res.bedTypeId) ?? null) : res.otaRoomDetails?.bedRequest ? "Pedido de camas del canal: confirmar preparación" : null,
         };
       }
     }
@@ -2495,18 +2379,30 @@ export class DatabaseStorage implements IStorage {
       maintenanceBlocksByRoom.get(blk.roomId)!.push({ blockFrom: blk.blockFrom, blockTo: blk.blockTo, id: blk.id });
     }
 
+    const todayStr = getArgentinaToday();
+    const planningAssignments = new Map<string, Map<string, typeof allReservations>>();
+    for (const reservation of allReservations) {
+      for (const day of days) {
+        const span = planningAssignmentOn(reservation, day, todayStr);
+        if (!span) continue;
+        let byDay = planningAssignments.get(span.roomId);
+        if (!byDay) planningAssignments.set(span.roomId, byDay = new Map());
+        const rows = byDay.get(day) || [];
+        rows.push(reservation);
+        byDay.set(day, rows);
+      }
+    }
     for (const room of allRooms) {
       occupancy[room.id] = [];
       cellReservations[room.id] = {};
       cellGroupBlocks[room.id] = {};
 
-      const todayStr = getArgentinaToday();
       const roomBlocks = maintenanceBlocksByRoom.get(room.id) || [];
 
       for (const day of days) {
         // Only block cells when there is a date-range maintenance block (created from Maintenance module)
         // Rooms with status "maintenance" from Housekeeping show the wrench icon but are NOT blocked
-        const matchingReservations = allReservations.filter(r => assignmentOn(r,day)?.roomId === room.id);
+        const matchingReservations = planningAssignments.get(room.id)?.get(day) || [];
         const reservation = matchingReservations.find(r => !["checked_out", "no_show"].includes(r.status)) || matchingReservations[0];
         const isBlockedForDay = roomBlocks.some(b => day >= b.blockFrom && day <= b.blockTo);
         // A later maintenance block must not hide a reservation already stored.
@@ -2550,6 +2446,7 @@ export class DatabaseStorage implements IStorage {
         if (nextDay) {
           const earlyRes = allReservations.find(r =>
             r.roomId === room.id &&
+            !["checked_out", "cancelled", "no_show"].includes(r.status) &&
             r.checkInDate === nextDay &&
             !!r.earlyCheckIn
           );
@@ -2562,6 +2459,7 @@ export class DatabaseStorage implements IStorage {
 
         const lateRes = allReservations.find(r =>
           r.roomId === room.id &&
+          !["checked_out", "cancelled", "no_show"].includes(r.status) &&
           r.checkOutDate === day &&
           !!r.lateCheckOut
         );
@@ -2749,12 +2647,14 @@ export class DatabaseStorage implements IStorage {
       roomTypeId: roomType.id,
       checkInDate: log.checkInDate,
       checkOutDate: log.checkOutDate,
+      hasSpecificRoom: true,
+      override: overrideTentativeGroupWarning,
     });
     if (inventoryConflict?.code === "GROUP_BLOCK_SHORTAGE" ||
         (inventoryConflict?.code === "GROUP_BLOCK_WARNING" && !overrideTentativeGroupWarning)) {
       const canOverride = inventoryConflict.code === "GROUP_BLOCK_WARNING";
       const error = canOverride
-        ? "La reserva OTA consume disponibilidad comprometida para un grupo tentativo."
+        ? "La reserva OTA consume cupos de grupos pendientes de asignar."
         : "La reserva OTA excede el inventario comprometido para grupos confirmados.";
       throw Object.assign(new Error(error), {
         statusCode: 409,
@@ -2763,6 +2663,7 @@ export class DatabaseStorage implements IStorage {
     }
 
     const reservation = await this.createReservation({
+      _inventoryOverrideTentativeGroupWarning: overrideTentativeGroupWarning,
       reservationCode: this.generateReservationCode(),
       guestId: guest.id,
       roomTypeId: roomType.id,
@@ -2784,7 +2685,7 @@ export class DatabaseStorage implements IStorage {
       notes: `Reserva importada de ${channel.name}`,
       createdAt: new Date(),
       lastModifiedBy: null,
-    });
+    } as any);
 
     await this.updateOTAReservationLog(logId, {
       status: "synced",
@@ -2890,7 +2791,13 @@ export class DatabaseStorage implements IStorage {
 
     const totalRooms = blocks.reduce((sum, b) => sum + b.quantity, 0);
     const assignedRooms = reservationsList.filter(r => r.status !== "cancelled" && r.status !== "checked_out").length;
-    return { ...group, blocks, reservations: reservationsList, totalRooms, assignedRooms };
+    const reservationBlockIds: Record<string,string|null> = {};
+    const conflictingReservationBlockIds: string[] = [];
+    for (const link of links) {
+      if (link.reservationId in reservationBlockIds && reservationBlockIds[link.reservationId] !== (link.blockId || null)) conflictingReservationBlockIds.push(link.reservationId);
+      else reservationBlockIds[link.reservationId] = link.blockId || null;
+    }
+    return { ...group, blocks, reservations: reservationsList, totalRooms, assignedRooms, reservationBlockIds, conflictingReservationBlockIds };
   }
 
   async createGroup(group: InsertGroup): Promise<Group> {
@@ -2901,7 +2808,10 @@ export class DatabaseStorage implements IStorage {
   async updateGroupAtomic(id: string, input: AtomicGroupUpdateInput): Promise<AtomicGroupUpdateResult | undefined> {
     const reassignment = input.roomReassignments || {};
     const override = input.overrideTentativeGroupWarning === true;
-    return db.transaction(async (tx) => {
+    return withFinancialScopeLock(`group-invoice:${id}`, async () => {
+      const owners = await db.select().from(groupReservationLinks).where(eq(groupReservationLinks.groupId, id));
+      const unlocked = owners.map(l => l.reservationId).filter(id => !hasFinancialScopeLock(`folio-invoice:${id}`));
+      return withReservationFinancialLocks(unlocked, () => db.transaction(async (tx) => {
       // This lock is deliberately transaction-scoped: every inventory mutation
       // (including room moves made by the group editor) serializes here.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('lodging-inventory-mutations'))`);
@@ -2921,6 +2831,13 @@ export class DatabaseStorage implements IStorage {
       if (datesChanged && linked.some(row => row.status === "checked_in")) {
         throw Object.assign(new Error("No se pueden cambiar las fechas mientras hay huéspedes en casa."), { statusCode: 409 });
       }
+      const ownBlocks = await tx.select().from(groupRoomBlocks).where(eq(groupRoomBlocks.groupId, id));
+      const stayDates = new Map(linked.map(row => {
+        const link = links.find(l => l.reservationId === row.id);
+        const block = ownBlocks.find(b => b.id === link?.blockId);
+        return [row.id, datesChanged ? groupStayTarget(before, { checkInDate: nextCheckIn, checkOutDate: nextCheckOut }, row, block).dates
+          : { checkInDate: row.checkInDate, checkOutDate: row.checkOutDate }];
+      }));
 
       const targets = Object.entries(reassignment).filter(([, roomId]) => !!roomId) as Array<[string, string]>;
       if (new Set(targets.map(([, roomId]) => roomId)).size !== targets.length) {
@@ -2960,11 +2877,24 @@ export class DatabaseStorage implements IStorage {
       for (const row of active) {
         const roomId = finalRoomByReservation.get(row.id);
         if (!roomId) continue;
+        const dates = stayDates.get(row.id)!;
         const conflict = allOnRooms.some(other => other.id !== row.id
           && other.roomId === roomId && !reservationIds.includes(other.id)
           && !["cancelled", "checked_out", "no_show"].includes(other.status)
-          && other.checkInDate < nextCheckOut && other.checkOutDate > nextCheckIn);
+          && other.checkInDate < dates.checkOutDate && other.checkOutDate > dates.checkInDate);
         if (conflict) throw Object.assign(new Error(`La habitación destino ya no está disponible en esas fechas.`), { statusCode: 409 });
+      }
+      const finalRoomIds = [...new Set(finalRooms as string[])];
+      if (datesChanged && finalRoomIds.length) {
+        const assignedRooms = await tx.select().from(rooms).where(inArray(rooms.id, finalRoomIds));
+        if (assignedRooms.some(room => !isOperationalInventoryRoom(room) || ["maintenance", "oos"].includes(room.status)))
+          throw Object.assign(new Error("Una habitación asignada ya no está habilitada. Elegí una alternativa antes de cambiar fechas."), { statusCode: 409 });
+      }
+      const unavailable = finalRoomIds.length ? await tx.select().from(maintenanceBlocks).where(inArray(maintenanceBlocks.roomId, finalRoomIds)) : [];
+      for (const row of active) {
+        const dates = stayDates.get(row.id)!;
+        if (unavailable.some(block => block.roomId === finalRoomByReservation.get(row.id) && block.blockFrom < dates.checkOutDate && block.blockTo > dates.checkInDate))
+          throw Object.assign(new Error("La habitación tiene un bloqueo de mantenimiento en las nuevas fechas."), { statusCode: 409 });
       }
 
       // Validate group inventory from the same transaction snapshot.
@@ -2997,7 +2927,7 @@ export class DatabaseStorage implements IStorage {
           groups: allGroups.map(group => group.id === id ? { ...group, checkInDate: nextCheckIn, checkOutDate: nextCheckOut, status: String(input.patch.status || group.status) } : group) as any,
           blocks,
           reservations: allReservations.map(row => ({
-            ...row,
+            ...row, ...(stayDates.get(row.id) || {}), roomId: finalRoomByReservation.get(row.id) || row.roomId,
             status: isCancellingGroup && reservationIds.includes(row.id) ? "cancelled" : row.status,
             groupId: groupByReservation.get(row.id),
           })) as any,
@@ -3011,6 +2941,18 @@ export class DatabaseStorage implements IStorage {
         }
       }
 
+      let datePlan: Awaited<ReturnType<typeof planGroupStayDates>> | undefined;
+      if (datesChanged) {
+        if (!input.dateChangeConfirmation || !/^[a-f0-9]{64}$/.test(input.dateChangeConfirmation.fingerprint))
+          throw Object.assign(new Error("Revisá y confirmá la vista previa de noches e importes antes de cambiar fechas."), { statusCode: 409, response: { error: "Revisá y confirmá la vista previa de noches e importes antes de cambiar fechas.", code: "GROUP_DATE_PREVIEW_REQUIRED" } });
+        datePlan = await planGroupStayDates(tx, { group: before, linked, links, blocks: ownBlocks }, {
+          checkInDate: nextCheckIn, checkOutDate: nextCheckOut, status: input.patch.status || before.status,
+          roomReassignments: reassignment, addedRates: input.dateChangeConfirmation.addedRates,
+        });
+        if (!datePlan.preview.canConfirm || datePlan.preview.fingerprint !== input.dateChangeConfirmation.fingerprint)
+          throw Object.assign(new Error("La cuenta, las fechas o las tarifas cambiaron. Volvé a revisar la vista previa antes de guardar."), { statusCode: 409, response: { error: "La cuenta, las fechas o las tarifas cambiaron. Volvé a revisar la vista previa antes de guardar.", code: "GROUP_DATE_PREVIEW_STALE" } });
+      }
+
       const safePatch: Record<string, unknown> = { ...input.patch };
       delete (safePatch as any)._inventoryOverrideTentativeGroupWarning;
       delete (safePatch as any).id;
@@ -3021,17 +2963,17 @@ export class DatabaseStorage implements IStorage {
       if (input.failAfterFirstWrite) throw new Error("test-only atomic group failure");
       let propagatedCount = 0;
       for (const row of linked) {
-        if (["cancelled", "checked_out"].includes(row.status)) continue;
+        if (["cancelled", "checked_out", "no_show"].includes(row.status)) continue;
         const patch: Record<string, unknown> = {};
-        if (datesChanged && row.status !== "checked_in") {
-          patch.checkInDate = nextCheckIn; patch.checkOutDate = nextCheckOut;
-        }
+        if (datePlan?.patches.has(row.id)) Object.assign(patch, datePlan.patches.get(row.id), { lastModifiedBy: input.actor?.id || row.lastModifiedBy });
         if (reassignment[row.id]) {
           patch.roomId = reassignment[row.id]; patch.roomTypeId = roomsById.get(reassignment[row.id]!)!.roomTypeId;
         }
         if (String(input.patch.status) === "cancelled") patch.status = "cancelled";
         if (Object.keys(patch).length) {
           await tx.update(reservations).set(patch as any).where(eq(reservations.id, row.id));
+          if (datePlan?.patches.has(row.id)) await tx.execute(sql`INSERT INTO reservation_changelog(reservation_id,operador,tipo,descripcion)
+            VALUES(${row.id},${input.actor?.name || 'Sistema'},'fechas',${`Reprogramación grupal confirmada: ${row.checkInDate} → ${row.checkOutDate} ($${row.totalRoomAmount}) a ${patch.checkInDate} → ${patch.checkOutDate} ($${patch.totalRoomAmount}). Noches y precios actualizados juntos; cobros conservados.`})`);
           if (patch.status === "cancelled") await archiveCancelledReservationFolio(row.id, "Cancelación de grupo", tx);
           propagatedCount++; writes++;
         }
@@ -3051,7 +2993,12 @@ export class DatabaseStorage implements IStorage {
       if (input.patch.name !== undefined) {
         await tx.update(guests).set({ firstName: String(input.patch.name), lastName: "" }).where(eq(guests.codigo, `GROUP-${id}`));
       }
+      if (datePlan) await tx.execute(sql`INSERT INTO audit_logs(user_id,user_name,action,module,entity_type,entity_id,description,details,timestamp)
+        VALUES(${input.actor?.id || null},${input.actor?.name || 'Sistema'},'update','groups','group',${id},'Fechas, noches y precios grupales actualizados tras confirmar vista previa',
+        ${JSON.stringify({ fingerprint: datePlan.preview.fingerprint, before: { checkInDate: before.checkInDate, checkOutDate: before.checkOutDate }, preview: datePlan.preview,
+          reservations: linked.filter(r => datePlan!.patches.has(r.id)).map(r => ({ id: r.id, before: { checkInDate: r.checkInDate, checkOutDate: r.checkOutDate, nights: r.nights, totalRoomAmount: r.totalRoomAmount, baseRatePerNight: r.baseRatePerNight, finalRatePerNight: r.finalRatePerNight, discountType: r.discountType, discountValue: r.discountValue, pricingScheme: r.pricingScheme, nightlyPricing: r.nightlyPricing, pricingRevision: r.pricingRevision }, after: datePlan!.patches.get(r.id) })) })},now())`);
       return { ...updated, propagatedCount };
+      }));
     });
   }
 
@@ -3064,6 +3011,8 @@ export class DatabaseStorage implements IStorage {
     }
     if (Object.keys(safeData).length === 0) return undefined;
     const current = await this.getGroup(id);
+    if (current && ((safeData.checkInDate !== undefined && safeData.checkInDate !== current.checkInDate) || (safeData.checkOutDate !== undefined && safeData.checkOutDate !== current.checkOutDate)))
+      throw Object.assign(new Error("Usá Editar grupo y confirmá la vista previa de noches e importes para cambiar fechas."), { statusCode: 409 });
     if (current && (safeData.status !== undefined || safeData.checkInDate !== undefined || safeData.checkOutDate !== undefined)) {
       const nextStatus = safeData.status || current.status;
       if (["confirmed", "inhouse"].includes(nextStatus)) {
@@ -3226,6 +3175,8 @@ export class DatabaseStorage implements IStorage {
       ratePlanId?: string | null;
       guestId?: string | null;
       canonicalRoomTypeId?: string;
+      blockId?: string;
+      overrideTentativeGroupWarning?: boolean;
     }
   ): Promise<Reservation | undefined> {
     const [group] = await db.select().from(groups).where(eq(groups.id, groupId));
@@ -3233,16 +3184,32 @@ export class DatabaseStorage implements IStorage {
 
     const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) return undefined;
+    if (!isOperationalInventoryRoom(room) || ["maintenance", "oos"].includes(room.status)) {
+      const error = "La habitación no está habilitada para asignaciones.";
+      throw Object.assign(new Error(error), { statusCode: 409, response: { error, code: "PHYSICAL_ROOM_UNAVAILABLE", canOverride: false } });
+    }
     if (options?.canonicalRoomTypeId && room.roomTypeId !== options.canonicalRoomTypeId) {
       throw new Error("La habitación no corresponde al tipo del bloque");
     }
 
     const blocks = await this.getGroupBlocks(groupId);
     const canonicalRoomTypeId = options?.canonicalRoomTypeId || room.roomTypeId;
-    const matchingBlock = blocks.find(b => b.roomTypeId === canonicalRoomTypeId);
+    const sameTypeBlocks=blocks.filter(b=>b.roomTypeId===canonicalRoomTypeId);
+    const datedMatches=sameTypeBlocks.filter(b=>(!options?.checkInDate || (b.blockCheckInDate||group.checkInDate)<=options.checkInDate) && (!options?.checkOutDate || (b.blockCheckOutDate||group.checkOutDate)>=options.checkOutDate));
+    const matchingBlock = options?.blockId ? sameTypeBlocks.find(b=>b.id===options.blockId) : datedMatches[0];
+    if(options?.blockId && !matchingBlock)throw new Error('El bloque no pertenece a este grupo y categoría.');
 
     const checkInDate = options?.checkInDate || matchingBlock?.blockCheckInDate || group.checkInDate;
     const checkOutDate = options?.checkOutDate || matchingBlock?.blockCheckOutDate || group.checkOutDate;
+    if(options?.blockId && matchingBlock) {
+      const {summarizeGroupBlocks,compatibleGroupBlocks}=await import('@shared/groupBlockAssignments');
+      const detail=(await this.getGroup(groupId))!;
+      const candidate={id:'new',status:'confirmed',roomTypeId:canonicalRoomTypeId,checkInDate,checkOutDate};
+      if(!compatibleGroupBlocks(detail,candidate,false).some(b=>b.id===matchingBlock.id))throw new Error('Las fechas no corresponden al bloque elegido.');
+      const summary=summarizeGroupBlocks(detail).byBlock[matchingBlock.id];
+      if(summary.reviewReservationIds.length)throw new Error('Hay asignaciones por revisar en este bloque antes de agregar otra habitación.');
+      if(summary.reservations.length>=matchingBlock.quantity)throw new Error('El bloque elegido ya tiene todos sus cupos asignados.');
+    }
     const agreedRate = options?.agreedRate || matchingBlock?.agreedRate || "0";
     const ratePlanId = options?.ratePlanId !== undefined ? options.ratePlanId : (matchingBlock?.ratePlanId || null);
 
@@ -3260,9 +3227,12 @@ export class DatabaseStorage implements IStorage {
       checkInDate,
       checkOutDate,
       contextGroupId: groupId,
+      hasSpecificRoom: true,
+      override: options?.overrideTentativeGroupWarning === true,
     });
-    if (inventoryConflict && inventoryConflict.code === "GROUP_BLOCK_SHORTAGE") {
-      throw Object.assign(new Error("El bloque grupal excede el inventario operativo"), { statusCode: 409 });
+    if (inventoryConflict && !(inventoryConflict.code === "GROUP_BLOCK_WARNING" && options?.overrideTentativeGroupWarning)) {
+      const error = "La asignación consume cupos de grupos pendientes de asignar.";
+      throw Object.assign(new Error(error), { statusCode: 409, response: { error, code: inventoryConflict.code, warning: inventoryConflict, canOverride: inventoryConflict.canOverride } });
     }
 
     let guest: Guest | undefined;
@@ -3278,6 +3248,7 @@ export class DatabaseStorage implements IStorage {
 
     const reservation = await this.createReservation({
       _inventoryContextGroupId: groupId,
+      _inventoryOverrideTentativeGroupWarning: options?.overrideTentativeGroupWarning === true,
       reservationCode: `G${group.groupCode}-${room.roomNumber}`,
       guestId: guest.id,
       roomTypeId: canonicalRoomTypeId,
@@ -3304,6 +3275,7 @@ export class DatabaseStorage implements IStorage {
     await this.createGroupReservationLink({
       groupId,
       reservationId: reservation.id,
+      blockId: options?.blockId || (datedMatches.length===1 ? matchingBlock?.id : null) || null,
     });
 
     return reservation;
@@ -3336,10 +3308,12 @@ export class DatabaseStorage implements IStorage {
    * payments are traceable allocations and must never be added again to a total.
    */
   async recordGroupPayment(input: {
+    roomInvoiceBatchId?: string;
+    creditAdvanceAuthorization?: import("@shared/groupCreditAdvance").GroupCreditAdvanceConfirmation & { userId: string };
     paymentRequest?: import("./reservationPaymentRequest").ReservationPaymentRequest;
     groupId: string;
     destination: GroupPaymentDestination;
-    paymentRows: Array<{ method: string; amount: string; reference?: string; retention?: { tipo: string; monto: number } | null }>;
+    paymentRows: Array<{ method: string; amount: string; reference?: string; retention?: GroupRetentionSummary | null; retentions?: GroupRetention[] }>;
     date: string;
     reference?: string | null;
     distribution: string;
@@ -3362,6 +3336,7 @@ export class DatabaseStorage implements IStorage {
     closeReservationIds?: string[];
   }): Promise<{ groupPayment: GroupPayment; reservationPayments: Payment[]; closedReservations?: { processed: number; checkedIn: number; confirmed: number } }> {
     assertFinancialSchemaReady();
+    input = { ...input, paymentRows: normalizeGroupPaymentRows(input.paymentRows) };
     const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
     const cents = (value: number | string) => Math.round((parseFloat(String(value)) || 0) * 100);
     const splitAcrossCapacities = (total: number, capacities: number[]) => {
@@ -3390,6 +3365,32 @@ export class DatabaseStorage implements IStorage {
         SELECT id, name FROM groups WHERE id = ${input.groupId} FOR UPDATE
       `);
       if (!lock.rows[0]) throw Object.assign(new Error("Grupo no encontrado"), { statusCode: 404 });
+      await assertRoomBatchPayment(tx,input.roomInvoiceBatchId,input.groupId,input.paymentRequest);
+
+      let creditAdvanceAudit: Record<string, unknown> | undefined;
+      let creditAdvanceActor: { id: string; username: string } | undefined;
+      if (input.creditAdvanceAuthorization) {
+        const confirmation = parseGroupCreditAdvanceConfirmation(input.creditAdvanceAuthorization);
+        const actor = await tx.execute(sql`
+          SELECT u.id, u.username FROM system_users u
+          JOIN role_permissions rp ON rp.role = u.role AND rp.resource_key = ${GROUP_CREDIT_ADVANCE_PERMISSION}
+          WHERE u.id = ${input.creditAdvanceAuthorization.userId} AND u.is_active = 'true'
+          FOR SHARE OF u
+        `);
+        creditAdvanceActor = actor.rows[0] as any;
+        if (!creditAdvanceActor) throw Object.assign(new Error("No tenés permiso para aceptar anticipos superiores al saldo del grupo."), { statusCode: 403 });
+        if (input.destination !== "master_folio" || !["none", "sin_comprobante"].includes(input.receiptType || "")
+          || input.invoiceData || input.closeReservationIds?.length
+          || !supportsGroupCreditAdvance(input.paymentRows.map(row => ({ ...row, method: normalizeToSpanishPaymentMethod(row.method) })))) {
+          throw invalid("El saldo a favor requiere un Anticipo al Folio Maestro, sin cierre de habitaciones ni retenciones, con efectivo, transferencia o tarjeta.");
+        }
+        // Never reserve some instruments for group charges while declaring the
+        // rest reusable. The whole receipt remains explicitly unassigned.
+        if (Object.keys(input.distributionDetail || {}).some(key => key !== "__unassigned__")) {
+          throw invalid("El anticipo con saldo a favor debe quedar sin asignar a habitaciones.");
+        }
+        input = { ...input, creditAdvanceAuthorization: { ...confirmation, userId: creditAdvanceActor!.id } };
+      }
 
       let linkedInvoice: any = null;
       if (input.invoiceData) {
@@ -3466,7 +3467,7 @@ export class DatabaseStorage implements IStorage {
         }
       }
 
-      const rows = input.paymentRows.filter((row) => cents(row.amount) > 0);
+      const rows = input.paymentRows.filter((row) => cents(row.amount) + cents(row.retention?.monto || 0) > 0);
       if (input.concepts != null && !Array.isArray(input.concepts)) {
         throw invalid("Los conceptos del cobro deben ser una lista válida.");
       }
@@ -3709,8 +3710,23 @@ export class DatabaseStorage implements IStorage {
         const scopedDirectCents = cents(totals.direct_all_paid);
         const totalReceivedCents = cents(totals.master_parent_paid) + scopedDirectCents;
         const availableCents = masterTotalCents - totalReceivedCents;
-        if (receivedCents > availableCents) {
-          throw invalid(`El cobro supera el saldo disponible del Folio Maestro de $${Math.max(0, availableCents) / 100}.`);
+        if (input.creditAdvanceAuthorization) {
+          if (input.creditAdvanceAuthorization.expectedBalanceCents !== availableCents) {
+            throw Object.assign(new Error("El saldo del grupo cambió. Actualizá el Folio Maestro y volvé a confirmar el anticipo y su saldo a favor."), { statusCode: 409 });
+          }
+          if (receivedCents <= availableCents) throw invalid("Este cobro no supera el saldo; registralo como un anticipo habitual.");
+          if (cents(input.distributionDetail.__unassigned__ || 0) !== receivedCents) {
+            throw invalid("El anticipo completo debe quedar sin asignar a habitaciones.");
+          }
+          creditAdvanceAudit = {
+            reason: input.creditAdvanceAuthorization.reason,
+            balanceBeforeCents: availableCents, receivedCents,
+            balanceAfterCents: availableCents - receivedCents,
+            ...groupCreditAdvanceSummary(availableCents, receivedCents),
+            unassignedCents: receivedCents,
+          };
+        } else if (receivedCents > availableCents) {
+          throw invalid(`El cobro supera el saldo disponible del Folio Maestro de $${Math.max(0, availableCents) / 100}. Para registrar saldo a favor se requiere permiso y confirmación explícita.`);
         }
       }
 
@@ -3768,21 +3784,11 @@ export class DatabaseStorage implements IStorage {
       // distribution), the retención must be split in the same proportion so
       // each room payment's note reflects its own neto/retención share
       // instead of the row's full retención.
-      const retentionByMethod = new Map<string, number[]>();
+      const retentionByMethod = new Map<string, GroupRetention[][]>();
       rows.forEach((row, methodIndex) => {
         if (!row.retention || row.method === "cuenta_corriente") return;
-        const rowCents = grossRowCents[methodIndex];
-        const retentionCents = Math.round((row.retention.monto || 0) * 100);
-        if (rowCents <= 0 || retentionCents <= 0) return;
         const grossSplit = allocationByMethod.get(`${methodIndex}`) || [];
-        let remainingRetentionCents = retentionCents;
-        const split = grossSplit.map((shareCents, index) => {
-          if (index === grossSplit.length - 1) return remainingRetentionCents;
-          const share = Math.round((retentionCents * shareCents) / rowCents);
-          remainingRetentionCents -= share;
-          return share;
-        });
-        retentionByMethod.set(`${methodIndex}`, split);
+        retentionByMethod.set(`${methodIndex}`, splitGroupRetentions(row.retention, grossSplit));
       });
 
       // A retención withheld on the portion of the payment allocated to a
@@ -3796,9 +3802,10 @@ export class DatabaseStorage implements IStorage {
         if (!allocation.reservationId.startsWith("__")) return;
         rows.forEach((row, methodIndex) => {
           if (!row.retention || row.method === "cuenta_corriente") return;
-          const shareCents = retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || 0;
-          if (shareCents <= 0) return;
-          unassignedRetentionCents.set(row.retention.tipo, (unassignedRetentionCents.get(row.retention.tipo) || 0) + shareCents);
+          for (const item of retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || []) {
+            const shareCents = cents(item.monto);
+            unassignedRetentionCents.set(item.tipo, (unassignedRetentionCents.get(item.tipo) || 0) + shareCents);
+          }
         });
       });
       const retentionDetail = Array.from(unassignedRetentionCents.entries())
@@ -4023,9 +4030,10 @@ export class DatabaseStorage implements IStorage {
           // Stored in the same { retencion: { tipo, monto, neto } } shape the
           // single-reservation billing flow already writes, so any future
           // reader of payments.notes keeps working unchanged.
-          const retentionShareCents = retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || 0;
+          const retained = groupRetentionSummary(retentionByMethod.get(`${methodIndex}`)?.[allocationIndex] || []);
+          const retentionShareCents = cents(retained?.monto || 0);
           const notes = retentionShareCents > 0
-            ? JSON.stringify({ retencion: { tipo: row.retention!.tipo, monto: retentionShareCents / 100, neto: (appliedCents - retentionShareCents) / 100 } })
+            ? JSON.stringify({ retencion: { ...retained, neto: (appliedCents - retentionShareCents) / 100 } })
             : null;
           const [created] = await tx.insert(payments).values({
             reservationId: allocation.reservationId,
@@ -4118,6 +4126,14 @@ export class DatabaseStorage implements IStorage {
         closedReservations = { processed: closeReservationIds.length, checkedIn, confirmed };
       }
 
+      if (creditAdvanceAudit && creditAdvanceActor) {
+        await tx.insert(auditLogs).values({
+          userId: creditAdvanceActor.id, userName: creditAdvanceActor.username,
+          action: "create", module: "groups", entityType: "group_payment", entityId: groupPayment.id,
+          description: "Anticipo de grupo con saldo a favor autorizado",
+          details: JSON.stringify({ groupId: input.groupId, ...creditAdvanceAudit }), timestamp: new Date(),
+        });
+      }
       return { groupPayment, reservationPayments, closedReservations };
     });
   }
@@ -4200,6 +4216,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getGroupFolio(groupId: string): Promise<GroupFolioData> {
+    return withReadOnlyDatabaseTransaction(async () => {
     const group = await this.getGroup(groupId);
     if (!group) throw new Error("Grupo no encontrado");
 
@@ -4307,6 +4324,7 @@ export class DatabaseStorage implements IStorage {
       },
       billing,
     };
+    });
   }
 
   async distributeGroupPayment(
@@ -4594,8 +4612,20 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createRestaurantTable(table: InsertRestaurantTable): Promise<RestaurantTable> {
-    const [created] = await db.insert(restaurantTables).values(table as any).returning();
-    return created;
+    return withDatabaseTransaction(async () => {
+      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('restaurant-layout'))`);
+      const [area] = await db.select().from(restaurantAreas).where(eq(restaurantAreas.id, table.areaId));
+      if (!area || area.isActive !== 'true' || area.hasTables !== 'true') {
+        throw Object.assign(new Error('Elegí un sector activo que admita mesas.'), { statusCode: 400 });
+      }
+      const active = await db.select().from(restaurantTables).where(and(eq(restaurantTables.areaId, area.id), eq(restaurantTables.isActive, 'true')));
+      const position = restaurantTablePlacement(active, area.areaType).firstFree;
+      if (!position) throw Object.assign(new Error('El plano de este sector está completo. Liberá una posición o elegí otro sector; la mesa no fue creada.'), { statusCode: 409 });
+      // The server allocates a cell under the same lock as layout saves. Old
+      // clients may still send a stale, occupied or out-of-bounds position.
+      const [created] = await db.insert(restaurantTables).values({ ...table, ...position } as any).returning();
+      return created;
+    });
   }
 
   async updateRestaurantTable(id: string, table: Partial<InsertRestaurantTable>): Promise<RestaurantTable | undefined> {
@@ -4988,6 +5018,7 @@ export class DatabaseStorage implements IStorage {
               'notes',      oi.notes,
               'sentAt',     oi.sent_at,
               'paid',       oi.paid,
+              'createdAt',  oi.created_at,
               'menuItem', jsonb_build_object(
                 'id',              mi.id,
                 'categoryId',      mi.category_id,
@@ -5003,7 +5034,7 @@ export class DatabaseStorage implements IStorage {
                 'defaultCourse',   mi.default_course,
                 'inventoryItemId', mi.inventory_item_id
               )
-            ) ORDER BY oi.id
+            ) ORDER BY oi.created_at, oi.id
           ) FILTER (WHERE oi.id IS NOT NULL),
           '[]'::json
         ) AS items,
@@ -7142,11 +7173,11 @@ export class DatabaseStorage implements IStorage {
     return (result.rowCount ?? 0) > 0;
   }
 
-  async getNotifications(area?: NotificationArea, limit?: number): Promise<SystemNotification[]> {
+  async getNotifications(area?: NotificationArea, limit?: number, hospitalityAreas:string[]|null=null): Promise<SystemNotification[]> {
     // Hide historical audit summaries before LIMIT so they cannot crowd out alerts.
     const visible = sql`NOT (${systemNotifications.type} = 'hospitality_alert' AND ${systemNotifications.title} LIKE 'Night Audit %')`;
     const query = db.select().from(systemNotifications).where(and(
-      visible,
+      visible,hospitalityNotificationVisibility(hospitalityAreas),
       area ? or(eq(systemNotifications.targetArea, area), eq(systemNotifications.targetArea, "all")) : undefined,
     )).orderBy(asc(systemNotifications.isRead), desc(systemNotifications.createdAt));
     return limit ? query.limit(limit) : query;
@@ -7157,13 +7188,19 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async markNotificationRead(id: string): Promise<SystemNotification | undefined> {
-    const [updated] = await db.update(systemNotifications).set({ isRead: true, readAt: new Date() }).where(eq(systemNotifications.id, id)).returning();
+  async markNotificationRead(id: string, hospitalityAreas:string[]|null=null): Promise<SystemNotification | undefined> {
+    const [updated] = await db.update(systemNotifications).set({ isRead: true, readAt: new Date() }).where(and(eq(systemNotifications.id, id),hospitalityNotificationVisibility(hospitalityAreas))).returning();
     return updated;
   }
 
-  async updateNotificationStatus(id: string, status: string, staffNote?: string, resolvedBy?: string): Promise<SystemNotification | undefined> {
+  async updateNotificationStatus(id: string, status: string, staffNote?: string, resolvedBy?: string, hospitalityAreas:string[]|null=null): Promise<SystemNotification | undefined> {
+    return withDatabaseTransaction(async()=>{
     const isResolved = status === "completado" || status === "rechazado";
+    if(id.startsWith('hosp-'))await lockHospitalityNotifications();
+    const [before]=await db.select().from(systemNotifications).where(and(eq(systemNotifications.id,id),hospitalityNotificationVisibility(hospitalityAreas))).for('update');
+    if(!before)return undefined;
+    if(!['pendiente','en_proceso','completado','rechazado'].includes(status))throw Error('Estado de notificación inválido');
+    await applyHospitalityNotificationStatus(before,status,resolvedBy||'Sistema');
     const [updated] = await db.update(systemNotifications).set({
       status: status as any,
       isRead: true,
@@ -7172,9 +7209,12 @@ export class DatabaseStorage implements IStorage {
       ...(isResolved ? { resolvedAt: new Date(), resolvedBy: resolvedBy ?? null } : {}),
     }).where(eq(systemNotifications.id, id)).returning();
     return updated;
+    });
   }
 
-  async markAllNotificationsRead(area?: NotificationArea): Promise<number> {
+  async markAllNotificationsRead(area?: NotificationArea, hospitalityAreas:string[]|null=null): Promise<number> {
+    return withDatabaseTransaction(async()=>{
+    await lockHospitalityNotifications();
     let condition;
     if (area) {
       condition = and(
@@ -7184,11 +7224,12 @@ export class DatabaseStorage implements IStorage {
     } else {
       condition = eq(systemNotifications.isRead, false);
     }
-    const result = await db.update(systemNotifications).set({ isRead: true, readAt: new Date() }).where(condition!);
+    const result = await db.update(systemNotifications).set({ isRead: true, readAt: new Date() }).where(and(condition!,hospitalityNotificationVisibility(hospitalityAreas)));
     return result.rowCount ?? 0;
+    });
   }
 
-  async getUnreadNotificationCount(area?: NotificationArea): Promise<number> {
+  async getUnreadNotificationCount(area?: NotificationArea, hospitalityAreas:string[]|null=null): Promise<number> {
     let condition;
     if (area) {
       condition = and(
@@ -7198,7 +7239,7 @@ export class DatabaseStorage implements IStorage {
     } else {
       condition = eq(systemNotifications.isRead, false);
     }
-    const result = await db.select({ cnt: count() }).from(systemNotifications).where(and(condition, sql`NOT (${systemNotifications.type} = 'hospitality_alert' AND ${systemNotifications.title} LIKE 'Night Audit %')`));
+    const result = await db.select({ cnt: count() }).from(systemNotifications).where(and(condition,hospitalityNotificationVisibility(hospitalityAreas), sql`NOT (${systemNotifications.type} = 'hospitality_alert' AND ${systemNotifications.title} LIKE 'Night Audit %')`));
     return Number(result[0]?.cnt ?? 0);
   }
 
@@ -7213,7 +7254,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getWebCheckinByReservation(reservationId: string): Promise<WebCheckin | undefined> {
-    const [checkin] = await db.select().from(webCheckins).where(eq(webCheckins.reservationId, reservationId));
+    const [checkin] = await db.select().from(webCheckins).where(eq(webCheckins.reservationId, reservationId))
+      .orderBy(sql`CASE WHEN ${webCheckins.status} = 'completed' THEN 0 ELSE 1 END`, desc(webCheckins.createdAt), desc(webCheckins.id)).limit(1);
     return checkin;
   }
 
@@ -7243,11 +7285,13 @@ export class DatabaseStorage implements IStorage {
 
   async createGuestPreference(pref: InsertGuestPreference): Promise<GuestPreference> {
     const [created] = await db.insert(guestPreferences).values(pref as any).returning();
+    requestHospitalityNotificationRefresh();
     return created;
   }
 
   async updateGuestPreference(id: string, pref: Partial<InsertGuestPreference>): Promise<GuestPreference | undefined> {
     const [updated] = await db.update(guestPreferences).set({ ...pref as any, updatedAt: new Date() }).where(eq(guestPreferences.id, id)).returning();
+    requestHospitalityNotificationRefresh();
     return updated;
   }
 
@@ -7255,11 +7299,13 @@ export class DatabaseStorage implements IStorage {
     const [existing] = await db.select().from(guestPreferences).where(eq(guestPreferences.id, id));
     if (!existing) return undefined;
     const [updated] = await db.update(guestPreferences).set({ isActive: !existing.isActive, updatedAt: new Date() }).where(eq(guestPreferences.id, id)).returning();
+    requestHospitalityNotificationRefresh();
     return updated;
   }
 
   async deleteGuestPreference(id: string): Promise<boolean> {
     const result = await db.delete(guestPreferences).where(eq(guestPreferences.id, id));
+    requestHospitalityNotificationRefresh();
     return (result.rowCount ?? 0) > 0;
   }
 
@@ -7273,21 +7319,29 @@ export class DatabaseStorage implements IStorage {
 
   async createStayNote(note: InsertStayNote): Promise<StayNote> {
     const [created] = await db.insert(stayNotes).values(note as any).returning();
+    requestHospitalityNotificationRefresh();
     return created;
   }
 
   async updateStayNote(id: string, note: Partial<InsertStayNote>): Promise<StayNote | undefined> {
     const [updated] = await db.update(stayNotes).set(note as any).where(eq(stayNotes.id, id)).returning();
+    requestHospitalityNotificationRefresh();
     return updated;
   }
 
   async resolveStayNote(id: string, resolvedBy: string): Promise<StayNote | undefined> {
+    return withDatabaseTransaction(async()=>{
+    await lockHospitalityNotifications();
     const [updated] = await db.update(stayNotes).set({ isResolved: true, resolvedAt: new Date(), resolvedBy }).where(eq(stayNotes.id, id)).returning();
+    if(updated)await closeHospitalityBellItem('hospitality_stay_note',id,resolvedBy);
+    requestHospitalityNotificationRefresh();
     return updated;
+    });
   }
 
   async deleteStayNote(id: string): Promise<boolean> {
     const result = await db.delete(stayNotes).where(eq(stayNotes.id, id));
+    requestHospitalityNotificationRefresh();
     return (result.rowCount ?? 0) > 0;
   }
 
@@ -7306,6 +7360,7 @@ export class DatabaseStorage implements IStorage {
 
   async createHospitalityAlert(alert: InsertHospitalityAlert): Promise<HospitalityAlert> {
     const [created] = await db.insert(hospitalityAlerts).values(alert as any).returning();
+    requestHospitalityNotificationRefresh();
     return created;
   }
 
@@ -7316,6 +7371,7 @@ export class DatabaseStorage implements IStorage {
       acknowledgedBy,
       status: "in_progress",
     }).where(eq(hospitalityAlerts.id, id)).returning();
+    requestHospitalityNotificationRefresh();
     return updated;
   }
 
@@ -7338,12 +7394,13 @@ export class DatabaseStorage implements IStorage {
     const extrasRevenue = periodCharges.filter(c=>(c.status??'active')==='active'&&['restaurant','spa','minibar'].includes(c.category??'')).reduce((sum,c)=>sum+parseFloat(c.amount||'0'),0);
     const totalRevenue = accommodationRevenue+extrasRevenue;
     const occupiedRooms = roomsByStatus.occupied||0,availableRooms=roomsByStatus.available||0;
-    const occupancyRate = lodging.summary.occupancy,adr=lodging.summary.adr,revpar=lodging.summary.revpar;
+    const occupancySummary = lodgingOccupancy(lodging.asOf, lodging.daily).summary;
+    const occupancyRate = occupancySummary.occupancy,adr=lodging.summary.adr,revpar=lodging.summary.revpar;
     const byChannel = lodgingChannels(lodging).map(row=>({...row,percentage:accommodationRevenue?row.revenue/accommodationRevenue*100:0}));
     const prevCharges = await db.select().from(charges).where(and(gte(charges.date,prevFrom),lte(charges.date,prevTo)));
     const prevExtrasRevenue = prevCharges.filter(c=>(c.status??'active')==='active'&&['restaurant','spa','minibar'].includes(c.category??'')).reduce((sum,c)=>sum+parseFloat(c.amount||'0'),0);
     const prevTotalRevenue = previous.summary.revenue+prevExtrasRevenue;
-    const prevAdr = previous.summary.adr,prevOccupancyRate=previous.summary.occupancy,prevRevpar=previous.summary.revpar;
+    const prevAdr = previous.summary.adr,prevOccupancyRate=lodgingOccupancy(previous.asOf, previous.daily).summary.occupancy,prevRevpar=previous.summary.revpar;
 
     const today = getArgentinaToday();
     const todayReservations = await db.select().from(reservations)
@@ -7356,7 +7413,7 @@ export class DatabaseStorage implements IStorage {
 
     return {
       alojamiento: {resumen:lodging.summary,proyeccion:lodging.forecast,advertencias:lodging.warnings,criterio:lodging.methodology},
-      occupancyRate, occupiedRooms, availableRooms, totalRooms,
+      occupancyRate, occupancySummary, occupiedRooms, availableRooms, totalRooms,
       totalRevenue: Math.round(totalRevenue*100)/100, accommodationRevenue, extrasRevenue: Math.round(extrasRevenue*100)/100,
       adr, revpar, byChannel,
       previousYear: { occupancyRate: prevOccupancyRate, totalRevenue: Math.round(prevTotalRevenue*100)/100, adr: prevAdr, revpar: prevRevpar },
@@ -7367,7 +7424,7 @@ export class DatabaseStorage implements IStorage {
 
   async getReportOccupancy(from: string, to: string): Promise<any[]> {
     const lodging=await loadLodging(from,to);
-    return lodging.daily.map(day=>({date:day.date,available:day.capacity-day.actualNights,occupied:day.actualNights,occupancy:day.capacity?day.actualNights/day.capacity*100:0,totalRooms:day.capacity,forecast:day.forecastNights,lodgingWarnings:lodging.warnings}));
+    return lodgingOccupancy(lodging.asOf, lodging.daily).daily.map(day=>({date:day.date,available:day.freeRooms,occupied:day.actualNights,occupancy:day.occupancy,totalRooms:day.capacity,forecast:day.forecastNights,counted:day.countedNights,basis:day.basis,lodgingWarnings:lodging.warnings}));
   }
 
   async getReportRevenueByRoomType(from: string, to: string): Promise<any[]> {

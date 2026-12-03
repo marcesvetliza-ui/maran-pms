@@ -104,13 +104,14 @@ const CONFLICT_RESERVATION = {
  * zero-movement shortcut.
  */
 function buildFetchMock() {
+  let paid = false;
   return vi.fn(async (url: string | URL | Request, options?: RequestInit) => {
     const strUrl = url.toString();
     const method = options?.method?.toUpperCase() ?? "GET";
 
     // Folio data (GET, also re-fetched after submit)
     if (strUrl.includes(`/api/reservations/${RESERVATION_ID}/folio`)) {
-      return new Response(JSON.stringify(FAKE_FOLIO), {
+      return new Response(JSON.stringify(paid ? {...FAKE_FOLIO,totalPayments:100,balance:0,payments:[{id:"payment-checkout-1",amount:"100.00",method:"efectivo"}]} : FAKE_FOLIO), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -138,6 +139,7 @@ function buildFetchMock() {
     }
 
     if (strUrl.includes("/api/payments") && method === "POST") {
+      paid = true;
       return new Response(JSON.stringify({ id: "payment-checkout-1" }), {
         status: 201,
         headers: { "Content-Type": "application/json" },
@@ -179,18 +181,20 @@ function buildRecoveredCcFetchMock({
     cae: "CAE-RECOVERED-901",
     paymentId: "payment-recovered-901",
   };
+  let recovered = false;
   const mock = vi.fn(async (url: string | URL | Request, options?: RequestInit) => {
     const strUrl = url.toString();
     const method = options?.method?.toUpperCase() ?? "GET";
 
     if (strUrl.includes(`/api/reservations/${RESERVATION_ID}/folio`)) {
-      return Response.json(folio);
+      return Response.json(recovered && folio === FAKE_FOLIO ? {...folio,totalPayments:100,balance:0} : folio);
     }
     if (
       strUrl.includes(`/api/billing/reservations/${RESERVATION_ID}/operations/`) &&
       strUrl.endsWith("/recover") &&
       method === "POST"
     ) {
+      recovered = !useLegacyRecovery;
       return useLegacyRecovery
         ? Response.json({ error: "No hay operación pendiente" }, { status: 404 })
         : Response.json({ recovered: true, invoice: recoveredInvoice }, { status: 200 });
@@ -199,6 +203,7 @@ function buildRecoveredCcFetchMock({
       strUrl.includes(`/api/billing/reservations/${RESERVATION_ID}/legacy-cc/recover`) &&
       method === "POST"
     ) {
+      recovered = true;
       return Response.json({
         recovered: true,
         invoiceId: recoveredInvoice.id,

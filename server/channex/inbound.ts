@@ -1,3 +1,7 @@
+import { channelRoomDetails, channelGuestProfile, withChannelBedNotes } from "./roomDetails";
+import { resolveOtaAgencyOrigin } from './agencyOrigin';
+import { guestFingerprint, syncRoomGuest } from "./roomGuestSync";
+import { readBookingNotes } from "./bookingPrivate";
 import {operationAllowed,workerEnvironment,PRODUCTION_URL} from './connectionPolicy';
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -12,6 +16,8 @@ import { STAGING_URL } from "./ari";
 import { BookingReviewError, matchesMaskedReplay, parseBookingRevision, redactBooking, revisionHash, review } from "./bookingRevision";
 import { archiveBookingNotes } from "./bookingPrivate";
 import { settleBooking } from "./settlement";
+import { assignmentContext, assignmentFailure, assertLatestAssignableRevision, validateManualSelection, type ManualAssignment } from './manualAssignment';
+import { captureInboundInventory,inboundInventoryRange } from './inboundInventory';
 
 export function assertInboundStaging(connection: any) {
   if (!connection?.is_active || !operationAllowed(connection,"inbound")) return review("STAGING_ONLY");
@@ -42,12 +48,19 @@ export async function persistInboundRevision(target: Pool, connectionId: string,
     let booking: ReturnType<typeof parseBookingRevision> | undefined, code: string | null = null;
     try { booking = parseBookingRevision(payload, connection.channex_property_id); }
     catch (error) { if (!(error instanceof BookingReviewError)) throw error; code = error.code; }
+    // Serialize receipt with manual/automatic application of this booking so a
+    // newer revision cannot arrive between the latest-revision check and commit.
+    const lockBooking = booking?.bookingId || payload.attributes?.booking_id;
+    if (typeof lockBooking === 'string') await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`channex-booking:${connectionId}:${lockBooking}`]);
     const trustedHead = code && !["INVALID_REVISION", "WRONG_PROPERTY"].includes(code);
+    const previous=typeof lockBooking==='string'?(await c.query(`SELECT payload FROM channex_inbound_revisions WHERE connection_id=$1 AND booking_id=$2
+      ORDER BY (status='stale'),COALESCE(inserted_at,created_at) DESC,created_at DESC,revision_id DESC LIMIT 1`,[connectionId,lockBooking])).rows[0]?.payload:null;
     const hash = revisionHash(payload);
     const privateNotes = archiveBookingNotes(input, connectionId, payload.id);
     const inserted = await c.query(`INSERT INTO channex_inbound_revisions(connection_id,revision_id,payload,payload_hash,booking_id,inserted_at,status,review_code,private_notes_encrypted,source_captured)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING revision_id`,
       [connectionId, payload.id, payload, hash, booking?.bookingId || (trustedHead ? payload.attributes.booking_id : null), booking?.insertedAt || (trustedHead ? payload.attributes.inserted_at : null), code ? "review" : "pending", code, privateNotes, sourceCaptured]);
+    let inventoryChanged=!!inserted.rowCount;
     if (!inserted.rowCount) {
       const existing = (await c.query("SELECT payload_hash,payload,acked_at FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2 FOR UPDATE", [connectionId, payload.id])).rows[0];
       if (existing.payload_hash !== hash && !(existing.acked_at && matchesMaskedReplay(existing.payload, payload))) {
@@ -61,17 +74,16 @@ export async function persistInboundRevision(target: Pool, connectionId: string,
         // Re-fetching an identical unacknowledged revision after a parser fix
         // can recover it. Keep the immutable payload/hash and all other review
         // decisions; normal application still checks scope, mapping and money.
-        await c.query(`UPDATE channex_inbound_revisions SET status='pending',review_code=NULL,booking_id=$3,inserted_at=$4
+        const recovered=await c.query(`UPDATE channex_inbound_revisions SET status='pending',review_code=NULL,booking_id=$3,inserted_at=$4
           WHERE connection_id=$1 AND revision_id=$2 AND status='review' AND review_code='INVALID_REVISION' AND acked_at IS NULL`,
           [connectionId, payload.id, booking.bookingId, booking.insertedAt]);
+        inventoryChanged ||= !!recovered.rowCount;
       }
     }
+    if(inventoryChanged)await captureInboundInventory(c,connection,payload,previous);
     await c.query("COMMIT");
     return payload.id as string;
   } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
-}
-function guestFingerprint(g: any) {
-  return revisionHash({ firstName: g.firstName, lastName: g.lastName, email: g.email || null, phone: g.phone || null });
 }
 function localFingerprint(r: any) {
   return revisionHash({
@@ -79,22 +91,43 @@ function localFingerprint(r: any) {
     arrival: r.checkInDate, departure: r.checkOutDate, status: r.status, nights: r.nightlyPricing, total: r.totalRoomAmount, occupancy: r.numberOfGuests
   });
 }
+function sourceRoomDetails(source:any,key:string){
+ let details=channelRoomDetails(source.payload,key);
+ if(!details.bedRequest&&source.private_notes_encrypted){try{
+  details=channelRoomDetails(source.payload,key,readBookingNotes(source.private_notes_encrypted,source.connection_id,source.revision_id).notes);
+ }catch{/* Notes are optional; an unavailable archive must not prevent a valid booking. */}}
+ return details;
+}
 /** Canonical storage owns overlap checks, pricing guards, audit and the ARI
  * triggers. The entire multi-room booking and revision cursor commit together. */
-export async function applyInboundRevision(connectionId: string, revisionId: string) {
+export async function applyInboundRevision(connectionId: string, revisionId: string, manual?: ManualAssignment) {
   const initial = (await db.execute(sql`SELECT booking_id,status FROM channex_inbound_revisions WHERE connection_id=${connectionId} AND revision_id=${revisionId}`)).rows[0] as any;
-  if (!initial || initial.status !== "pending" || !initial.booking_id) return;
+  if (!initial || !initial.booking_id) { if (manual) throw assignmentFailure('Reserva recibida no encontrada.'); return; }
+  if (!manual && initial.status !== 'pending') return;
   return withInvoiceAdvisoryLock(pool, `channex-booking:${connectionId}:${initial.booking_id}`, async () => {
     const priorLinks = (await db.execute(sql`SELECT reservation_id FROM channex_inbound_rooms WHERE connection_id=${connectionId} AND booking_id=${initial.booking_id}`)).rows as any[];
     try {
       return await withReservationFinancialLocks(priorLinks.map(row => row.reservation_id), () => withLodgingInventoryMutationLock(() => withDatabaseTransaction(async () => {
         const source = (await db.execute(sql`SELECT * FROM channex_inbound_revisions WHERE connection_id=${connectionId} AND revision_id=${revisionId} FOR UPDATE`)).rows[0] as any;
-        if (source.status !== "pending") return;
-        const config = (await db.execute(sql`SELECT c.*,s.enabled,s.floor,s.currency,i.settlement_exchange_rate FROM channex_connections c
+        if (manual) {
+          await assertLatestAssignableRevision(connectionId, source);
+          if (source.payload_hash !== manual.expectedPayloadHash) throw assignmentFailure('La revisión cambió. Actualizá la bandeja.');
+          if (source.status === 'applied') {
+            if (!(await db.execute(sql`SELECT 1 FROM audit_logs WHERE entity_type='channex_manual_assignment' AND entity_id=${revisionId} AND details::jsonb->>'connectionId'=${connectionId} LIMIT 1`)).rows.length) throw assignmentFailure('La reserva ya fue aplicada al PMS.');
+            const replay = (await db.execute(sql`SELECT l.remote_room_id,r.id,r.room_id FROM channex_inbound_rooms l JOIN reservations r ON r.id=l.reservation_id
+              WHERE l.connection_id=${connectionId} AND l.booking_id=${source.booking_id}`)).rows as any[];
+            if (replay.length !== Object.keys(manual.assignments).length || replay.some(r => manual.assignments[r.remote_room_id] !== r.room_id))
+              throw assignmentFailure('La reserva ya fue asignada. Actualizá la bandeja para abrirla.');
+            return { applied: true, replayed: true, reservationIds: replay.map(r => r.id) };
+          }
+        } else if (source.status !== 'pending') return;
+        const config = (await db.execute(sql`SELECT c.*,s.enabled,s.floor,s.room_ids,s.currency,i.settlement_exchange_rate FROM channex_connections c
           JOIN channex_ari_settings s ON s.connection_id=c.id JOIN channex_inbound_settings i ON i.connection_id=c.id
           WHERE c.id=${connectionId} AND i.enabled FOR SHARE OF c,s,i`)).rows[0] as any;
-        if (!config || !config.enabled) return;
+        if (!config || !config.enabled) { if (manual) throw assignmentFailure('La recepción está pausada.'); return; }
         assertInboundStaging(config);
+        const proposal = manual ? await assignmentContext(connectionId, revisionId, manual.canOverrideScope) : null;
+        const selected = manual && proposal ? validateManualSelection(proposal.options, manual) : null;
         const booking = parseBookingRevision(source.payload, config.channex_property_id);
         await db.execute(sql`INSERT INTO channex_inbound_bookings(connection_id,booking_id) VALUES(${connectionId},${booking.bookingId}) ON CONFLICT DO NOTHING`);
         const cursor = (await db.execute(sql`SELECT * FROM channex_inbound_bookings WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId} FOR UPDATE`)).rows[0] as any;
@@ -103,11 +136,14 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
           await db.execute(sql`UPDATE channex_inbound_revisions SET status='stale',applied_at=now(),review_code=NULL WHERE connection_id=${connectionId} AND revision_id=${revisionId}`);
           return;
         }
+        if (!manual && cursor.manual_scope_override && booking.status !== 'cancelled') return review('MANUAL_ASSIGNMENT_REQUIRES_REVIEW');
         const links = (await db.execute(sql`SELECT * FROM channex_inbound_rooms WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId} ORDER BY remote_room_id FOR UPDATE`)).rows as any[];
+        if (manual && links.length) throw assignmentFailure('Esta reserva ya está vinculada al PMS.');
         if (!links.length) {
           const duplicate = await db.execute(sql`SELECT 1 FROM reservations WHERE external_reservation_id=${booking.bookingId} LIMIT 1`);
           if (duplicate.rows.length) return review("UNLINKED_EXTERNAL_RESERVATION");
         }
+        if(!manual&&!links.length&&booking.status!=='cancelled')return review('MANUAL_ASSIGNMENT_REQUIRED');
         const existing = new Map<string, any>();
         for (const link of links) {
           // Lock before inspecting local history. Payment/charge FK inserts
@@ -173,35 +209,26 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
         }
         let guestHash = cursor.guest_hash;
         if (booking.status !== "cancelled") {
-          // Each channel booking owns a dedicated guest record; never merge
-          // people based on similar names/email or overwrite a hotel guest.
-          let guestId = links.length ? existing.values().next().value?.guestId : null;
-          const profile = {
-            firstName: booking.customer!.name, lastName: booking.customer!.surname || "—",
-            email: booking.customer!.mail || null, phone: booking.customer!.phone || null
-          };
-          if (!guestId) guestId = (await storage.createGuest(profile)).id;
-          else {
-            await db.execute(sql`SELECT id FROM guests WHERE id=${guestId} FOR UPDATE`);
-            const guest = await storage.getGuest(guestId);
-            if (!guest || (cursor.guest_hash && guestFingerprint(guest) !== cursor.guest_hash)) return review("LOCAL_GUEST_CHANGED");
-            if (guestFingerprint(guest) !== guestFingerprint(profile)) {
-              const foreign = await db.execute(sql`SELECT 1 FROM reservations r WHERE r.guest_id=${guestId}
-                AND NOT EXISTS(SELECT 1 FROM channex_inbound_rooms l WHERE l.connection_id=${connectionId} AND l.booking_id=${booking.bookingId} AND l.reservation_id=r.id) LIMIT 1`);
-              if (foreign.rows.length) return review("SHARED_GUEST_REQUIRES_REVIEW");
-              await storage.updateGuest(guestId, profile);
-            }
-          }
-          guestHash = guestFingerprint(profile);
+          const agencyOrigin = await resolveOtaAgencyOrigin(connectionId, source.payload?.attributes?.ota_name);
+          const guestCache = new Map<string,string>();
+          guestHash = guestFingerprint(channelGuestProfile(booking.customer!, []));
           for (const room of settledRooms) {
             const maps = (await db.execute(sql`SELECT rm.room_type_id,rm.room_ids,rp.rate_plan_id,rt.max_occupancy,p.currency,p.room_type_id AS plan_room_type
               FROM channex_room_type_mappings rm JOIN channex_rate_plan_mappings rp ON rp.connection_id=rm.connection_id AND rp.channex_room_type_id=rm.channex_room_type_id
               JOIN room_types rt ON rt.id=rm.room_type_id JOIN rate_plans p ON p.id=rp.rate_plan_id
               WHERE rm.connection_id=${connectionId} AND rm.channex_room_type_id=${room.remoteType} AND rp.channex_rate_plan_id=${room.remotePlan} AND rp.remote_present FOR SHARE OF rm,rp,rt,p`)).rows as any[];
-            if (maps.length !== 1 || maps[0].room_type_id !== maps[0].plan_room_type || maps[0].currency !== booking.currency) return review("INVALID_ROOM_MAPPING");
-            const map = maps[0], old = existing.get(room.key);
+            if (!manual && (maps.length !== 1 || maps[0].room_type_id !== maps[0].plan_room_type || maps[0].currency !== booking.currency)) return review("INVALID_ROOM_MAPPING");
+            const choice = selected?.get(room.key);
+            const map = choice ? { room_type_id: choice.categoryId, room_ids: null, max_occupancy: choice.capacity,
+              rate_plan_id: maps.length === 1 && maps[0].room_type_id === choice.categoryId && maps[0].plan_room_type === choice.categoryId && maps[0].currency === booking.currency ? maps[0].rate_plan_id : null } : maps[0];
+            const old = existing.get(room.key);
+            if(!manual&&!old)return review('MANUAL_ASSIGNMENT_REQUIRES_REVIEW');
             if (map.room_ids === null && room.occupancy > map.max_occupancy) return review("OCCUPANCY_EXCEEDS_CAPACITY");
-            const candidates = (await db.execute(sql`SELECT r.id FROM rooms r WHERE ((${config.floor}::int IS NULL AND r.floor IS DISTINCT FROM 99) OR r.floor=${config.floor}) AND r.room_type_id=${map.room_type_id}
+            const candidates = (await db.execute(sql`SELECT r.id FROM rooms r WHERE r.floor IS DISTINCT FROM 99
+              AND (${!!manual} OR ${config.floor}::int IS NULL OR r.floor=${config.floor}) AND r.room_type_id=${map.room_type_id}
+              AND (${!!manual} OR ${sql.param(config.room_ids)}::text[] IS NULL OR r.id=ANY(${sql.param(config.room_ids)}::text[]))
+              AND (${!manual} OR r.id=${choice?.id || ''})
+              AND (${!!manual} OR r.id=${old?.roomId || ''})
               AND (${sql.param(map.room_ids)}::text[] IS NULL OR r.id=ANY(${sql.param(map.room_ids)}::text[]))
               AND r.is_active AND NOT COALESCE(r.is_virtual,false) AND r.room_number<>'REUB' AND r.status NOT IN ('maintenance','oos') AND COALESCE(r.max_occupancy,${map.max_occupancy})>=${room.occupancy}
               AND NOT EXISTS(SELECT 1 FROM maintenance_blocks m WHERE m.room_id=r.id AND m.block_from<${booking.departure}::date AND m.block_to>=${booking.arrival}::date)
@@ -209,10 +236,16 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
                 AND x.check_in_date<${booking.departure}::date AND x.check_out_date>${booking.arrival}::date)
               ORDER BY (r.id=${old?.roomId || ""}) DESC,r.room_number::text FOR UPDATE OF r`)).rows as any[];
             if (!candidates.length) return review("NO_PILOT_ROOM_AVAILABLE");
+            const linked = links.find(link => link.remote_room_id === room.key) || links.find(link => link.reservation_id === old?.id);
+            const guest = await syncRoomGuest({connectionId,bookingId:booking.bookingId,oldGuestId:old?.guestId,oldReservationId:old?.id,
+              expectedHash:linked?.guest_hash || cursor.guest_hash,profile:channelGuestProfile(booking.customer!,room.guests),cache:guestCache});
+            const details = sourceRoomDetails(source,room.key);
+            const bedPatch = withChannelBedNotes(details,old);
+            if (old?.otaRoomDetails?.agencyOrigin || agencyOrigin) bedPatch.otaRoomDetails.agencyOrigin = old?.otaRoomDetails?.agencyOrigin ?? agencyOrigin;
             const average = amountString(Math.round(room.totalCents / room.nights.length));
             const patch = {
               // USD selling plans must not become peso repricing defaults.
-              guestId, roomId: candidates[0].id, roomTypeId: map.room_type_id, ratePlanId: booking.currency === "USD" ? null : map.rate_plan_id,
+              ...bedPatch, guestId: guest.id, roomId: candidates[0].id, roomTypeId: map.room_type_id, ratePlanId: booking.currency === "USD" ? null : map.rate_plan_id,
               checkInDate: booking.arrival!, checkOutDate: booking.departure!, nights: room.nights.length,
               totalRoomAmount: amountString(room.totalCents), baseRatePerNight: average, finalRatePerNight: average,
               discountType: "none" as const, discountValue: "0", status: "confirmed" as const, numberOfGuests: room.occupancy, lastModifiedBy: "Channex"
@@ -228,17 +261,20 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
               const code = `CHX-${randomUUID()}`;
               saved = await storage.createReservation({
                 ...patch, reservationCode: code, createdAt: new Date(), source: "ota",
-                externalReservationId: booking.bookingId
+                externalReservationId: booking.bookingId,
+                ...(manual ? { _inventoryOverrideTentativeGroupWarning: manual.overrideTentativeGroupWarning === true } : {})
               });
               saved = await withNightlyWriter(saved.pricingRevision, () => storage.updateReservation(saved.id, {
                 nightlyPricing: room.nights, pricingScheme: "nightly_v1", pricingRevision: saved.pricingRevision + 1
               }));
             }
             await db.execute(sql`INSERT INTO reservation_changelog(reservation_id,operador,tipo,descripcion)
-              VALUES(${saved.id},'Channex','channex',${`${old ? "Modificación" : "Alta"} recibida de Channex. Estadía ${booking.arrival} → ${booking.departure}. Revisión ${revisionId}.`})`);
-            await db.execute(sql`INSERT INTO channex_inbound_rooms(connection_id,booking_id,remote_room_id,reservation_id,local_hash)
-              VALUES(${connectionId},${booking.bookingId},${room.key},${saved.id},${localFingerprint(saved)})
-              ON CONFLICT(connection_id,booking_id,remote_room_id) DO UPDATE SET local_hash=EXCLUDED.local_hash`);
+              VALUES(${saved.id},${manual?.actor.name || 'Channex'},'channex',${manual
+                ? `Asignación manual desde Channex. Categoría original: ${proposal!.options.rooms.find(r => r.key === room.key)!.mappedCategory || proposal!.options.rooms.find(r => r.key === room.key)!.category}. Destino: ${choice!.category}, habitación ${choice!.number}. Motivo: ${manual.reason}. Revisión ${revisionId}.`
+                : `${old ? "Modificación" : "Alta"} recibida de Channex. Estadía ${booking.arrival} → ${booking.departure}. Revisión ${revisionId}.`})`);
+            await db.execute(sql`INSERT INTO channex_inbound_rooms(connection_id,booking_id,remote_room_id,reservation_id,local_hash,guest_hash)
+              VALUES(${connectionId},${booking.bookingId},${room.key},${saved.id},${localFingerprint(saved)},${guest.hash})
+              ON CONFLICT(connection_id,booking_id,remote_room_id) DO UPDATE SET local_hash=EXCLUDED.local_hash,guest_hash=EXCLUDED.guest_hash`);
             const original = booking.rooms.find(sourceRoom => sourceRoom.key === room.key)!;
             await db.execute(sql`INSERT INTO channex_inbound_settlements(connection_id,revision_id,remote_room_id,reservation_id,source_currency,source_total,source_nights,source_rate_plan_id,exchange_rate,settlement_total,settlement_nights)
               VALUES(${connectionId},${revisionId},${room.key},${saved.id},${booking.currency},${amountString(original.totalCents)},${JSON.stringify(original.nights)}::jsonb,${original.remotePlan},${settlementRate},${amountString(room.totalCents)},${JSON.stringify(room.nights)}::jsonb)`);
@@ -247,13 +283,99 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
         await db.execute(sql`UPDATE channex_inbound_bookings SET last_revision_id=${revisionId},last_inserted_at=${booking.insertedAt}::timestamptz,guest_hash=${guestHash},cancelled=${booking.status === "cancelled"} WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId}`);
         if (booking.status !== "cancelled") await db.execute(sql`UPDATE channex_inbound_bookings SET source_currency=${booking.currency},settlement_exchange_rate=${settlementRate}
           WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId}`);
+        if (manual && proposal && selected) {
+          const changes = proposal.options.rooms.map(remote => ({ remoteRoomId: remote.key, sourceCategory: remote.category,
+            mappedCategory: remote.mappedCategory, selected: selected.get(remote.key) }));
+          await db.execute(sql`INSERT INTO audit_logs(user_id,user_name,action,module,entity_type,entity_id,description,details,ip_address,timestamp)
+            VALUES(${manual.actor.id},${manual.actor.name},'create','ota','channex_manual_assignment',${revisionId},'Asignación manual de reserva OTA al PMS',
+            ${JSON.stringify({connectionId,bookingId:booking.bookingId,reason:manual.reason,changes,payloadHash:source.payload_hash,
+              currency:booking.currency,sourceTotal:proposal.options.amount,exchangeRate:settlementRate,settlementTotal:proposal.options.settlementTotal,
+              categoryChangeConfirmed:manual.confirmCategoryChange,scopeChangeConfirmed:manual.confirmScopeChange,tentativeGroupWarningConfirmed:manual.overrideTentativeGroupWarning === true})},${manual.actor.ip || null},now())`);
+          await db.execute(sql`UPDATE channex_inbound_bookings SET manual_scope_override=${changes.some(c => c.selected?.scopeOverride)}
+            WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId}`);
+        }
         await db.execute(sql`UPDATE channex_inbound_revisions SET status='applied',applied_at=now(),review_code=NULL WHERE connection_id=${connectionId} AND revision_id=${revisionId}`);
+        if(manual){
+          const today=(await db.execute(sql`SELECT (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date::text AS day`)).rows[0].day as string;
+          const {from,to}=inboundInventoryRange(source.payload,null,today);
+          if(to>=from)await db.execute(sql`INSERT INTO channex_ari_outbox(connection_id,kind,date_from,date_to,reason)
+            SELECT s.connection_id,'availability',${from}::date,${to}::date,'channex_inbound:assignment'
+            FROM channex_ari_settings s JOIN channex_connections c ON c.id=s.connection_id
+            WHERE s.capture_started_at IS NOT NULL AND c.is_active AND c.environment=${config.environment} AND c.base_url=${config.base_url}`);
+        }
+        if (manual) return { applied: true, replayed: false, reservationIds: (await db.execute(sql`SELECT reservation_id FROM channex_inbound_rooms WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId}`)).rows.map((r: any) => r.reservation_id) };
       })));
     } catch (error) {
+      if (manual) throw error;
       // This runs after the canonical transaction rolled back. Never expose
       // raw SQL/provider errors, guest data or credentials in status/logs.
       const code = error instanceof BookingReviewError ? error.code : "PMS_APPLY_REQUIRES_REVIEW";
       await db.execute(sql`UPDATE channex_inbound_revisions SET status='review',review_code=${code} WHERE connection_id=${connectionId} AND revision_id=${revisionId} AND status='pending'`);
     }
   });
+}
+
+/** Metadata-only catch-up for already accepted, unarrived channel bookings.
+ * It never replays their financial/stay import or changes assigned rooms. */
+export async function recoverStoredRoomDetails(target:Pool){
+ const environment=workerEnvironment('inbound');if(!environment)return;
+ const baseUrl=environment==='real'?PRODUCTION_URL:STAGING_URL;
+ let updated=0,afterConnection='',afterBooking='';
+ for(;;){
+ const candidates=(await target.query(`SELECT DISTINCT l.connection_id,l.booking_id FROM channex_inbound_rooms l
+  JOIN reservations r ON r.id=l.reservation_id JOIN channex_connections c ON c.id=l.connection_id
+  JOIN channex_inbound_settings i ON i.connection_id=c.id
+  WHERE r.ota_room_details IS NULL AND r.status IN('confirmed','pending','tentative')
+   AND r.check_out_date>(now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+   AND c.environment=$1 AND c.base_url=$2 AND c.is_active AND i.enabled AND (l.connection_id,l.booking_id)>($3::varchar,$4::text)
+  ORDER BY l.connection_id,l.booking_id LIMIT 50`,[environment,baseUrl,afterConnection,afterBooking])).rows;
+ if(!candidates.length)break;
+ afterConnection=candidates.at(-1).connection_id;afterBooking=candidates.at(-1).booking_id;
+ for(const candidate of candidates){
+  let recovered=0;
+  try{await withInvoiceAdvisoryLock(pool,`channex-booking:${candidate.connection_id}:${candidate.booking_id}`,async()=>{
+   const prior=(await db.execute(sql`SELECT reservation_id FROM channex_inbound_rooms WHERE connection_id=${candidate.connection_id} AND booking_id=${candidate.booking_id}`)).rows as any[];
+   await withReservationFinancialLocks(prior.map(x=>x.reservation_id),()=>withLodgingInventoryMutationLock(()=>withDatabaseTransaction(async()=>{
+    const cursor=(await db.execute(sql`SELECT b.*,c.channex_property_id FROM channex_inbound_bookings b JOIN channex_connections c ON c.id=b.connection_id
+     JOIN channex_inbound_settings i ON i.connection_id=c.id WHERE b.connection_id=${candidate.connection_id} AND b.booking_id=${candidate.booking_id}
+      AND c.is_active AND c.environment=${environment} AND c.base_url=${baseUrl} AND i.enabled FOR UPDATE OF b FOR SHARE OF c,i`)).rows[0] as any;
+    if(!cursor?.last_revision_id||cursor.cancelled)return;
+    const source=(await db.execute(sql`SELECT * FROM channex_inbound_revisions WHERE connection_id=${candidate.connection_id} AND revision_id=${cursor.last_revision_id} AND status='applied' FOR SHARE`)).rows[0] as any;
+    if(!source)return;
+    const booking=parseBookingRevision(source.payload,cursor.channex_property_id);
+    if(booking.status==='cancelled')return;
+    const links=(await db.execute(sql`SELECT * FROM channex_inbound_rooms WHERE connection_id=${candidate.connection_id} AND booking_id=${candidate.booking_id} ORDER BY remote_room_id FOR UPDATE`)).rows as any[];
+    const cache=new Map<string,string>();
+    for(const link of links){
+     await db.execute(sql`SELECT id FROM reservations WHERE id=${link.reservation_id} FOR UPDATE`);
+     const old=await storage.getReservation(link.reservation_id),room=booking.rooms.find(r=>r.key===link.remote_room_id);
+     if(!old||old.otaRoomDetails||!room||!['confirmed','pending','tentative'].includes(old.status))continue;
+     const details=sourceRoomDetails(source,room.key);
+     await db.execute(sql`SELECT id FROM guests WHERE id=${old.guestId} FOR UPDATE`);
+     const current=await storage.getGuest(old.guestId),expected=link.guest_hash||cursor.guest_hash;
+     const foreign=(await db.execute(sql`SELECT 1 FROM reservations r WHERE r.guest_id=${old.guestId}
+      AND NOT EXISTS(SELECT 1 FROM channex_inbound_rooms l WHERE l.connection_id=${candidate.connection_id} AND l.booking_id=${candidate.booking_id} AND l.reservation_id=r.id) LIMIT 1`)).rows.length;
+     const money=(await db.execute(sql`SELECT 1 FROM payments WHERE reservation_id=${old.id} AND status IS DISTINCT FROM 'anulado'
+      UNION ALL SELECT 1 FROM sales_invoices WHERE reserva_id=${old.id} AND estado<>'descartada'
+      UNION ALL SELECT 1 FROM charges WHERE reservation_id=${old.id} AND status IS DISTINCT FROM 'anulado'
+      UNION ALL SELECT 1 FROM group_reservation_links WHERE reservation_id=${old.id} LIMIT 1`)).rows.length;
+     const companions=(await db.execute(sql`SELECT 1 FROM reservation_companions WHERE reservation_id=${old.id} LIMIT 1`)).rows.length;
+     const pristine=!current?.documentNumber&&!old.stayDetails&&!companions&&!!link.local_hash&&link.local_hash===localFingerprint(old)&&!!current&&!!expected&&guestFingerprint(current)===expected&&!foreign&&!money;
+     let guest={id:old.guestId,hash:expected};
+     if(pristine)guest=await syncRoomGuest({connectionId:candidate.connection_id,bookingId:candidate.booking_id,oldGuestId:old.guestId,oldReservationId:old.id,expectedHash:expected,profile:channelGuestProfile(booking.customer!,room.guests),cache});
+     else if(!current||guestFingerprint(current)!==guestFingerprint(channelGuestProfile(booking.customer!,room.guests)))details.guestStatus='preserved_local';
+     const bed=withChannelBedNotes(details,old);
+     // Use the canonical writer for field validation and history; the patch
+     // intentionally contains only guest and operational bed information.
+     const saved=await storage.updateReservation(old.id,{...bed,...(pristine?{guestId:guest.id}:{}),lastModifiedBy:'Channex'});
+     if(pristine)await db.execute(sql`UPDATE channex_inbound_rooms SET local_hash=${localFingerprint(saved)},guest_hash=${guest.hash}
+      WHERE connection_id=${candidate.connection_id} AND booking_id=${candidate.booking_id} AND remote_room_id=${room.key}`);
+     await db.execute(sql`INSERT INTO reservation_changelog(reservation_id,operador,tipo,descripcion) VALUES(${old.id},'Channex','channex',${pristine?'Datos de huésped por habitación y pedido de camas recuperados del canal. Importes y estadía conservados.':'Pedido del canal recuperado. Se conservaron los datos locales del huésped; recepción debe revisar las diferencias.'})`);
+     recovered++;
+    }
+   })));
+  });updated+=recovered;}catch{/* A failed booking rolls back; other bookings and the normal receiver continue. */}
+ }
+ }
+ return {updated};
 }

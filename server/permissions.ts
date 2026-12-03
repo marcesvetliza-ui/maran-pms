@@ -1,3 +1,8 @@
+import { HR_ACCESS } from "@shared/hr";
+import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
+import { HR_MANAGER_ROLE, SYSTEM_ROLE_LABELS } from '@shared/user-roles';
+import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
+import { GROUP_CREDIT_ADVANCE_PERMISSION } from "@shared/groupCreditAdvance";
 import { CHANNEX_CAPABILITIES, CHANNEX_ROLE_DEFAULTS } from "@shared/channexAccess";
 import { ACCOMMODATION_PERMISSION } from "@shared/accommodationPermission";
 import { and, eq } from "drizzle-orm";
@@ -38,7 +43,6 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
     "resp_administracion", "responsable_area", "jefe_recepcion", "comercial",
   ],
   "sidebar:/reservations": ["admin", "reception", "responsable_area", "jefe_recepcion", "comercial"],
-  "sidebar:/new-reservation": ["admin", "reception", "responsable_area", "jefe_recepcion", "comercial"],
   "sidebar:/check-in": [
     "admin", "manager", "ama_de_llaves", "housekeeping", "events", "reception",
     "responsable_area", "jefe_recepcion", "comercial",
@@ -106,6 +110,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   ],
 
   // ── MÓDULO 4: Operaciones ───────────────────────────────────────────────
+  [HR_ACCESS.view]: ["admin"],
   "sidebar:/housekeeping": [
     "admin", "manager", "ama_de_llaves", "housekeeping", "reception",
     "responsable_area", "jefe_recepcion", "comercial",
@@ -133,6 +138,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   "sidebar:/chatbot": ["admin", "reception", "responsable_area", "jefe_recepcion", "comercial"],
   "sidebar:/reviews": [
     "admin", "manager", "ama_de_llaves", "reception", "responsable_area", "jefe_recepcion", "comercial",
+    "resp_administracion",
   ],
 
   // ── MÓDULO 6: Administración ────────────────────────────────────────────
@@ -197,9 +203,26 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   "api:support:view-all": ["admin"],
   "api:support:review": ["admin"],
+  [MAINTENANCE_REQUEST_CREATE]: [...Object.keys(SYSTEM_ROLE_LABELS) as SystemUserRole[], HR_MANAGER_ROLE as SystemUserRole],
+  [HR_ACCESS.edit]: ["admin"],
+  [HR_ACCESS.approve]: ["admin"],
+  [HR_ACCESS.export]: ["admin"],
+  [HR_ACCESS.confidential]: ["admin"],
+  [HR_ACCESS.global]: ["admin"],
+  [HR_ACCESS.configure]: ["admin"],
+  [HR_ACCESS.backup]: ["admin"],
+  [HR_ACCESS.attendance]: ["admin"],
+  [HR_ACCESS.attendanceWrite]: ["admin"],
+  [HR_ACCESS.attendanceApprove]: ["admin"],
+
   ...Object.fromEntries(Object.entries(CHANNEX_ROLE_DEFAULTS).map(([key, roles]) => [`api:ota:${key}`, [...roles]])),
   "api:manuals:restricted": ["admin"],
   "api:hospitality:campaigns": ["admin", "manager", "jefe_recepcion", "comercial", "reception"],
+  "api:reviews:manage": ["admin", "manager", "ama_de_llaves", "reception", "responsable_area", "jefe_recepcion", "comercial", "resp_administracion"],
+  "api:reviews:sector:spa": ["spa"],
+  "api:reviews:sector:events": ["events"],
+  "api:reviews:sector:restaurant": ["restaurant"],
+  "api:reviews:configure": ["admin", "manager", "jefe_recepcion", "comercial"],
   // server/routes/channex.ts — antes CHANNEX_CONFIG_ROLES, 6 endpoints de
   // conexiones y mapeos (crear/editar/borrar/sincronizar catálogo).
   "api:channex:config": ["admin", "manager", "resp_administracion", "jefe_recepcion"],
@@ -279,6 +302,8 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
 
   // server/routes.ts — 3 endpoints de alta/edición/baja de Facturas de Compra.
   "api:purchase-invoices:write": ["admin", "manager", "resp_deposito", "resp_administracion"],
+  [PURCHASE_INVOICE_EDIT_ALL_PERMISSION]: ["resp_administracion"],
+  [PURCHASE_INVOICE_STOCK_PERMISSION]: ["resp_administracion"],
 
   // server/routes.ts — POST /api/night-audit/run.
   "api:night-audit:run": ["admin", "manager", "reception", "jefe_recepcion"],
@@ -306,6 +331,8 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
 
   "api:admin:countries-list": ["admin", "manager"],
   "api:account-movements:void": ["admin", "manager"],
+  [GROUP_CREDIT_ADVANCE_PERMISSION]: ["admin", "manager", "resp_administracion", "jefe_recepcion", "comercial"],
+  "api:account-movements:reallocate": ["admin", "manager", "resp_administracion", "reception", "jefe_recepcion"],
   "api:admin:audit-logs": ["admin", "manager"],
   // Recorre TODO el historial de pagos en Cta. Cte. y puede crear muchos
   // movimientos de golpe (ver incidente del 6/10) — restringido a admin.
@@ -346,6 +373,19 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
+  [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
+  [HR_ACCESS.edit]: {label:"Editar RRHH", section:"Recursos Humanos"},
+  [HR_ACCESS.approve]: {label:"Aprobar solicitudes", section:"Recursos Humanos"},
+  [HR_ACCESS.export]: {label:"Exportar padrón", section:"Recursos Humanos"},
+  [HR_ACCESS.confidential]: {label:"Acceder a datos confidenciales", section:"Recursos Humanos"},
+  [HR_ACCESS.global]: {label:"Acceder a todos los colaboradores", section:"Recursos Humanos"},
+  [HR_ACCESS.configure]: {label:"Configurar RRHH y alcances", section:"Recursos Humanos"},
+  [HR_ACCESS.backup]: {label:"Ejecutar respaldo privado de RRHH", section:"Recursos Humanos"},
+  [HR_ACCESS.attendance]: {label:"Consultar presencia, turnos y fichadas", section:"Recursos Humanos"},
+  [HR_ACCESS.attendanceWrite]: {label:"Planificar turnos e importar o corregir fichadas", section:"Recursos Humanos"},
+  [HR_ACCESS.attendanceApprove]: {label:"Aprobar correcciones de asistencia", section:"Recursos Humanos"},
+
   ...Object.fromEntries(Object.entries(CHANNEX_CAPABILITIES).map(([key, label]) => [`api:ota:${key}`, { label, section: "Canales OTAs" }])),
   [ACCOMMODATION_PERMISSION]: { label: "Edición de folios de reservas", section: "API — Reservas" },
   "funding:read": { label: "Consultar financiación de Folio/SPA", section: "Financiación Folio/SPA" },
@@ -354,7 +394,6 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "sidebar:/": { label: "Dashboard", section: "PMS — Recepción" },
   "sidebar:/planning": { label: "Planning", section: "PMS — Recepción" },
   "sidebar:/reservations": { label: "Reservas", section: "PMS — Recepción" },
-  "sidebar:/new-reservation": { label: "Reserva rápida", section: "PMS — Recepción" },
   "sidebar:/check-in": { label: "Check in", section: "PMS — Recepción" },
   "sidebar:/check-out": { label: "Check out", section: "PMS — Recepción" },
   "sidebar:/rooms": { label: "Habitaciones", section: "PMS — Recepción" },
@@ -459,12 +498,19 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "api:reports:export-excel": { label: "Exportar informe a Excel", section: "API — Reportes" },
 
   "api:hospitality:campaigns": {label:"Fechas especiales: contactos, mensajes y envíos",section:"API — Hospitalidad"},
+  "api:reviews:manage": {label:"Reseñas: cargar opiniones, dar seguimiento y reenviar encuestas",section:"API — Reseñas"},
+  "api:reviews:sector:spa": {label:"Reseñas: bandeja y seguimiento del SPA",section:"API — Reseñas"},
+  "api:reviews:sector:events": {label:"Reseñas: bandeja y seguimiento de Eventos",section:"API — Reseñas"},
+  "api:reviews:sector:restaurant": {label:"Reseñas: bandeja y seguimiento de Restaurant",section:"API — Reseñas"},
+  "api:reviews:configure": {label:"Reseñas: configurar áreas, preguntas y horario de encuestas",section:"API — Reseñas"},
   "api:revenue:read": { label: "Ver tablero, Pace, demanda, competencia y sugerencias", section: "Revenue Management" },
   "api:revenue:events-write": { label: "Agregar, modificar y eliminar eventos de demanda", section: "Revenue Management" },
   "api:revenue:competitor-write": { label: "Agregar, modificar y eliminar tarifas de competencia", section: "Revenue Management" },
   "api:revenue:configure": { label: "Configurar sugerencias y planes tarifarios de referencia", section: "Revenue Management" },
   "api:dashboard:breakfasts": { label: "Lista de desayunos", section: "API — Operaciones" },
   "api:purchase-invoices:write": { label: "Alta, edición y baja de Facturas de Compra", section: "API — Operaciones" },
+  [PURCHASE_INVOICE_STOCK_PERMISSION]: { label: "Corregir y anular compras con stock, conservando o revirtiendo existencias", section: "API — Operaciones" },
+  [PURCHASE_INVOICE_EDIT_ALL_PERMISSION]: { label: "Editar todos los comprobantes de compra, incluidos pagados", section: "API — Operaciones" },
   "api:night-audit:run": { label: "Ejecutar auditoría nocturna", section: "API — Operaciones" },
 
   "api:admin:users": { label: "Alta, edición y baja de usuarios del sistema", section: "API — Administración" },
@@ -480,6 +526,8 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "api:events:reset-nc": { label: "Restablecer estado de NC de un evento o mesa", section: "API — Operaciones" },
 
   "api:admin:countries-list": { label: "Ver el listado completo de Países (ARCA)", section: "API — Administración" },
+  [GROUP_CREDIT_ADVANCE_PERMISSION]: { label: "Aceptar anticipos de grupo superiores al saldo del Folio Maestro", section: "API — Grupos" },
+  "api:account-movements:reallocate": { label: "Corregir facturas aplicadas de recibos CC sin cambiar Caja", section: "API — Administración" },
   "api:account-movements:void": { label: "Anular movimientos de cuenta corriente", section: "API — Administración" },
   "api:admin:audit-logs": { label: "Ver el registro de auditoría", section: "API — Administración" },
   "api:admin:reconcile-cc-payments": { label: "Reconciliar pagos de Cuenta Corriente", section: "API — Administración" },
@@ -510,6 +558,11 @@ export const ALL_SYSTEM_ROLES: SystemUserRole[] = [
   "responsable_area", "jefe_recepcion", "comercial",
 ];
 
+// Retired modules remain disabled even if historical grants are still stored.
+export function isRetiredResourceKey(resourceKey: string): boolean {
+  return resourceKey === "sidebar:/new-reservation";
+}
+
 let cache: Map<SystemUserRole, Set<string>> | null = null;
 
 /**
@@ -537,12 +590,13 @@ function requireCache(): Map<SystemUserRole, Set<string>> {
 
 /** ¿El rol tiene el resourceKey dado? Lee del caché en memoria, no de la DB. */
 export function hasPermission(role: SystemUserRole | string, resourceKey: string): boolean {
+  if (isRetiredResourceKey(resourceKey)) return false;
   return requireCache().get(role as SystemUserRole)?.has(resourceKey) ?? false;
 }
 
 /** Todos los resourceKey habilitados para un rol — para exponer "mis permisos" al cliente. */
 export function permissionsForRole(role: SystemUserRole | string): string[] {
-  return [...(requireCache().get(role as SystemUserRole) ?? [])];
+  return [...(requireCache().get(role as SystemUserRole) ?? [])].filter(key => !isRetiredResourceKey(key));
 }
 
 /** Solo para tests: fuerza el contenido del caché sin tocar la base. */
@@ -556,6 +610,7 @@ export function setRolePermissionsCacheForTests(entries: Array<{ role: SystemUse
 }
 
 export async function grantPermission(role: SystemUserRole, resourceKey: string): Promise<void> {
+  if (isRetiredResourceKey(resourceKey)) throw new Error("Este módulo está desactivado para todos los usuarios.");
   await db.insert(rolePermissions).values({ role, resourceKey }).onConflictDoNothing();
   await loadRolePermissionsCache();
 }

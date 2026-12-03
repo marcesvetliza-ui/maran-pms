@@ -19,6 +19,7 @@ vi.mock("../db", () => ({
 
 vi.mock("../auth", () => ({
   requireAuth: (_req: any, _res: any, next: () => void) => next(),
+  requirePermission: () => (_req: any, _res: any, next: () => void) => next(),
 }));
 
 vi.mock("../email-service", () => ({ runReminderScheduler: vi.fn() }));

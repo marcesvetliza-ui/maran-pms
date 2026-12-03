@@ -1,7 +1,10 @@
+import { withFinancialScopeLock } from "../nightlyPricingGuard";
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import { spaPlanningMoveSchema, spaMoveEndTime } from "@shared/spaPlanningMove";
+import { spaAppointmentCancellationSchema } from "@shared/spaAppointmentCancellation";
 import type { Express } from "express";
 import { voidSpaPayment } from "../spaCancellation";
+import { lockSpaAppointmentCancellation } from "../spaAppointmentCancellation";
 import { storage } from "../db-storage";
 import { db, pool, withDatabaseTransaction } from "../db";
 import {
@@ -90,15 +93,7 @@ const INVOICE_TO_SPA_PAYMENT_METHOD: Record<string, string> = {
 };
 
 async function withSpaInvoiceAuthorizationLock<T>(accountId: string, action: () => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  const lockKey = `spa-invoice:${accountId}`;
-  try {
-    await client.query("SELECT pg_advisory_lock(hashtext($1))", [lockKey]);
-    return await action();
-  } finally {
-    await client.query("SELECT pg_advisory_unlock(hashtext($1))", [lockKey]).catch(() => undefined);
-    client.release();
-  }
+  return withFinancialScopeLock(`spa-invoice:${accountId}`, action);
 }
 
 function isValidSpaTime(value: unknown): value is string {
@@ -372,8 +367,8 @@ export function registerSpaRoutes(app: Express) {
     if (action !== "discard" && action !== "keep") {
       return res.status(400).json({ error: "La acción solicitada no es válida" });
     }
-    if (reason.length < 10) {
-      return res.status(400).json({ error: "Indicá un motivo de al menos 10 caracteres para la auditoría" });
+    if (reason.length < 5) {
+      return res.status(400).json({ error: "Indicá un motivo de al menos 5 caracteres para la auditoría" });
     }
     const expectedConfirmation = action === "keep" ? `CONSERVAR ${invoiceId}` : `DESCARTAR ${invoiceId}`;
     if (confirmation !== expectedConfirmation) {
@@ -1395,7 +1390,11 @@ export function registerSpaRoutes(app: Express) {
 
   app.patch("/api/spa/appointments/:id", requireAuth, requirePermission(SPA_WRITE_RESOURCE_KEY), async (req, res) => {
     try {
-      if (req.body.status === "cancelled" && !String(req.body?.motivoAnulacion || "").trim()) return res.status(400).json({ error: "Indicá el motivo de cancelación" });
+      if (req.body.status === "cancelled") {
+        const cancellation = spaAppointmentCancellationSchema.safeParse(req.body);
+        if (!cancellation.success) return res.status(400).json({ error: "La cancelación solo admite el estado cancelado y un motivo de entre 1 y 2000 caracteres." });
+        req.body = cancellation.data;
+      }
       if (req.body.status !== undefined && !isValidSpaStatus(req.body.status)) {
         return res.status(400).json({ error: "El estado del turno no es válido" });
       }
@@ -1406,10 +1405,16 @@ export function registerSpaRoutes(app: Express) {
 
       const appointment = await withDatabaseTransaction(async () => {
         const tx=db;
+        if (req.body.status === "cancelled") await lockSpaAppointmentCancellation(tx, req.params.id);
         await tx.execute(sql`SELECT id FROM spa_appointments WHERE id = ${req.params.id} FOR UPDATE`);
         const [current] = await tx.select().from(spaAppointments).where(eq(spaAppointments.id, req.params.id));
         if (!current) {
           throw Object.assign(new Error("Turno no encontrado"), { statusCode: 404 });
+        }
+
+        // Retrying a cancellation preserves the original reason and audit row.
+        if (req.body.status === "cancelled" && current.status === "cancelled") {
+          return { ...current, enteringInProgress: false };
         }
 
         const cabinId = req.body.cabinId ?? current.cabinId;
@@ -1558,11 +1563,11 @@ export function registerSpaRoutes(app: Express) {
           );
         }
 
-        if(enteringInProgress){const account=await storage.getSpaAccountByAppointment(updated.id);if(account)await storage.deductStockFromSpaAccount(account.id,req.user!.id);}
+        if(enteringInProgress || enteringCompleted){const account=await storage.getSpaAccountByAppointment(updated.id);if(account)await storage.deductStockFromSpaAccount(account.id,req.user!.id);}
         return { ...updated, enteringInProgress };
       });
 
-      // Al iniciar el turno se consume el insumo del tratamiento, sin
+      // Al iniciar o completar directamente se consume el insumo del tratamiento, sin
       // esperar a que se cobre o se cierre la cuenta — deductStockFromSpaAccount
       // es idempotente por cuenta, así que el cierre posterior no lo descuenta
       // dos veces.
@@ -1571,6 +1576,9 @@ export function registerSpaRoutes(app: Express) {
 
       res.json(appointmentResponse);
     } catch (error: any) {
+      if (req.body?.status === "cancelled" && ["55P03", "40P01", "40001"].includes(error?.code)) {
+        return res.status(409).json({ error: "Hay otra operación en curso en este turno o su cuenta. Esperá a que termine y reintentá la cancelación." });
+      }
       res.status(error?.statusCode || 500).json({
         error: "Error updating appointment",
         message: error?.message || "Error al actualizar el turno",
@@ -2317,13 +2325,13 @@ export function registerSpaRoutes(app: Express) {
       const allGuests = await db.select().from(guests).where(visibleGuestCondition()).orderBy(desc(guests.fechaAlta));
       if (search) {
         const s = (search as string).toLowerCase();
-        return res.json(allGuests.filter((c: any) =>
+        return res.json(allGuests.filter((c: any) => c.active !== false && (
           (c.firstName || "").toLowerCase().includes(s) ||
           (c.lastName || "").toLowerCase().includes(s) ||
           (c.phone || "").includes(s) ||
           (c.email || "").toLowerCase().includes(s) ||
           (c.documentNumber || "").includes(s)
-        ));
+        )));
       }
       res.json(allGuests);
     } catch (error) {

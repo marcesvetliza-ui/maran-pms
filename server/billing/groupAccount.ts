@@ -4,7 +4,7 @@ import { parseReservationPaymentRequest, assertPaymentRequestMatches } from '../
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { Express } from 'express';
-import { db } from '../db';
+import { db, withReadOnlyDatabaseTransaction } from '../db';
 import { requireAuth, requirePermission } from '../auth';
 import { storage } from '../db-storage';
 import { getGroupInvoiceSnapshot, parseGroupInvoiceSourceAmounts } from './groupInvoiceScope';
@@ -20,7 +20,24 @@ const parse = (v: any) => { try {
 catch {
     return null;
 } };
-export async function groupAccountSnapshot(reservationId: string) {
+// Shared only within one consistent database snapshot. The batch planner reuses
+// group-wide facts instead of rereading the entire group for every room.
+export type GroupAccountEvidence = {
+ ledger: Awaited<ReturnType<typeof storage.getGroupReservationLedger>>;
+ billing: Awaited<ReturnType<typeof getGroupInvoiceSnapshot>>;
+ receipts: any[];
+ invoices: any[];
+};
+export async function loadGroupAccountEvidence(groupId:string, ledger?:GroupAccountEvidence['ledger'], billing?:GroupAccountEvidence['billing']):Promise<GroupAccountEvidence> {
+ const [roomLedger, fiscal, receipts, invoices] = await Promise.all([
+   ledger || storage.getGroupReservationLedger(groupId), billing || getGroupInvoiceSnapshot(groupId),
+   db.execute(sql`SELECT gp.*,coalesce((SELECT jsonb_agg(jsonb_build_object('reservation_id',p.reservation_id,'amount',p.amount,'method',p.method)) FROM payments p WHERE p.group_payment_id=gp.id AND coalesce(p.status,'active')<>'anulado'),'[]'::jsonb) children FROM group_payments gp WHERE gp.group_id=${groupId} ORDER BY gp.date,gp.id`),
+   db.execute(sql`SELECT si.*,coalesce((SELECT jsonb_agg(n.source_charge_amounts) FROM sales_invoices n WHERE n.nota_credito_id=si.id AND n.tipo_comprobante IN ('NCA','NCB','NCC','NCT','NCM','NCMB') AND n.estado IN ('emitida','parcial','anulada') AND (n.reconciliation_status IS NULL OR n.reconciliation_status='conciliada')),'[]'::jsonb) credit_source_charge_amounts FROM sales_invoices si WHERE (si.group_id=${groupId} OR (si.group_id IS NULL AND EXISTS(SELECT 1 FROM group_reservation_links gl WHERE gl.group_id=${groupId} AND gl.reservation_id=si.reserva_id))) AND si.tipo_comprobante IN ('FA','FB','FC','FT','FM','FMB') AND si.estado IN ('emitida','parcial','autorizacion_pendiente')`),
+ ]);
+ return {ledger:roomLedger,billing:fiscal,receipts:receipts.rows as any[],invoices:invoices.rows as any[]};
+}
+export async function groupAccountSnapshot(reservationId: string, evidence?:GroupAccountEvidence) {
+    return withReadOnlyDatabaseTransaction(async () => {
     const reservation = await storage.getReservation(reservationId);
     if (!reservation)
         throw fail('Reserva no encontrada.', 404);
@@ -28,11 +45,10 @@ export async function groupAccountSnapshot(reservationId: string) {
     if (links.length !== 1)
         throw fail('La reserva debe pertenecer a un único grupo.');
     const groupId = String(links[0].group_id);
-    const [ledger, billing, receipts, invoices] = await Promise.all([
-        storage.getGroupReservationLedger(groupId), getGroupInvoiceSnapshot(groupId),
-        db.execute(sql `SELECT gp.*,coalesce((SELECT jsonb_agg(jsonb_build_object('reservation_id',p.reservation_id,'amount',p.amount,'method',p.method)) FROM payments p WHERE p.group_payment_id=gp.id AND coalesce(p.status,'active')<>'anulado'),'[]'::jsonb) children FROM group_payments gp WHERE gp.group_id=${groupId} ORDER BY gp.date,gp.id`),
-        db.execute(sql `SELECT si.*,coalesce((SELECT jsonb_agg(n.source_charge_amounts) FROM sales_invoices n WHERE n.nota_credito_id=si.id AND n.tipo_comprobante IN ('NCA','NCB','NCC','NCT','NCM','NCMB') AND n.estado IN ('emitida','parcial','anulada') AND (n.reconciliation_status IS NULL OR n.reconciliation_status='conciliada')),'[]'::jsonb) credit_source_charge_amounts FROM sales_invoices si WHERE (si.group_id=${groupId} OR (si.group_id IS NULL AND si.reserva_id=${reservationId})) AND si.tipo_comprobante IN ('FA','FB','FC','FT','FM','FMB') AND si.estado IN ('emitida','parcial','autorizacion_pendiente')`),
-    ]);
+    const facts = evidence || await loadGroupAccountEvidence(groupId);
+    const {ledger,billing}=facts;
+    const receipts={rows:facts.receipts};
+    const invoices={rows:facts.invoices.filter(invoice=>invoice.group_id===groupId||invoice.reserva_id===reservationId)};
     const room = ledger.find(r => r.reservationId === reservationId);
     if (!room)
         throw fail('La reserva no tiene un saldo grupal verificable.');
@@ -74,6 +90,7 @@ export async function groupAccountSnapshot(reservationId: string) {
         collectibleInvoices:(invoices.rows as any[]).filter(invoice=>invoice.reserva_id===reservationId&&isUncollectedRoomInvoice(invoice)).map(invoice=>({id:invoice.id,type:invoice.tipo_comprobante,pointOfSale:invoice.punto_venta,number:invoice.numero,amount:Number(invoice.monto_total)})),
         unassigned:advances.reduce((n,p)=>n+Math.round(p.available*100),0)/100,
     };
+    });
 }
 export function registerGroupAccountRoutes(app: Express) {
     app.post('/api/reservations/:id/invoices/:invoiceId/collect', requireAuth, requirePermission('sidebar:/reservations'), async(req,res)=>{
@@ -103,11 +120,14 @@ export function registerGroupAccountRoutes(app: Express) {
     });
     app.get('/api/groups/:id/advance-availability', requireAuth, requirePermission('sidebar:/reservations'), async (req, res) => {
         try {
+            const data = await withReadOnlyDatabaseTransaction(async () => {
             const rooms = await storage.getGroupReservationLedger(req.params.id);
             if (!rooms.length)
-                return res.json({ advances: [], rooms: [] });
+                return { advances: [], rooms: [] };
             const account = await groupAccountSnapshot(rooms[0].reservationId);
-            res.json({ advances: account.advances, rooms: rooms.map(r => ({ id: r.reservationId, number: r.roomNumber, name: r.guestName, balance: Math.max(0, Math.round(r.accommodationTotal*100)+Math.round(r.extrasTotal*100)-Math.round(r.paymentsTotal*100))/100 })) });
+            return { advances: account.advances, rooms: rooms.map(r => ({ id: r.reservationId, number: r.roomNumber, name: r.guestName, balance: Math.max(0, Math.round(r.accommodationTotal*100)+Math.round(r.extrasTotal*100)-Math.round(r.paymentsTotal*100))/100 })) };
+            });
+            res.json(data);
         }
         catch (e: any) {
             res.status(e.statusCode || 500).json({ error: e.message });

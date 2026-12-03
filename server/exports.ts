@@ -1,6 +1,7 @@
 import { sircarLine, sircarAlicuota } from './sircar';
 import { addPurchaseIvaModelSheet } from "./libro-iva-compras-excel";
 import {registerPurchaseReportRoutes} from "./purchase-invoice-report";
+import {registerReceivedRetentionReportRoutes} from "./received-retention-report";
 import { purchaseDocumentLabel } from "@shared/purchase-remito";
 import type { Express } from "express";
 import { db } from "./db";
@@ -317,6 +318,7 @@ function alicuotasVentasLine(sale: any): string[] {
 
 export function registerExportRoutes(app: Express) {
   registerPurchaseReportRoutes(app);
+  registerReceivedRetentionReportRoutes(app);
   // ── SIRCAR ────────────────────────────────────────────────────────────────
 
   app.get("/api/exports/sircar", requireAuth, async (req, res) => {
@@ -1331,7 +1333,7 @@ export function registerExportRoutes(app: Express) {
         SELECT a.amount AS applied_amount, c.date AS cargo_date, c.description AS cargo_description, c.amount AS cargo_amount
         FROM account_movement_allocations a
         JOIN account_movements c ON c.id = a.cargo_id
-        WHERE a.pago_id = ${id}
+        WHERE a.pago_id = ${id} AND a.voided = false
         ORDER BY c.date ASC
       `);
       const allocations = allocResult.rows as any[];

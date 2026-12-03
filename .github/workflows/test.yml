@@ -74,6 +74,45 @@ jobs:
       - name: Verificar recuperación fiscal con proveedores simulados
         run: npx vitest run --config vitest.server.pg.config.ts server/tests/center-invoice-recovery.pg.test.ts server/tests/fiscal-series-recovery.pg.test.ts server/tests/invoice-stale-draft-collision.pg.test.ts
 
+      - name: Verificar preparación de Channex para una habitación
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/channex-inbound.pg.test.ts -t "readiness respects"
+
+      - name: Verificar vista previa Channex sin publicar
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/channex-inbound.pg.test.ts -t "previews selected USD"
+
+      - name: Verificar bandeja Channex agrupada y de solo lectura
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/channex-inbound.pg.test.ts -t "groups the inbox"
+
+      - name: Verificar corrección de imputaciones CC sin modificar Caja
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/cc-receipt-allocations.pg.test.ts
+
+      - name: Verificar filtros y detalle auditado de reservas OTA
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/channex-inbound.pg.test.ts -t "filters the OTA|opens audited OTA"
+
+      - name: Verificar anticipos grupales con saldo a favor sin duplicar Caja
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/group-credit-advance.pg.test.ts
+
+      - name: Verificar confirmación y guardado atómico de bloques grupales
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/group-block-confirmation.pg.test.ts
+
+      - name: Verificar asignación OTA con confirmación de categoría y auditoría atómica
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/channex-assignment.pg.test.ts
+
+      - name: Verificar edición de cargos de grupos para Comercial
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const testAdmin = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+          try { await testAdmin.query('CREATE DATABASE manual_charge_actions_test'); }
+          finally { await testAdmin.end(); }
+          NODE
+          DATABASE_URL=postgresql://postgres:postgres@localhost:5432/manual_charge_actions_test MANUAL_CHARGE_ACTIONS_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/manual_charge_actions_test npx vitest run --config vitest.server.pg.config.ts server/tests/manual-charge-actions.pg.test.ts
+
+      - name: Verificar roles personalizados con autenticación real en base aislada
+        env:
+          CUSTOM_ROLES_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/maran_test
+        run: node script/test-custom-user-roles.mjs
+
       - name: Correr npm test (client + server + PostgreSQL)
         run: npm test
 
