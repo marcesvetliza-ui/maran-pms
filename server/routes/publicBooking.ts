@@ -1,5 +1,6 @@
 import type { Express } from "express";
-import { db, withReadOnlyDatabaseTransaction, withRepeatableReadDatabaseTransaction } from "../db";
+import { db, withDatabaseTransaction, withReadOnlyDatabaseTransaction, withRepeatableReadDatabaseTransaction } from "../db";
+import { requireAuth, requirePermission } from '../auth';
 import { storage } from "../db-storage";
 import {
   rooms, roomTypes, reservations, guests,
@@ -12,10 +13,13 @@ import { assertBookingSalesEnabled, bookingSalesEnabled } from "../bookingEngine
 import { loadBookingQuote, bookingAvailableRooms, assertFutureStay } from "../bookingEngineService";
 import { registerBookingEngineAdminRoutes } from "./bookingEngineAdmin";
 import { withLodgingInventoryMutationLock } from "../inventoryMutationLock";
-import { withInitialNightlyQuote } from "../nightlyPricingGuard";
+import { withInitialNightlyQuote, withReservationFinancialLock } from "../nightlyPricingGuard";
+import { registerBookingEngineInboxRoutes, saveBookingOriginalRequest } from '../bookingEngineInbox';
 
 export function registerPublicBookingRoutes(app: Express) {
+  const adminGuards = [requireAuth, requirePermission('sidebar:/admin/booking-engine')];
   registerBookingEngineAdminRoutes(app);
+  registerBookingEngineInboxRoutes(app);
 
   // ──────────────────────────────────────────────────────────────────────
   // GET /api/public/booking/availability
@@ -219,6 +223,15 @@ export function registerPublicBookingRoutes(app: Express) {
 
       // Get room type name for response
       const [rt] = await db.select().from(roomTypes).where(eq(roomTypes.id, freeRoom.roomTypeId));
+      await saveBookingOriginalRequest(newReservation, {
+        version: 1,
+        guest: { firstName: data.firstName, lastName: data.lastName, email: data.email, phone: data.phone || null,
+          documentType: data.documentType || null, documentNumber: data.documentNumber || null, nationality: data.nationality || null },
+        stay: { checkIn: data.checkIn, checkOut: data.checkOut, nights, adults: stay.adults, children: stay.children, childrenAges: stay.childrenAges || [] },
+        category: { id: data.roomTypeId, name: rt?.name || data.roomTypeId },
+        ratePlan: { id: data.ratePlanId, name: quote.plan.name || null }, totalAmount: totalAmount.toFixed(2), currency: quote.plan.currency || 'ARS',
+        notes: data.notes || null, bedPreference: data.bedPreference || null,
+      });
 
       return {
         success: true,
@@ -248,13 +261,14 @@ export function registerPublicBookingRoutes(app: Express) {
   // Admin: GET /api/admin/booking-engine/reservations
   // Lists pending web reservations awaiting room assignment
   // ──────────────────────────────────────────────────────────────────────
-  app.get("/api/admin/booking-engine/reservations", async (req, res) => {
+  app.get("/api/admin/booking-engine/reservations", ...adminGuards, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
       const result = await db.execute(sql`
         SELECT
           r.id, r.reservation_code, r.check_in_date, r.check_out_date,
           r.nights, r.number_of_guests, r.status, r.source,
-          r.final_rate_per_night AS total_amount, r.base_rate_per_night, r.rate_plan_id,
+          r.total_room_amount AS total_amount, r.base_rate_per_night, r.rate_plan_id,
           r.room_id, r.room_type_id, r.notes, r.created_at,
           g.id AS guest_id, g.first_name, g.last_name, g.email, g.phone,
           g.document_type, g.document_number,
@@ -278,14 +292,24 @@ export function registerPublicBookingRoutes(app: Express) {
   // Admin: POST /api/admin/booking-engine/reservations/:id/assign
   // Assign a room and confirm the reservation (moves it to planning)
   // ──────────────────────────────────────────────────────────────────────
-  app.post("/api/admin/booking-engine/reservations/:id/assign", async (req, res) => {
+  app.post("/api/admin/booking-engine/reservations/:id/assign", ...adminGuards, async (req, res) => {
     try {
       const { roomId } = req.body;
-      if (!roomId) return res.status(400).json({ error: "roomId requerido" });
+      if (typeof roomId !== 'string' || !roomId.trim()) return res.status(400).json({ error: "roomId requerido" });
+
+      const result = await withReservationFinancialLock(req.params.id, () => withLodgingInventoryMutationLock(() => withDatabaseTransaction(async () => {
+      const native = (await db.execute(sql`SELECT r.id,r.status,r.room_id FROM reservations r
+        WHERE r.id=${req.params.id} AND (r.source='web' OR EXISTS(SELECT 1 FROM booking_engine_receipts p WHERE p.reservation_id=r.id))
+        FOR UPDATE OF r`)).rows[0] as any;
+      if (!native) throw Object.assign(new Error('Reserva web no encontrada'), { statusCode: 404 });
+      if (native.status !== 'pending') {
+        if (native.status === 'confirmed' && native.room_id === roomId) return storage.getReservation(native.id);
+        throw Object.assign(new Error('Esta solicitud ya fue procesada. Actualizá la bandeja.'), { statusCode: 409 });
+      }
 
       // Check the room is available for those dates
       const [reservation] = await db.select().from(reservations).where(eq(reservations.id, req.params.id));
-      if (!reservation) return res.status(404).json({ error: "Reserva no encontrada" });
+      if (!reservation) throw Object.assign(new Error('Reserva web no encontrada'), { statusCode: 404 });
 
       const conflict = await db.execute(sql`
         SELECT id FROM reservations
@@ -297,20 +321,24 @@ export function registerPublicBookingRoutes(app: Express) {
         LIMIT 1
       `);
       if ((conflict.rows as any[]).length > 0) {
-        return res.status(409).json({ error: "Esa habitación ya tiene una reserva en esas fechas" });
+        throw Object.assign(new Error('Esa habitación ya tiene una reserva en esas fechas'), { statusCode: 409 });
       }
 
       // Get room to update roomTypeId too
       const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
-      if (!room) return res.status(404).json({ error: "Habitación no encontrada" });
+      if (!room) throw Object.assign(new Error('Habitación no encontrada'), { statusCode: 404 });
 
       const updated = await storage.updateReservation(req.params.id, {
-        roomId, roomTypeId: room.roomTypeId, status: "confirmed",
+        roomId, roomTypeId: room.roomTypeId, status: "confirmed", lastModifiedBy: req.user?.id || null,
         ...(req.body.overrideTentativeGroupWarning === true ? { _inventoryOverrideTentativeGroupWarning: true } : {}),
       } as any);
 
-      if (!updated) return res.status(404).json({ error: "Reserva no encontrada" });
-      res.json(updated);
+      if (!updated) throw Object.assign(new Error('Reserva web no encontrada'), { statusCode: 404 });
+      await db.execute(sql`INSERT INTO reservation_changelog(reservation_id,operador,tipo,descripcion,fecha)
+        VALUES(${updated.id},${req.user?.fullName || req.user?.username || 'Recepción'},'booking_engine','Solicitud del motor asignada y confirmada en el PMS',now() AT TIME ZONE 'UTC')`);
+      return updated;
+      })));
+      res.json(result);
     } catch (error: any) {
       console.error("Assign room error:", error);
       res.status(error?.statusCode || 500).json(error?.response || { error: "Error al asignar habitación" });
@@ -321,13 +349,27 @@ export function registerPublicBookingRoutes(app: Express) {
   // Admin: POST /api/admin/booking-engine/reservations/:id/reject
   // Reject (cancel) a pending web reservation
   // ──────────────────────────────────────────────────────────────────────
-  app.post("/api/admin/booking-engine/reservations/:id/reject", async (req, res) => {
+  app.post("/api/admin/booking-engine/reservations/:id/reject", ...adminGuards, async (req, res) => {
     try {
-      const updated = await storage.updateReservation(req.params.id, { status: "cancelled" });
-      if (!updated) return res.status(404).json({ error: "Reserva no encontrada" });
+      const updated = await withReservationFinancialLock(req.params.id, () => withLodgingInventoryMutationLock(() => withDatabaseTransaction(async () => {
+        const native = (await db.execute(sql`SELECT r.id,r.status FROM reservations r WHERE r.id=${req.params.id}
+          AND (r.source='web' OR EXISTS(SELECT 1 FROM booking_engine_receipts p WHERE p.reservation_id=r.id)) FOR UPDATE OF r`)).rows[0] as any;
+        if (!native) throw Object.assign(new Error('Reserva web no encontrada'), { statusCode: 404 });
+        if (native.status === 'cancelled') return storage.getReservation(native.id);
+        if (native.status !== 'pending') throw Object.assign(new Error('Esta solicitud ya fue procesada. Para anularla, abrí la reserva en el PMS.'), { statusCode: 409 });
+        const money = await db.execute(sql`SELECT 1 FROM payments WHERE reservation_id=${native.id} AND status IS DISTINCT FROM 'anulado'
+          UNION ALL SELECT 1 FROM sales_invoices WHERE reserva_id=${native.id} AND estado<>'descartada'
+          UNION ALL SELECT 1 FROM charges WHERE reservation_id=${native.id} AND status IS DISTINCT FROM 'anulado'
+          UNION ALL SELECT 1 FROM account_movements WHERE reservation_id=${native.id} AND voided IS DISTINCT FROM true LIMIT 1`);
+        if (money.rows.length) throw Object.assign(new Error('Esta solicitud tiene movimientos registrados. Abrí la reserva en el PMS para revisar su anulación.'), { statusCode: 409 });
+        const saved = await storage.updateReservation(native.id, { status: 'cancelled', lastModifiedBy: req.user?.id || null });
+        await db.execute(sql`INSERT INTO reservation_changelog(reservation_id,operador,tipo,descripcion,fecha)
+          VALUES(${native.id},${req.user?.fullName || req.user?.username || 'Recepción'},'booking_engine','Solicitud del motor cancelada sin borrar su registro',now() AT TIME ZONE 'UTC')`);
+        return saved;
+      })));
       res.json(updated);
-    } catch (error) {
-      res.status(500).json({ error: "Error al rechazar reserva" });
+    } catch (error: any) {
+      res.status(error?.statusCode || 500).json({ error: error?.statusCode ? error.message : 'Error al rechazar reserva' });
     }
   });
 
@@ -335,7 +377,7 @@ export function registerPublicBookingRoutes(app: Express) {
   // Admin: GET /api/admin/booking-engine/available-rooms
   // Returns rooms available for a given date range (for assignment dialog)
   // ──────────────────────────────────────────────────────────────────────
-  app.get("/api/admin/booking-engine/available-rooms", async (req, res) => {
+  app.get("/api/admin/booking-engine/available-rooms", ...adminGuards, async (req, res) => {
     try {
       const { checkIn, checkOut, roomTypeId, excludeReservationId } = req.query as Record<string, string>;
       if (!checkIn || !checkOut) return res.status(400).json({ error: "checkIn y checkOut requeridos" });
