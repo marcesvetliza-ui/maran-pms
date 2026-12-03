@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { isCustomRole } from "@shared/user-roles";
 import { hasPermission } from "./permissions";
+import { MAINTENANCE_REQUEST_CREATE, MAINTENANCE_VIEW } from '@shared/maintenanceRequests';
 /** New roles never inherit the historic authenticated-only API surfaces. Existing roles keep their guards. */
 const modules: Array<{
   view: string;
@@ -101,6 +102,8 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
     return next();
   if (under(pathname, "/api/auth")) return next();
   if (read && under(pathname, "/api/manuals")) return next();
+  if (req.method === 'POST' && /^\/api\/maintenance\/work-orders\/?$/.test(pathname)
+      && hasPermission(role, MAINTENANCE_VIEW) && hasPermission(role, MAINTENANCE_REQUEST_CREATE)) return next();
   if (
     modules.some(
       (m) =>

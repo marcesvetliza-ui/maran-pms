@@ -4,7 +4,10 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-vi.mock("../auth", () => ({ requireAuth: (req: any, _res: any, next: () => void) => { req.user = { id: "preventiva-test" }; next(); } }));
+vi.mock("../auth", () => ({
+  requireAuth: (req: any, _res: any, next: () => void) => { req.user = { id: "preventiva-test", role: 'maintenance' }; next(); },
+  requirePermission: () => (_req: any, _res: any, next: () => void) => next(),
+}));
 
 const clock = vi.hoisted(() => ({ today: undefined as string | undefined }));
 vi.mock("../utils/argentinaDateTime", async importOriginal => {

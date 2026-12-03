@@ -1,6 +1,10 @@
 import type { Express } from "express";
 import { storage } from "../db-storage";
-import { requireAuth } from "../auth";
+import { requireAuth, requirePermission } from "../auth";
+import { rooms } from '@shared/schema';
+import { isCustomRole } from '@shared/user-roles';
+import { MAINTENANCE_VIEW } from '@shared/maintenanceRequests';
+import { maintenanceRequestAccess } from '../maintenance/requestAccess';
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { addArgentinaOperationalDays, getArgentinaOperationalDate } from "../utils/argentinaDateTime";
@@ -8,6 +12,14 @@ import { completedInPeriod } from "../maintenance/roomPreventiveSchema";
 import { registerRoomPreventiveRoutes } from "../maintenance/roomPreventiveRoutes";
 
 export function registerMaintenanceRoutes(app: Express) {
+  // Room lookup for reporting a repair, without access to the PMS room catalog,
+  // guests, prices or reservation details.
+  app.get('/api/maintenance/request-rooms', requireAuth, requirePermission(MAINTENANCE_VIEW), async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json(await db.select({ id: rooms.id, roomNumber: rooms.roomNumber, floor: rooms.floor, status: rooms.status }).from(rooms));
+    } catch { res.status(503).json({ message: 'No se pudieron consultar las habitaciones para la solicitud.' }); }
+  });
   // Maintenance Staff
   app.get("/api/maintenance/staff", async (req, res) => {
     try {
@@ -109,8 +121,11 @@ export function registerMaintenanceRoutes(app: Express) {
     }
   });
 
-  app.post("/api/maintenance/work-orders", requireAuth, async (req, res) => {
+  app.post("/api/maintenance/work-orders", requireAuth, maintenanceRequestAccess, async (req, res) => {
     try {
+      if (isCustomRole(req.user!.role) && req.body.roomId && !await storage.getRoom(req.body.roomId)) {
+        return res.status(400).json({ message: 'Elegí una habitación existente o indicá otra ubicación.' });
+      }
       const orderCode = storage.generateWorkOrderCode();
       const { blockRoom, blockFrom, blockTo, blockedBy, ...rest } = req.body;
       const body = { ...rest };

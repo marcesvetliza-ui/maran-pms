@@ -118,7 +118,7 @@ describe.skipIf(!testUrl)(
       vi.restoreAllMocks();
       vi.unstubAllEnvs();
     });
-    it("el rol HR existe con sus once permisos sin cambiar los roles originales", async () => {
+    it("el rol HR existe con sus permisos iniciales sin cambiar los roles originales", async () => {
       const catalog = await api("GET", "/api/admin/role-permissions");
       expect(catalog.status).toBe(200);
       expect(catalog.body.roles).toContain(HR_MANAGER_ROLE);
