@@ -4,6 +4,7 @@ import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
 import { HrVacations, HrCompensation } from "@/components/hr-planning";
+import { HrMonthly } from "@/components/hr-monthly";
 import { HrDashboard, HrAttendance, EmployeeContracts } from "@/components/hr-operations";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -448,7 +449,7 @@ export default function HrPage() {
     </form>;
     content = <Tabs value={tab} onValueChange={setTab}>
       <TabsList className="h-auto flex-wrap justify-start"><TabsTrigger value="dashboard">Resumen del día</TabsTrigger><TabsTrigger value="employees">Colaboradores</TabsTrigger>
-        {can("attendance") && <TabsTrigger value="attendance">Asistencia y turnos</TabsTrigger>}
+        {can("attendance") && <><TabsTrigger value="attendance">Asistencia y turnos</TabsTrigger><TabsTrigger value="monthly">Revisión mensual</TabsTrigger></>}
         <TabsTrigger value="vacations">Vacaciones</TabsTrigger>{can("confidential") && <TabsTrigger value="compensation">Escalas y costos</TabsTrigger>}<TabsTrigger value="pending">Pendientes</TabsTrigger>{canSetup && <TabsTrigger value="setup">Configuración</TabsTrigger>}
       </TabsList>
       {["employees","pending"].includes(tab) && <div className="my-3">{filtersForm}</div>}
@@ -456,6 +457,7 @@ export default function HrPage() {
       {can("confidential") && <TabsContent value="compensation"><HrCompensation rights={planningRights}/></TabsContent>}
       <TabsContent value="dashboard"><HrDashboard open={open} pending={pending.data}/></TabsContent>
       {can("attendance") && <TabsContent value="attendance"><HrAttendance busy={busy}/></TabsContent>}
+      {can("attendance") && <TabsContent value="monthly"><HrMonthly rights={{approve:can("approve"),confidential:can("confidential"),global:can("global"),export:can("export"),busy}}/></TabsContent>}
       <TabsContent value="employees" className="grid gap-3">
         <div className="flex flex-wrap gap-2">
           {permissions.edit && <Button size="sm" onClick={() => { mutation.reset(); setCreate(!create); }}>{create ? "Cancelar alta" : "Nuevo colaborador"}</Button>}

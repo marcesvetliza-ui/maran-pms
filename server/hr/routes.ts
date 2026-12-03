@@ -11,6 +11,7 @@ import { requireAuth, requirePermission } from "../auth";
 import { db, withDatabaseTransaction } from "../db";
 import { hasPermission } from "../permissions";
 import { hrBackupStatus, runHrBackupNow } from "./backup";
+import { registerHrMonthly } from "./monthly";
 import { registerHrOperations, registerClockIngest } from "./operations";
 import { registerHrPlanning, registerHrPlanningPreview, validateVacationNote } from "./planning";
 
@@ -245,6 +246,7 @@ export function registerHrRoutes(app: Express) {
 
   registerHrOperations(route);
   registerHrPlanning(route);
+  registerHrMonthly(route);
 
   route("get", "/employees", "view", async (ctx, req, res) => { res.json(await listEmployees(ctx, req.query)); });
   route("get", "/employees/:id", "view", async (ctx, req, res) => { res.json(await detail(ctx, uuid(req.params.id))); });

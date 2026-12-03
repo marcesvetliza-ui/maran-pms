@@ -115,10 +115,14 @@ const columns = {
   vacation_accounts: ["id", "employee_id", "period", "data", "version"],
   pay_scales: ["id", "effective_on", "data", "version"],
   employee_compensation: ["id", "employee_id", "effective_on", "data", "version"],
+  monthly_checks: ["id", "employee_id", "period", "source_hash", "data", "version", "reviewed_by", "updated_at"],
+  monthly_reports: ["id", "period", "revision", "request_id", "payload_hash", "fingerprint", "data", "created_by", "created_at"],
+  monthly_dispatches: ["report_id", "actor_id", "sent_at", "note"],
 } as const;
 const names = Object.keys(columns) as Array<keyof typeof columns>;
 const legacyNames = names.slice(0, 7);
 const versionTwoNames = names.slice(0, 13);
+const versionThreeNames = names.slice(0, 16);
 const relations = [
   ["vacation_accounts", "employee_id", "employees"],
   ["employee_compensation", "employee_id", "employees"],
@@ -135,12 +139,14 @@ const relations = [
   ["submissions", "employee_id", "employees"],
   ["submissions", "requirement_id", "requirements"],
   ["events", "employee_id", "employees"],
+  ["monthly_checks", "employee_id", "employees"],
+  ["monthly_dispatches", "report_id", "monthly_reports"],
 ] as const;
 const rowSchema = z.record(z.string().nullable());
 const payloadSchema = z
   .object({
     format: z.literal("maran-hr"),
-    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
     createdAt: z.string().datetime(),
     users: z.array(
       z.object({ id: z.string(), username: z.string().nullable() }).strict(),
@@ -264,7 +270,7 @@ export function hrBackupStatus(): HrBackupStatus {
 function validatePayload(raw: unknown): Payload {
   const payload = payloadSchema.parse(raw);
   const snapshot = payload.snapshot;
-  const expectedNames = payload.version === 1 ? legacyNames : payload.version === 2 ? versionTwoNames : names;
+  const expectedNames = payload.version === 1 ? legacyNames : payload.version === 2 ? versionTwoNames : payload.version === 3 ? versionThreeNames : names;
   if (
     new Set(snapshot.tables.map((t) => t.name)).size !== expectedNames.length ||
     snapshot.tables.length !== expectedNames.length
@@ -377,7 +383,7 @@ async function capture(client: PoolClient): Promise<Payload> {
   }
   const ids = (
     await client.query(
-      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario' UNION SELECT actor_id AS id FROM hr_private.events UNION SELECT actor_id AS id FROM hr_private.clock_adjustments UNION SELECT decided_by AS id FROM hr_private.clock_adjustments WHERE decided_by IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.employees WHERE data->>'responsibleId' IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.notes WHERE data->>'responsibleId' IS NOT NULL",
+      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario' UNION SELECT actor_id AS id FROM hr_private.events UNION SELECT actor_id AS id FROM hr_private.clock_adjustments UNION SELECT decided_by AS id FROM hr_private.clock_adjustments WHERE decided_by IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.employees WHERE data->>'responsibleId' IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.notes WHERE data->>'responsibleId' IS NOT NULL UNION SELECT reviewed_by AS id FROM hr_private.monthly_checks UNION SELECT created_by AS id FROM hr_private.monthly_reports UNION SELECT actor_id AS id FROM hr_private.monthly_dispatches",
     )
   ).rows.map((row) => String(row.id));
   const users = ids.length
@@ -390,7 +396,7 @@ async function capture(client: PoolClient): Promise<Payload> {
     : [];
   const payload = {
     format: "maran-hr",
-    version: 3,
+    version: 4,
     createdAt: new Date().toISOString(),
     users: ids.map((id) => ({
       id,
