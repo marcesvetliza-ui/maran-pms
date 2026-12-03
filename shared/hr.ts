@@ -14,10 +14,10 @@ export const HR_ACCESS = {
   attendanceApprove: "api:hr:attendance-approve",
 } as const;
 
-export const sectors = ["Recepción", "Housekeeping", "Mantenimiento", "Restaurante", "Spa", "Administración", "Eventos", "Otros"] as const;
+export const sectors = ["Recepción", "Housekeeping", "Mantenimiento", "Restaurante", "Spa", "Administración", "Eventos", "Comercial", "Cocina", "AA y BB / Eventos", "Seguridad", "Almacén / Depósito", "Otros"] as const;
 export const modalities = ["Permanente", "Temporal", "Extra", "Pasantía", "Otra"] as const;
 export const noteTypes = ["Ausencia", "Licencia", "Vacaciones", "Certificado", "Documentación", "Cambio de horario", "Cambio de sector", "Capacitación", "Uniforme o elemento", "Observación", "Seguimiento"] as const;
-export const noteStates = ["pendiente", "aprobada", "rechazada", "registrada", "cerrada"] as const;
+export const noteStates = ["pendiente", "aprobada", "rechazada", "registrada", "cerrada", "anulada"] as const;
 
 const text = (max: number) => z.string().trim().min(1, "Completá el campo requerido").max(max);
 const optional = (max: number) => text(max).nullable().default(null);
@@ -74,6 +74,9 @@ export const employeeInput = z.object({
 });
 
 export const noteInput = z.object({
+  requestId: z.string().uuid().optional(),
+  requestFingerprint: z.string().length(64).optional(),
+  vacation: z.object({ period: z.number().int().min(1900).max(2200), restBefore: z.number().int().min(0).max(366).default(0), restAfter: z.number().int().min(0).max(366).default(0), sourceRef: z.string().max(150).optional() }).strict().optional(),
   type: z.enum(noteTypes),
   kind: z.enum(["anotacion", "solicitud"]),
   startOn: hrDate,
@@ -133,6 +136,7 @@ export function mayMoveEmployee(scope: HrScope | null, employee: { sector: strin
 }
 
 export function mayTransitionNote(current: HrNoteState, next: HrNoteState, permissions: { edit: boolean; approve: boolean }) {
+  if (next === "anulada") return permissions.edit && permissions.approve && ["pendiente", "registrada", "aprobada", "cerrada"].includes(current);
   if (current === "pendiente") return permissions.approve && (next === "aprobada" || next === "rechazada");
   return permissions.edit && (current === "registrada" || current === "aprobada") && next === "cerrada";
 }

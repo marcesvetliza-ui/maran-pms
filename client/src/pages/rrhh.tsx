@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
+import { HrVacations, HrCompensation } from "@/components/hr-planning";
 import { HrDashboard, HrAttendance, EmployeeContracts } from "@/components/hr-operations";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -169,6 +170,7 @@ function NoteForm({ person, directory, confidential, save, busy }: {
       </div>
       <label className={fieldClass}>Descripción<textarea className="min-h-20 rounded-md border bg-background p-2" name="description" maxLength={2000} required /></label>
       {confidential && <label className="flex gap-2 text-sm"><input type="checkbox" name="confidential" /> Novedad confidencial</label>}
+      <p className="text-sm text-muted-foreground">Para descontar saldo de vacaciones, registrá el período desde la pestaña Vacaciones o vinculá allí esta novedad.</p>
       <p className="text-sm text-muted-foreground">Usá un registro confidencial para datos médicos, remuneraciones u otras notas reservadas.</p>
       <Button type="submit" disabled={busy} className="justify-self-start">Guardar novedad</Button>
     </form>
@@ -176,6 +178,7 @@ function NoteForm({ person, directory, confidential, save, busy }: {
 }
 
 const stateLabels: Record<HrNoteState, string> = {
+  anulada: "Anulada",
   pendiente: "Pendiente", aprobada: "Aprobada", rechazada: "Rechazada", registrada: "Registrada", cerrada: "Cerrada",
 };
 
@@ -253,6 +256,7 @@ function Links({ person, directory, edit, save, busy }: {
 }
 
 const historyLabels: Record<string,string> = {
+  period:"Período",assignedDays:"Días asignados",carriedDays:"Días trasladados",openingUsedDays:"Tomados al iniciar la carga",previousAssignedDays:"Asignados anteriores",previousCarriedDays:"Trasladados anteriores",previousOpeningUsedDays:"Tomados iniciales anteriores",level:"Nivel",previousLevel:"Nivel anterior",extra:"Adicionales",previousExtra:"Adicionales anteriores",employerCharges:"Cargas del empleador",previousEmployerCharges:"Cargas anteriores",hours:"Horas de referencia",previousHours:"Horas anteriores",basis:"Base",previousBasis:"Base anterior",
   ...employmentFields, sector: "Sector", modality: "Modalidad", hiredOn: "Ingreso", endedOn: "Baja",
   responsibleId: "Responsable", from: "Estado anterior", to: "Nuevo estado", state: "Estado", reason: "Motivo",
   kind: "Tipo", targetId: "Registro vinculado", startsOn:"Inicio del contrato", endsOn:"Fin del contrato", previousKind:"Tipo anterior", previousStartsOn:"Inicio anterior", previousEndsOn:"Fin anterior", previousPosition:"Puesto anterior",
@@ -374,6 +378,7 @@ export default function HrPage() {
   const open = (id: string) => { mutation.reset(); setDraft(null); setCreate(false); navigate("/rrhh?legajo=" + encodeURIComponent(id)); };
   const busy = mutation.isPending || !backup.data?.ready || backup.isError;
   const save: Save = action => mutation.mutate(action);
+  const planningRights = {edit:can("edit"),approve:can("approve"),confidential:can("confidential"),global:can("global"),busy};
   const permissions = { edit: can("edit") && !!directory.data, approve: can("approve"), confidential: can("confidential") };
   const accessDenied = person.error instanceof HrReadError && [401, 403, 404].includes(person.error.status);
   const record = accessDenied ? undefined : person.data;
@@ -393,9 +398,11 @@ export default function HrPage() {
         </div>
         <Tabs defaultValue="data">
           <TabsList className="h-auto flex-wrap justify-start">
-            <TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="contracts">Contratos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger>
+            <TabsTrigger value="vacations">Vacaciones</TabsTrigger>{can("confidential") && <TabsTrigger value="compensation">Escalas y costos</TabsTrigger>}<TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="contracts">Contratos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger>
             <TabsTrigger value="docs">Documentación</TabsTrigger><TabsTrigger value="history">Historial</TabsTrigger><TabsTrigger value="links">Vínculos</TabsTrigger>
           </TabsList>
+          <TabsContent value="vacations"><HrVacations rights={planningRights} employeeId={record.id}/></TabsContent>
+          {can("confidential") && <TabsContent value="compensation"><HrCompensation rights={planningRights} employeeId={record.id}/></TabsContent>}
           <TabsContent value="contracts"><EmployeeContracts id={record.id} busy={busy}/></TabsContent>
           <TabsContent value="data" forceMount className="data-[state=inactive]:hidden">
             {permissions.edit && <Button size="sm" variant="outline" className="mb-3" onClick={() => setDraft(editing ? null : structuredClone(record))}>{editing ? "Cancelar edición" : "Editar legajo"}</Button>}
@@ -442,9 +449,11 @@ export default function HrPage() {
     content = <Tabs value={tab} onValueChange={setTab}>
       <TabsList className="h-auto flex-wrap justify-start"><TabsTrigger value="dashboard">Resumen del día</TabsTrigger><TabsTrigger value="employees">Colaboradores</TabsTrigger>
         {can("attendance") && <TabsTrigger value="attendance">Asistencia y turnos</TabsTrigger>}
-        <TabsTrigger value="pending">Pendientes</TabsTrigger>{canSetup && <TabsTrigger value="setup">Configuración</TabsTrigger>}
+        <TabsTrigger value="vacations">Vacaciones</TabsTrigger>{can("confidential") && <TabsTrigger value="compensation">Escalas y costos</TabsTrigger>}<TabsTrigger value="pending">Pendientes</TabsTrigger>{canSetup && <TabsTrigger value="setup">Configuración</TabsTrigger>}
       </TabsList>
       {["employees","pending"].includes(tab) && <div className="my-3">{filtersForm}</div>}
+      <TabsContent value="vacations"><HrVacations rights={planningRights}/></TabsContent>
+      {can("confidential") && <TabsContent value="compensation"><HrCompensation rights={planningRights}/></TabsContent>}
       <TabsContent value="dashboard"><HrDashboard open={open} pending={pending.data}/></TabsContent>
       {can("attendance") && <TabsContent value="attendance"><HrAttendance busy={busy}/></TabsContent>}
       <TabsContent value="employees" className="grid gap-3">
