@@ -112,10 +112,16 @@ const columns = {
     "decided_by",
     "created_at",
   ],
+  vacation_accounts: ["id", "employee_id", "period", "data", "version"],
+  pay_scales: ["id", "effective_on", "data", "version"],
+  employee_compensation: ["id", "employee_id", "effective_on", "data", "version"],
 } as const;
 const names = Object.keys(columns) as Array<keyof typeof columns>;
 const legacyNames = names.slice(0, 7);
+const versionTwoNames = names.slice(0, 13);
 const relations = [
+  ["vacation_accounts", "employee_id", "employees"],
+  ["employee_compensation", "employee_id", "employees"],
   ["contracts", "employee_id", "employees"],
   ["shifts", "employee_id", "employees"],
   ["clock_identities", "source_id", "clock_sources"],
@@ -134,7 +140,7 @@ const rowSchema = z.record(z.string().nullable());
 const payloadSchema = z
   .object({
     format: z.literal("maran-hr"),
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     createdAt: z.string().datetime(),
     users: z.array(
       z.object({ id: z.string(), username: z.string().nullable() }).strict(),
@@ -258,7 +264,7 @@ export function hrBackupStatus(): HrBackupStatus {
 function validatePayload(raw: unknown): Payload {
   const payload = payloadSchema.parse(raw);
   const snapshot = payload.snapshot;
-  const expectedNames = payload.version === 1 ? legacyNames : names;
+  const expectedNames = payload.version === 1 ? legacyNames : payload.version === 2 ? versionTwoNames : names;
   if (
     new Set(snapshot.tables.map((t) => t.name)).size !== expectedNames.length ||
     snapshot.tables.length !== expectedNames.length
@@ -384,7 +390,7 @@ async function capture(client: PoolClient): Promise<Payload> {
     : [];
   const payload = {
     format: "maran-hr",
-    version: 2,
+    version: 3,
     createdAt: new Date().toISOString(),
     users: ids.map((id) => ({
       id,
