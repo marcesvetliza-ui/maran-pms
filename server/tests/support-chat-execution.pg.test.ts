@@ -22,7 +22,7 @@ suite("technical execution records in the conversational service", () => {
   const result = () => ({
     report: { summary: "Defecto sintético", certainty: "sustentado_en_codigo" as const, recommendedAction: "verification" as const, validationStatus: "complete" as const, cause: "Hallazgo de prueba", proposal: "", proposedTests: [], questions: [], limitations: ["Proveedor simulado"], dataRepair: "", evidence: [] },
     tokens: 100, calls: 2, semanticAudits: 1, researchClosure: "token_reserve" as const, readFiles: [], searches: [], investigator: model,
-    stages: [{ stage: "audit" as const, outcome: "approved" as const, tokens: 20, totalTokens: 100, elapsedMs: 5, providerMessage: "provider-private" }],
+    stages: [{ stage: "validation" as const, outcome: "invalid" as const, tokens: 0, totalTokens: 80, elapsedMs: 0, validationCode: "unread_citation" as const, providerMessage: "provider-private" },{ stage: "audit" as const, outcome: "approved" as const, tokens: 20, totalTokens: 100, elapsedMs: 5, providerMessage: "provider-private" }],
   });
   beforeEach(async () => {
     vi.mocked(investigateWithCodex).mockReset();
@@ -65,6 +65,7 @@ suite("technical execution records in the conversational service", () => {
     expect(current.execution.finishedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(current.investigator).toEqual(model);
     expect(JSON.stringify(current.execution)).not.toContain("provider-private");
+    expect(current.execution.stages[0].validationCode).toBe("unread_citation");
     const stored = (await root.query(`SELECT data FROM ${schema}.support_cases WHERE id=$1`, [current.id])).rows[0].data;
     expect(stored.execution).toEqual(current.execution);
     await request("/cases"); await service.tick();

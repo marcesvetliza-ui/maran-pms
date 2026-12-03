@@ -6,6 +6,18 @@ export const researchClosureLabels={
   token_reserve:'Se cerraron las lecturas para reservar tokens para el informe y su revisión.',
 } as const;
 export type ResearchClosure=keyof typeof researchClosureLabels;
+export const validationCodeLabels={
+  clarification_required:'El informe pidió información operativa mediante un formato de diagnóstico.',
+  implementation_evidence_required:'Faltó una cita de implementación para respaldar la certeza declarada.',
+  unread_citation:'Una cita incluyó líneas que no habían sido leídas.',
+  recommendation:'La recomendación no cumplió los requisitos de evidencia.',
+} as const;
+export const clarificationCodeLabels={
+  needed_operational_fact:'La pregunta requiere un dato operativo indispensable.',
+  already_provided:'La pregunta repetía información ya aportada.',
+  code_or_reading_gap:'La pregunta trasladaba al usuario una falta de lectura de código.',
+  not_necessary:'La precisión solicitada no era indispensable para continuar.',
+} as const;
 const researchClosureSchema=z.enum(['tool_limit','turn_reserve','token_reserve']);
 export const executionReasonLabels = {
   correction_reserve:'No alcanzó el presupuesto reservado para revisar, corregir y volver a revisar el diagnóstico.',
@@ -48,8 +60,10 @@ export const executionStageSchema=z.object({
   tokens:count,totalTokens:count,elapsedMs:count,
   estimatedTokens:optionalCount,reservedTokens:optionalCount,availableTokens:optionalCount,issueCount:optionalCount,
   reason:z.enum(['schema','provenance','claim','attribution','consistency','budget']).optional().catch(undefined),
+  validationCode:z.enum(['clarification_required','implementation_evidence_required','unread_citation','recommendation']).optional().catch(undefined),
+  clarificationCode:z.enum(['needed_operational_fact','already_provided','code_or_reading_gap','not_necessary']).optional().catch(undefined),
 });
-const failureCodes=['api_auth','api_quota','api_rate_limit','api_model_access','api_request','api_unavailable','timeout','connection','diagnosis_coherence','diagnosis_audit','report_format','investigation_tokens','investigation_rounds','diagnosis_length','investigation_limit','evidence_validation','diagnosis_failed','codex_budget','codex_native_tool','codex_protocol','codex_provenance','codex_review_protocol','codex_turn_failed','codex_configuration_changed','codex_not_enabled'] as const;
+const failureCodes=['api_auth','api_quota','api_rate_limit','api_model_access','api_request','api_unavailable','timeout','connection','diagnosis_coherence','diagnosis_audit','report_format','investigation_tokens','investigation_rounds','diagnosis_length','investigation_limit','evidence_validation','diagnosis_failed','codex_budget','codex_native_tool','codex_protocol','codex_provenance','codex_review_protocol','codex_turn_failed','codex_configuration_changed','codex_not_enabled','codex_clarification_rejected'] as const;
 const executionSchema=z.object({
   revision:z.string().regex(/^[a-f0-9]{40}$/),finishedAt:z.string().datetime(),
   outcome:z.enum(['complete','incomplete','failed','clarification']),

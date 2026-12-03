@@ -75,3 +75,14 @@ it('bounds mutation callers and follows the operation owning the matched message
  expect(content).not.toContain('otherMutation.mutate');
  expect(result.readings.every(ref=>source.validates(ref))).toBe(true);
 });
+it('grounds a route mentioned in chat text and refuses ambiguous or unregistered paths',async()=>{
+ fixture=await mkdtemp(path.join(tmpdir(),'support-screen-'));await mkdir(path.join(fixture,'client/src/pages'),{recursive:true});
+ await writeFile(path.join(fixture,'client/src/App.tsx'),'const Example = lazy(() => import("@/pages/example"));\nconst Other = lazy(() => import("@/pages/other"));\n<Route path="/example" component={Example} />\n<Route path="/other" component={Other} />');
+ await writeFile(path.join(fixture,'client/src/pages/example.tsx'),'const computed = counted - expected;');
+ await writeFile(path.join(fixture,'client/src/pages/other.tsx'),'const other = true;');
+ const source=new CodeSource(fixture,'a'.repeat(40));
+ expect(await source.screenContextFromText('Estoy en Example (/example), counted y expected.')).toMatchObject({resolved:true,page:'/example',file:'client/src/pages/example.tsx'});
+ expect(await source.screenContextFromText('Estoy en https://demo.invalid/example?tab=one.')).toMatchObject({resolved:true,page:'/example'});
+ expect(await source.screenContextFromText('Comparo /example y /other.')).toMatchObject({resolved:false,reason:'ambiguous_reported_pages'});
+ expect(await source.screenContextFromText('No uses /../../private ni /api/example.')).toMatchObject({resolved:false});
+});
