@@ -10,11 +10,12 @@ export function responsesTransport(client:ResponsesClient,model:string,onModel:(
   return {
     session(){
       const history:Array<{role:'user'|'assistant';content:string}>=[];
-      return {async run(prompt,schema,signal){
+      const request=(prompt:string,schema:unknown):ResponseCreateParamsNonStreaming=>({model,input:[...history,{role:'user' as const,content:prompt}],store:false,stream:false,tools:[],tool_choice:'none',
+        max_output_tokens:2500,reasoning:{effort:'low'},text:{format:{type:'json_schema',name:'support_agent_step',schema:schema as Record<string,unknown>,strict:true}}});
+      return {requestChars:(prompt,schema)=>JSON.stringify(request(prompt,schema)).length,async run(prompt,schema,signal){
         const input=[...history,{role:'user' as const,content:prompt}];
         if(input.reduce((n,item)=>n+item.content.length,0)>maxContextChars)throw Object.assign(Error('Contexto excedido'),{code:'codex_budget',budgetReason:'transport_context_limit'});
-        const response=await client.responses.create({model,input,store:false,stream:false,tools:[],tool_choice:'none',
-          max_output_tokens:2500,reasoning:{effort:'low'},text:{format:{type:'json_schema',name:'support_agent_step',schema:schema as Record<string,unknown>,strict:true}}}, {signal});
+        const response=await client.responses.create(request(prompt,schema), {signal});
         // No tool output is executed, even if a provider unexpectedly returns it.
         if(response.output.some(item=>!['message','reasoning'].includes(item.type)))throw Object.assign(Error('Herramienta no permitida'),{code:'codex_native_tool'});
         const usage=response.usage;

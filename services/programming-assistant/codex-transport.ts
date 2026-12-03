@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 export type AgentReply = { text: string; model?:string; usage: { input: number; cachedInput: number; output: number } };
-export interface AgentSession { run(prompt:string,schema:unknown,signal:AbortSignal):Promise<AgentReply>; }
+export interface AgentSession { run(prompt:string,schema:unknown,signal:AbortSignal):Promise<AgentReply>; requestChars?(prompt:string,schema:unknown):number; }
 export interface AgentTransport { session():AgentSession; close():Promise<void>; }
 export const codexToolPolicy = {
   shell_tool:false, unified_exec:false, apply_patch_freeform:false, js_repl:false,
