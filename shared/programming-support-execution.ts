@@ -1,5 +1,12 @@
 import {z} from 'zod';
 
+export const researchClosureLabels={
+  tool_limit:'Se cerraron las lecturas por el límite de consultas de código.',
+  turn_reserve:'Se cerraron las lecturas para reservar turnos para el informe y su revisión.',
+  token_reserve:'Se cerraron las lecturas para reservar tokens para el informe y su revisión.',
+} as const;
+export type ResearchClosure=keyof typeof researchClosureLabels;
+const researchClosureSchema=z.enum(['tool_limit','turn_reserve','token_reserve']);
 export const executionReasonLabels = {
   correction_reserve:'No alcanzó el presupuesto reservado para revisar, corregir y volver a revisar el diagnóstico.',
   correction_budget:'No alcanzó el presupuesto para completar la corrección y una nueva revisión.',
@@ -52,6 +59,7 @@ const executionSchema=z.object({
   auditSchemaIssues:z.array(auditSchemaIssue).max(4).optional().catch(undefined),
   usageIncomplete:z.boolean().optional().catch(undefined),
   tokens:optionalCount,calls:optionalCount,semanticAudits:optionalCount,elapsedMs:optionalCount,
+  researchClosure:researchClosureSchema.optional().catch(undefined),
   stages:z.array(executionStageSchema).max(100),
 });
 export type SupportExecution=z.infer<typeof executionSchema>;

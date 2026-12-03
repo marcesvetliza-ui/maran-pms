@@ -35,3 +35,43 @@ it('locates the cash difference calculation instead of stopping at payment-metho
  expect(result.readings.some(ref=>ref.content.includes('efectivoContado - efectivoSistema'))).toBe(true);
  expect(result.readings.every(ref=>source.validates(ref))).toBe(true);
 });
+it('reads the caller that prepares a mutation payload even when the success message is far away',async()=>{
+ fixture=await mkdtemp(path.join(tmpdir(),'support-screen-'));await mkdir(path.join(fixture,'client/src/pages'),{recursive:true});
+ await writeFile(path.join(fixture,'client/src/App.tsx'),'const Example = lazy(() => import("@/pages/example"));\n<Route path="/example" component={Example} />');
+ await writeFile(path.join(fixture,'client/src/pages/example.tsx'),[
+  'const saveMutation = useMutation({',
+  'mutationFn: data => apiRequest("POST", "/api/example", data),',
+  'onSuccess: () => toast({title:"Operación registrada"}),',
+  '});',
+  ...Array.from({length:260},()=> '// unrelated page markup'),
+  'const prepare = () => {',
+  'const computed = chooseAvailablePosition(items);',
+  'saveMutation.mutate({position:computed});',
+  '};',
+ ].join('\n'));
+ const source=new CodeSource(fixture,'a'.repeat(40));
+ const result=await source.screenContext('/example','Aparece Operación registrada pero el resultado no se ve.');
+ expect(result.resolved).toBe(true);
+ expect(result.readings.some(ref=>ref.content.includes('chooseAvailablePosition(items)')&&ref.content.includes('saveMutation.mutate'))).toBe(true);
+ expect(result.readings.every(ref=>source.validates(ref)&&ref.end-ref.start<160)).toBe(true);
+});
+it('bounds mutation callers and follows the operation owning the matched message',async()=>{
+ fixture=await mkdtemp(path.join(tmpdir(),'support-screen-'));await mkdir(path.join(fixture,'client/src/pages'),{recursive:true});
+ await writeFile(path.join(fixture,'client/src/App.tsx'),'const Example = lazy(() => import("@/pages/example"));\n<Route path="/example" component={Example} />');
+ const callers=['first','second','third'].flatMap(name=>[...Array.from({length:100},()=> '// separate markup'),`saveMutation.mutate({${name}:true});`]);
+ await writeFile(path.join(fixture,'client/src/pages/example.tsx'),[
+  'const otherMutation = useMutation({onSuccess:()=>toast({title:"Otro mensaje"})});',
+  ...Array.from({length:40},()=> '// separate definitions'),
+  'const saveMutation = useMutation({onSuccess:()=>toast({title:"Operación registrada"})});',
+  ...callers,
+  ...Array.from({length:100},()=> '// other operation'),
+  'otherMutation.mutate({unrelated:true});',
+ ].join('\n'));
+ const source=new CodeSource(fixture,'a'.repeat(40));const result=await source.screenContext('/example','Operación registrada');
+ const content=result.readings.map(ref=>ref.content).join('\n');
+ expect(content).toContain('saveMutation.mutate({first:true})');
+ expect(content).toContain('saveMutation.mutate({second:true})');
+ expect(content).not.toContain('saveMutation.mutate({third:true})');
+ expect(content).not.toContain('otherMutation.mutate');
+ expect(result.readings.every(ref=>source.validates(ref))).toBe(true);
+});
