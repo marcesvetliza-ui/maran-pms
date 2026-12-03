@@ -113,8 +113,22 @@ it('enforces a final report schema after the research allowance and still audits
  const agent=fake([read,step('report',{report}),{approved:true,issues:[]}]);
  const result=await investigateWithCodex(ticket,source,{...options,maxTokens:60000,maxResearchTools:1},agent.factory);
  expect(result.report.validationStatus).toBe('complete');expect(result.semanticAudits).toBe(1);
+ expect(result.researchClosure).toBe('tool_limit');
  const calls=agent.run.mock.calls as unknown as Array<[string,{properties:{action:{enum:string[]}}}]>;
  expect(calls[1][1].properties.action.enum).toEqual(['clarify','report']);
+});
+it('records a preventive token reservation without saying the report proves a cause',async()=>{
+ const agent=fake([read,step('report',{report:{...report,certainty:'hipotesis'}}),{approved:true,issues:[]}]);
+ const run=agent.run;
+ const factory=async()=>({session:()=>({run:async(...args:any[])=>{
+  const value=await (run as any)(...args);
+  return {...value,usage:run.mock.calls.length===1?{input:24000,cachedInput:0,output:50}:value.usage};
+ }}),close:agent.close});
+ const result=await investigateWithCodex(ticket,source,{...options,maxTokens:60000,maxResearchTools:10},factory);
+ expect(result.researchClosure).toBe('token_reserve');
+ expect(result.calls).toBe(1);expect(result.semanticAudits).toBe(1);
+ expect(result.report.certainty).toBe('hipotesis');
+ expect(result.stages?.some(stage=>stage.stage==='finalize'&&stage.outcome==='blocked')).toBe(true);
 });
 it('does not execute a tool requested after the forced closing phase',async()=>{
  const agent=fake([read,read]);

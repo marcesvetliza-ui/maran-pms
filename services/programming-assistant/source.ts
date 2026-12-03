@@ -138,9 +138,29 @@ export class CodeSource {
     const routeLine=app.slice(0,route.index).split('\n').length,importLine=app.slice(0,match.index).split('\n').length;
     readings.push(await this.read(router,routeLine,routeLine));
     readings.push(await this.read(router,importLine,importLine));
-    if(ranked.length){const start=Math.max(1,ranked[0].line-25);readings.push(await this.read(file,start,Math.min(lines.length,ranked[0].line+15)));}
+    if(ranked.length){
+      const anchor=ranked[0].line,start=Math.max(1,anchor-25);
+      const seed=await this.read(file,start,Math.min(lines.length,anchor+15));
+      readings.push(seed);
+      // A success callback shows the request result, while a distant button can
+      // prepare its payload. Follow the owning mutation within this same page;
+      // these are source locations, never evidence that an action was executed.
+      const preceding=lines.slice(seed.start-1,anchor).join('\n');
+      const owner=[...preceding.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*useMutation\b/g)].at(-1)?.[1];
+      if(owner){
+        const escaped=owner.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        const invocation=new RegExp(`\\b${escaped}\\s*\\.\\s*mutate(?:Async)?\\s*\\(`);
+        let followed=0;
+        for(let index=0;index<lines.length&&followed<2;index++){
+          const line=index+1;
+          if(!invocation.test(lines[index])||readings.some(ref=>ref.path===file&&ref.start<=line&&ref.end>=line))continue;
+          readings.push(await this.read(file,Math.max(1,line-35),Math.min(lines.length,line+15)));
+          followed++;
+        }
+      }
+    }
     const endpoints=[...new Set(readings.filter(item=>item.path===file).flatMap(item=>[...item.content.matchAll(/["'`](\/api\/[A-Za-z0-9_/:.-]+)["'`]/g)].map(value=>value[1])))].slice(0,5);
-    return {resolved:true,page:pathname,file,readings,endpoints,guidance:'La ruta prueba qué pantalla corresponde; el fragmento es una ubicación candidata, no una causa. Continuar los cálculos y peticiones con read_code, trace_endpoint e inspect_symbol. Los resultados de búsqueda no equivalen a lecturas.'};
+    return {resolved:true,page:pathname,file,readings,endpoints,guidance:'La ruta prueba qué pantalla corresponde; los fragmentos son ubicaciones candidatas, no una causa. Si el mensaje pertenece a una mutación se incluyen hasta dos usos del mismo archivo para seguir la preparación de sus datos. Continuar los cálculos y peticiones con read_code, trace_endpoint e inspect_symbol. Los resultados de búsqueda no equivalen a lecturas.'};
   }
   async findFiles(term: string, prefix = "") {
     if (typeof term !== "string" || term.trim().length < 3 || term.length > 120)

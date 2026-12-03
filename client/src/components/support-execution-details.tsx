@@ -1,5 +1,5 @@
 import type {SupportTicket} from '@shared/programming-support';
-import {safeSupportExecution,executionReasonLabels,executionStageLabels,executionOutcomeLabels,auditReasonLabels} from '@shared/programming-support-execution';
+import {safeSupportExecution,executionReasonLabels,executionStageLabels,executionOutcomeLabels,auditReasonLabels,researchClosureLabels} from '@shared/programming-support-execution';
 import {formatHotelDateTime} from '@/lib/hotelTime';
 
 export function SupportExecutionDetails({ticket}:{ticket:SupportTicket}) {
@@ -15,7 +15,8 @@ export function SupportExecutionDetails({ticket}:{ticket:SupportTicket}) {
       <p className="mt-2 break-all">Revisión del intento: {run.revision}</p>
       <p>Finalizado: {formatHotelDateTime(run.finishedAt)}</p>
       {run.elapsedMs!==undefined&&<p>Duración de la investigación: {(run.elapsedMs/1000).toLocaleString('es-AR',{maximumFractionDigits:1})} s</p>}
-      <p className="mt-2">{run.partialReason ? executionReasonLabels[run.partialReason] : run.outcome==='complete' ? 'Revisión completada.' : run.outcome==='clarification' ? 'Se solicitó una aclaración operativa.' : run.outcome==='failed' ? 'La ejecución falló; no se publicó un diagnóstico validado.' : 'La revisión quedó incompleta; el motivo específico no fue registrado.'}</p>
+      <p className="mt-2">{run.partialReason ? executionReasonLabels[run.partialReason] : run.outcome==='complete' ? ticket.report?.certainty==='hipotesis'?'Informe revisado; la causa sigue sin confirmar.':'Revisión completada.' : run.outcome==='clarification' ? 'Se solicitó una aclaración operativa.' : run.outcome==='failed' ? 'La ejecución falló; no se publicó un diagnóstico validado.' : 'La revisión quedó incompleta; el motivo específico no fue registrado.'}</p>
+      {run.researchClosure&&<p className="mt-2">{researchClosureLabels[run.researchClosure]}</p>}
       {(run.partialReason||run.failureCode)&&<p className="break-all text-muted-foreground">Código: {run.partialReason||run.failureCode}</p>}
       {run.auditReason&&<p className="mt-2">Motivo de la revisión: {auditReasonLabels[run.auditReason]} ({run.auditReason})</p>}
       {run.failureCode==='diagnosis_audit'&&!run.auditReason&&<p className="mt-2">Este intento no guardó el motivo específico de la revisión inválida. Se necesita la entrada correspondiente del log del servicio; el código general no permite determinar la causa.</p>}

@@ -545,7 +545,7 @@ export async function registerSupportChat(
               revision: config.version, finishedAt: new Date().toISOString(),
               outcome: result.clarification ? "clarification" : result.report.validationStatus === "incomplete" ? "incomplete" : "complete",
               tokens: result.tokens, calls: result.calls, semanticAudits: result.semanticAudits,
-              partialReason: result.partialReason, stages: result.stages,
+              partialReason: result.partialReason, researchClosure: result.researchClosure, stages: result.stages,
               elapsedMs: Math.max(0, Date.now() - technicalStartedAt),
             });
             ticket.rejectedReviews = safeRejectedReviews(result.rejectedReviews);
@@ -623,6 +623,7 @@ export async function registerSupportChat(
             semanticAudits: (error as { semanticAudits?: unknown })?.semanticAudits,
             auditReason: auditFailureReason(error), auditSchemaIssues: auditSchemaFailureDetails(error),
             stages: (error as { stages?: unknown })?.stages,
+            researchClosure: (error as { researchClosure?: unknown })?.researchClosure,
             elapsedMs: Math.max(0, Date.now() - technicalStartedAt),
           });
           ticket.rejectedReviews = safeRejectedReviews((error as { rejectedReviews?: unknown })?.rejectedReviews);

@@ -24,3 +24,14 @@ it('shows a recorded investigation duration without inventing it for historical 
  view.rerender(<SupportExecutionDetails ticket={base as any}/>);
  expect(screen.queryByText(/Duración de la investigación/)).not.toBeInTheDocument();
 });
+it('separates a reviewed hypothesis from a confirmed cause and reports the recorded reading closure',()=>{
+ render(<SupportExecutionDetails ticket={{...base,report:{certainty:'hipotesis'},execution:{...base.execution,outcome:'complete',researchClosure:'token_reserve'}} as any}/>);
+ expect(screen.getByText('Informe revisado; la causa sigue sin confirmar.')).toBeInTheDocument();
+ expect(screen.getByText(/Se cerraron las lecturas para reservar tokens/)).toBeInTheDocument();
+ expect(screen.queryByText('Revisión completada.')).not.toBeInTheDocument();
+});
+it('does not display arbitrary provider text as a reading closure',()=>{
+ render(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,researchClosure:'provider-private-text'}} as any}/>);
+ expect(screen.queryByText(/provider-private-text/)).not.toBeInTheDocument();
+ expect(screen.queryByText(/Se cerraron las lecturas/)).not.toBeInTheDocument();
+});

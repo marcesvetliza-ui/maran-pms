@@ -21,7 +21,7 @@ suite("technical execution records in the conversational service", () => {
   const model = { engine: "codex" as const, requestedModel: "gpt-5.3-codex", effectiveModel: "gpt-5.3-codex", providerTurns: 3, inputTokens: 70, cachedInputTokens: 10, outputTokens: 30 };
   const result = () => ({
     report: { summary: "Defecto sintético", certainty: "sustentado_en_codigo" as const, recommendedAction: "verification" as const, validationStatus: "complete" as const, cause: "Hallazgo de prueba", proposal: "", proposedTests: [], questions: [], limitations: ["Proveedor simulado"], dataRepair: "", evidence: [] },
-    tokens: 100, calls: 2, semanticAudits: 1, readFiles: [], searches: [], investigator: model,
+    tokens: 100, calls: 2, semanticAudits: 1, researchClosure: "token_reserve" as const, readFiles: [], searches: [], investigator: model,
     stages: [{ stage: "audit" as const, outcome: "approved" as const, tokens: 20, totalTokens: 100, elapsedMs: 5, providerMessage: "provider-private" }],
   });
   beforeEach(async () => {
@@ -60,7 +60,7 @@ suite("technical execution records in the conversational service", () => {
   it("persists a completed investigation and reloads it without provider calls or cross-user access", async () => {
     vi.mocked(investigateWithCodex).mockResolvedValueOnce(result());
     const current = await run();
-    expect(current.execution).toMatchObject({ revision, outcome: "complete", tokens: 100, calls: 2, semanticAudits: 1 });
+    expect(current.execution).toMatchObject({ revision, outcome: "complete", tokens: 100, calls: 2, semanticAudits: 1, researchClosure: "token_reserve" });
     expect(current.execution.elapsedMs).toBeGreaterThanOrEqual(0);
     expect(current.execution.finishedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(current.investigator).toEqual(model);
@@ -80,10 +80,10 @@ suite("technical execution records in the conversational service", () => {
     expect(current.report).toBeNull();
   });
   it("records partial usage and a safe failure reason without exposing provider text", async () => {
-    vi.mocked(investigateWithCodex).mockRejectedValueOnce(Object.assign(Error("provider-private"), { code: "codex_budget", tokens: 90, calls: 2, semanticAudits: 0, usageIncomplete: true, investigator: model, stages: result().stages, investigation: { phase: "research", rounds: 3, tokens: 90, calls: 2 } }));
+    vi.mocked(investigateWithCodex).mockRejectedValueOnce(Object.assign(Error("provider-private"), { code: "codex_budget", tokens: 90, calls: 2, semanticAudits: 0, usageIncomplete: true, researchClosure: "token_reserve", investigator: model, stages: result().stages, investigation: { phase: "research", rounds: 3, tokens: 90, calls: 2 } }));
     const current = await run();
     expect(current.status).toBe("failed");
-    expect(current.execution).toMatchObject({ revision, outcome: "failed", failureCode: "codex_budget", tokens: 90, calls: 2, usageIncomplete: true });
+    expect(current.execution).toMatchObject({ revision, outcome: "failed", failureCode: "codex_budget", tokens: 90, calls: 2, usageIncomplete: true, researchClosure: "token_reserve" });
     expect(current.execution.elapsedMs).toBeGreaterThanOrEqual(0);
     expect(current.investigator).toEqual(model);
     expect(JSON.stringify(current)).not.toContain("provider-private");
