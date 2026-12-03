@@ -1,5 +1,5 @@
 import type {SupportTicket} from '@shared/programming-support';
-import {safeSupportExecution,executionReasonLabels,executionStageLabels,executionOutcomeLabels,auditReasonLabels,researchClosureLabels} from '@shared/programming-support-execution';
+import {safeSupportExecution,executionReasonLabels,executionStageLabels,executionOutcomeLabels,auditReasonLabels,researchClosureLabels,validationCodeLabels,clarificationCodeLabels} from '@shared/programming-support-execution';
 import {formatHotelDateTime} from '@/lib/hotelTime';
 
 export function SupportExecutionDetails({ticket}:{ticket:SupportTicket}) {
@@ -26,6 +26,8 @@ export function SupportExecutionDetails({ticket}:{ticket:SupportTicket}) {
       <ol className="mt-2 list-decimal space-y-2 pl-5">{run.stages.map((stage,i)=><li key={i}>
         {executionStageLabels[stage.stage]}: {executionOutcomeLabels[stage.outcome]} · tokens acumulados: {stage.totalTokens}
         {stage.reason&&<span> · control: {stage.reason}</span>}
+        {stage.clarificationCode&&<span> · aclaración: {clarificationCodeLabels[stage.clarificationCode]}</span>}
+        {stage.validationCode&&<span> · validación: {validationCodeLabels[stage.validationCode]}</span>}
         {stage.issueCount!==undefined&&<span> · observaciones: {stage.issueCount}</span>}
         {stage.availableTokens!==undefined&&<span> · disponibles: {stage.availableTokens}</span>}
         {stage.estimatedTokens!==undefined&&<span> · estimación: {stage.estimatedTokens}</span>}

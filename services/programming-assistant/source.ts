@@ -162,6 +162,16 @@ export class CodeSource {
     const endpoints=[...new Set(readings.filter(item=>item.path===file).flatMap(item=>[...item.content.matchAll(/["'`](\/api\/[A-Za-z0-9_/:.-]+)["'`]/g)].map(value=>value[1])))].slice(0,5);
     return {resolved:true,page:pathname,file,readings,endpoints,guidance:'La ruta prueba qué pantalla corresponde; los fragmentos son ubicaciones candidatas, no una causa. Si el mensaje pertenece a una mutación se incluyen hasta dos usos del mismo archivo para seguir la preparación de sus datos. Continuar los cálculos y peticiones con read_code, trace_endpoint e inspect_symbol. Los resultados de búsqueda no equivalen a lecturas.'};
   }
+  /** Only locally registered page paths; never fetches a URL supplied in chat. */
+  async screenContextFromText(text:string):Promise<Awaited<ReturnType<CodeSource['screenContext']>>> {
+    const router='client/src/App.tsx';
+    if(!(await this.files()).includes(router))return {resolved:false,reason:'router_not_found',readings:[],endpoints:[]};
+    const app=await this.content(router);
+    const registered=new Set([...app.matchAll(/<Route\b[^>]*\bpath=["']([^"']+)["']/g)].map(match=>match[1]));
+    const paths=[...new Set((text.slice(0,12000).match(/\/[A-Za-z][A-Za-z0-9_/-]{0,199}(?=[^A-Za-z0-9_/%-]|$)/g)||[]).filter(value=>registered.has(value)))];
+    if(paths.length!==1)return {resolved:false,reason:paths.length?'ambiguous_reported_pages':'reported_page_not_found',readings:[],endpoints:[]};
+    return this.screenContext(paths[0],text);
+  }
   async findFiles(term: string, prefix = "") {
     if (typeof term !== "string" || term.trim().length < 3 || term.length > 120)
       throw new Error("Nombre entre 3 y 120 caracteres.");

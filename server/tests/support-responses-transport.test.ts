@@ -54,3 +54,13 @@ it('requires an explicitly selected revision and blocks subsequent code pushes',
  expect(evaluationRevisionAllowed({RAILWAY_GIT_COMMIT_SHA:'b'.repeat(40),SUPPORT_EVALUATION_RUN_REVISION:'a'.repeat(8)})).toBe(false);
  expect(evaluationRevisionAllowed({RAILWAY_GIT_COMMIT_SHA:'a'.repeat(40),SUPPORT_EVALUATION_RUN_REVISION:'a'})).toBe(false);
 });
+it('previews the actual serialized request and history without calling the provider',async()=>{
+ const {create,transport}=setup();const session=transport.session(),schema={type:'object'},signal=new AbortController().signal;
+ expect(typeof session.requestChars).toBe('function');
+ const first=session.requestChars!('synthetic case',schema);expect(create).not.toHaveBeenCalled();
+ await session.run('synthetic case',schema,signal);
+ expect(first).toBe(JSON.stringify(create.mock.calls[0][0]).length);
+ const second=session.requestChars!('read result',schema);expect(second).toBeGreaterThan(first);expect(create).toHaveBeenCalledTimes(1);
+ await session.run('read result',schema,signal);
+ expect(second).toBe(JSON.stringify(create.mock.calls[1][0]).length);
+});

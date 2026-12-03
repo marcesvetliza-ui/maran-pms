@@ -20,6 +20,7 @@ function fake(replies:unknown[]){
  return {run,close,session,factory:vi.fn(async()=>({session,close}))};
 }
 const read=step('read_code',{path:'server/example.ts',start:1,end:2});
+const questionApproved={approved:true,reasonCode:'needed_operational_fact',explanation:'Falta un dato operativo indispensable.'};
 it('uses real source reads and a separate review session without native tools or writes',async()=>{
  const agent=fake([read,step('report',{report}),{approved:true,issues:[]}]);
  const result=await investigateWithCodex(ticket,source,options,agent.factory);
@@ -28,9 +29,9 @@ it('uses real source reads and a separate review session without native tools or
  expect(agent.session).toHaveBeenCalledTimes(2);expect(agent.close).toHaveBeenCalledOnce();
 });
 it('returns an operational question instead of publishing a diagnosis',async()=>{
- const agent=fake([step('clarify',{missing:['exact_error']})]);
+ const agent=fake([step('clarify',{missing:['exact_error']}),questionApproved]);
  const result=await investigateWithCodex(ticket,source,options,agent.factory);
- expect(result.clarification!.questions[0]).toContain('mensaje exacto');expect(result.report.certainty).toBe('falta_informacion');expect(result.semanticAudits).toBe(0);
+ expect(result.clarification!.questions[0]).toContain('mensaje exacto');expect(result.report.certainty).toBe('falta_informacion');expect(result.semanticAudits).toBe(1);
 });
 it('never treats a search snippet as a read citation',async()=>{
  const agent=fake([step('search_code',{term:'equivalencia'}),step('report',{report}),step('report',{report})]);
@@ -60,7 +61,7 @@ it('rejects version mismatch before starting a Codex process',async()=>{
  const agent=fake([]);await expect(investigateWithCodex({...ticket,version:'b'.repeat(40)},source,options,agent.factory)).rejects.toThrow('revisión');expect(agent.factory).not.toHaveBeenCalled();
 });
 it('rejects a request to read a secret outside the source catalog',async()=>{
- const agent=fake([step('read_code',{path:'.env',start:1,end:2}),step('clarify',{missing:['where_it_happened']})]);
+ const agent=fake([step('read_code',{path:'.env',start:1,end:2}),step('clarify',{missing:['where_it_happened']}),questionApproved]);
  const result=await investigateWithCodex(ticket,source,options,agent.factory);
  expect(result.clarification).toBeDefined();expect(source.readRanges.size).toBe(0);expect(agent.run.mock.calls[1][0]).not.toContain('SECRET_VALUE');
 });
@@ -89,21 +90,21 @@ it('requires an explicit engine selection while simulation takes priority',()=>{
 });
 
 it('can ask a specific operational question rather than a fixed generic template',async()=>{
- const agent=fake([step('clarify',{question:'¿El pago anterior correspondía a alojamiento o a consumos personales?'})]);
+ const agent=fake([step('clarify',{question:'¿El pago anterior correspondía a alojamiento o a consumos personales?'}),questionApproved]);
  const result=await investigateWithCodex(ticket,source,options,agent.factory);
  expect(result.clarification).toEqual({facts:[],questions:['¿El pago anterior correspondía a alojamiento o a consumos personales?']});
 });
 it('provides the prior question along with a short user reply',async()=>{
- const agent=fake([step('clarify',{question:'¿Cuál es el importe del consumo que se quiere cobrar?'})]);
+ const agent=fake([step('clarify',{question:'¿Cuál es el importe del consumo que se quiere cobrar?'}),questionApproved]);
  await investigateWithCodex({...ticket,clarification:{facts:[],questions:['¿El pago anterior correspondía a alojamiento?']},messages:[{id:'reply',author:'user',text:'Sí',createdAt:new Date().toISOString()}]},source,options,agent.factory);
  expect(agent.run.mock.calls[0][0]).toContain('¿El pago anterior correspondía a alojamiento?');
 });
 it('supports the larger evaluation context and identifies the old context limit',async()=>{
  await writeFile(path.join(root,'server/example.ts'),Array.from({length:100},(_,i)=> String(i)+':'+ 'x'.repeat(1000)).join('\n'));
- const replies=()=>[...Array.from({length:5},(_,i)=>step('read_code',{path:'server/example.ts',start:1+i*20,end:20+i*20})),step('clarify',{question:'¿En qué pantalla se produjo el cierre de caja?'})];
+ const replies=()=>[...Array.from({length:5},(_,i)=>step('read_code',{path:'server/example.ts',start:1+i*20,end:20+i*20})),step('clarify',{question:'¿En qué pantalla se produjo el cierre de caja?'}),questionApproved];
  await expect(investigateWithCodex(ticket,source,{...options,maxTokens:60000},fake(replies()).factory)).rejects.toMatchObject({code:'codex_budget',budgetReason:'author_context_limit',usageIncomplete:false});
  const result=await investigateWithCodex(ticket,source,{...options,maxTokens:60000,maxContextChars:120000},fake(replies()).factory);
- expect(result.clarification).toBeDefined();expect(result.investigator?.providerTurns).toBe(6);
+ expect(result.clarification).toBeDefined();expect(result.investigator?.providerTurns).toBe(7);
 });
 it('reserves a closing turn and review before another tool result grows the history',()=>{
  expect(shouldCloseInvestigation(25000,30000,10000,60000)).toBe(true);
@@ -149,7 +150,7 @@ it('preserves rejected evidence diagnostics without publishing it as an approved
  await expect(investigateWithCodex(ticket,source,options,agent.factory)).rejects.toMatchObject({code:'codex_provenance',provenanceIssues:['unread_citation_0'],rejectedDraft:invalid,allowedReads:[{path:'server/example.ts',ranges:[[1,2]]}]});
 });
 it('explains when missing information requires the clarify action',async()=>{
- const agent=fake([step('report',{report:{...report,certainty:'falta_informacion',evidence:[]}}),step('clarify',{question:'¿Qué mensaje exacto apareció al cerrar la caja?'})]);
+ const agent=fake([step('report',{report:{...report,certainty:'falta_informacion',evidence:[]}}),step('clarify',{question:'¿Qué mensaje exacto apareció al cerrar la caja?'}),questionApproved]);
  const result=await investigateWithCodex(ticket,source,options,agent.factory);
  expect(result.clarification).toBeDefined();expect(agent.run.mock.calls[1][0]).toContain('requires_clarify_action');
 });
@@ -204,4 +205,71 @@ it('keeps error-origin evidence and actionable tests in both author and review c
  expect(author).toContain('no demuestra qué mensaje ni qué status');
  expect(reviewer).toContain('un handler que propaga e.message no demuestra');
  expect(reviewer).toContain('aceptá esa conclusión acotada');
+});
+
+it('grounds a screen named in the chat before the first model turn when page is empty',async()=>{
+ await mkdir(path.join(root,'client/src/pages'),{recursive:true});
+ await writeFile(path.join(root,'client/src/App.tsx'),'const Example = lazy(() => import("@/pages/example"));\n<Route path="/example" component={Example} />');
+ await writeFile(path.join(root,'client/src/pages/example.tsx'),'const computed = counted - expected;');
+ const agent=fake([read,step('report',{report}),{approved:true,issues:[]}]);
+ await investigateWithCodex({...ticket,page:'',actual:'Estoy en /example; counted y expected.'},source,{...options,groundScreen:true},agent.factory);
+ expect(agent.run.mock.calls[0][0]).toContain('counted - expected');
+ expect(agent.run.mock.calls[0][0]).toContain('"resolved":true');
+});
+it('does not publish a redundant clarification and continues after independent rejection',async()=>{
+ const ask=step('clarify',{question:'¿Todavía había espacio libre?'});
+ const agent=fake([ask,{approved:false,reasonCode:'already_provided',explanation:'El mensaje ya dice que hay espacio libre.'},read,step('report',{report}),{approved:true,issues:[]}]);
+ const result=await investigateWithCodex({...ticket,actual:'Hay espacio libre.'},source,options,agent.factory);
+ expect(result.clarification).toBeUndefined();expect(result.report.certainty).toBe('sustentado_en_codigo');
+ expect(result.semanticAudits).toBe(2);expect(result.calls).toBe(1);
+ expect(result.stages?.some(event=>event.stage==='audit'&&event.outcome==='rejected'&&event.clarificationCode==='already_provided')).toBe(true);
+});
+it('keeps the closure and evidence failure visible without turning a reading gap into an operator question',async()=>{
+ const invalid={...report,certainty:'hipotesis',evidence:[{...report.evidence[0],end:99}]};
+ const agent=fake([read,step('report',{report:invalid}),step('clarify',{question:'¿Todavía había espacio libre?'}),{approved:false,reasonCode:'code_or_reading_gap',explanation:'El cierre de lecturas no exige otro dato del operador.'},step('report',{report:{...report,certainty:'hipotesis'}}),{approved:true,issues:[]}]);
+ const result=await investigateWithCodex({...ticket,actual:'Hay espacio libre.'},source,{...options,maxResearchTools:1,maxTurns:16,maxTokens:100000},agent.factory);
+ expect(result.clarification).toBeUndefined();expect(result.report.certainty).toBe('hipotesis');
+ expect(result.researchClosure).toBe('tool_limit');expect(result.semanticAudits).toBe(2);
+ expect(result.stages?.some(event=>event.validationCode==='unread_citation')).toBe(true);
+});
+it('requires an approved clarification review before returning a necessary question',async()=>{
+ const agent=fake([step('clarify',{question:'¿Cuál fue el mensaje exacto?'}),questionApproved]);
+ const result=await investigateWithCodex(ticket,source,options,agent.factory);
+ expect(result.clarification?.questions).toEqual(['¿Cuál fue el mensaje exacto?']);
+ expect(result.semanticAudits).toBe(1);expect(agent.session).toHaveBeenCalledTimes(2);
+});
+it('rejects a contradictory clarification approval instead of publishing the question',async()=>{
+ const agent=fake([step('clarify',{question:'¿Cuál fue el mensaje exacto?'}),{approved:true,reasonCode:'already_provided',explanation:'Dato ya informado.'}]);
+ await expect(investigateWithCodex(ticket,source,options,agent.factory)).rejects.toMatchObject({code:'codex_review_protocol'});
+});
+it('stops after two rejected clarification candidates and never publishes either',async()=>{
+ const ask=step('clarify',{question:'¿Todavía había espacio libre?'}),reject={approved:false,reasonCode:'already_provided',explanation:'Dato aportado.'};
+ const agent=fake([ask,reject,ask,reject]);
+ await expect(investigateWithCodex(ticket,source,options,agent.factory)).rejects.toMatchObject({code:'codex_clarification_rejected',semanticAudits:2});
+ expect(agent.run).toHaveBeenCalledTimes(4);
+});
+
+it('calibrates reservations from measured serialized Responses input while retaining the closing review',async()=>{
+ await writeFile(path.join(root,'server/example.ts'),Array.from({length:60},(_,i)=>`// ${i}: `+'x'.repeat(990)).join('\n'));
+ const sequence=[...Array.from({length:4},(_,i)=>step('read_code',{path:'server/example.ts',start:i*14+1,end:(i+1)*14})),step('report',{report:{...report,certainty:'hipotesis'}}),{approved:true,issues:[]}];
+ const sessions:any[]=[];
+ const factory=async()=>({session:()=>{
+  const history:any[]=[];
+  const session={requestChars:(prompt:string,schema:unknown)=>JSON.stringify({input:[...history,{role:'user',content:prompt}],schema}).length,
+   run:async(prompt:string,schema:unknown)=>{
+    const chars=session.requestChars(prompt,schema),value=sequence.shift();if(!value)throw Error('Unexpected provider turn');
+    const text=JSON.stringify(value);history.push({role:'user',content:prompt},{role:'assistant',content:text});
+    return {text,usage:{input:Math.ceil(chars/8),cachedInput:0,output:100}};
+   }};
+  sessions.push(session);return session;
+ },close:async()=>{}});
+ const result=await investigateWithCodex(ticket,source,{...options,maxResearchTools:10,maxTurns:16,maxTokens:100000,maxContextChars:120000},factory);
+ expect(result.calls).toBe(4);expect(result.semanticAudits).toBe(1);expect(result.tokens).toBeLessThan(100000);
+ expect(sessions).toHaveLength(2);
+});
+it('checks actual reported usage even when a preview estimate is small',async()=>{
+ const run=vi.fn(async()=>({text:JSON.stringify(read),usage:{input:100001,cachedInput:0,output:1}}));
+ const factory=async()=>({session:()=>({requestChars:()=>10000,run}),close:async()=>{}});
+ await expect(investigateWithCodex(ticket,source,{...options,maxTokens:100000},factory)).rejects.toMatchObject({code:'codex_budget',budgetReason:'reported_token_limit'});
+ expect(run).toHaveBeenCalledTimes(1);
 });

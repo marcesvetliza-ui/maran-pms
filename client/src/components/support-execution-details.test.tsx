@@ -35,3 +35,11 @@ it('does not display arbitrary provider text as a reading closure',()=>{
  expect(screen.queryByText(/provider-private-text/)).not.toBeInTheDocument();
  expect(screen.queryByText(/Se cerraron las lecturas/)).not.toBeInTheDocument();
 });
+it('shows only a recorded validation code and never arbitrary provider text',()=>{
+ const stage={stage:'validation',outcome:'invalid',tokens:0,totalTokens:200,elapsedMs:0,validationCode:'unread_citation'};
+ const view=render(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,stages:[stage]}} as any}/>);
+ expect(screen.getByText(/Una cita incluyó líneas que no habían sido leídas/)).toBeInTheDocument();
+ view.rerender(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,stages:[{...stage,validationCode:'provider-private-text'}]}} as any}/>);
+ expect(screen.queryByText(/provider-private-text/)).not.toBeInTheDocument();
+ expect(screen.queryByText(/Una cita incluyó/)).not.toBeInTheDocument();
+});
