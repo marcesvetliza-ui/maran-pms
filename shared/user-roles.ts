@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HR_ACCESS } from "./hr";
+import { MAINTENANCE_REQUEST_CREATE } from './maintenanceRequests';
 export const SYSTEM_ROLE_LABELS: Record<string, string> = {
   admin: "Administrador",
   manager: "Gerente",
@@ -19,7 +20,7 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
 };
 export const HR_MANAGER_ROLE = "custom_rrhh";
 export const HR_MANAGER_ROLE_NAME = "Responsable de Recursos Humanos";
-export const HR_MANAGER_PERMISSIONS = Object.values(HR_ACCESS);
+export const HR_MANAGER_PERMISSIONS = [...Object.values(HR_ACCESS), MAINTENANCE_REQUEST_CREATE];
 export type RoleOption = { id: string; name: string; custom: boolean };
 export function roleNameKey(name: string) {
   return name

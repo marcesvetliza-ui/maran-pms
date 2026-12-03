@@ -1,4 +1,6 @@
 import { HR_ACCESS } from "@shared/hr";
+import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
+import { HR_MANAGER_ROLE, SYSTEM_ROLE_LABELS } from '@shared/user-roles';
 import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 import { GROUP_CREDIT_ADVANCE_PERMISSION } from "@shared/groupCreditAdvance";
 import { CHANNEX_CAPABILITIES, CHANNEX_ROLE_DEFAULTS } from "@shared/channexAccess";
@@ -195,6 +197,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [MAINTENANCE_REQUEST_CREATE]: [...Object.keys(SYSTEM_ROLE_LABELS) as SystemUserRole[], HR_MANAGER_ROLE as SystemUserRole],
   [HR_ACCESS.edit]: ["admin"],
   [HR_ACCESS.approve]: ["admin"],
   [HR_ACCESS.export]: ["admin"],
@@ -364,6 +367,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
   [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
   [HR_ACCESS.edit]: {label:"Editar RRHH", section:"Recursos Humanos"},
   [HR_ACCESS.approve]: {label:"Aprobar solicitudes", section:"Recursos Humanos"},

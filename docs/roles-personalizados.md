@@ -17,6 +17,8 @@ Los permisos cambian para todos los usuarios del rol seleccionado, como en la ma
 
 Se registra una sola vez con acceso al módulo y a sus once permisos: consulta, edición de legajos/novedades/documentación/contratos, aprobación de solicitudes, exportación, información confidencial, todos los colaboradores, configuración de requisitos y alcances, respaldo privado, consulta de asistencia, operación de turnos/fichadas y aprobación de correcciones.
 
+La ampliación de Mantenimiento agrega **Crear solicitudes de mantenimiento** como acción inicial del rol. Su uso requiere además el acceso a **Operaciones → Mantenimiento**, que se conserva según lo configurado por el administrador. No habilita bloqueos, asignaciones, cambios de estado ni costos; ver [Solicitudes de mantenimiento](maintenance-request-permissions.md).
+
 Su configuración inicial no incluye Caja, reservas, facturación ni administración de usuarios/roles. Al iniciar sesión abre el dashboard de RRHH. Un rol nuevo sin un módulo habilitado muestra un aviso de acceso pendiente y no abre el dashboard general por defecto.
 
 Asignar este rol no otorga la condición de mozo ni modifica asignaciones de Housekeeping/Mantenimiento. Para limitar a una persona a un sector, quitar el acceso global de su rol y definir su alcance en RRHH → Configuración, o crear un rol de consulta específico.

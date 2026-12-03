@@ -1,4 +1,6 @@
 import { it, expect } from "vitest";
+import { MAINTENANCE_REQUEST_CREATE } from './maintenanceRequests';
+import { HR_ACCESS } from './hr';
 import {
   newRoleInput,
   customRoleHome,
@@ -8,14 +10,10 @@ import {
   isCustomRole,
   roleNameKey,
 } from "./user-roles";
-it("HR tiene sólo permisos del módulo y claves de rol independientes", () => {
+it("HR conserva sus permisos y agrega únicamente la creación acotada de solicitudes de mantenimiento", () => {
   expect(isCustomRole(HR_MANAGER_ROLE)).toBe(true);
-  expect(HR_MANAGER_PERMISSIONS).toHaveLength(11);
-  expect(
-    HR_MANAGER_PERMISSIONS.every(
-      (k) => k === "sidebar:/rrhh" || k.startsWith("api:hr:"),
-    ),
-  ).toBe(true);
+  expect([...HR_MANAGER_PERMISSIONS].sort()).toEqual([...Object.values(HR_ACCESS), MAINTENANCE_REQUEST_CREATE].sort());
+  expect(HR_MANAGER_PERMISSIONS).not.toContain('sidebar:/maintenance');
 });
 it("normaliza nombres y rechaza controles y campos que cambien identidad del rol", () => {
   expect(roleNameKey("  Recursos   Humanos ")).toBe("recursos humanos");
