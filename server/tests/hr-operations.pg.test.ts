@@ -483,7 +483,7 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     ).text();
     expect(csv).toContain("' =1+1");
   });
-  it("incluye las 16 tablas en respaldo v3 y verifica también las copias anteriores v1", async () => {
+  it("incluye las 19 tablas en respaldo v4 y verifica también las copias anteriores v1", async () => {
     await backup.runHrBackupNow();
     const files = (await readdir(directory))
       .filter((f) => f.endsWith(".hrbackup"))
@@ -491,9 +491,9 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     const file = await readFile(path.join(directory, files.at(-1)!)),
       key = Buffer.from(process.env.HR_BACKUP_KEY!, "base64");
     const payload = backup.decryptHrBackup(file, key);
-    expect(payload.version).toBe(3);
-    expect(payload.snapshot.tables).toHaveLength(16);
-    expect((await backup.verifyHrBackup(file, key)).tables).toBe(16);
+    expect(payload.version).toBe(4);
+    expect(payload.snapshot.tables).toHaveLength(19);
+    expect((await backup.verifyHrBackup(file, key)).tables).toBe(19);
     const legacy = {
       ...payload,
       version: 1,

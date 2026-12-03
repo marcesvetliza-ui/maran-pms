@@ -260,7 +260,7 @@ describe.skipIf(!enabled)(
       ).toBe(0o600);
       expect((await stat(directory)).mode & 0o777).toBe(0o700);
       const payload = backup.decryptHrBackup(file, key);
-      expect(payload.snapshot.tables).toHaveLength(16);
+      expect(payload.snapshot.tables).toHaveLength(19);
       expect(payload.snapshot.tables.filter(t => ["employees","requirements","scopes","links","notes","submissions","events"].includes(t.name)).every((t) => t.rows.length > 0)).toBe(
         true,
       );
@@ -285,7 +285,7 @@ describe.skipIf(!enabled)(
     it("la prueba de restauración conserva datos vivos y no deja esquemas temporales", async () => {
       const before = (await db.pool.query("SELECT * FROM hr_private.employees"))
         .rows;
-      expect((await backup.verifyHrBackup(file, key)).tables).toBe(16);
+      expect((await backup.verifyHrBackup(file, key)).tables).toBe(19);
       expect(
         (await db.pool.query("SELECT * FROM hr_private.employees")).rows,
       ).toEqual(before);

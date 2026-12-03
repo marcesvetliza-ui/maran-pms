@@ -145,5 +145,21 @@ export async function ensureHrSchema() {
     );
     CREATE INDEX IF NOT EXISTS hr_clock_adjustments_employee_idx ON hr_private.clock_adjustments(employee_id);
     CREATE UNIQUE INDEX IF NOT EXISTS hr_clock_adjustments_target_idx ON hr_private.clock_adjustments(target_id) WHERE state IN ('pendiente','aprobada');
+    CREATE TABLE IF NOT EXISTS hr_private.monthly_checks (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      period text NOT NULL CHECK(period ~ '^(19|20|21)[0-9]{2}-(0[1-9]|1[0-2])$'), source_hash text NOT NULL,
+      data jsonb NOT NULL, version integer NOT NULL DEFAULT 1, reviewed_by varchar NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(employee_id,period)
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.monthly_reports (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), period text NOT NULL CHECK(period ~ '^(19|20|21)[0-9]{2}-(0[1-9]|1[0-2])$'),
+      revision integer NOT NULL CHECK(revision>0), request_id uuid NOT NULL UNIQUE, payload_hash text NOT NULL,
+      fingerprint text NOT NULL, data jsonb NOT NULL, created_by varchar NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE(period,revision)
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.monthly_dispatches (
+      report_id uuid PRIMARY KEY REFERENCES hr_private.monthly_reports(id), actor_id varchar NOT NULL,
+      sent_at timestamptz NOT NULL DEFAULT now(), note text NOT NULL DEFAULT ''
+    );
   `);
 }

@@ -290,7 +290,7 @@ async function daily(ctx: Context, date: string, attendanceOnly = false) {
   };
 }
 
-async function attendanceReport(ctx: Context, query: any) {
+export async function attendanceReport(ctx: Context, query: any, detailed = false) {
   const from = hrDate.parse(query.from ?? today()),
     to = hrDate.parse(query.to ?? from);
   if (from > to || to > addCalendarDays(from, 30))
@@ -303,6 +303,7 @@ async function attendanceReport(ctx: Context, query: any) {
     sector: string;
     minutes: number;
     anomalies: string[];
+    punchCount?: number;
   }> = [];
   for (let date = from; date <= to; date = addCalendarDays(date, 1)) {
     const d = await daily(ctx, date, true);
@@ -316,6 +317,7 @@ async function attendanceReport(ctx: Context, query: any) {
         sector: e.sector,
         minutes: a?.minutes ?? 0,
         anomalies: a?.anomalies ?? [],
+        ...(detailed ? { punchCount: a?.punches.length ?? 0 } : {}),
       });
     }
   }
