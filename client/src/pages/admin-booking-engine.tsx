@@ -1,4 +1,5 @@
 import { BookingOtaSourcePanel } from "@/components/booking-ota-source-panel";
+import { BookingEngineInbox } from '@/components/booking-engine-inbox';
 import { Checkbox } from "@/components/ui/checkbox";
 import type { BookingOtaSourceSummary, BookingOtaVariantConfig } from "@shared/booking-engine";
 import { useRef, useState } from "react";
@@ -590,120 +591,22 @@ function AssignRoomDialog({
 
 function WebReservationsPanel() {
   const [assigningReservation, setAssigningReservation] = useState<any>(null);
-
-  const { data: webReservations = [], isLoading, refetch } = useQuery<any[]>({
-    queryKey: ["/api/admin/booking-engine/reservations"],
-    refetchInterval: 30000,
-  });
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm text-muted-foreground">
-            Reservas recibidas desde el motor web que están pendientes de asignación de habitación.
-            Una vez asignadas, pasan automáticamente al planning.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} data-testid="btn-refresh-web-reservations">
-          Actualizar
-        </Button>
-      </div>
-
-      {isLoading ? (
-        <div className="space-y-2">
-          {[1, 2, 3].map(i => <div key={i} className="h-16 rounded-lg bg-muted animate-pulse" />)}
-        </div>
-      ) : webReservations.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <ClipboardList className="h-10 w-10 text-muted-foreground mb-3" />
-            <p className="font-medium text-muted-foreground">Sin reservas web pendientes</p>
-            <p className="text-xs text-muted-foreground mt-1">
-              Cuando lleguen reservas desde el motor online, aparecerán acá para que les asignes habitación.
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="border rounded-lg overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40">
-                <TableHead className="text-xs">Código</TableHead>
-                <TableHead className="text-xs">Huésped</TableHead>
-                <TableHead className="text-xs">Contacto</TableHead>
-                <TableHead className="text-xs">Fechas</TableHead>
-                <TableHead className="text-xs">Tipo solicitado</TableHead>
-                <TableHead className="text-xs">Hab. pre-asignada</TableHead>
-                <TableHead className="text-xs">Total</TableHead>
-                <TableHead className="text-xs w-32"></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {webReservations.map((r: any) => (
-                <TableRow key={r.id} data-testid={`row-web-res-${r.id}`}>
-                  <TableCell className="py-2">
-                    <span className="font-mono text-xs font-semibold text-blue-600">{r.reservation_code}</span>
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <div className="font-medium text-sm">{r.first_name} {r.last_name}</div>
-                    {r.document_number && (
-                      <div className="text-xs text-muted-foreground">{r.document_type?.toUpperCase()} {r.document_number}</div>
-                    )}
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <div className="text-xs space-y-0.5">
-                      {r.email && <div className="flex items-center gap-1"><Mail className="h-3 w-3 text-muted-foreground" />{r.email}</div>}
-                      {r.phone && <div className="flex items-center gap-1"><Phone className="h-3 w-3 text-muted-foreground" />{r.phone}</div>}
-                    </div>
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <div className="text-xs">
-                      <div>{fmt(r.check_in_date)} → {fmt(r.check_out_date)}</div>
-                      <div className="text-muted-foreground">{r.nights} noche{r.nights !== 1 ? "s" : ""} · {r.number_of_guests} pax</div>
-                    </div>
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <Badge variant="outline" className="text-xs">{r.room_type_name}</Badge>
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <span className="text-sm font-medium">
-                      {r.room_number ? `Hab. ${r.room_number}` : <span className="text-muted-foreground">—</span>}
-                    </span>
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <span className="font-semibold text-sm">
-                      ${fmtMoney(r.total_amount || "0")}
-                    </span>
-                  </TableCell>
-                  <TableCell className="py-2">
-                    <Button
-                      size="sm"
-                      onClick={() => setAssigningReservation(r)}
-                      data-testid={`btn-assign-${r.id}`}
-                    >
-                      <BedDouble className="h-3.5 w-3.5 mr-1" />
-                      Asignar
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      <AssignRoomDialog
-        reservation={assigningReservation}
-        open={!!assigningReservation}
-        onClose={() => setAssigningReservation(null)}
-        onConfirmed={() => {
-          refetch();
-          queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
-        }}
-      />
-    </div>
-  );
+  return <>
+    <BookingEngineInbox onAssign={row => setAssigningReservation({
+      id: row.reservationId, reservation_code: row.reservationCode,
+      first_name: row.firstName, last_name: row.lastName, check_in_date: row.checkIn, check_out_date: row.checkOut,
+      nights: row.nights, number_of_guests: row.numberOfGuests, room_id: row.roomId, room_type_id: row.roomTypeId,
+      room_type_name: row.categoryName,
+    })}/>
+    <AssignRoomDialog key={assigningReservation?.id || 'closed'} reservation={assigningReservation} open={!!assigningReservation}
+      onClose={() => setAssigningReservation(null)} onConfirmed={() => {
+        queryClient.invalidateQueries({queryKey:['booking-engine-inbox']});
+        queryClient.invalidateQueries({queryKey:['booking-engine-inbox-detail']});
+        queryClient.invalidateQueries({queryKey:['/api/admin/booking-engine/reservations']});
+        queryClient.invalidateQueries({queryKey:['/api/reservations']});
+        queryClient.invalidateQueries({queryKey:['/api/dashboard/online-assignments']});
+      }}/>
+  </>;
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────

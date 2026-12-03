@@ -14,6 +14,7 @@ export function assertFutureStay(stay: BookingStay) {
   if (stay.checkIn < today) throw new BookingRuleError("La llegada no puede ser anterior a hoy");
 }
 type OwnPlan = BookingPlan & {
+  name: string;
   discount_percent: string; max_occupancy: number; inherit_ota_ranges: boolean;
   ota_adjustment_percent: string; ota_reference_plans: Record<string, string>;
 };

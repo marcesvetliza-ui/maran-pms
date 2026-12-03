@@ -15,7 +15,7 @@ vi.mock("../db-storage", () => ({ storage: { createReservation: mocks.create, ge
 vi.mock("../bookingEngineService", () => ({ loadBookingQuote: mocks.quote, bookingAvailableRooms: mocks.available, assertFutureStay: mocks.future }));
 vi.mock("../inventoryMutationLock", () => ({ withLodgingInventoryMutationLock: (run: any) => run() }));
 vi.mock("../bookingEngineSales", () => ({ assertBookingSalesEnabled: mocks.sales, bookingSalesEnabled: async () => true }));
-vi.mock("../nightlyPricingGuard", () => ({ withInitialNightlyQuote: (_lines: any, run: any) => run() }));
+vi.mock("../nightlyPricingGuard", () => ({ withInitialNightlyQuote: (_lines: any, run: any) => run(), withReservationFinancialLock: (_id: any, run: any) => run() }));
 import { registerPublicBookingRoutes } from "../routes/publicBooking";
 import { BookingRuleError } from "@shared/booking-engine";
 let server: Server;
@@ -34,7 +34,7 @@ beforeEach(async () => {
   mocks.available.mockResolvedValue([{ id: "room", roomTypeId: "double" }]);
   const existing = { id: "existing-guest", firstName: "Original", lastName: "Unchanged" };
   mocks.select.mockImplementation(() => ({ from: () => ({ where: async () => [existing] }) }));
-  mocks.create.mockResolvedValue({ reservationCode: "WEB-test" });
+  mocks.create.mockResolvedValue({ id: 'web-test', reservationCode: "WEB-test", createdAt: new Date('2026-12-03T12:00:00Z') });
   const app = express();
   app.use(express.json());
   app.use((req: any, _res, next) => {
@@ -59,6 +59,31 @@ it("protects configuration and uploads with real authentication and permission m
     expect((await send("/api/admin/room-types/double/booking-photos", { imageData: "invalid" }, role)).status).toBe(role ? 403 : 401);
   }
   expect(mocks.execute).not.toHaveBeenCalled();
+});
+it('protects the inbox, original requests and processing endpoints with the existing motor permission', async () => {
+  for (const role of [undefined, 'housekeeping']) {
+    for (const path of ['/api/admin/booking-engine/inbox', '/api/admin/booking-engine/inbox/reservation:web-test', '/api/admin/booking-engine/reservations', '/api/admin/booking-engine/available-rooms']) {
+      expect((await fetch(base + path, { headers: role ? { 'x-role': role } : {} })).status).toBe(role ? 403 : 401);
+    }
+    for (const action of ['assign', 'reject']) expect((await send(`/api/admin/booking-engine/reservations/web-test/${action}`, { roomId: 'room' }, role)).status).toBe(role ? 403 : 401);
+  }
+  expect(mocks.execute).not.toHaveBeenCalled();
+});
+it('rejects invalid inbox filters before querying any personal data', async () => {
+  for (const query of ['page=0', 'view=invalid', 'from=2027-02-30', 'from=2027-02-02&to=2027-02-01', 'search=' + 'a'.repeat(121)]) {
+    expect((await fetch(base + '/api/admin/booking-engine/inbox?' + query, { headers: { 'x-role': 'reception' } })).status).toBe(400);
+  }
+  expect(mocks.execute).not.toHaveBeenCalled();
+});
+it('captures the submitted guest and full stay total without replacing a saved guest profile', async () => {
+  const response = await send('/api/public/booking/confirm', { ...confirmation, notes: 'Pedido de factura', bedPreference: 'Matrimonial', phone: '12345' });
+  expect(response.status).toBe(200);
+  const queries = mocks.execute.mock.calls.map(([query]: any[]) => dialect.sqlToQuery(query));
+  const receipt = queries.find(query => query.sql.includes('INSERT INTO booking_engine_receipts'));
+  expect(receipt).toBeDefined();
+  const snapshot = JSON.parse(receipt!.params.find(value => typeof value === 'string' && value.startsWith('{')) as string);
+  expect(snapshot).toMatchObject({ guest: { firstName: 'Test', lastName: 'Synthetic', email: confirmation.email }, totalAmount: '180000.00', notes: 'Pedido de factura', bedPreference: 'Matrimonial' });
+  expect(mocks.update).not.toHaveBeenCalled();
 });
 it("rejects invalid discounts and image content before database writes", async () => {
   expect((await send("/api/admin/room-types/double/booking-config", { ...config, discountPercent: 100 }, "admin", "PATCH")).status).toBe(400);
