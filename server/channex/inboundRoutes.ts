@@ -1,4 +1,5 @@
 import { inboundBookingDetail } from './bookingDetail';
+import { registerOtaOriginAgencyRoutes } from './agencyOrigin';
 import { inboxQuerySchema, listInboundBookings, inboundBookingHistory } from './inbox';
 import {requireChannex, channexAccess} from './access';
 import { assignmentRequestSchema, getInboundAssignmentOptions } from './manualAssignment';
@@ -35,6 +36,7 @@ export function registerChannexInboundWebhook(app: Express, pool: Pool) {
   });
 }
 export function registerChannexInboundRoutes(app: Express, pool: Pool) {
+  registerOtaOriginAgencyRoutes(app, pool);
   const permission = requireChannex("config");
   const root = "/api/channex/connections/:id/inbound";
   app.get("/api/reservations/:id/channex-settlement", requireChannex("read"), async (req, res) => {

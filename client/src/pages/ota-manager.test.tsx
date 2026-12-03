@@ -22,6 +22,7 @@ beforeEach(()=>{
   if(url==='/api/channex/connections')return response(created?[{id:'conn',label:'Maran',environment:'real',isActive:false}]:[]);
   if(url==='/api/channex/connections/conn/room-type-mappings')return response(roomMappings);
   if(url==='/api/channex/connections/conn/rate-plan-mappings')return response(planMappings);
+  if(url==='/api/channex/connections/conn/agency-mappings')return response({channels:[],mappings:[],agencies:[]});
   if(url==='/api/room-types')return response([{id:'type',name:'Suite'}]);
   if(url==='/api/rate-plans')return response([{id:'plan',name:'Tarifa Suite',roomTypeId:'type',currency:'USD'}]);
   if(url.startsWith('/api/rate-calendar?'))return response({cells:[]});

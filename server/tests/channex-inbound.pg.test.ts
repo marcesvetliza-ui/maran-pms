@@ -1,4 +1,6 @@
 import { inboundBookingDetail } from '../channex/bookingDetail';
+import { saveOtaOriginAgencyMapping, listOtaOriginAgencyMappings } from '../channex/agencyOrigin';
+import { resolveReservationBillingTarget } from '@shared/reservationBillingTarget';
 import { listInboundBookings, inboundBookingHistory } from '../channex/inbox';
 import {previewChannexAri} from '../channex/ariPreview';
 import { randomUUID } from "node:crypto";
@@ -13,6 +15,7 @@ const allowed = ["postgresql://postgres@127.0.0.1:55449/ota_assignment_test", "p
 const suite=allowed?describe:describe.skip;
 let pool:import("pg").Pool, service:typeof import("../channex/inbound"), storage:typeof import("../db-storage").storage;
 const owners:string[]=[], types:string[]=[], guestIds=new Set<string>(),intakeActor=randomUUID();
+const originAgencyIds:string[]=[];
 let databaseToday:string,arrival:string,secondNight:string,departure:string,extendedDeparture:string;
 function revision(property:string, bookingId:string, id:string, status="new",stamp="2026-10-29T23:00:00Z",rooms=1){return {id,attributes:{property_id:property,booking_id:bookingId,inserted_at:stamp,status,
  arrival_date:arrival,departure_date:departure,amount:String(rooms*250),currency:"ARS",customer:{name:"Channel",surname:"Test"},
@@ -53,6 +56,7 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
   await pool.query("INSERT INTO system_users(id,username,password,email,full_name,role,created_at)VALUES($1::text,$1,'unused',$2,'Synthetic Reception','admin',now())",[intakeActor,`${intakeActor}@test.invalid`]);});
  afterAll(async()=>{
   for(const id of owners){
+   await pool.query("DELETE FROM audit_logs WHERE entity_type='channex_origin_agency_mapping' AND entity_id=$1",[id]);
    await pool.query("DELETE FROM audit_logs WHERE entity_type='channex_manual_assignment' AND details::jsonb->>'connectionId'=$1",[id]);
    const rows=await linked({id});rows.forEach(r=>guestIds.add(r.guest_id));
    await pool.query("DELETE FROM channex_inbound_settlements WHERE connection_id=$1",[id]);
@@ -64,7 +68,58 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
   }
   for(const id of guestIds)await pool.query("DELETE FROM guests WHERE id=$1",[id]);
   for(const type of types){await pool.query("DELETE FROM rooms WHERE room_type_id=$1",[type]);await pool.query("DELETE FROM rate_plans WHERE room_type_id=$1",[type]);await pool.query("DELETE FROM room_types WHERE id=$1",[type]);}
+  for(const id of originAgencyIds)await pool.query('DELETE FROM agencies WHERE id=$1',[id]);
   await pool.query('DELETE FROM system_users WHERE id=$1',[intakeActor]);await pool?.end();
+ });
+ it('records the origin agency without changing the payer, prices, cash or OTA identity and retains the snapshot',async()=>{
+  const f=await fixture(2),agencies=[randomUUID(),randomUUID()];originAgencyIds.push(...agencies);
+  for(const [i,id] of agencies.entries())await pool.query("INSERT INTO agencies(id,razon_social,cuil_cuit,is_active) VALUES($1,$2,$3,'true')",[id,`Synthetic OTA agency ${i}`,`synthetic-${id}`]);
+  const actor={id:intakeActor,name:'Synthetic Reception'};
+  await saveOtaOriginAgencyMapping(pool,f.id,{channel:'Booking.com',agencyId:agencies[0]},actor);
+  const settings=await listOtaOriginAgencyMappings(pool,f.id);
+  expect(settings?.mappings).toEqual([{key:'booking',name:'Booking.com',agencyId:agencies[0]}]);
+  expect(JSON.stringify(settings?.agencies)).not.toContain('cuilCuit');
+  const financialCounts=()=>pool.query(`SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,
+    (SELECT count(*) FROM account_movements) AS accounts,(SELECT count(*) FROM sales_invoices) AS invoices`);
+  const before=(await financialCounts()).rows;
+  const raw=revision(f.id,'agency-origin',randomUUID(),'new','2026-11-01T00:00:00Z',2) as any;
+  raw.attributes.ota_name='BookingCom';
+  await service.persistInboundRevision(pool,f.id,raw);
+  const detail=await inboundBookingDetail(pool,f.id,raw.id,actor);
+  expect(detail?.agencyOrigin).toEqual({provider:'channex',channel:'Booking.com',agencyId:agencies[0],agencyName:'Synthetic OTA agency 0'});
+  expect((await linked(f))).toHaveLength(0);
+  expect((await apply(f,raw)).status).toBe('applied');
+  const stays=await linked(f);
+  expect(stays).toHaveLength(2);
+  for(const stay of stays){
+   expect(stay).toMatchObject({source:'ota',agency_id:null,company_id:null,external_reservation_id:'agency-origin',total_room_amount:'250.00'});
+   expect(stay.ota_room_details.agencyOrigin).toEqual(detail?.agencyOrigin);
+   expect(resolveReservationBillingTarget(null,{guestId:stay.guest_id,agencyId:stay.agency_id})).toEqual({type:'guest',id:stay.guest_id});
+  }
+  await saveOtaOriginAgencyMapping(pool,f.id,{channel:'BookingCom',agencyId:agencies[1]},actor);
+  const modified=structuredClone(raw);modified.id=randomUUID();modified.attributes.status='modified';modified.attributes.inserted_at='2026-11-02T00:00:00Z';
+  expect((await apply(f,modified)).status).toBe('applied');
+  expect((await linked(f))[0].ota_room_details.agencyOrigin.agencyId).toBe(agencies[0]);
+  const cancelled={id:randomUUID(),attributes:{property_id:f.id,booking_id:'agency-origin',status:'cancelled',inserted_at:'2026-11-03T00:00:00Z'}};
+  expect((await apply(f,cancelled)).status).toBe('applied');
+  expect((await linked(f))[0]).toMatchObject({status:'cancelled',source:'ota',total_room_amount:'250.00'});
+  expect((await linked(f))[0].ota_room_details.agencyOrigin.agencyId).toBe(agencies[0]);
+  expect((await financialCounts()).rows).toEqual(before);
+  await expect(saveOtaOriginAgencyMapping(pool,f.id,{channel:'Despegar',agencyId:randomUUID()},actor)).rejects.toThrow(/agencia activa/);
+  await pool.query("UPDATE agencies SET is_active='false' WHERE id=$1",[agencies[1]]);
+  await expect(saveOtaOriginAgencyMapping(pool,f.id,{channel:'Despegar',agencyId:agencies[1]},actor)).rejects.toThrow(/agencia activa/);
+  await pool.query('DELETE FROM agencies WHERE id=$1',[agencies[1]]);
+  expect((await listOtaOriginAgencyMappings(pool,f.id))?.mappings[0].agencyId).toBeNull();
+  expect((await linked(f))[0].ota_room_details.agencyOrigin.agencyId).toBe(agencies[0]);
+ });
+ it('keeps unmapped OTA channels identifiable without blocking reception or creating agency debt',async()=>{
+  const f=await fixture(1),raw=revision(f.id,'unmapped-origin',randomUUID()) as any;
+  raw.attributes.ota_name='Despegar';
+  expect((await apply(f,raw)).status).toBe('applied');
+  const [stay]=await linked(f);
+  expect(stay.agency_id).toBeNull();
+  expect(stay.ota_room_details.agencyOrigin).toEqual({provider:'channex',channel:'Despegar',agencyId:null,agencyName:null});
+  expect((await pool.query('SELECT 1 FROM account_movements WHERE reservation_id=$1',[stay.id])).rows).toHaveLength(0);
  });
  it('groups the inbox by booking, respects channel order, filters before pagination and exposes only safe summaries',async()=>{
   const f=await fixture(1);

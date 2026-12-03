@@ -6,6 +6,8 @@ export type OtaRoomDetails = {
   guestStatus: 'imported' | 'preserved_local';
   bedRequest: { text: string; scope: 'room' | 'booking' } | null;
   importedBedNotes: string | null;
+  /** Independent of the reservation's agency/company billing relationship. */
+  agencyOrigin?: import('./otaAgencyOrigin').OtaAgencyOrigin | null;
 };
 export function displayOtaBedRequest(text: string) {
   return text.replace(/BED PREFERENCE\s*:/gi, 'Preferencia de camas: ')
