@@ -3,6 +3,7 @@ import express from "express";
 import pg from "pg";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -12,6 +13,7 @@ import {
 } from "vitest";
 import { lastAuthorizedForRequest } from "./helpers/wsfeLastAuthorizedFixture";
 import { operationSnapshot, payloadHash } from "../billing/operationJournal";
+import { initAppEnv, resetAppEnvForTests } from "../app-env";
 
 const mocks = vi.hoisted(() => ({
   point: 9900,
@@ -118,6 +120,9 @@ suite(
       base = `http://127.0.0.1:${server.address().port}`;
     });
     beforeEach(() => {
+      // ARCA clients and fetch are simulated; preserve the pilot communication policy.
+      resetAppEnvForTests();
+      initAppEnv({ APP_ENV: "production", NODE_ENV: "production" });
       mocks.role = "admin";
       mocks.authorize.mockReset().mockResolvedValue(authorization);
       mocks.consult.mockReset().mockResolvedValue(null);
@@ -125,6 +130,11 @@ suite(
         async (_url, init) =>
           new Response(lastAuthorizedForRequest(244, init), { status: 200 }),
       ) as any;
+    });
+    afterEach(() => {
+      resetAppEnvForTests();
+      initAppEnv({ APP_ENV: "test", NODE_ENV: "test" });
+      global.fetch = originalFetch;
     });
     afterAll(async () => {
       global.fetch = originalFetch;
