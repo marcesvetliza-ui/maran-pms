@@ -15,6 +15,7 @@ import {
 } from "vitest";
 import { emailConfig, webCheckins } from "@shared/schema";
 import { eq } from "drizzle-orm";
+import { initAppEnv, resetAppEnvForTests } from "../app-env";
 
 const smtp = vi.hoisted(() => ({
   sendMail: vi.fn().mockResolvedValue({ messageId: "synthetic" }),
@@ -103,6 +104,8 @@ describe.skipIf(!enabled)(
       base = `http://127.0.0.1:${server.address().port}`;
     });
     beforeEach(async () => {
+      resetAppEnvForTests();
+      initAppEnv({ APP_ENV: "production", NODE_ENV: "production" });
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(current);
       vi.stubEnv("SITE_BASE_URL", "https://hotel.example.invalid");
@@ -110,6 +113,8 @@ describe.skipIf(!enabled)(
       await configure();
     });
     afterEach(() => {
+      resetAppEnvForTests();
+      initAppEnv({ APP_ENV: "test", NODE_ENV: "test" });
       vi.useRealTimers();
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
@@ -149,6 +154,16 @@ describe.skipIf(!enabled)(
           .where(eq(emailConfig.id, 1));
       else await db.delete(emailConfig).where(eq(emailConfig.id, 1));
       await pool?.end();
+    });
+    it("retains the pilot watermark in the shared confirmation PDF without sending email", async () => {
+      resetAppEnvForTests();
+      initAppEnv({ APP_ENV: "pilot", NODE_ENV: "production" });
+      const id = await fixture();
+      const rendered = vi.spyOn(PDFDocument.prototype, "text");
+      const { generateReservationConfirmationPdf } = await import("../reservationConfirmationPdf");
+      expect(await generateReservationConfirmationPdf(id)).toBeTruthy();
+      expect(rendered.mock.calls.map(([text]) => String(text)).join("\n")).toContain("AMBIENTE PILOTO — DATOS DE PRUEBA");
+      expect(smtp.sendMail).not.toHaveBeenCalled();
     });
     it("includes a clickable personal link in confirmation for a reservation months away", async () => {
       const id = await fixture();
