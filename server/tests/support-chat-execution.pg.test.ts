@@ -5,7 +5,15 @@ vi.mock("../../services/programming-assistant/codex-investigator", () => ({ inve
 import { investigateWithCodex } from "../../services/programming-assistant/codex-investigator";
 import { createService } from "../../services/programming-assistant/service";
 
-const suite = process.env.DATABASE_URL ? describe : describe.skip;
+// The dedicated runner supplies its own Unix-socket cluster. The general
+// repository suite also discovers this file; it must not use that suite's URL.
+const ownedDisposableDatabase = (() => {
+  try {
+    const url = new URL(process.env.DATABASE_URL || "");
+    return url.hostname === "localhost" && /^\/tmp\/assistant-pilot-test-[^/]+\/socket$/.test(url.searchParams.get("host") || "");
+  } catch { return false; }
+})();
+const suite = ownedDisposableDatabase ? describe : describe.skip;
 suite("technical execution records in the conversational service", () => {
   let root: pg.Client, schema: string, service: Awaited<ReturnType<typeof createService>>;
   let server: ReturnType<typeof service.app.listen>, origin: string, provider: any;
