@@ -149,6 +149,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
     "admin", "manager", "restaurant", "spa", "events", "reception",
     "resp_administracion", "responsable_area", "jefe_recepcion", "comercial",
   ],
+  "sidebar:/admin/reconciliation": ["admin", "manager", "resp_administracion"],
   "sidebar:/admin/accounting-accounts": ["admin", "resp_administracion", "responsable_area"],
   "sidebar:/admin/cost-centers": ["admin", "resp_administracion", "responsable_area"],
   // Comparte resourceKey con el RoleRoute de App.tsx ("/admin/spa-fiscal-review")
@@ -344,6 +345,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   "api:cash:repair-movements": ["admin", "manager"],
   "api:cash:force-anular": ["admin", "manager"],
 
+  "api:bank-reconciliation:manage": ["admin", "manager", "resp_administracion"],
   "api:accounting-accounts:write": ["admin", "resp_administracion"],
 
   // ── Checks de rol sueltos del cliente, migrados a hasPermission() ──────────
@@ -436,6 +438,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "sidebar:/admin": { label: "Administración", section: "Administración" },
   "sidebar:/admin/cuentas": { label: "Cuentas Corrientes", section: "Administración" },
   "sidebar:/cash-register": { label: "Caja", section: "Administración" },
+  "sidebar:/admin/reconciliation": { label: "Conciliación bancaria y de tarjetas", section: "Administración" },
   "sidebar:/admin/accounting-accounts": { label: "Plan de Cuentas", section: "Administración" },
   "sidebar:/admin/cost-centers": { label: "Centros de Costo", section: "Administración" },
   "sidebar:/admin/spa-fiscal-review": { label: "Revisión fiscal SPA", section: "Administración" },
@@ -539,6 +542,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "api:cash:repair-movements": { label: "Reparar movimientos de Caja faltantes", section: "API — Administración" },
   "api:cash:force-anular": { label: "Forzar anulación de movimientos en turnos cerrados", section: "API — Administración" },
 
+  "api:bank-reconciliation:manage": { label: "Importar extractos y supervisar conciliaciones sin alterar cobros", section: "API — Administración" },
   "api:accounting-accounts:write": { label: "Alta, edición y listado completo de Plan de Cuentas", section: "API — Administración" },
 
   "api:housekeeping:supervisor-view": { label: "Vista de supervisor en Housekeeping", section: "API — Operaciones" },

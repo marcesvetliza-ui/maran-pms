@@ -1,4 +1,5 @@
 import { HR_ACCESS } from "@shared/hr";
+import { RECONCILIATION_MENU, RECONCILIATION_PERMISSION } from "@shared/bankReconciliation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
 
@@ -122,8 +123,21 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 55 resourceKey del sidebar, incluidos Housekeeping, RRHH y el soporte piloto", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(55);
+  it("tiene los 56 resourceKey del sidebar, incluida la conciliación de Administración", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(56);
+  });
+  it("limita los accesos iniciales de conciliación a Administración sin ampliar roles operativos", () => {
+    const roles = ["admin", "manager", "resp_administracion"];
+    expect(INITIAL_ROLE_PERMISSIONS[RECONCILIATION_MENU]).toEqual(roles);
+    expect(API_RESOURCE_PERMISSIONS[RECONCILIATION_PERMISSION]).toEqual(roles);
+    setRolePermissionsCacheForTests(roles.flatMap(role => [
+      {role, resourceKey: RECONCILIATION_MENU},
+      {role, resourceKey: RECONCILIATION_PERMISSION},
+    ]));
+    for (const role of ["reception", "restaurant", "spa", "events", "responsable_area", "housekeeping"]) {
+      expect(hasPermission(role, RECONCILIATION_MENU)).toBe(false);
+      expect(hasPermission(role, RECONCILIATION_PERMISSION)).toBe(false);
+    }
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);

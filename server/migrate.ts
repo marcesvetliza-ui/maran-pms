@@ -5146,6 +5146,7 @@ WHERE status='limpia_ocupada' AND housekeeping_service_date IS NULL;`);
   const { ensureHospitalityInclusionsSchema } = await import("./hospitalityInclusionsSchema");
   await ensureHospitalityInclusionsSchema();
   await (await import("./receptionHandoverSchema")).ensureReceptionHandoverSchema();
+  await (await import("./bankReconciliationSchema")).ensureBankReconciliationSchema();
   const {ensureRestaurantEventsSchema}=await import('./restaurantEventsSchema');
   await ensureRestaurantEventsSchema();
   await (await import("./userRoles")).ensureCustomRolesSchema();

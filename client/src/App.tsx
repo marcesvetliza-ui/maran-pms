@@ -68,6 +68,7 @@ const SpaClientsPage = lazy(() => import("@/pages/spa-clients"));
 const GiftVouchersPage = lazy(() => import("@/pages/gift-vouchers"));
 const PresupuestosPage = lazy(() => import("@/pages/presupuestos"));
 const ConfigPresupuestosPage = lazy(() => import("@/pages/config-presupuestos"));
+const BankReconciliationPage = lazy(() => import("@/pages/bank-reconciliation"));
 const AccountingSuppliersPage = lazy(() => import("@/pages/accounting-suppliers"));
 const PurchaseInvoicesPage = lazy(() => import("@/pages/purchase-invoices"));
 const AdminConsultasPage = lazy(() => import("@/pages/admin-consultas"));
@@ -311,6 +312,7 @@ function Router() {
         <Route path="/admin" component={AdminPage} />
         <Route path="/pos-configs" component={PosConfigsPage} />
         <Route path="/source-code">{() => <PermissionRoute component={SourceCodePage} resourceKey="sidebar:/source-code" />}</Route>
+        <Route path="/admin/reconciliation">{() => <PermissionRoute component={BankReconciliationPage} resourceKey="sidebar:/admin/reconciliation" />}</Route>
         <Route path="/accounting-suppliers" component={AccountingSuppliersPage} />
         <Route path="/purchase-invoices" component={PurchaseInvoicesPage} />
         <Route path="/admin/consultas" component={AdminConsultasPage} />
