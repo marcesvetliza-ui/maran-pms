@@ -52,6 +52,7 @@ describe.skipIf(!enabled)(
     let key: Buffer, file: Buffer, employeeId: string;
     const owner = "hr-backup-fixture-user";
     const tables = [
+      "vacation_accounts", "pay_scales", "employee_compensation",
       "clock_adjustments", "clock_events", "clock_identities", "clock_sources", "shifts", "contracts",
       "events",
       "submissions",
@@ -259,7 +260,7 @@ describe.skipIf(!enabled)(
       ).toBe(0o600);
       expect((await stat(directory)).mode & 0o777).toBe(0o700);
       const payload = backup.decryptHrBackup(file, key);
-      expect(payload.snapshot.tables).toHaveLength(13);
+      expect(payload.snapshot.tables).toHaveLength(21);
       expect(payload.snapshot.tables.filter(t => ["employees","requirements","scopes","links","notes","submissions","events"].includes(t.name)).every((t) => t.rows.length > 0)).toBe(
         true,
       );
@@ -284,7 +285,7 @@ describe.skipIf(!enabled)(
     it("la prueba de restauración conserva datos vivos y no deja esquemas temporales", async () => {
       const before = (await db.pool.query("SELECT * FROM hr_private.employees"))
         .rows;
-      expect((await backup.verifyHrBackup(file, key)).tables).toBe(13);
+      expect((await backup.verifyHrBackup(file, key)).tables).toBe(21);
       expect(
         (await db.pool.query("SELECT * FROM hr_private.employees")).rows,
       ).toEqual(before);
@@ -332,7 +333,7 @@ describe.skipIf(!enabled)(
         [owner],
       );
     });
-    it("recupera exactamente las trece tablas en un destino vacío y conserva las cuentas", async () => {
+    it("recupera exactamente las dieciséis tablas en un destino vacío y conserva las cuentas", async () => {
       await backup.restoreHrBackupIntoEmptySchema(file, key);
       const recovered = await (
         await call("/api/hr/employees/" + employeeId)

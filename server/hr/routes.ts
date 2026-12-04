@@ -11,7 +11,10 @@ import { requireAuth, requirePermission } from "../auth";
 import { db, withDatabaseTransaction } from "../db";
 import { hasPermission } from "../permissions";
 import { hrBackupStatus, runHrBackupNow } from "./backup";
+import { registerHrMonthly } from "./monthly";
+import { registerHrAttachments } from "./attachments";
 import { registerHrOperations, registerClockIngest } from "./operations";
+import { registerHrPlanning, registerHrPlanningPreview, validateVacationNote } from "./planning";
 
 type Identity = NonNullable<Request["user"]>;
 export type Context = { user: Identity; scope: HrScope | null };
@@ -106,7 +109,7 @@ function employmentSnapshot(record: Employee) {
   return { ...employment, sector: record.sector, endedOn: record.endedOn };
 }
 
-async function saveEmployee(ctx: Context, input: EmployeeInput, id?: string) {
+export async function saveEmployee(ctx: Context, input: EmployeeInput, id?: string) {
   const { privateData, fileNumber, sector, effectiveOn, endedOn, expectedVersion, ...data } = input;
   if (privateData && !allowed(ctx.user, "confidential")) throw forbidden();
   if ([effectiveOn, endedOn, data.hiredOn, privateData?.bornOn].some(value => value && value > today())) {
@@ -222,8 +225,8 @@ function csvField(value: string | null | undefined) {
 export function registerHrRoutes(app: Express) {
   const base = "/api/hr";
   registerClockIngest(app);
-  const route = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS, action: Parameters<typeof handler>[0]) =>
-    app[method](base + path, requirePermission(HR_ACCESS[permission]), handler(action));
+  const route = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS, action: Parameters<typeof handler>[0], ...middleware: RequestHandler[]) =>
+    app[method](base + path, requirePermission(HR_ACCESS[permission]), ...middleware, handler(action));
   app.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, requireAuth, requirePermission(HR_ACCESS.view));
 
   route("get", "/backup-status", "view", async (_ctx, _req, res) => { res.json(hrBackupStatus()); });
@@ -233,6 +236,8 @@ export function registerHrRoutes(app: Express) {
     await audit(ctx, "Respaldo privado verificado", {confidential:true});
     res.json(hrBackupStatus());
   });
+  // The preview validates a payload and reads existing records, without persisting anything.
+  registerHrPlanningPreview(route);
   app.use(base, (req, res, next) => {
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !hrBackupStatus().ready) {
       res.status(503).json({message:hrBackupStatus().message}); return;
@@ -241,6 +246,9 @@ export function registerHrRoutes(app: Express) {
   });
 
   registerHrOperations(route);
+  registerHrPlanning(route);
+  registerHrMonthly(route);
+  registerHrAttachments(route);
 
   route("get", "/employees", "view", async (ctx, req, res) => { res.json(await listEmployees(ctx, req.query)); });
   route("get", "/employees/:id", "view", async (ctx, req, res) => { res.json(await detail(ctx, uuid(req.params.id))); });
@@ -285,6 +293,7 @@ export function registerHrRoutes(app: Express) {
     await withDatabaseTransaction(async () => {
       active(await employee(ctx, id, { lock: true }));
       await validateResponsible(ctx, input.responsibleId);
+      await validateVacationNote(ctx, id, input);
       const state = input.kind === "solicitud" ? "pendiente" : "registrada";
       const [note] = await rows<{id: string}>(sql`INSERT INTO hr_private.notes (employee_id, data, confidential, state, review_on)
         VALUES (${id}, ${json({...input, confidential})}, ${confidential}, ${state}, ${input.reviewOn}) RETURNING id`);
@@ -297,12 +306,13 @@ export function registerHrRoutes(app: Express) {
     const id = uuid(req.params.id);
     const noteId = uuid(req.params.noteId);
     const { state, reason } = decisionInput.parse(req.body);
-    if (state === "rechazada" && !reason) throw new HrError(400, "Indicá el motivo del rechazo");
+    if (["rechazada", "anulada"].includes(state) && !reason) throw new HrError(400, state === "anulada" ? "Indicá el motivo de la anulación" : "Indicá el motivo del rechazo");
     await withDatabaseTransaction(async () => {
       const record = await employee(ctx, id, { lock: true });
       const [note] = await rows<Note>(sql`SELECT id, data, confidential, state FROM hr_private.notes
         WHERE id = ${noteId} AND employee_id = ${id} AND (${allowed(ctx.user, "confidential")} OR NOT confidential) FOR UPDATE`);
       if (!note) throw missing();
+      if (state === "anulada" && note.data.type !== "Vacaciones") throw new HrError(400, "La anulación se gestiona desde Vacaciones");
       if (record.endedOn && state === "aprobada") active(record);
       const permissions = { edit: allowed(ctx.user, "edit"), approve: allowed(ctx.user, "approve") };
       if (!(state === "cerrada" ? permissions.edit : permissions.approve)) throw forbidden();

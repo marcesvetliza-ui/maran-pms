@@ -31,7 +31,12 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     server: Server,
     endpoint: string;
   let db: typeof import("../db"), backup: typeof import("../hr/backup");
-  let first: string, other: string, source: string, token: string, day: string;
+  let first: string,
+    other: string,
+    source: string,
+    token: string,
+    day: string,
+    originalDay: string;
   const actor = {
     full: randomUUID(),
     approver: randomUUID(),
@@ -277,6 +282,11 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
       ).status,
     ).toBe(204);
     const punch = record("first");
+    // The fixture is one hour old and may belong to yesterday in Argentina.
+    // History is a daily view: request the original's day, not the wall-clock day.
+    originalDay = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "America/Argentina/Buenos_Aires",
+    }).format(new Date(punch.at));
     expect(
       (
         await call("/attendance/import/preview", "full", "POST", {
@@ -442,7 +452,7 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
       (await call(`/employees/${other}/attendance/history`, "limited")).status,
     ).toBe(404);
     const history = await (
-      await call(`/employees/${first}/attendance/history`)
+      await call(`/employees/${first}/attendance/history?date=${originalDay}`)
     ).json();
     expect(history.originals.length).toBeGreaterThanOrEqual(1);
     expect(history.corrections.map((r: any) => r.state)).toContain("revocada");
@@ -483,7 +493,7 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     ).text();
     expect(csv).toContain("' =1+1");
   });
-  it("incluye las 13 tablas en respaldo v2 y verifica también las copias anteriores v1", async () => {
+  it("incluye las 21 tablas en respaldo v5 y verifica también las copias anteriores v1", async () => {
     await backup.runHrBackupNow();
     const files = (await readdir(directory))
       .filter((f) => f.endsWith(".hrbackup"))
@@ -491,9 +501,9 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     const file = await readFile(path.join(directory, files.at(-1)!)),
       key = Buffer.from(process.env.HR_BACKUP_KEY!, "base64");
     const payload = backup.decryptHrBackup(file, key);
-    expect(payload.version).toBe(2);
-    expect(payload.snapshot.tables).toHaveLength(13);
-    expect((await backup.verifyHrBackup(file, key)).tables).toBe(13);
+    expect(payload.version).toBe(5);
+    expect(payload.snapshot.tables).toHaveLength(21);
+    expect((await backup.verifyHrBackup(file, key)).tables).toBe(21);
     const legacy = {
       ...payload,
       version: 1,

@@ -20,6 +20,11 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool } from "../db";
 import {
+  readAttachmentObject,
+  writeAttachmentObject,
+} from "./attachment-backup";
+import { attachmentHash } from "./attachment-content";
+import {
   quoteBackupIdentifier as quote,
   renderBackupSql,
   type BackupSnapshot,
@@ -112,10 +117,65 @@ const columns = {
     "decided_by",
     "created_at",
   ],
+  vacation_accounts: ["id", "employee_id", "period", "data", "version"],
+  pay_scales: ["id", "effective_on", "data", "version"],
+  employee_compensation: [
+    "id",
+    "employee_id",
+    "effective_on",
+    "data",
+    "version",
+  ],
+  monthly_checks: [
+    "id",
+    "employee_id",
+    "period",
+    "source_hash",
+    "data",
+    "version",
+    "reviewed_by",
+    "updated_at",
+  ],
+  monthly_reports: [
+    "id",
+    "period",
+    "revision",
+    "request_id",
+    "payload_hash",
+    "fingerprint",
+    "data",
+    "created_by",
+    "created_at",
+  ],
+  monthly_dispatches: ["report_id", "actor_id", "sent_at", "note"],
+  attachments: [
+    "id",
+    "employee_id",
+    "submission_id",
+    "note_id",
+    "name",
+    "content_type",
+    "byte_size",
+    "sha256",
+    "confidential",
+    "created_by",
+    "created_at",
+    "request_id",
+    "request_hash",
+    "retired_at",
+    "retired_by",
+    "retire_reason",
+  ],
+  attachment_contents: ["attachment_id", "content"],
 } as const;
 const names = Object.keys(columns) as Array<keyof typeof columns>;
 const legacyNames = names.slice(0, 7);
+const versionTwoNames = names.slice(0, 13);
+const versionThreeNames = names.slice(0, 16);
+const versionFourNames = names.slice(0, 19);
 const relations = [
+  ["vacation_accounts", "employee_id", "employees"],
+  ["employee_compensation", "employee_id", "employees"],
   ["contracts", "employee_id", "employees"],
   ["shifts", "employee_id", "employees"],
   ["clock_identities", "source_id", "clock_sources"],
@@ -129,12 +189,24 @@ const relations = [
   ["submissions", "employee_id", "employees"],
   ["submissions", "requirement_id", "requirements"],
   ["events", "employee_id", "employees"],
+  ["monthly_checks", "employee_id", "employees"],
+  ["monthly_dispatches", "report_id", "monthly_reports"],
+  ["attachments", "employee_id", "employees"],
+  ["attachments", "submission_id", "submissions"],
+  ["attachments", "note_id", "notes"],
+  ["attachment_contents", "attachment_id", "attachments"],
 ] as const;
 const rowSchema = z.record(z.string().nullable());
 const payloadSchema = z
   .object({
     format: z.literal("maran-hr"),
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+      z.literal(4),
+      z.literal(5),
+    ]),
     createdAt: z.string().datetime(),
     users: z.array(
       z.object({ id: z.string(), username: z.string().nullable() }).strict(),
@@ -258,7 +330,16 @@ export function hrBackupStatus(): HrBackupStatus {
 function validatePayload(raw: unknown): Payload {
   const payload = payloadSchema.parse(raw);
   const snapshot = payload.snapshot;
-  const expectedNames = payload.version === 1 ? legacyNames : names;
+  const expectedNames =
+    payload.version === 1
+      ? legacyNames
+      : payload.version === 2
+        ? versionTwoNames
+        : payload.version === 3
+          ? versionThreeNames
+          : payload.version === 4
+            ? versionFourNames
+            : names;
   if (
     new Set(snapshot.tables.map((t) => t.name)).size !== expectedNames.length ||
     snapshot.tables.length !== expectedNames.length
@@ -276,6 +357,25 @@ function validatePayload(raw: unknown): Payload {
       )
     )
       throw new Error("Estructura de respaldo incompatible");
+  }
+  const contents = snapshot.tables.find(
+    (t) => t.name === "attachment_contents",
+  );
+  const metadata = snapshot.tables.find((t) => t.name === "attachments");
+  if (contents && metadata) {
+    const byId = new Map(metadata.rows.map((r) => [r.id, r]));
+    if (
+      contents.rows.length !== metadata.rows.length ||
+      new Set(contents.rows.map((r) => r.attachment_id)).size !==
+        contents.rows.length ||
+      contents.rows.some(
+        (r) =>
+          !r.content ||
+          !/^@hrblob:[a-f0-9]{64}$/.test(r.content) ||
+          byId.get(r.attachment_id)?.sha256 !== r.content.slice(8),
+      )
+    )
+      throw new Error("Respaldo de adjuntos incompleto");
   }
   // Never execute SQL definitions supplied by a backup file.
   snapshot.foreignKeys = relations
@@ -343,7 +443,10 @@ export function decryptHrBackup(file: Buffer, key: Buffer): Payload {
   }
 }
 
-async function capture(client: PoolClient): Promise<Payload> {
+async function capture(
+  client: PoolClient,
+  config: NonNullable<ReturnType<typeof configuration>>,
+): Promise<Payload> {
   const actual = (
     await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema='hr_private' AND table_type='BASE TABLE' ORDER BY table_name",
@@ -362,6 +465,30 @@ async function capture(client: PoolClient): Promise<Payload> {
     ).rows.map((row) => row.column_name);
     if (JSON.stringify(stored) !== JSON.stringify(expected))
       throw new Error("Esquema de RRHH no compatible con el respaldo");
+    if (name === "attachment_contents") {
+      const ids = (
+        await client.query(
+          "SELECT attachment_id::text AS id FROM hr_private.attachment_contents ORDER BY attachment_id",
+        )
+      ).rows;
+      const rows = [];
+      for (const { id } of ids) {
+        const { content } = (
+          await client.query(
+            "SELECT content FROM hr_private.attachment_contents WHERE attachment_id=$1",
+            [id],
+          )
+        ).rows[0];
+        const hash = await writeAttachmentObject(
+          config.directory,
+          config.key,
+          content,
+        );
+        rows.push({ attachment_id: id, content: "@hrblob:" + hash });
+      }
+      tables.push({ name, columns: expected, rows });
+      continue;
+    }
     const rows = (
       await client.query(
         `SELECT ${expected.map((column) => `${quote(column)}::text AS ${quote(column)}`).join(",")} FROM hr_private.${quote(name)}`,
@@ -371,7 +498,7 @@ async function capture(client: PoolClient): Promise<Payload> {
   }
   const ids = (
     await client.query(
-      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario' UNION SELECT actor_id AS id FROM hr_private.events UNION SELECT actor_id AS id FROM hr_private.clock_adjustments UNION SELECT decided_by AS id FROM hr_private.clock_adjustments WHERE decided_by IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.employees WHERE data->>'responsibleId' IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.notes WHERE data->>'responsibleId' IS NOT NULL",
+      "SELECT user_id AS id FROM hr_private.scopes UNION SELECT target_id AS id FROM hr_private.links WHERE kind='usuario' UNION SELECT actor_id AS id FROM hr_private.events UNION SELECT actor_id AS id FROM hr_private.clock_adjustments UNION SELECT decided_by AS id FROM hr_private.clock_adjustments WHERE decided_by IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.employees WHERE data->>'responsibleId' IS NOT NULL UNION SELECT data->>'responsibleId' AS id FROM hr_private.notes WHERE data->>'responsibleId' IS NOT NULL UNION SELECT reviewed_by AS id FROM hr_private.monthly_checks UNION SELECT created_by AS id FROM hr_private.monthly_reports UNION SELECT actor_id AS id FROM hr_private.monthly_dispatches UNION SELECT created_by AS id FROM hr_private.attachments UNION SELECT retired_by AS id FROM hr_private.attachments WHERE retired_by IS NOT NULL",
     )
   ).rows.map((row) => String(row.id));
   const users = ids.length
@@ -384,7 +511,7 @@ async function capture(client: PoolClient): Promise<Payload> {
     : [];
   const payload = {
     format: "maran-hr",
-    version: 2,
+    version: 5,
     createdAt: new Date().toISOString(),
     users: ids.map((id) => ({
       id,
@@ -410,6 +537,26 @@ function normalized(rows: Record<string, string | null>[], fields: string[]) {
 }
 async function compare(client: PoolClient, payload: Payload, schema: string) {
   for (const table of payload.snapshot.tables) {
+    if (table.name === "attachment_contents") {
+      const count = (
+        await client.query(
+          `SELECT count(*)::int AS n FROM ${quote(schema)}.attachment_contents`,
+        )
+      ).rows[0].n;
+      if (count !== table.rows.length)
+        throw Error("Respaldo de adjuntos incompleto");
+      for (const row of table.rows) {
+        const actual = (
+          await client.query(
+            `SELECT content FROM ${quote(schema)}.attachment_contents WHERE attachment_id=$1`,
+            [row.attachment_id],
+          )
+        ).rows[0];
+        if (!actual || attachmentHash(actual.content) !== row.content?.slice(8))
+          throw Error("La restauración del adjunto no coincide");
+      }
+      continue;
+    }
     const actual = (
       await client.query(
         `SELECT ${table.columns.map((column) => `${quote(column)}::text AS ${quote(column)}`).join(",")} FROM ${quote(schema)}.${quote(table.name)}`,
@@ -424,7 +571,48 @@ async function compare(client: PoolClient, payload: Payload, schema: string) {
 }
 
 /** Restores into a transaction-owned disposable schema; never writes live HR or public tables. */
-export async function verifyHrBackup(file: Buffer, key: Buffer) {
+function metadataSnapshot(payload: Payload) {
+  return {
+    ...payload.snapshot,
+    tables: payload.snapshot.tables.map((t) =>
+      t.name === "attachment_contents" ? { ...t, rows: [] } : t,
+    ),
+  };
+}
+async function restoreAttachmentObjects(
+  client: PoolClient,
+  payload: Payload,
+  schema: string,
+  key: Buffer,
+  directory?: string,
+) {
+  const table = payload.snapshot.tables.find(
+    (t) => t.name === "attachment_contents",
+  );
+  for (const row of table?.rows ?? []) {
+    if (!directory)
+      throw Error("Falta la carpeta de objetos del respaldo privado");
+    const bytes = await readAttachmentObject(
+      directory,
+      key,
+      row.content!.slice(8),
+    );
+    const metadata = payload.snapshot.tables
+      .find((t) => t.name === "attachments")!
+      .rows.find((r) => r.id === row.attachment_id)!;
+    if (String(bytes.length) !== metadata.byte_size)
+      throw Error("Tamaño de adjunto incompatible");
+    await client.query(
+      `INSERT INTO ${quote(schema)}.attachment_contents(attachment_id,content) VALUES($1,$2)`,
+      [row.attachment_id, bytes],
+    );
+  }
+}
+export async function verifyHrBackup(
+  file: Buffer,
+  key: Buffer,
+  directory = configuration()?.directory,
+) {
   const payload = decryptHrBackup(file, key);
   const client = await pool.connect();
   const schema = "hr_restore_check_" + randomUUID().replaceAll("-", "");
@@ -441,7 +629,10 @@ export async function verifyHrBackup(file: Buffer, key: Buffer) {
       await client.query(
         `ALTER TABLE ${quote(schema)}.${quote(table)} ADD FOREIGN KEY (${quote(column)}) REFERENCES ${quote(schema)}.${quote(parent)}(id)`,
       );
-    await client.query(renderBackupSql(payload.snapshot, schema, false, true));
+    await client.query(
+      renderBackupSql(metadataSnapshot(payload), schema, false, true),
+    );
+    await restoreAttachmentObjects(client, payload, schema, key, directory);
     await compare(client, payload, schema);
     return {
       tables: payload.snapshot.tables.length,
@@ -461,6 +652,7 @@ export async function verifyHrBackup(file: Buffer, key: Buffer) {
 export async function restoreHrBackupIntoEmptySchema(
   file: Buffer,
   key: Buffer,
+  directory = configuration()?.directory,
 ) {
   const payload = decryptHrBackup(file, key);
   const client = await pool.connect();
@@ -491,7 +683,14 @@ export async function restoreHrBackupIntoEmptySchema(
         );
     }
     await client.query(
-      renderBackupSql(payload.snapshot, "hr_private", false, false),
+      renderBackupSql(metadataSnapshot(payload), "hr_private", false, false),
+    );
+    await restoreAttachmentObjects(
+      client,
+      payload,
+      "hr_private",
+      key,
+      directory,
     );
     await compare(client, payload, "hr_private");
     for (const sequence of payload.snapshot.sequences)
@@ -520,12 +719,19 @@ export function runHrBackupNow(): Promise<HrBackupStatus> {
     }
     let temporary: string | undefined;
     try {
+      await mkdir(config.directory, { recursive: true, mode: 0o700 });
+      const roots = await Promise.all(
+        publicRoots.map((root) => realpath(root).catch(() => root)),
+      );
+      if (isPublicDirectory(await realpath(config.directory), roots))
+        throw Error("El respaldo requiere almacenamiento privado");
+      await chmod(config.directory, 0o700);
       const client = await pool.connect();
       let payload: Payload;
       try {
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
         await client.query("SET LOCAL TIME ZONE 'UTC'");
-        payload = await capture(client);
+        payload = await capture(client, config);
       } finally {
         try {
           await client.query("ROLLBACK");
@@ -534,7 +740,7 @@ export function runHrBackupNow(): Promise<HrBackupStatus> {
         }
       }
       const file = encryptHrBackup(payload, config.key);
-      await verifyHrBackup(file, config.key);
+      await verifyHrBackup(file, config.key, config.directory);
       await mkdir(config.directory, { recursive: true, mode: 0o700 });
       const resolvedPublicRoots = await Promise.all(
         publicRoots.map((root) => realpath(root).catch(() => root)),

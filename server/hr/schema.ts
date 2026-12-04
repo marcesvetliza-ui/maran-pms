@@ -43,10 +43,14 @@ export async function ensureHrSchema() {
       employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
       data jsonb NOT NULL,
       confidential boolean NOT NULL,
-      state text NOT NULL CHECK (state IN ('pendiente','aprobada','rechazada','registrada','cerrada')),
+      state text NOT NULL CHECK (state IN ('pendiente','aprobada','rechazada','registrada','cerrada','anulada')),
       review_on date,
       created_at timestamptz NOT NULL DEFAULT now()
     );
+    ALTER TABLE hr_private.notes DROP CONSTRAINT IF EXISTS notes_state_check;
+    ALTER TABLE hr_private.notes ADD CONSTRAINT notes_state_check CHECK(state IN ('pendiente','aprobada','rechazada','registrada','cerrada','anulada'));
+    CREATE UNIQUE INDEX IF NOT EXISTS hr_notes_request_idx ON hr_private.notes ((data->>'requestId')) WHERE data ? 'requestId';
+    CREATE UNIQUE INDEX IF NOT EXISTS hr_notes_vacation_source_idx ON hr_private.notes ((data->'vacation'->>'sourceRef')) WHERE data->'vacation' ? 'sourceRef';
     CREATE INDEX IF NOT EXISTS hr_notes_employee_idx ON hr_private.notes(employee_id);
     CREATE INDEX IF NOT EXISTS hr_notes_review_idx ON hr_private.notes(review_on) WHERE state IN ('pendiente','registrada','aprobada');
 
@@ -96,6 +100,20 @@ export async function ensureHrSchema() {
       created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS hr_shifts_employee_idx ON hr_private.shifts(employee_id,starts_at);
+    CREATE TABLE IF NOT EXISTS hr_private.vacation_accounts (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      period integer NOT NULL, data jsonb NOT NULL, version integer NOT NULL DEFAULT 0,
+      UNIQUE(employee_id,period)
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.pay_scales (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), effective_on date NOT NULL UNIQUE,
+      data jsonb NOT NULL, version integer NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.employee_compensation (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      effective_on date NOT NULL, data jsonb NOT NULL, version integer NOT NULL DEFAULT 0,
+      UNIQUE(employee_id,effective_on)
+    );
     CREATE TABLE IF NOT EXISTS hr_private.clock_sources (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL,
       token_hash text NOT NULL UNIQUE, active boolean NOT NULL DEFAULT true,
@@ -127,5 +145,38 @@ export async function ensureHrSchema() {
     );
     CREATE INDEX IF NOT EXISTS hr_clock_adjustments_employee_idx ON hr_private.clock_adjustments(employee_id);
     CREATE UNIQUE INDEX IF NOT EXISTS hr_clock_adjustments_target_idx ON hr_private.clock_adjustments(target_id) WHERE state IN ('pendiente','aprobada');
+    CREATE TABLE IF NOT EXISTS hr_private.monthly_checks (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      period text NOT NULL CHECK(period ~ '^(19|20|21)[0-9]{2}-(0[1-9]|1[0-2])$'), source_hash text NOT NULL,
+      data jsonb NOT NULL, version integer NOT NULL DEFAULT 1, reviewed_by varchar NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(employee_id,period)
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.monthly_reports (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), period text NOT NULL CHECK(period ~ '^(19|20|21)[0-9]{2}-(0[1-9]|1[0-2])$'),
+      revision integer NOT NULL CHECK(revision>0), request_id uuid NOT NULL UNIQUE, payload_hash text NOT NULL,
+      fingerprint text NOT NULL, data jsonb NOT NULL, created_by varchar NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE(period,revision)
+    );
+    CREATE TABLE IF NOT EXISTS hr_private.monthly_dispatches (
+      report_id uuid PRIMARY KEY REFERENCES hr_private.monthly_reports(id), actor_id varchar NOT NULL,
+      sent_at timestamptz NOT NULL DEFAULT now(), note text NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_private.attachments (
+      id uuid PRIMARY KEY, employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      submission_id uuid REFERENCES hr_private.submissions(id), note_id uuid REFERENCES hr_private.notes(id),
+      name text NOT NULL, content_type text NOT NULL CHECK(content_type IN ('application/pdf','image/png','image/jpeg')),
+      byte_size integer NOT NULL CHECK(byte_size>0 AND byte_size<=5242880),
+      sha256 text NOT NULL CHECK(sha256 ~ '^[a-f0-9]{64}$'), confidential boolean NOT NULL DEFAULT true,
+      created_by varchar NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+      request_id uuid NOT NULL UNIQUE, request_hash text NOT NULL,
+      retired_at timestamptz, retired_by varchar, retire_reason text,
+      CHECK(submission_id IS NULL OR note_id IS NULL)
+    );
+    CREATE INDEX IF NOT EXISTS hr_attachments_employee_idx ON hr_private.attachments(employee_id,created_at DESC);
+    CREATE TABLE IF NOT EXISTS hr_private.attachment_contents (
+      attachment_id uuid PRIMARY KEY REFERENCES hr_private.attachments(id),
+      content bytea NOT NULL CHECK(octet_length(content)>0 AND octet_length(content)<=5242880)
+    );
   `);
 }
