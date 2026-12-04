@@ -7,9 +7,8 @@ system_settings, con Restaurant y SPA–Justo independientes. Ausencia o
 configuración inválida deshabilita ambos. El editor genérico no puede cambiar
 ni borrar esta clave. Los cambios registran operador e historial de auditoría.
 
-Esta entrega conserva la configuración y agrega una consulta manual de conexión
-desde el navegador. No crea trabajos ni imprime. Los botones de prueba impresa
-permanecen deshabilitados; la pantalla aclara que el envío automático sigue pendiente.
+Esta entrega conserva la configuración y permite consultar la conexión y enviar
+pruebas individuales explícitas desde el navegador. El envío automático sigue pendiente.
 
 ## Comprobación de conexión local
 
@@ -36,9 +35,10 @@ para el usuario Windows de barra. El GET local enumeró las tres colas esperadas
 El usuario confirmó papel de prueba mediante POST local en barra, cocina fría y
 caliente; también confirmó que el sistema anterior siguió imprimiendo en barra.
 El papel de barra es de 80 mm y su recorte/formato quedó expresamente pospuesto.
-Estas pruebas fueron realizadas por el usuario desde PowerShell/Windows;
-no validan todavía la llamada desde la página HTTPS del PMS ni el arranque tras
-reiniciar Windows. La nueva consulta permite verificar el primer punto desde el PMS.
+El 4 de diciembre el usuario confirmó «Cola reconocida» en los tres destinos
+desde el PMS en la PC de Restaurant. Esto valida el GET desde HTTPS en esa PC;
+el POST de prueba desde el PMS y el arranque tras reiniciar Windows requieren
+comprobación física del usuario.
 
 Requisitos para integrar el futuro conector Windows:
 
@@ -52,5 +52,38 @@ Requisitos para integrar el futuro conector Windows:
 - Prueba explícita por impresora con PRUEBA — NO PREPARAR; trabajo persistente,
   identidad estable y reimpresión COPIA si la entrega es incierta.
 
-La impresión automática y su cola persistente siguen pendientes. La consulta no
-modifica los controles de Restaurant o SPA–Justo ni emite operaciones del hotel.
+## Prueba individual desde el PMS
+
+En esa misma computadora y con administrador: comprobar conexión, pulsar **Imprimir
+prueba** en un destino y verificar papel en esa impresora antes de pasar al siguiente.
+El ticket dice `PRUEBA - NO PREPARAR`, destino, «Sin pedido real» e identificador.
+El texto del ticket usa ASCII por compatibilidad con el ejecutable instalado;
+el nombre de la cola conserva sus tildes exactas. El formato de 80 mm sigue pospuesto.
+
+- GET/POST `/api/kitchen-printing/tests` y PATCH `/api/kitchen-printing/tests/:id`
+  requieren administrador en servidor. Sólo se admiten los tres destinos fijos;
+  nunca texto libre, PDFs, URLs ni colas elegidas por el cliente.
+- Una intención con UUID, destino y operador se guarda en `kitchen_printer_tests`
+  antes de devolver el cuerpo para el envío local. Inicialmente queda incierta.
+  Doble clic, peticiones repetidas y pestañas concurrentes no crean otra intención
+  con el mismo historial: se rechazan con 409. No hay despachador ni reenvío al recargar.
+- El navegador vuelve a enumerar la cola antes de registrar la intención. Después
+  hace un solo POST al puente fijo con JSON en `text/plain;charset=UTF-8`: el
+  ejecutable deserializa el cuerpo, y este tipo evita depender de soporte OPTIONS
+  del programa antiguo. No lleva cookies, autorización ni referrer del PMS;
+  no sigue redirecciones, no reintenta y aborta a los ocho segundos o al cerrar.
+- La respuesta HTTP sólo indica «El programa local respondió». El puente antiguo
+  oculta fallos del controlador: el operador debe pulsar **Sí, salió papel** o
+  **No salió papel**. Esta confirmación no imprime. Si el guardado falla, consultar
+  historial; nunca reenviar para recuperar una confirmación.
+- Un error o una respuesta perdida puede haber impreso. Revisar papel antes de
+  **Reimprimir prueba (COPIA)**, que crea otro ID vinculado al anterior y marca COPIA.
+  Todas las repeticiones, incluso tras recargar, quedan marcadas de esta forma.
+  El puente no deduplica: no se promete entrega exactamente una vez ni prueba de
+  aceptación del spooler. La identidad y el estado de la prueba se conservan en PMS.
+
+La impresión automática y su cola de pedidos siguen pendientes. Las pruebas no
+modifican Restaurant, SPA–Justo, pedidos, pagos, facturas ni los interruptores.
+Las colas, puertos y controlador del sistema anterior se conservan. No se expone
+el puente a Internet ni se desactivan protecciones del navegador. Su control de
+acceso y sus errores verificables deben resolverse antes de automatizar pedidos reales.

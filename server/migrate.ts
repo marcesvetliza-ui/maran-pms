@@ -5145,5 +5145,7 @@ WHERE status='limpia_ocupada' AND housekeeping_service_date IS NULL;`);
       logger.info("Atribución histórica del cierre 194 verificada", { result, accommodationEditable: !fiscal.blocked, fiscalState: fiscal.state });
     }
   });
+  const { printerTestsDdl } = await import("./printerTestsSchema");
+  await db.execute(sql.raw(createTableWithoutRerunNotice("kitchen_printer_tests", printerTestsDdl)));
   logger.info("Migraciones incrementales completadas.");
 }
