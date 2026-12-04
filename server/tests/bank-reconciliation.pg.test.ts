@@ -439,6 +439,10 @@ describe.skipIf(!enabled)(
         s.id,
       ]);
       expect((await ok("/lines/" + l.id)).line.status).toBe("review");
+      const batch=await (await import('../bankReconciliation')).bankReconciliationPeriod('2026-11-01','2026-11-30');
+      const same=batch.find(r=>r.line.id===l.id)!;
+      expect(same.line.status).toBe('review');expect(same.groups[0].stale).toBe(true);
+
       await pool.query("UPDATE cash_movements SET anulado=false WHERE id=$1", [
         s.id,
       ]);

@@ -6,6 +6,7 @@ import { loadLodging } from "./reports/lodging";
 import { getCashPeriodReport } from "./cash-day-report";
 import { bankReconciliationPeriod } from "./bankReconciliation";
 import { activeSalesRecord } from "./salesArchive";
+import { isSupplierPayableDocument } from "@shared/purchaseInvoiceTotals";
 import { purchaseReportTotals } from "@shared/purchase-invoice-report";
 import { CASH_DOCUMENT_LABELS } from "@shared/cash-document-classification";
 import {
@@ -154,11 +155,14 @@ export async function financialCloseData(
   );
   const cc =
     await rows(sql`SELECT m.entity_type,m.entity_id,COALESCE(c.razon_social,a.razon_social,NULLIF(concat_ws(' ',g.last_name,g.first_name),''),m.entity_id) AS name,SUM(m.amount)::text AS balance,COUNT(*)::int AS count,
-    jsonb_agg(jsonb_build_array(m.id,m.date,m.type,m.amount,m.voided,m.reversal_movement_id,m.reversal_of_movement_id,m.area,m.description,m.reference) ORDER BY m.id) AS provenance
+    jsonb_agg(jsonb_build_array(m.id,m.date,m.type,m.amount,m.voided,m.reversal_movement_id,m.reversal_of_movement_id,m.area,m.description,m.reference,m.payment_method,m.retentions,m.payment_id,m.group_payment_id) ORDER BY m.id) AS provenance
     FROM account_movements m LEFT JOIN companies c ON m.entity_type='company' AND c.id=m.entity_id LEFT JOIN agencies a ON m.entity_type='agency' AND a.id=m.entity_id LEFT JOIN guests g ON m.entity_type='guest' AND g.id=m.entity_id
     WHERE m.date<=${to}::date AND ${activeSalesRecord("account_movement", sql`m.id`)} GROUP BY m.entity_type,m.entity_id,c.razon_social,a.razon_social,g.last_name,g.first_name ORDER BY m.entity_type,m.entity_id`);
-  const payables = await rows(
-    sql`SELECT p.id,p.tipo_comprobante,p.numero_comprobante,p.fecha_emision::text,p.periodo,p.estado,p.monto_total::text,p.saldo_pendiente::text,COALESCE(s.razon_social,p.proveedor_nombre,'Sin proveedor') AS name FROM purchase_invoices p LEFT JOIN accounting_suppliers s ON s.id=p.supplier_id WHERE p.fecha_emision<=${to}::date AND COALESCE(p.estado,'')<>'anulado' AND p.tipo_comprobante ~ '^(FACT|NC|ND|RECIBO)-' AND p.saldo_pendiente<>0 ORDER BY p.id`,
+  const payableCandidates = await rows(
+    sql`SELECT p.id,p.tipo_comprobante,p.numero_comprobante,p.fecha_emision::text,p.periodo,p.estado,p.monto_total::text,p.saldo_pendiente::text,COALESCE(s.razon_social,p.proveedor_nombre,'Sin proveedor') AS name FROM purchase_invoices p LEFT JOIN accounting_suppliers s ON s.id=p.supplier_id WHERE p.fecha_emision<=${to}::date AND COALESCE(p.estado,'')<>'anulado' AND p.saldo_pendiente<>0 ORDER BY p.id`,
+  );
+  const payables = payableCandidates.filter((r) =>
+    isSupplierPayableDocument(r.tipo_comprobante),
   );
   const bank = await bankReconciliationPeriod(from, to);
   const gerencialEvidence = [

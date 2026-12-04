@@ -119,7 +119,10 @@ export async function monthlyCloseWorkbook(v: FinancialCloseVersion) {
       from: { row: header.number, column: 1 },
       to: { row: Math.max(header.number, sheet.rowCount), column: 6 },
     };
-    sheet.getRow(2).height = 60;
+    sheet.getRow(2).height = Math.max(
+      60,
+      Math.ceil(s.criterion.length / 60) * 15,
+    );
     sheet.getCell("B2").alignment = { wrapText: true, vertical: "top" };
   }
   return workbook.xlsx.writeBuffer();

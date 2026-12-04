@@ -104,6 +104,7 @@ describe.skipIf(!enabled)(
         [id("archived-cash"), prefix],
       );
       for (const [key, type, amount, issue, assigned] of [
+        ["non-fiscal", "REMITO-NF", "20", "2026-11-05", "11/2026"],
         ["purchase", "FACT-A", "100", "2026-11-05", "11/2026"],
         ["assigned", "FACT-A", "50", "2026-12-05", "11/2026"],
         ["othermonth", "FACT-A", "60", "2026-11-05", "12/2026"],
@@ -258,10 +259,17 @@ describe.skipIf(!enabled)(
         sales = at(p, "sales"),
         purchases = at(p, "purchases"),
         cc = at(p, "receivables");
+      expect(
+        at(p, "payables").evidence.some((r: any) =>
+          r.label.includes(id("non-fiscal")),
+        ),
+      ).toBe(true);
       expect(cash.evidence.some((r: any) => r.id === id("internal"))).toBe(
         false,
       );
-      expect(cash.evidence.some((r:any)=>r.id===id("archived-cash"))).toBe(false);
+      expect(cash.evidence.some((r: any) => r.id === id("archived-cash"))).toBe(
+        false,
+      );
       expect(
         cash.evidence.find((r: any) => r.id === id("midnight-nov")).date,
       ).toBe("2026-11-30");
@@ -308,7 +316,7 @@ describe.skipIf(!enabled)(
                 : Number(r.amount)),
             0,
           ),
-      ).toBe(135);
+      ).toBe(155);
       expect(
         cc.evidence.find((r: any) => r.id === "company:" + id("company"))
           .amount,
