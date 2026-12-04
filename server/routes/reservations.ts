@@ -249,7 +249,7 @@ export function registerReservationsRoutes(app: Express) {
       const reservation = await storage.getReservation(req.params.id);
       if (!reservation) return res.status(404).json({ error: "Reserva no encontrada" });
 
-      const allowedStatuses = ["confirmed", "pending", "tentative", "no_show"];
+      const allowedStatuses = ["confirmed", "pending", "tentative", "web_checkin", "no_show"];
       if (!allowedStatuses.includes(reservation.status)) {
         return res.status(400).json({
           error: `La reserva no puede marcarse como no-show desde el estado '${reservation.status}'.`,

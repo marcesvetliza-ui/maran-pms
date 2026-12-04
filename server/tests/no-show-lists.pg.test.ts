@@ -110,6 +110,10 @@ describe.skipIf(!enabled)(
       if (server)
         await new Promise<void>((resolve) => server.close(() => resolve()));
       if (pool) {
+        await query(
+          "DELETE FROM reservation_changelog WHERE reservation_id=ANY($1::varchar[])",
+          [ids],
+        );
         await query("DELETE FROM reservations WHERE id=ANY($1::varchar[])", [
           ids,
         ]);
@@ -229,6 +233,47 @@ describe.skipIf(!enabled)(
       await list("/api/reservations/no-shows");
       await list("/api/dashboard/departures");
       expect(await snapshot()).toEqual(before);
+    });
+    it("permite cerrar explícitamente una ausencia con pre check-in web sin alterar tarifas ni crear cobros", async () => {
+      const before = (
+        await query(
+          "SELECT total_room_amount,final_rate_per_night FROM reservations WHERE id=$1",
+          [id("web_checkin")],
+        )
+      ).rows[0];
+      const response = await fetch(
+        endpoint + `/api/reservations/${id("web_checkin")}/no-show`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ withCharge: false }),
+        },
+      );
+      expect(response.status).toBe(200);
+      const saved = (
+        await query(
+          "SELECT status,total_room_amount,final_rate_per_night FROM reservations WHERE id=$1",
+          [id("web_checkin")],
+        )
+      ).rows[0];
+      expect(saved).toEqual({ ...before, status: "no_show" });
+      expect(
+        (await list("/api/reservations/no-shows")).some(
+          (r: any) => r.id === id("web_checkin"),
+        ),
+      ).toBe(false);
+      expect(
+        (await list("/api/dashboard/departures")).some(
+          (r: any) => r.id === id("web_checkin"),
+        ),
+      ).toBe(false);
+      expect(
+        (
+          await query("SELECT id FROM payments WHERE reservation_id=$1", [
+            id("web_checkin"),
+          ])
+        ).rows,
+      ).toEqual([]);
     });
     it("requiere autenticación para consultar los no-shows", async () => {
       expect(
