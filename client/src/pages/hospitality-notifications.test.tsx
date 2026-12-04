@@ -24,3 +24,7 @@ it('opens and highlights the exact stay note from its notification',async()=>{
  route.search='?tab=stay-notes&noteId=note-1';render(<QueryClientProvider client={queryClient}><HospitalityPage/></QueryClientProvider>);
  expect(await screen.findByTestId('note-note-1')).toHaveClass('ring-2');expect(screen.getByText('Preparar desayuno')).toBeInTheDocument();expect(screen.getByRole('tab',{name:'Notas de Estadía'})).toHaveAttribute('aria-selected','true');
 });
+it('keeps the Hospitality dashboard available when a handover link is opened without the new permission',async()=>{
+ route.search='?tab=handover';render(<QueryClientProvider client={queryClient}><HospitalityPage/></QueryClientProvider>);
+ expect(await screen.findByRole('tab',{name:'Dashboard'})).toHaveAttribute('aria-selected','true');expect(screen.queryByRole('tab',{name:'Pase de turno'})).not.toBeInTheDocument();
+});

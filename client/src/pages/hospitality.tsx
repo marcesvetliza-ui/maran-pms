@@ -2,6 +2,8 @@ import { isSelectableGuest } from "@shared/guest-selection";
 import { IncludedServicesPanel } from "@/components/included-services";
 import { allowedInclusionAreas } from "@shared/hospitalityInclusions";
 import {HospitalitySpecialDates} from "@/components/hospitality-special-dates";
+import {ReceptionHandover} from "@/components/reception-handover";
+import {HANDOVER_PERMISSION} from "@shared/receptionHandover";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState,useEffect } from "react";
 import {useSearch} from "wouter";
@@ -1268,8 +1270,10 @@ function HistoryTab() {
 export default function HospitalityPage() {
   const {hasPermission,user}=useAuth();
   const search=useSearch();
-  const [tab,setTab]=useState(()=>new URLSearchParams(search).get('tab')==='stay-notes'?'stay-notes':'dashboard');
-  useEffect(()=>setTab(new URLSearchParams(search).get('tab')==='stay-notes'?'stay-notes':'dashboard'),[search]);
+  const canHandover=hasPermission(HANDOVER_PERMISSION);
+  const requestedTab=()=>{const value=new URLSearchParams(search).get('tab');return value==='stay-notes'?'stay-notes':value==='handover'&&canHandover?'handover':'dashboard';};
+  const [tab,setTab]=useState(requestedTab);
+  useEffect(()=>setTab(requestedTab()),[search,canHandover]);
   const canInclusions=!!user&&allowedInclusionAreas(user.role).length>0;
   const canCampaign=hasPermission("api:hospitality:campaigns");
   return (
@@ -1285,6 +1289,7 @@ export default function HospitalityPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex h-auto flex-wrap justify-start gap-1" data-testid="hospitality-tabs">
           <TabsTrigger value="dashboard" data-testid="tab-dashboard">Dashboard</TabsTrigger>
+          {canHandover&&<TabsTrigger value="handover">Pase de turno</TabsTrigger>}
           <TabsTrigger value="preferences" data-testid="tab-preferences">Preferencias</TabsTrigger>
           <TabsTrigger value="stay-notes" data-testid="tab-stay-notes">Notas de Estadía</TabsTrigger>
           <TabsTrigger value="history" data-testid="tab-history">Historial</TabsTrigger>
@@ -1297,6 +1302,7 @@ export default function HospitalityPage() {
         <TabsContent value="dashboard" className="mt-6">
           <DashboardTab />
         </TabsContent>
+        {canHandover&&<TabsContent value="handover" className="mt-6"><ReceptionHandover onStayNotes={()=>setTab('stay-notes')}/></TabsContent>}
 
         <TabsContent value="preferences" className="mt-6">
           <PreferencesTab />
