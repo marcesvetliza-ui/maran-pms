@@ -17,7 +17,7 @@ describe.skipIf(!url)('lodging read-only report routes with PostgreSQL',()=>{
   client=new Client({connectionString:url});await client.connect();state.db=drizzle(client);
   await client.query(`CREATE TEMP TABLE rooms(id text,room_number text,room_type_id text,is_active boolean,is_virtual boolean,floor integer);
    CREATE TEMP TABLE room_types(id text,name text);
-   CREATE TEMP TABLE reservations(id text,room_id text,room_type_id text,status text,check_in_date date,check_out_date date,total_room_amount numeric,pricing_scheme text,nightly_pricing jsonb,special_rate_reason text,source text,number_of_guests integer);
+   CREATE TEMP TABLE reservations(id text,room_id text,room_type_id text,status text,check_in_date date,check_out_date date,total_room_amount numeric,pricing_scheme text,nightly_pricing jsonb,special_rate_reason text,source text,number_of_guests integer,room_history jsonb);
    CREATE TEMP TABLE maintenance_blocks(room_id text,block_from date,block_to date);`);
   const app=express();registerReportsRoutes(app);server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));base=`http://127.0.0.1:${(server.address() as any).port}`;
  });

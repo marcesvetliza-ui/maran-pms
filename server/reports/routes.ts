@@ -184,6 +184,94 @@ async function gastosAdminCash(desde: string, hasta: string): Promise<number> {
   return $n((r.rows[0] as any)?.total);
 }
 
+/** Same management report used by the screen and immutable monthly reviews. */
+export async function loadManagementResults(periodo: string) {
+  const { desde, hasta } = periodoToRange(periodo);
+
+  const lodging = await loadLodging(desde,hasta);
+  const ingresosCuentas = await ingresosPorCuentas(desde, hasta);
+  const porArea = Object.fromEntries(ingresosCuentas.map(({ account, total }) => [account.area, total]));
+  const aloj = porArea.recepcion ?? 0;
+  const rest = porArea.restaurant ?? 0;
+  const spa = porArea.spa ?? 0;
+  const eventos = porArea.eventos ?? 0;
+  const otrosServicios = porArea.otros ?? 0;
+
+  const costos = await costosCompras(desde, hasta);
+  const gastosCaja = await gastosAdminCash(desde, hasta);
+
+  // Classify costs by account code prefix
+  const costByCode = (prefix: string | string[]) => {
+    const prefixes = Array.isArray(prefix) ? prefix : [prefix];
+    return costos
+      .filter(c => prefixes.some(p => (c.codigo || "").startsWith(p)))
+      .reduce((s, c) => s + $n(c.total), 0);
+  };
+
+  const alimentosYBebidas = costByCode(["4.2.1.08.27", "4.2.1.08.28", "4.2.1.08.29", "4.2.1.08.30", "4.2.1.08.31", "4.2.1.08.32", "4.2.1.08.33", "4.2.1.08.34", "4.2.1.08.35", "4.2.1.08.36"]);
+  const housekeeping = costByCode("4.2.1.08.23");
+  const totalCostos = alimentosYBebidas + housekeeping;
+
+  const totalOtrosCostos = costos.reduce((s, c) => s + $n(c.total), 0);
+
+  const personal = costByCode("4.2.1.08.10");
+  const honorarios = costByCode("4.2.1.08.13");
+  const luz = costByCode("4.2.1.08.11.01");
+  const gas = costByCode("4.2.1.08.11.02");
+  const telefono = costByCode("4.2.1.08.11.03");
+  const cablevideo = costByCode("4.2.1.08.11.04");
+  const mantenimiento = costByCode(["4.2.1.08.16", "4.2.1.08.22"]);
+  const publicidad = costByCode("4.2.1.08.12");
+  const gastosBancarios = costByCode("4.2.1.08.18");
+  const gastosComerciales = costByCode("4.2.1.08.05");
+  const gastosGenerales = costByCode(["4.2.1.08.09", "4.2.1.08.20"]);
+  const otrosGastos = gastosCaja +
+    (totalOtrosCostos - alimentosYBebidas - housekeeping - personal - honorarios -
+     luz - gas - telefono - cablevideo - mantenimiento - publicidad - gastosBancarios - gastosComerciales - gastosGenerales);
+
+  const totalGastosOp = personal + honorarios + luz + gas + telefono + cablevideo +
+    mantenimiento + publicidad + gastosBancarios + gastosComerciales + gastosGenerales + otrosGastos;
+
+  const totalIngresos = aloj + rest + spa + eventos + otrosServicios;
+  const utilidadBruta = totalIngresos - totalCostos;
+  const ebitda = utilidadBruta - totalGastosOp;
+
+  const iibbRetenciones = await db.execute(sql`
+    SELECT COALESCE(SUM(importe_retenido::numeric), 0) AS total
+    FROM iibb_retentions
+    WHERE fecha_retencion BETWEEN ${desde} AND ${hasta} AND anulacion = false
+  `);
+  const iibb = $n((iibbRetenciones.rows[0] as any)?.total);
+
+  const specialRows=await db.execute(sql`SELECT id,tipo_comprobante,proveedor_nombre,proveedor_cuit,numero_comprobante,fecha_emision,monto_neto,monto_total,monto_iva21,monto_iva105,monto_exento,percepcion_iva,ley_25413 AS ley25413,retencion_iibb,subtipo_retencion,special_details
+    FROM purchase_invoices WHERE fecha_emision BETWEEN ${desde} AND ${hasta} AND estado='registrado' AND special_details->>'version'='1' ORDER BY fecha_emision DESC,id DESC`);
+  const sumSpecial=(column:string)=>specialRows.rows.reduce((sum,row:any)=>sum+Number(row[column]??0),0);
+  const desgloseAdministrativo={registros:specialRows.rows,iva:sumSpecial('monto_iva21')+sumSpecial('monto_iva105'),percepcionIva:sumSpecial('percepcion_iva'),ley25413:sumSpecial('ley25413'),retencionIibbTarjetas:sumSpecial('retencion_iibb'),retencionesRecibidas:specialRows.rows.filter((r:any)=>r.tipo_comprobante==='RETENCION').reduce((sum,r:any)=>sum+Number(r.monto_total),0)};
+  return {
+    desgloseAdministrativo,
+    alojamiento: {advertencias:lodging.warnings,criterio:lodging.methodology,proyeccion:lodging.forecast},
+    periodo,
+    desde,
+    hasta,
+    ingresos: { alojamiento: aloj, restaurant: rest, spa, eventos, otrosServicios, totalIngresos },
+    costosMercaderia: { alimentosYBebidas, housekeeping, totalCostos },
+    utilidadBruta,
+    margenBruto: pct(utilidadBruta, totalIngresos),
+    gastosOperativos: {
+      personal, honorarios,
+      servicios: { luz, gas, telefono, cablevideo, total: luz + gas + telefono + cablevideo },
+      mantenimiento, publicidad, gastosBancarios, gastosComerciales,
+      gastosGenerales, otrosGastos,
+      totalGastosOperativos: totalGastosOp,
+    },
+    ebitda,
+    margenEbitda: pct(ebitda, totalIngresos),
+    impuestos: { iibb, municipalidad: 0, total: iibb },
+    resultadoNeto: ebitda - iibb,
+    margenNeto: pct(ebitda - iibb, totalIngresos),
+  };
+}
+
 // ─── Route registration ───────────────────────────────────────────────────────
 
 export function registerReportsRoutes(app: Express) {
@@ -196,90 +284,7 @@ export function registerReportsRoutes(app: Express) {
   app.get("/api/reports/estado-resultados", requirePermission(REPORT_ESTADO_RESULTADOS_KEY), async (req, res) => {
     try {
       const periodo = (req.query.periodo as string) || `${String(new Date().getMonth() + 1).padStart(2, "0")}/${new Date().getFullYear()}`;
-      const { desde, hasta } = periodoToRange(periodo);
-
-      const lodging = await loadLodging(desde,hasta);
-      const ingresosCuentas = await ingresosPorCuentas(desde, hasta);
-      const porArea = Object.fromEntries(ingresosCuentas.map(({ account, total }) => [account.area, total]));
-      const aloj = porArea.recepcion ?? 0;
-      const rest = porArea.restaurant ?? 0;
-      const spa = porArea.spa ?? 0;
-      const eventos = porArea.eventos ?? 0;
-      const otrosServicios = porArea.otros ?? 0;
-
-      const costos = await costosCompras(desde, hasta);
-      const gastosCaja = await gastosAdminCash(desde, hasta);
-
-      // Classify costs by account code prefix
-      const costByCode = (prefix: string | string[]) => {
-        const prefixes = Array.isArray(prefix) ? prefix : [prefix];
-        return costos
-          .filter(c => prefixes.some(p => (c.codigo || "").startsWith(p)))
-          .reduce((s, c) => s + $n(c.total), 0);
-      };
-
-      const alimentosYBebidas = costByCode(["4.2.1.08.27", "4.2.1.08.28", "4.2.1.08.29", "4.2.1.08.30", "4.2.1.08.31", "4.2.1.08.32", "4.2.1.08.33", "4.2.1.08.34", "4.2.1.08.35", "4.2.1.08.36"]);
-      const housekeeping = costByCode("4.2.1.08.23");
-      const totalCostos = alimentosYBebidas + housekeeping;
-
-      const totalOtrosCostos = costos.reduce((s, c) => s + $n(c.total), 0);
-
-      const personal = costByCode("4.2.1.08.10");
-      const honorarios = costByCode("4.2.1.08.13");
-      const luz = costByCode("4.2.1.08.11.01");
-      const gas = costByCode("4.2.1.08.11.02");
-      const telefono = costByCode("4.2.1.08.11.03");
-      const cablevideo = costByCode("4.2.1.08.11.04");
-      const mantenimiento = costByCode(["4.2.1.08.16", "4.2.1.08.22"]);
-      const publicidad = costByCode("4.2.1.08.12");
-      const gastosBancarios = costByCode("4.2.1.08.18");
-      const gastosComerciales = costByCode("4.2.1.08.05");
-      const gastosGenerales = costByCode(["4.2.1.08.09", "4.2.1.08.20"]);
-      const otrosGastos = gastosCaja +
-        (totalOtrosCostos - alimentosYBebidas - housekeeping - personal - honorarios -
-         luz - gas - telefono - cablevideo - mantenimiento - publicidad - gastosBancarios - gastosComerciales - gastosGenerales);
-
-      const totalGastosOp = personal + honorarios + luz + gas + telefono + cablevideo +
-        mantenimiento + publicidad + gastosBancarios + gastosComerciales + gastosGenerales + otrosGastos;
-
-      const totalIngresos = aloj + rest + spa + eventos + otrosServicios;
-      const utilidadBruta = totalIngresos - totalCostos;
-      const ebitda = utilidadBruta - totalGastosOp;
-
-      const iibbRetenciones = await db.execute(sql`
-        SELECT COALESCE(SUM(importe_retenido::numeric), 0) AS total
-        FROM iibb_retentions
-        WHERE fecha_retencion BETWEEN ${desde} AND ${hasta} AND anulacion = false
-      `);
-      const iibb = $n((iibbRetenciones.rows[0] as any)?.total);
-
-      const specialRows=await db.execute(sql`SELECT id,tipo_comprobante,proveedor_nombre,proveedor_cuit,numero_comprobante,fecha_emision,monto_neto,monto_total,monto_iva21,monto_iva105,monto_exento,percepcion_iva,ley_25413 AS ley25413,retencion_iibb,subtipo_retencion,special_details
-        FROM purchase_invoices WHERE fecha_emision BETWEEN ${desde} AND ${hasta} AND estado='registrado' AND special_details->>'version'='1' ORDER BY fecha_emision DESC,id DESC`);
-      const sumSpecial=(column:string)=>specialRows.rows.reduce((sum,row:any)=>sum+Number(row[column]??0),0);
-      const desgloseAdministrativo={registros:specialRows.rows,iva:sumSpecial('monto_iva21')+sumSpecial('monto_iva105'),percepcionIva:sumSpecial('percepcion_iva'),ley25413:sumSpecial('ley25413'),retencionIibbTarjetas:sumSpecial('retencion_iibb'),retencionesRecibidas:specialRows.rows.filter((r:any)=>r.tipo_comprobante==='RETENCION').reduce((sum,r:any)=>sum+Number(r.monto_total),0)};
-      res.json({
-        desgloseAdministrativo,
-        alojamiento: {advertencias:lodging.warnings,criterio:lodging.methodology,proyeccion:lodging.forecast},
-        periodo,
-        desde,
-        hasta,
-        ingresos: { alojamiento: aloj, restaurant: rest, spa, eventos, otrosServicios, totalIngresos },
-        costosMercaderia: { alimentosYBebidas, housekeeping, totalCostos },
-        utilidadBruta,
-        margenBruto: pct(utilidadBruta, totalIngresos),
-        gastosOperativos: {
-          personal, honorarios,
-          servicios: { luz, gas, telefono, cablevideo, total: luz + gas + telefono + cablevideo },
-          mantenimiento, publicidad, gastosBancarios, gastosComerciales,
-          gastosGenerales, otrosGastos,
-          totalGastosOperativos: totalGastosOp,
-        },
-        ebitda,
-        margenEbitda: pct(ebitda, totalIngresos),
-        impuestos: { iibb, municipalidad: 0, total: iibb },
-        resultadoNeto: ebitda - iibb,
-        margenNeto: pct(ebitda - iibb, totalIngresos),
-      });
+      res.json(await loadManagementResults(periodo));
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }

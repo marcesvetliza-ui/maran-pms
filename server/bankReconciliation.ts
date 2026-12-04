@@ -126,6 +126,12 @@ async function groups(lineId: string): Promise<ReconciliationGroup[]> {
   const allocations = await rows(
     sql`SELECT s.* FROM bank_reconciliation_sources s JOIN bank_reconciliations r ON r.id=s.reconciliation_id WHERE r.line_id=${lineId}`,
   );
+  return hydrateGroups(records, allocations);
+}
+async function hydrateGroups(
+  records: any[],
+  allocations: any[],
+): Promise<ReconciliationGroup[]> {
   const current = new Map(
     (
       await getSources(
@@ -163,7 +169,10 @@ async function line(id: string): Promise<BankLine> {
     sql`SELECT l.*,i.account_label FROM bank_statement_lines l JOIN bank_statement_imports i ON i.id=l.import_id WHERE l.id=${id}`,
   );
   if (!r) fail("Movimiento del extracto no encontrado", 404);
-  const active = (await groups(id)).filter((g) => !g.voidedAt),
+  return projectLine(r, await groups(id));
+}
+function projectLine(r: any, history: ReconciliationGroup[]): BankLine {
+  const active = history.filter((g) => !g.voidedAt),
     allocated = active.reduce((n, g) => n + cents(g.amount), 0),
     remaining = cents(r.amount) - allocated;
   return {
@@ -190,6 +199,29 @@ async function line(id: string): Promise<BankLine> {
             ? "partial"
             : "pending",
   };
+}
+/** Batch read of the same inbox/status logic for a monthly review. */
+export async function bankReconciliationPeriod(from: string, to: string) {
+  const items = await rows(
+    sql`SELECT l.*,i.account_label FROM bank_statement_lines l JOIN bank_statement_imports i ON i.id=l.import_id WHERE l.occurred_on BETWEEN ${from}::date AND ${to}::date ORDER BY l.occurred_on,l.id`,
+  );
+  const records = await rows(
+    sql`SELECT r.* FROM bank_reconciliations r JOIN bank_statement_lines l ON l.id=r.line_id WHERE l.occurred_on BETWEEN ${from}::date AND ${to}::date ORDER BY r.created_at,r.id`,
+  );
+  const allocations = await rows(
+    sql`SELECT s.* FROM bank_reconciliation_sources s JOIN bank_reconciliations r ON r.id=s.reconciliation_id JOIN bank_statement_lines l ON l.id=r.line_id WHERE l.occurred_on BETWEEN ${from}::date AND ${to}::date ORDER BY s.reconciliation_id,s.kind,s.source_id`,
+  );
+  const hydrated = await hydrateGroups(records, allocations);
+  const byLine = new Map<string, ReconciliationGroup[]>();
+  for (const record of records) {
+    const list = byLine.get(record.line_id) ?? [];
+    list.push(hydrated.find((g) => g.id === record.id)!);
+    byLine.set(record.line_id, list);
+  }
+  return items.map((r) => {
+    const history = byLine.get(r.id) ?? [];
+    return { line: projectLine(r, history), groups: history };
+  });
 }
 async function preview(input: BankImportInput) {
   let parsed: ReturnType<typeof normalizedStatement>;
@@ -240,15 +272,13 @@ export function registerBankReconciliation(app: Express) {
         try {
           await handler(req, res);
         } catch (e: any) {
-          res
-            .status(e.status ?? (e instanceof ZodError ? 400 : 500))
-            .json({
-              message: e.status
-                ? e.message
-                : e instanceof ZodError
-                  ? "Revisá los datos del formulario"
-                  : "No se pudo completar la conciliación; tus cobros no se modificaron",
-            });
+          res.status(e.status ?? (e instanceof ZodError ? 400 : 500)).json({
+            message: e.status
+              ? e.message
+              : e instanceof ZodError
+                ? "Revisá los datos del formulario"
+                : "No se pudo completar la conciliación; tus cobros no se modificaron",
+          });
         }
       },
     );

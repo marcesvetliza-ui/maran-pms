@@ -74,6 +74,7 @@ import { registerAdminCashRoutes } from "./adminCash";
 import { registerBillingRoutes } from "./billing/routes";
 import { registerReportsRoutes } from "./reports/routes";
 import { registerOperationalReportRoutes } from "./reports/operational";
+import { registerMonthlyFinancialClose } from "./monthlyFinancialClose";
 import { registerBankReconciliation } from "./bankReconciliation";
 import { registerHospitalityRoutes } from "./routes/hospitality";
 import { registerOtaRoutes } from "./routes/ota";
@@ -3626,6 +3627,7 @@ export async function registerRoutes(
   registerRevenueRoutes(app);
   registerHospitalityRoutes(app);
   registerBankReconciliation(app);
+  registerMonthlyFinancialClose(app);
   registerOtaRoutes(app);
   registerRateCalendarRoutes(app);
   registerChannexRoutes(app);
