@@ -1,3 +1,4 @@
+import { registerPrinterTestRoutes } from "./printerTests";
 import { customRoleAccess } from "./customRoleAccess";
 import { isKnownUserRole } from "./userRoles";
 import {hospitalityNotificationAreas} from '@shared/hospitalityNotifications';
@@ -931,6 +932,8 @@ export async function registerRoutes(
       res.status(500).json({ error: "Error unlocking user" });
     }
   });
+
+  registerPrinterTestRoutes(app);
 
   // System Settings
   app.get("/api/kitchen-printing/settings", requireAuth, requireRole(["admin"]), async (_req, res) => {

@@ -4,6 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { LocalPrinterConnection } from './local-printer-connection';
 import { localPrinterUrl, localPrinterDestinations } from '@/lib/local-printer-connection';
 
+vi.mock('./local-printer-tests', async importOriginal => {
+  const actual = await importOriginal<typeof import('./local-printer-tests')>();
+  return { ...actual, useLocalPrinterTests: () => ({ jobs: [], loaded: true, busy: false, error: '', load: vi.fn(), print: vi.fn(), confirm: vi.fn() }) };
+});
+
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it('only reads the local list on an explicit click, omits PMS credentials and never enables printing', async () => {
@@ -21,7 +26,7 @@ it('only reads the local list on an explicit click, omits PMS credentials and ne
   const options = fetch.mock.calls[0][1];
   expect(options.body).toBeUndefined(); expect(options.headers).toBeUndefined();
   for (const destination of localPrinterDestinations) expect(within(screen.getByRole('generic', { name: destination.label })).getByText('Cola reconocida')).toBeInTheDocument();
-  for (const button of screen.getAllByRole('button', { name: 'Imprimir prueba' })) expect(button).toBeDisabled();
+  for (const button of screen.getAllByRole('button', { name: 'Imprimir prueba' })) expect(button).toBeEnabled();
   expect(screen.getByText(/no comprueba papel, estado físico/)).toBeInTheDocument();
 });
 

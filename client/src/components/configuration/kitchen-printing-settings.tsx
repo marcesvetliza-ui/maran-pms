@@ -28,7 +28,7 @@ export function KitchenPrintingSettingsPanel() {
     </CardHeader>
     <CardContent className="space-y-6">
       <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-        La impresión automática y los tickets de prueba desde el PMS todavía no están implementados. Los interruptores guardan preferencias; no activan el envío de comandas. Podés comprobar abajo la conexión con el programa local de esta computadora.
+        La impresión automática todavía no está implementada. Los interruptores guardan preferencias; no activan el envío de comandas. Abajo podés comprobar la conexión e imprimir pruebas individuales marcadas PRUEBA - NO PREPARAR.
       </div>
       {query.isError ? <div role="alert">No se pudo consultar la configuración. <Button variant="outline" onClick={() => query.refetch()}>Reintentar</Button></div> : query.data ?
         (Object.entries({ restaurant: "Restaurant", spaJusto: "SPA–Justo" }) as [keyof KitchenPrintingSettings, string][]).map(([key, title]) =>
