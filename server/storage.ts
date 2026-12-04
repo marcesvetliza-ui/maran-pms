@@ -301,6 +301,7 @@ export interface IStorage {
   getRecentReservations(limit: number): Promise<ReservationWithDetails[]>;
   getReservationsForCheckIn(): Promise<ReservationWithDetails[]>;
   getReservationsForCheckOut(): Promise<ReservationWithDetails[]>;
+  getReservationsForNoShow(): Promise<ReservationWithDetails[]>;
   getCheckInsByDate(date: string): Promise<ReservationWithDetails[]>;
   getReservationsByGuest(guestId: string): Promise<ReservationWithDetails[]>;
   createReservation(reservation: InsertReservation): Promise<Reservation>;

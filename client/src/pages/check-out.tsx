@@ -52,28 +52,30 @@ function NoShowCard({
   onWithCharge,
   onWithoutCharge,
 }: {
-  reservation: any;
+  reservation: ReservationWithDetails;
   today: string;
-  onWithCharge: (r: any) => void;
-  onWithoutCharge: (r: any) => void;
+  onWithCharge: (r: ReservationWithDetails) => void;
+  onWithoutCharge: (r: ReservationWithDetails) => void;
 }) {
-  const days = daysSince(reservation.check_in_date ?? reservation.checkInDate, today);
-  const guest = reservation.guest ?? {};
-  const room  = reservation.room ?? {};
+  const days = daysSince(reservation.checkInDate, today);
+  const guest = reservation.guest;
+  const room = reservation.room;
+  const nightlyRate = reservation.finalRatePerNight ?? reservation.baseRatePerNight;
+  const amountLabel = (amount: string | null | undefined) => amount == null ? "Sin informar" : `$${fmtMoney(amount)}`;
 
   return (
-    <Card className="border-amber-200 dark:border-amber-800" data-testid={`noshow-card-${reservation.id}`}>
+    <Card className="min-w-0 border-amber-200 dark:border-amber-800" data-testid={`noshow-card-${reservation.id}`}>
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 font-semibold">
-              {guest.lastName?.[0]}{guest.firstName?.[0]}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 font-semibold">
+              {guest?.lastName?.[0]}{guest?.firstName?.[0]}
             </div>
-            <div>
-              <CardTitle className="text-base">
-                {guest.lastName} {guest.firstName}
+            <div className="min-w-0">
+              <CardTitle className="text-base [overflow-wrap:anywhere]">
+                {guest ? `${guest.lastName} ${guest.firstName}` : "Huésped sin datos"}
               </CardTitle>
-              <CardDescription className="text-xs">{guest.phone || guest.email || "Sin contacto"}</CardDescription>
+              <CardDescription className="text-xs [overflow-wrap:anywhere]">{guest?.phone || guest?.email || "Sin contacto"}</CardDescription>
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -87,31 +89,40 @@ function NoShowCard({
       <CardContent className="space-y-3">
         <div className="flex items-center gap-2 mb-1">
           <DoorOpen className="h-4 w-4 text-muted-foreground" />
-          <span className="text-2xl font-bold text-primary tracking-tight">{room.room_number ?? room.roomNumber}</span>
-          <span className="text-xs text-muted-foreground">{room.room_type?.name ?? ""}</span>
+          <span className="text-2xl font-bold text-primary tracking-tight">{room?.roomNumber || "Sin habitación asignada"}</span>
+          <span className="text-xs text-muted-foreground">{room?.roomType?.name ?? ""}</span>
         </div>
-        <div className="grid grid-cols-2 gap-2 text-sm">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
           <div className="flex items-center gap-1.5">
             <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>Check-in: {formatDateAR(reservation.check_in_date ?? reservation.checkInDate)}</span>
+            <span>Check-in: {formatDateAR(reservation.checkInDate)}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>Check-out: {formatDateAR(reservation.check_out_date ?? reservation.checkOutDate)}</span>
+            <span>Check-out: {formatDateAR(reservation.checkOutDate)}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <User className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>{reservation.number_of_guests ?? reservation.numberOfGuests ?? 1} huésped(es)</span>
+            <span>{reservation.numberOfGuests} huésped(es) · {reservation.nights} noche(s)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="font-semibold">${fmtMoney(reservation.total_room_amount ?? reservation.totalRoomAmount ?? "0")}</span>
+            <span>Tarifa/noche: <strong>{amountLabel(nightlyRate)}</strong></span>
           </div>
         </div>
-        {reservation.reservation_code && (
-          <p className="text-xs text-muted-foreground font-mono">{reservation.reservation_code}</p>
+        <div className="flex items-center justify-between gap-2 rounded-md bg-muted p-2 text-sm">
+          <span>Total alojamiento</span>
+          <strong data-testid={`noshow-accommodation-${reservation.id}`}>{amountLabel(reservation.totalRoomAmount)}</strong>
+        </div>
+        {reservation.ratePlan?.name && <p className="text-xs text-muted-foreground">Plan tarifario: {reservation.ratePlan.name}</p>}
+        <p className="text-xs text-muted-foreground font-mono [overflow-wrap:anywhere]">{reservation.reservationCode}</p>
+        {reservation.notes && (
+          <div className="rounded-md bg-muted/50 p-2 text-xs [overflow-wrap:anywhere]">
+            <p className="text-muted-foreground mb-1">Notas:</p>
+            <p className="whitespace-pre-line">{reservation.notes}</p>
+          </div>
         )}
-        <div className="grid grid-cols-2 gap-2 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           <Button
             size="sm"
             variant="outline"
@@ -153,7 +164,7 @@ export default function CheckOutPage() {
   const [groupCheckoutReason, setGroupCheckoutReason] = useState("");
 
   // ── no-show state ──
-  const [selectedNoShow, setSelectedNoShow] = useState<any>(null);
+  const [selectedNoShow, setSelectedNoShow] = useState<ReservationWithDetails | null>(null);
   const [noShowWithChargeOpen, setNoShowWithChargeOpen] = useState(false);
   const [noShowWithoutChargeOpen, setNoShowWithoutChargeOpen] = useState(false);
   // tracks whether billing was opened for a no-show (so we mark it on close)
@@ -161,11 +172,11 @@ export default function CheckOutPage() {
 
   // ── queries ──
   const { data: reservations, isLoading } = useQuery<CheckoutReservation[]>({
-    queryKey: ["/api/dashboard/departures"], refetchOnMount: "always",
+    queryKey: ["/api/dashboard/departures"], refetchOnMount: "always", refetchOnWindowFocus: true, refetchInterval: 60_000,
   });
 
-  const { data: noShows = [], isLoading: loadingNoShows, refetch: refetchNoShows } = useQuery<any[]>({
-    queryKey: ["/api/reservations/no-shows"],
+  const { data: noShows = [], isLoading: loadingNoShows, refetch: refetchNoShows } = useQuery<ReservationWithDetails[]>({
+    queryKey: ["/api/reservations/no-shows"], refetchOnMount: "always", refetchOnWindowFocus: true, refetchInterval: 60_000,
   });
 
   // ── checkout mutations ──
@@ -199,6 +210,9 @@ export default function CheckOutPage() {
     },
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["/api/reservations/no-shows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/departures"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/reservations/check-out"] });
       queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
       setNoShowWithoutChargeOpen(false);
@@ -245,9 +259,9 @@ export default function CheckOutPage() {
   });
 
   // ── checkout helpers ──
-  const overdueReservations = reservations?.filter((res) => res.checkOutDate < today) ?? [];
+  const overdueReservations = reservations?.filter((res) => res.status === "checked_in" && res.checkOutDate < today) ?? [];
   const filteredReservations = reservations?.filter((res) => {
-    if (res.checkOutDate > today) return false;
+    if (res.status !== "checked_in" || res.checkOutDate > today) return false;
     const guestName = `${res.guest?.lastName} ${res.guest?.firstName}`.toLowerCase();
     return (
       guestName.includes(searchQuery.toLowerCase()) ||
@@ -266,13 +280,13 @@ export default function CheckOutPage() {
   };
 
   // ── no-show handlers ──
-  const handleNoShowWithCharge = (r: any) => {
+  const handleNoShowWithCharge = (r: ReservationWithDetails) => {
     setSelectedNoShow(r);
     setPendingNoShowId(r.id);
     setNoShowWithChargeOpen(true);
   };
 
-  const handleNoShowWithoutCharge = (r: any) => {
+  const handleNoShowWithoutCharge = (r: ReservationWithDetails) => {
     setSelectedNoShow(r);
     setNoShowWithoutChargeOpen(true);
   };
@@ -731,10 +745,10 @@ export default function CheckOutPage() {
                   </span>{" "}
                   — Hab.{" "}
                   <span className="font-medium">
-                    {selectedNoShow.room?.room_number ?? selectedNoShow.room?.roomNumber}
+                    {selectedNoShow.room?.roomNumber}
                   </span>
                   <br />
-                  Check-in esperado: {formatDateAR(selectedNoShow.check_in_date ?? selectedNoShow.checkInDate)}
+                  Check-in esperado: {formatDateAR(selectedNoShow.checkInDate)}
                 </>
               )}
             </DialogDescription>

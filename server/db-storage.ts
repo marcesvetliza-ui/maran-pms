@@ -1129,17 +1129,20 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getReservationsForCheckOut(): Promise<ReservationWithDetails[]> {
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
-    // Include checked_in (all dates) + confirmed/pending with checkout <= today
-    const allRes = await db.select().from(reservations).where(
-      or(
-        eq(reservations.status, "checked_in"),
-        and(
-          inArray(reservations.status, ["confirmed", "pending"] as any),
-          lte(reservations.checkOutDate, today)
-        )
-      )
-    );
+    // A scheduled departure is a checkout only after actual check-in.
+    // Keep future departures available to callers that offer early checkout.
+    const allRes = await db.select().from(reservations).where(eq(reservations.status, "checked_in"));
+    return this.enrichReservations(allRes);
+  }
+
+  async getReservationsForNoShow(): Promise<ReservationWithDetails[]> {
+    const today = getArgentinaToday();
+    const allRes = await db.select().from(reservations).where(and(
+      inArray(reservations.status, ["confirmed", "pending", "tentative", "web_checkin"]),
+      lt(reservations.checkInDate, today),
+    )).orderBy(asc(reservations.checkInDate), asc(reservations.id));
+    // Use the same canonical guest, room, rate and group fields as other lists.
+    // This is a pending-work view: reading it never closes or reprices a stay.
     return this.enrichReservations(allRes);
   }
 
