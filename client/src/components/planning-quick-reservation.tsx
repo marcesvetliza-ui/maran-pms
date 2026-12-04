@@ -1,3 +1,5 @@
+import { resolvePackagePrice } from "@shared/packagePricing";
+import { guestCountAfterCompanionChange } from "@shared/reservationGuestCount";
 import { RoomChargeHospitalityPreview, roomChargeHospitalityFields } from "@/components/room-charge-hospitality";
 import type { ChargeType } from "@shared/schema";
 import { StaySelectionEditor, useStayDraft } from "@/components/guest-stay-profile";
@@ -22,7 +24,7 @@ import { queryClient, apiRequest, apiRequestWithGroupInventoryWarning, parseApiE
 import { toArgentinaDateStr, fmtMoney, getArgentinaToday } from "@/lib/utils";
 import { formatDateReadable } from "@/lib/planning-utils";
 import { CompanySelector, AgencySelector } from "@/components/entity-selector";
-import type { Guest, RatePlan, Package, BedType, Company, Agency } from "@shared/schema";
+import type { Guest, RatePlan, PackageWithDetails, BedType, Company, Agency } from "@shared/schema";
 import { GuestFormDialog } from "@/pages/guests";
 import { isZeroReservationRate } from "@shared/reservationRate";
 
@@ -151,7 +153,7 @@ export function QuickReservationDialog({
     isFetching: isLoadingPackages,
     isError: packagesLoadFailed,
     refetch: refetchPackages,
-  } = useQuery<Package[]>({ queryKey: ["/api/packages/active"], enabled: open });
+  } = useQuery<PackageWithDetails[]>({ queryKey: ["/api/packages/active"], enabled: open });
   const { data: bedTypes } = useQuery<BedType[]>({ queryKey: ["/api/bed-types"] });
 
   useEffect(() => {
@@ -186,8 +188,10 @@ export function QuickReservationDialog({
   const selectedPlan = ratePlans?.find(rp => rp.id === ratePlanId);
   const selectedPackage = activePackages?.find(p => p.id === packageId);
   const planRate = selectedPlan ? getPlanPaxRate(selectedPlan, numberOfGuests) : null;
-  const packageRate = selectedPackage
-    ? (parseFloat(selectedPackage.basePrice) / (selectedPackage.nights || 1)).toFixed(2)
+  const packageGuests = guestCountAfterCompanionChange(numberOfGuests,0,stayDraft.value.selection.family.length);
+  const selectedPackagePrice = selectedPackage ? resolvePackagePrice(selectedPackage,reservationData?.roomTypeId,packageGuests) : null;
+  const packageRate = selectedPackage && selectedPackagePrice
+    ? (Number(selectedPackagePrice.price) / (selectedPackage.nights || 1)).toFixed(2)
     : null;
   const rateState = getQuickReservationRateState({
     manualRate, packageRate, planRate, ratePlanId, specialRateReason,
@@ -272,11 +276,11 @@ export function QuickReservationDialog({
     try {
       const createdRes = await mutation.mutateAsync({
         guestId: finalGuestId, roomId: reservationData.roomId, roomTypeId: reservationData.roomTypeId,
-        checkInDate: reservationData.checkInDate, checkOutDate, numberOfGuests, nights,
+        checkInDate: reservationData.checkInDate, checkOutDate, numberOfGuests:packageGuests, nights,
         status: "confirmed", source, ratePlanId: ratePlanId === "__special__" ? null : (ratePlanId || null), specialRateReason: requiresRateReason ? specialRateReason.trim() : null, companyId: companyId || null,
         agencyId: agencyId || null, bedTypeId: bedTypeId || null, bedTypeNotes: bedConfig || null,
         baseRatePerNight: effectiveRate, finalRatePerNight: effectiveRate,
-        totalRoomAmount: effectiveRate ? (parseFloat(effectiveRate) * nights).toFixed(2) : null,
+        totalRoomAmount: selectedPackagePrice && selectedPackage?.nights === nights && !manualRate ? Number(selectedPackagePrice.price).toFixed(2) : effectiveRate ? (parseFloat(effectiveRate) * nights).toFixed(2) : null,
         notes: finalNotes, discountType: selectedPackage?.discountPercent ? "percent" : "none",
         discountValue: selectedPackage?.discountPercent || "0", createdAt: new Date().toISOString(),
       });
@@ -476,8 +480,7 @@ export function QuickReservationDialog({
                 setPackageId(val); setRatePlanId("");
                 const pkg = activePackages.find(p => p.id === val);
                 if (pkg) {
-                  const ratePerNight = (parseFloat(pkg.basePrice) / (pkg.nights || 1)).toFixed(2);
-                  setManualRate(ratePerNight);
+                  setManualRate("");
                   if (pkg.nights && reservationData) {
                     const nextDay = new Date(reservationData.checkInDate + "T12:00:00");
                     nextDay.setDate(nextDay.getDate() + pkg.nights);
@@ -488,7 +491,7 @@ export function QuickReservationDialog({
               <SelectTrigger data-testid="select-package"><SelectValue placeholder={isLoadingPackages ? "Cargando paquetes..." : "Sin paquete"} /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none__">Sin paquete</SelectItem>
-                {activePackages.filter(pkg => pkg.id).map(pkg => <SelectItem key={pkg.id} value={pkg.id}>{pkg.name} — ${pkg.basePrice} ({pkg.nights} noche{pkg.nights !== 1 ? "s" : ""})</SelectItem>)}
+                {activePackages.filter(pkg => pkg.id).map(pkg => <SelectItem key={pkg.id} value={pkg.id}>{pkg.name} — ${resolvePackagePrice(pkg,reservationData?.roomTypeId,packageGuests).price} ({pkg.nights} noche{pkg.nights !== 1 ? "s" : ""})</SelectItem>)}
               </SelectContent>
             </Select>
             {!isLoadingPackages && packagesLoadFailed && (

@@ -76,3 +76,17 @@ it('keeps the executive package price when the premium upgrade is chosen before 
   expect(screen.getByTestId('input-base-rate')).toHaveValue(265000);
   expect(screen.getByTestId('select-room')).toHaveTextContent('202');
 });
+it('usa una sola tarifa de paquete según ocupación y la recalcula al cambiar personas en un alta',async()=>{
+ const occupancyPkg={...gourmet,roomPrices:gourmet.roomPrices.map(r=>({...r,occupancyPrices:{'1':'130000.00','2':'200000.00','3':'260000.00'}}))};
+ vi.mocked(fetch).mockImplementation(async(url:any)=>Response.json(String(url)==='/api/packages/active'?[occupancyPkg]:String(url)==='/api/reservation-edit-permission'?{canEdit:true}:[]));
+ const user=mount();await choose(user,'select-package',/Escapada Gourmet/);expect(screen.getByTestId('input-base-rate')).toHaveValue(130000);
+ fireEvent.change(screen.getByTestId('input-num-guests'),{target:{value:'2'}});await waitFor(()=>expect(screen.getByTestId('input-base-rate')).toHaveValue(200000));
+ fireEvent.change(screen.getByTestId('input-num-guests'),{target:{value:'3'}});await waitFor(()=>expect(screen.getByTestId('input-base-rate')).toHaveValue(260000));
+ fireEvent.change(screen.getByTestId('input-num-guests'),{target:{value:'4'}});await waitFor(()=>expect(screen.getByTestId('input-base-rate')).toHaveValue(304000));
+});
+it('no revaloriza una reserva existente al cargar el catálogo ni al editar su ocupación',async()=>{
+ const occupancyPkg={...gourmet,roomPrices:gourmet.roomPrices.map(r=>({...r,occupancyPrices:{'1':'130000','2':'200000','3':'260000'}}))};
+ vi.mocked(fetch).mockImplementation(async(url:any)=>Response.json(String(url)==='/api/packages/active'?[occupancyPkg]:String(url)==='/api/reservation-edit-permission'?{canEdit:true}:[]));
+ mount({id:'saved',guestId:'guest',roomId:'room-premium',roomTypeId:'premium',room:rooms[1],checkInDate:'2026-12-01',checkOutDate:'2026-12-02',nights:1,numberOfGuests:2,status:'confirmed',hospitalityPackageId:'gourmet',baseRatePerNight:'123000.00',finalRatePerNight:'123000.00',totalRoomAmount:'123000.00'});
+ await waitFor(()=>expect(screen.getByTestId('select-package')).toHaveTextContent('Escapada Gourmet'));expect(screen.getByTestId('input-base-rate')).toHaveValue(123000);fireEvent.change(screen.getByTestId('input-num-guests'),{target:{value:'3'}});expect(screen.getByTestId('input-base-rate')).toHaveValue(123000);
+});

@@ -1,9 +1,18 @@
 import type { Express } from "express";
 import { storage } from "../db-storage";
+import { db, withDatabaseTransaction } from "../db";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+  packageOccupancyPricesInput,
+  normalizePackageMoney,
+} from "@shared/packagePricing";
+import { packagePartsInput, savePackageParts } from "../packageCatalog";
 
 function normalizeDecimal(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value.toFixed(2) : null;
+  if (typeof value === "number")
+    return Number.isFinite(value) ? value.toFixed(2) : null;
 
   const raw = String(value).trim();
   // Accept both API decimals (1234.56) and values formatted for Argentina
@@ -15,6 +24,18 @@ function normalizeDecimal(value: unknown): string | null {
   return Number.isFinite(numeric) ? numeric.toFixed(2) : null;
 }
 
+function catalogError(res: any, error: any, message: string) {
+  return res
+    .status(error instanceof z.ZodError ? 400 : error?.statusCode || 500)
+    .json({
+      error:
+        error instanceof z.ZodError
+          ? error.issues[0]?.message || "Revisá los precios ingresados"
+          : error?.statusCode
+            ? error.message
+            : message,
+    });
+}
 export function registerPackagesRoutes(app: Express) {
   app.get("/api/packages", async (req, res) => {
     try {
@@ -46,46 +67,80 @@ export function registerPackagesRoutes(app: Express) {
 
   app.post("/api/packages", async (req, res) => {
     try {
-      const { name, description, roomTypeId, nights, basePrice, discountPercent, validFrom, validUntil, status, includedServices, terms } = req.body;
-      if (!name || !basePrice) {
-        return res.status(400).json({ error: "Name and base price are required" });
-      }
-      const code = storage.generatePackageCode();
-      const pkg = await storage.createPackage({
-        code,
+      const {
         name,
         description,
         roomTypeId,
-        nights: nights || 1,
-        basePrice: normalizeDecimal(basePrice) ?? "0.00",
-        discountPercent: normalizeDecimal(discountPercent),
+        nights,
+        basePrice,
+        discountPercent,
         validFrom,
         validUntil,
-        status: status || "active",
+        status,
         includedServices,
         terms,
-        createdAt: new Date(),
+      } = req.body;
+      if (!name || !basePrice) {
+        return res
+          .status(400)
+          .json({ error: "Name and base price are required" });
+      }
+      const parts = packagePartsInput.parse(req.body);
+      const code = storage.generatePackageCode();
+      const pkg = await withDatabaseTransaction(async () => {
+        const saved = await storage.createPackage({
+          code,
+          name,
+          description,
+          roomTypeId,
+          nights: nights || 1,
+          basePrice: normalizeDecimal(basePrice) ?? "0.00",
+          discountPercent: normalizeDecimal(discountPercent),
+          validFrom,
+          validUntil,
+          status: status || "active",
+          includedServices,
+          terms,
+          createdAt: new Date(),
+        });
+        await savePackageParts(saved.id, parts);
+        return parts.items || parts.roomPrices
+          ? (await storage.getPackage(saved.id))!
+          : saved;
       });
       res.status(201).json(pkg);
     } catch (error) {
-      res.status(500).json({ error: "Error creating package" });
+      catalogError(res, error, "No se pudo crear el paquete");
     }
   });
 
   app.patch("/api/packages/:id", async (req, res) => {
     try {
-      const updates = { ...req.body };
+      const parts = packagePartsInput.parse(req.body);
+      const { items: _items, roomPrices: _prices, ...updates } = req.body;
       if (updates.basePrice !== undefined) {
         updates.basePrice = normalizeDecimal(updates.basePrice);
       }
       if (updates.discountPercent !== undefined) {
         updates.discountPercent = normalizeDecimal(updates.discountPercent);
       }
-      const pkg = await storage.updatePackage(req.params.id, updates);
+      const pkg = await withDatabaseTransaction(async () => {
+        await db.execute(
+          sql`SELECT id FROM packages WHERE id=${req.params.id} FOR UPDATE`,
+        );
+        const saved = Object.keys(updates).length
+          ? await storage.updatePackage(req.params.id, updates)
+          : await storage.getPackage(req.params.id);
+        if (!saved) return undefined;
+        await savePackageParts(saved.id, parts);
+        return parts.items || parts.roomPrices
+          ? storage.getPackage(saved.id)
+          : saved;
+      });
       if (!pkg) return res.status(404).json({ error: "Package not found" });
       res.json(pkg);
     } catch (error) {
-      res.status(500).json({ error: "Error updating package" });
+      catalogError(res, error, "No se pudo actualizar el paquete");
     }
   });
 
@@ -100,45 +155,51 @@ export function registerPackagesRoutes(app: Express) {
 
   app.post("/api/packages/:id/duplicate", async (req, res) => {
     try {
-      const original = await storage.getPackage(req.params.id);
-      if (!original) return res.status(404).json({ error: "Package not found" });
-      const code = storage.generatePackageCode();
-      const pkg = await storage.createPackage({
-        code,
-        name: `${original.name} (Copia)`,
-        description: original.description,
-        roomTypeId: original.roomTypeId,
-        nights: original.nights,
-        basePrice: original.basePrice,
-        discountPercent: original.discountPercent,
-        validFrom: original.validFrom,
-        validUntil: original.validUntil,
-        status: "inactive",
-        includedServices: original.includedServices,
-        terms: original.terms,
-        createdAt: new Date(),
+      const duplicated = await withDatabaseTransaction(async () => {
+        const original = await storage.getPackage(req.params.id);
+        if (!original) return undefined;
+        const code = storage.generatePackageCode();
+        const pkg = await storage.createPackage({
+          code,
+          name: `${original.name} (Copia)`,
+          description: original.description,
+          roomTypeId: original.roomTypeId,
+          nights: original.nights,
+          basePrice: original.basePrice,
+          discountPercent: original.discountPercent,
+          validFrom: original.validFrom,
+          validUntil: original.validUntil,
+          status: "inactive",
+          includedServices: original.includedServices,
+          terms: original.terms,
+          createdAt: new Date(),
+        });
+        if (original.items && original.items.length > 0) {
+          for (const item of original.items) {
+            await storage.createPackageItem({
+              packageId: pkg.id,
+              itemType: item.itemType,
+              description: item.description,
+              quantity: item.quantity,
+              unitValue: item.unitValue,
+            });
+          }
+        }
+        if (original.roomPrices && original.roomPrices.length > 0) {
+          for (const rp of original.roomPrices) {
+            await storage.createPackageRoomPrice({
+              packageId: pkg.id,
+              roomTypeId: rp.roomTypeId,
+              price: rp.price,
+              extraAmount: rp.extraAmount,
+              occupancyPrices: rp.occupancyPrices ?? {},
+            });
+          }
+        }
+        return storage.getPackage(pkg.id);
       });
-      if (original.items && original.items.length > 0) {
-        for (const item of original.items) {
-          await storage.createPackageItem({
-            packageId: pkg.id,
-            itemType: item.itemType,
-            description: item.description,
-            quantity: item.quantity,
-            unitValue: item.unitValue,
-          });
-        }
-      }
-      if (original.roomPrices && original.roomPrices.length > 0) {
-        for (const rp of original.roomPrices) {
-          await storage.createPackageRoomPrice({
-            packageId: pkg.id,
-            roomTypeId: rp.roomTypeId,
-            price: rp.price,
-          });
-        }
-      }
-      const duplicated = await storage.getPackage(pkg.id);
+      if (!duplicated)
+        return res.status(404).json({ error: "Package not found" });
       res.status(201).json(duplicated);
     } catch (error) {
       res.status(500).json({ error: "Error duplicating package" });
@@ -158,10 +219,21 @@ export function registerPackagesRoutes(app: Express) {
   app.post("/api/packages/:packageId/room-prices", async (req, res) => {
     try {
       const { roomTypeId, price, extraAmount } = req.body;
-      if (!roomTypeId || !price) {
-        return res.status(400).json({ error: "roomTypeId and price are required" });
+      const occupancyPrices =
+        req.body.occupancyPrices === undefined
+          ? undefined
+          : packageOccupancyPricesInput.parse(req.body.occupancyPrices);
+      if (
+        !roomTypeId ||
+        price === undefined ||
+        price === null ||
+        price === ""
+      ) {
+        return res
+          .status(400)
+          .json({ error: "roomTypeId and price are required" });
       }
-      const normalizedPrice = normalizeDecimal(price);
+      const normalizedPrice = normalizePackageMoney(price);
       if (!normalizedPrice) {
         return res.status(400).json({ error: "price must be a valid number" });
       }
@@ -170,24 +242,40 @@ export function registerPackagesRoutes(app: Express) {
         roomTypeId,
         price: normalizedPrice,
         extraAmount: normalizeDecimal(extraAmount) ?? "0.00",
+        ...(occupancyPrices === undefined ? {} : { occupancyPrices }),
       });
       res.status(201).json(created);
     } catch (error) {
-      res.status(500).json({ error: "Error creating package room price" });
+      catalogError(res, error, "No se pudo guardar el precio de la habitación");
     }
   });
 
   app.patch("/api/package-room-prices/:id", async (req, res) => {
     try {
       const { price, extraAmount } = req.body;
+      const occupancyPrices =
+        req.body.occupancyPrices === undefined
+          ? undefined
+          : packageOccupancyPricesInput.parse(req.body.occupancyPrices);
+      const normalizedPrice =
+        price === undefined ? undefined : normalizePackageMoney(price);
+      if (normalizedPrice === null)
+        return res.status(400).json({ error: "Ingresá un precio válido" });
       const updated = await storage.updatePackageRoomPrice(req.params.id, {
-        price: price ? String(parseFloat(price).toFixed(2)) : undefined,
-        extraAmount: extraAmount != null ? String(parseFloat(extraAmount).toFixed(2)) : undefined,
+        ...(normalizedPrice === undefined ? {} : { price: normalizedPrice }),
+        ...(extraAmount == null
+          ? {}
+          : { extraAmount: normalizeDecimal(extraAmount) ?? "0.00" }),
+        ...(occupancyPrices === undefined ? {} : { occupancyPrices }),
       });
       if (!updated) return res.status(404).json({ error: "Price not found" });
       res.json(updated);
     } catch (error) {
-      res.status(500).json({ error: "Error updating package room price" });
+      catalogError(
+        res,
+        error,
+        "No se pudo actualizar el precio de la habitación",
+      );
     }
   });
 
@@ -205,7 +293,9 @@ export function registerPackagesRoutes(app: Express) {
       const pkg = await storage.getPackage(req.params.id);
       if (!pkg) return res.status(404).json({ error: "Package not found" });
       const newStatus = pkg.status === "active" ? "inactive" : "active";
-      const updated = await storage.updatePackage(req.params.id, { status: newStatus });
+      const updated = await storage.updatePackage(req.params.id, {
+        status: newStatus,
+      });
       res.json(updated);
     } catch (error) {
       res.status(500).json({ error: "Error toggling package status" });
@@ -225,7 +315,9 @@ export function registerPackagesRoutes(app: Express) {
     try {
       const { itemType, description, quantity, unitValue } = req.body;
       if (!itemType || !description) {
-        return res.status(400).json({ error: "Item type and description are required" });
+        return res
+          .status(400)
+          .json({ error: "Item type and description are required" });
       }
       const item = await storage.createPackageItem({
         packageId: req.params.packageId,
@@ -245,7 +337,8 @@ export function registerPackagesRoutes(app: Express) {
       const updates = { ...req.body };
       if (updates.unitValue) updates.unitValue = String(updates.unitValue);
       const item = await storage.updatePackageItem(req.params.id, updates);
-      if (!item) return res.status(404).json({ error: "Package item not found" });
+      if (!item)
+        return res.status(404).json({ error: "Package item not found" });
       res.json(item);
     } catch (error) {
       res.status(500).json({ error: "Error updating package item" });

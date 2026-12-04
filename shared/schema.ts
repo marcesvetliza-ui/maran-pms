@@ -1,3 +1,4 @@
+import type { PackageOccupancyPrices } from "./packagePricing";
 import { DEFAULT_CONFIRMATION_BODY } from "./confirmationEmail";
 import type {InventoryAreaKey} from "./inventoryAreas";
 import type { GuestStayProfile, StaySelection } from "./guestStayProfile";
@@ -2360,13 +2361,15 @@ export const packageRoomPrices = pgTable("package_room_prices", {
   roomTypeId: varchar("room_type_id").notNull(),
   price: decimal("price", { precision: 12, scale: 2 }).notNull(),
   extraAmount: decimal("extra_amount", { precision: 12, scale: 2 }).default("0"),
+  occupancyPrices: jsonb("occupancy_prices").$type<PackageOccupancyPrices>().notNull().default(sql`'{}'::jsonb`),
 });
 
 export const insertPackageRoomPriceSchema = createInsertSchema(packageRoomPrices).omit({ id: true });
 export type InsertPackageRoomPrice = z.infer<typeof insertPackageRoomPriceSchema>;
 export type PackageRoomPrice = typeof packageRoomPrices.$inferSelect;
 
-export type PackageRoomPriceWithType = PackageRoomPrice & {
+export type PackageRoomPriceWithType = Omit<PackageRoomPrice, "occupancyPrices"> & {
+  occupancyPrices?: PackageOccupancyPrices | null;
   roomType?: RoomType;
 };
 

@@ -1,3 +1,5 @@
+import { resolvePackagePrice } from "@shared/packagePricing";
+import { guestCountAfterCompanionChange } from "@shared/reservationGuestCount";
 import { OtaRoomDetailsSummary } from "@/components/ota-room-details";
 import type { ChargeType } from "@shared/schema";
 import { RoomChargeHospitalityPreview, useRoomChargeHospitality, roomChargeHospitalityFields } from "@/components/room-charge-hospitality";
@@ -611,6 +613,8 @@ export function ReservationFormDialog({
     enabled: !isEditing && !formData.reservationCode,
   });
 
+  const packageGuestCount = isEditing ? Number(formData.numberOfGuests) : guestCountAfterCompanionChange(Number(formData.numberOfGuests)||1, 0, pendingCompanions.length + stayDraft.value.selection.family.length);
+
   const calculateNights = (checkIn: string, checkOut: string) => {
     if (!checkIn || !checkOut) return 0;
     const start = new Date(checkIn);
@@ -637,14 +641,30 @@ export function ReservationFormDialog({
     };
   };
 
+  const previousPackageOccupancy = useRef(packageGuestCount);
+  useEffect(() => {
+    const changed = previousPackageOccupancy.current !== packageGuestCount;
+    previousPackageOccupancy.current = packageGuestCount;
+    if (!open || isEditing || !changed || !selectedPackageId) return;
+    const pkg = activePackages.find(p=>p.id===selectedPackageId);
+    if (!pkg) return;
+    const total = Number(resolvePackagePrice(pkg, selectedRoomTypeId, packageGuestCount).price);
+    setFormData(prev=>{
+      const duration = Number(prev.nights)||pkg.nights||1;
+      const patch = buildPackagePricingPatch(total, duration);
+      const discountType = (prev.discountType||"none") as DiscountType;
+      return {...prev,...patch,specialRateReason:prev.specialRateReason,discountType,discountValue:prev.discountValue,
+        ...(discountType!=="none"?calculateTotals(patch.baseRatePerNight,discountType,prev.discountValue||"0",duration):{})};
+    });
+  }, [packageGuestCount, open, isEditing, selectedPackageId, activePackages, selectedRoomTypeId]);
+
   const handleRoomTypeChange = (roomTypeId: string) => {
     setSelectedRoomTypeId(roomTypeId);
     // Si hay un paquete activo, recalcular precio para el nuevo tipo de habitación
     if (selectedPackageId && activePackages) {
       const pkg = activePackages.find(p => p.id === selectedPackageId);
       if (pkg) {
-        const roomPrice = pkg.roomPrices?.find((rp: any) => rp.roomTypeId === roomTypeId);
-        const totalPrice = parseFloat(roomPrice ? roomPrice.price : pkg.basePrice);
+        const totalPrice = Number(resolvePackagePrice(pkg, roomTypeId, packageGuestCount).price);
         const nights = Number(formData.nights) || pkg.nights || 1;
         const ratePerNight = (totalPrice / nights).toFixed(2);
         setFormData({
@@ -730,8 +750,7 @@ export function ReservationFormDialog({
     if (value && field === "checkInDate" && !isEditing && selectedPackageId && selectedPackageId !== "__none__") {
       const pkg = activePackages.find((p: any) => p.id === selectedPackageId);
       if (pkg) {
-        const roomPrice = pkg.roomPrices?.find((rp: any) => rp.roomTypeId === selectedRoomTypeId);
-        const effectiveBasePrice = roomPrice ? roomPrice.price : pkg.basePrice;
+        const effectiveBasePrice = resolvePackagePrice(pkg, selectedRoomTypeId, packageGuestCount).price;
         const nights = pkg.nights || 1;
         const totalPrice = parseFloat(effectiveBasePrice);
         const ratePerNight = (totalPrice / nights).toFixed(2);
@@ -971,7 +990,7 @@ export function ReservationFormDialog({
       guestId: finalGuestId,
       bedTypeId: formData.bedTypeId || null,
       nights: Number(formData.nights),
-      numberOfGuests: Number(formData.numberOfGuests),
+      numberOfGuests: packageGuestCount,
       baseRatePerNight: String(formData.baseRatePerNight || "0"),
       finalRatePerNight: String(formData.finalRatePerNight || "0"),
       // La tarifa ya viene en su valor final tal como la cargó recepción —
@@ -1212,12 +1231,12 @@ export function ReservationFormDialog({
                         setSelectedRoomTypeId(value);
                         const pkg = activePackages.find(p => p.id === selectedPackageId);
                         setFormData(prev => {
-                          const roomPrice = pkg?.roomPrices?.find(rp => rp.roomTypeId === value);
+                          const price = pkg ? resolvePackagePrice(pkg, value, packageGuestCount).price : "0";
                           return {
                             ...prev,
                             originalRoomTypeId: value,
                             ...(pkg && reservation?.pricingScheme !== "nightly_v1"
-                              ? buildPackagePricingPatch(Number(roomPrice ? roomPrice.price : pkg.basePrice), Number(prev.nights) || pkg.nights || 1)
+                              ? buildPackagePricingPatch(Number(price), Number(prev.nights) || pkg.nights || 1)
                               : {}),
                           };
                         });
@@ -1479,8 +1498,7 @@ export function ReservationFormDialog({
                     const pkg = activePackages.find(p => p.id === val);
                     if (pkg) {
                       // Buscar precio específico para el tipo de habitación seleccionado
-                      const roomPrice = pkg.roomPrices?.find((rp: any) => rp.roomTypeId === selectedRoomTypeId);
-                      const effectiveBasePrice = roomPrice ? roomPrice.price : pkg.basePrice;
+                      const effectiveBasePrice = resolvePackagePrice(pkg, selectedRoomTypeId, packageGuestCount).price;
                       if (isEditing) {
                         // En edición: solo actualiza precio y notas, NO cambia fechas
                         const currentNights = Number(formData.nights) || 1;
@@ -1534,7 +1552,7 @@ export function ReservationFormDialog({
                   <SelectItem value="__none__">Sin paquete</SelectItem>
                   {activePackages.filter(pkg => pkg.id).map(pkg => (
                     <SelectItem key={pkg.id} value={pkg.id}>
-                      {pkg.name} — ${pkg.basePrice} ({pkg.nights} noche{pkg.nights !== 1 ? "s" : ""})
+                      {pkg.name} — ${resolvePackagePrice(pkg, selectedRoomTypeId, packageGuestCount).price} ({packageGuestCount} persona{packageGuestCount !== 1 ? "s" : ""} · {pkg.nights} noche{pkg.nights !== 1 ? "s" : ""})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1548,8 +1566,9 @@ export function ReservationFormDialog({
               {selectedPackageId && (() => {
                 const pkg = activePackages.find(p => p.id === selectedPackageId);
                 if (!pkg) return null;
-                const roomPrice = pkg.roomPrices?.find((rp: any) => rp.roomTypeId === selectedRoomTypeId);
-                const effectivePrice = roomPrice ? roomPrice.price : pkg.basePrice;
+                const resolved = resolvePackagePrice(pkg, selectedRoomTypeId, packageGuestCount);
+                const roomPrice = resolved.roomPrice;
+                const effectivePrice = isEditing ? formData.totalRoomAmount : resolved.price;
                 return (
                   <div className="flex items-center gap-2 rounded-md border border-green-200 bg-green-50 dark:bg-green-950/30 dark:border-green-800 px-3 py-2">
                     <Gift className="h-4 w-4 text-green-600 dark:text-green-400 flex-shrink-0" />
@@ -1557,7 +1576,7 @@ export function ReservationFormDialog({
                       <span className="text-xs font-semibold text-green-800 dark:text-green-300">{pkg.name}</span>
                       <span className="text-xs text-green-700 dark:text-green-400 ml-1">· {pkg.nights} noche{pkg.nights !== 1 ? "s" : ""}</span>
                       {roomPrice && (
-                        <span className="text-xs text-green-600 dark:text-green-500 ml-1">· precio por categoría</span>
+                        <span className="text-xs text-green-600 dark:text-green-500 ml-1">· {isEditing ? "importe guardado" : resolved.source === "occupancy" ? `${packageGuestCount} persona${packageGuestCount!==1?"s":""}` : "precio general de categoría"}</span>
                       )}
                     </div>
                     <span className="text-sm font-bold text-green-800 dark:text-green-300 whitespace-nowrap">
@@ -1624,7 +1643,7 @@ export function ReservationFormDialog({
                   id="guests"
                   type="number"
                   min={1}
-                  value={formData.numberOfGuests}
+                  value={packageGuestCount}
                   onChange={(e) => {
                     const numGuests = parseInt(e.target.value) || 1;
                     const plan = ratePlans?.find(p => p.id === formData.ratePlanId);

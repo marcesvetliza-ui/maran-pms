@@ -804,6 +804,8 @@ export function createSequenceWithoutRerunNotice(sequenceName: string): string {
  * avoiding notices, that means an existing column cannot prevent later
  * columns in the same historical multi-column migration from being added.
  */
+export const PACKAGE_OCCUPANCY_PRICES_DDL = addColumnWithoutRerunNotice("package_room_prices", "occupancy_prices", "jsonb NOT NULL DEFAULT '{}'::jsonb");
+
 export function incrementalDdlWithoutRerunNotice(ddl: string): string {
   const tableMatch = ddl.match(/^\s*CREATE\s+TABLE\s+([^\s(]+)/i);
   if (tableMatch) {
@@ -2513,6 +2515,10 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
         extra_amount decimal(12,2) DEFAULT 0
       )
     `)))
+  );
+
+  await withTimeout("package_room_prices.occupancy_prices", T, () =>
+    db.execute(sql.raw(PACKAGE_OCCUPANCY_PRICES_DDL))
   );
 
   await withTimeout("preventive_tasks (create)", T, () =>
