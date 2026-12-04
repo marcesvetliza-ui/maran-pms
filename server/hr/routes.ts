@@ -12,6 +12,7 @@ import { db, withDatabaseTransaction } from "../db";
 import { hasPermission } from "../permissions";
 import { hrBackupStatus, runHrBackupNow } from "./backup";
 import { registerHrMonthly } from "./monthly";
+import { registerHrAttachments } from "./attachments";
 import { registerHrOperations, registerClockIngest } from "./operations";
 import { registerHrPlanning, registerHrPlanningPreview, validateVacationNote } from "./planning";
 
@@ -224,8 +225,8 @@ function csvField(value: string | null | undefined) {
 export function registerHrRoutes(app: Express) {
   const base = "/api/hr";
   registerClockIngest(app);
-  const route = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS, action: Parameters<typeof handler>[0]) =>
-    app[method](base + path, requirePermission(HR_ACCESS[permission]), handler(action));
+  const route = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS, action: Parameters<typeof handler>[0], ...middleware: RequestHandler[]) =>
+    app[method](base + path, requirePermission(HR_ACCESS[permission]), ...middleware, handler(action));
   app.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, requireAuth, requirePermission(HR_ACCESS.view));
 
   route("get", "/backup-status", "view", async (_ctx, _req, res) => { res.json(hrBackupStatus()); });
@@ -247,6 +248,7 @@ export function registerHrRoutes(app: Express) {
   registerHrOperations(route);
   registerHrPlanning(route);
   registerHrMonthly(route);
+  registerHrAttachments(route);
 
   route("get", "/employees", "view", async (ctx, req, res) => { res.json(await listEmployees(ctx, req.query)); });
   route("get", "/employees/:id", "view", async (ctx, req, res) => { res.json(await detail(ctx, uuid(req.params.id))); });

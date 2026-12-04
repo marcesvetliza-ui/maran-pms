@@ -5,6 +5,7 @@ import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
 import { HrVacations, HrCompensation } from "@/components/hr-planning";
 import { HrMonthly } from "@/components/hr-monthly";
+import { HrAttachments } from "@/components/hr-attachments";
 import { HrDashboard, HrAttendance, EmployeeContracts } from "@/components/hr-operations";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -211,7 +212,7 @@ function Notes({ person, permissions, directory, save, busy }: {
 
 function Documents({ person, edit, save, busy }: { person: Detail; edit: boolean; save: Save; busy: boolean }) {
   return <div className="grid gap-3">
-    <p className="text-sm text-muted-foreground">Registrá la presentación y el vencimiento. La carga de archivos está deshabilitada.</p>
+    <p className="text-sm text-muted-foreground">Registrá la presentación y el vencimiento. Podés agregar archivos opcionales en esta misma pestaña.</p>
     {!person.documents.length && <p className="text-sm">No hay requisitos visibles para este legajo.</p>}
     {person.documents.map(item => <details key={item.id} open={item.applicable} className="rounded-md border p-3">
       <summary className="cursor-pointer text-sm font-medium">{item.data.name} · {item.applicable ? item.status : "Histórico"}{item.data.confidential ? " · Confidencial" : ""}</summary>
@@ -428,7 +429,12 @@ export default function HrPage() {
               </div>}
           </TabsContent>
           <TabsContent value="notes"><Notes person={record} directory={directory.data} permissions={permissions} save={save} busy={busy} /></TabsContent>
-          <TabsContent value="docs"><Documents person={record} edit={permissions.edit} save={save} busy={busy} /></TabsContent>
+          <TabsContent value="docs" className="grid gap-3"><Documents person={record} edit={permissions.edit} save={save} busy={busy} />
+            <HrAttachments employeeId={record.id} edit={permissions.edit} confidential={can("confidential")} busy={busy} targets={[
+              ...record.documents.flatMap(doc => doc.history.map(row => ({id:row.id,kind:"submission" as const,label:doc.data.name+" · "+displayDate(row.data.presentedOn),confidential:doc.data.confidential}))),
+              ...record.notes.map(note => ({id:note.id,kind:"note" as const,label:note.data.type+" · "+displayDate(note.data.startOn),confidential:note.data.confidential})),
+            ]}/>
+          </TabsContent>
           <TabsContent value="history"><History person={record} directory={directory.data} /></TabsContent>
           <TabsContent value="links"><Links person={record} directory={directory.data} edit={permissions.edit && can("global")} save={save} busy={busy} /></TabsContent>
         </Tabs>

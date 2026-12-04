@@ -8,7 +8,7 @@ Al entrar a Operaciones → Recursos Humanos se abre **Resumen del día**. Se pu
 
 Los nombres abren el legajo mediante navegación interna. Un contrato futuro puede registrarse en la pestaña Contratos del legajo, editarse con control de versión y desactivarse conservando el registro y la auditoría. El vencimiento sólo avisa: no ejecuta una baja del colaborador. El alta del contrato no modifica las fechas laborales existentes del legajo.
 
-Las novedades del resumen tienen estado registrado o aprobado y un período que incluye la fecha elegida. Las solicitudes pendientes no se presentan como ausencias autorizadas. Sin fecha final, la novedad corresponde únicamente al día de inicio. La información confidencial se oculta a quien no tenga permiso; una ausencia confidencial aprobada puede aparecer como **Ausencia autorizada**, sin descripción, certificado ni motivo médico. Los seguimientos pendientes se consultan en Pendientes. Los adjuntos continúan deshabilitados.
+Las novedades del resumen tienen estado registrado o aprobado y un período que incluye la fecha elegida. Las solicitudes pendientes no se presentan como ausencias autorizadas. Sin fecha final, la novedad corresponde únicamente al día de inicio. La información confidencial se oculta a quien no tenga permiso; una ausencia confidencial aprobada puede aparecer como **Ausencia autorizada**, sin descripción, certificado ni motivo médico. Los seguimientos pendientes se consultan en Pendientes. Los adjuntos se incorporan en Xenia con acceso protegido; ver [Adjuntos de legajos](rrhh-adjuntos-xenia.md).
 
 ## Presencia y tiempo
 
