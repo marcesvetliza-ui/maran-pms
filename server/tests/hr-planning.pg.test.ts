@@ -570,7 +570,7 @@ describe.skipIf(!enabled)(
       )!;
       const file = await readFile(path.join(directory, name)),
         snapshot = backup.decryptHrBackup(file, key);
-      expect(snapshot.version).toBe(4);
+      expect(snapshot.version).toBe(5);
       for (const name of [
         "vacation_accounts",
         "pay_scales",
@@ -579,7 +579,7 @@ describe.skipIf(!enabled)(
         expect(
           snapshot.snapshot.tables.find((t) => t.name === name)?.rows.length,
         ).toBeGreaterThan(0);
-      expect((await backup.verifyHrBackup(file, key)).tables).toBe(19);
+      expect((await backup.verifyHrBackup(file, key)).tables).toBe(21);
       const older = JSON.parse(JSON.stringify(snapshot));
       older.version = 2;
       older.snapshot.tables = older.snapshot.tables.filter(
@@ -588,6 +588,7 @@ describe.skipIf(!enabled)(
             "monthly_checks",
             "monthly_reports",
             "monthly_dispatches",
+                "attachments", "attachment_contents",
             "vacation_accounts",
             "pay_scales",
             "employee_compensation",
