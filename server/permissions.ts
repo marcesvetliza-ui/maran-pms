@@ -1,4 +1,5 @@
 import { HR_ACCESS } from "@shared/hr";
+import { HANDOVER_PERMISSION } from "@shared/receptionHandover";
 import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
 import { HR_MANAGER_ROLE, SYSTEM_ROLE_LABELS } from '@shared/user-roles';
 import { PURCHASE_INVOICE_EDIT_ALL_PERMISSION, PURCHASE_INVOICE_STOCK_PERMISSION } from "@shared/purchase-invoice-edit";
@@ -218,6 +219,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   ...Object.fromEntries(Object.entries(CHANNEX_ROLE_DEFAULTS).map(([key, roles]) => [`api:ota:${key}`, [...roles]])),
   "api:manuals:restricted": ["admin"],
   "api:hospitality:campaigns": ["admin", "manager", "jefe_recepcion", "comercial", "reception"],
+  [HANDOVER_PERMISSION]: ["admin", "manager", "jefe_recepcion", "reception", "comercial", "responsable_area"],
   "api:reviews:manage": ["admin", "manager", "ama_de_llaves", "reception", "responsable_area", "jefe_recepcion", "comercial", "resp_administracion"],
   "api:reviews:sector:spa": ["spa"],
   "api:reviews:sector:events": ["events"],
@@ -498,6 +500,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "api:reports:export-excel": { label: "Exportar informe a Excel", section: "API — Reportes" },
 
   "api:hospitality:campaigns": {label:"Fechas especiales: contactos, mensajes y envíos",section:"API — Hospitalidad"},
+  [HANDOVER_PERMISSION]: {label:"Pase de turno de Recepción: pendientes, responsables y constancia de recepción",section:"API — Hospitalidad"},
   "api:reviews:manage": {label:"Reseñas: cargar opiniones, dar seguimiento y reenviar encuestas",section:"API — Reseñas"},
   "api:reviews:sector:spa": {label:"Reseñas: bandeja y seguimiento del SPA",section:"API — Reseñas"},
   "api:reviews:sector:events": {label:"Reseñas: bandeja y seguimiento de Eventos",section:"API — Reseñas"},
