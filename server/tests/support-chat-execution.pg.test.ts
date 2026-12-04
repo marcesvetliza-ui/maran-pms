@@ -98,4 +98,21 @@ suite("technical execution records in the conversational service", () => {
     expect(current.execution).toBeUndefined();
     expect(investigateWithCodex).not.toHaveBeenCalled();
   });
+
+  it("persists a failed provider reply with known usage and a safe reason without creating a diagnosis", async () => {
+    const observed = {...model,providerTurns:1,inputTokens:4500,cachedInputTokens:1000,outputTokens:2500};
+    vi.mocked(investigateWithCodex).mockRejectedValueOnce(Object.assign(Error('provider-private'),{
+      code:'codex_protocol',tokens:7000,calls:0,semanticAudits:0,usageIncomplete:false,investigator:observed,
+      investigation:{phase:'research',rounds:1,tokens:7000,calls:0},
+      providerFailure:{reason:'output_limit',status:'incomplete',incompleteReason:'max_output_tokens',usage:{input:4500,output:2500,cachedInput:1000},model:'gpt-5.3-codex',message:'provider-private'},
+      stages:[{stage:'research',outcome:'failed',tokens:7000,totalTokens:7000,elapsedMs:20}],
+    }));
+    const current=await run();
+    expect(current.status).toBe('failed');expect(current.report).toBeNull();
+    expect(current.execution).toMatchObject({outcome:'failed',failureCode:'codex_protocol',tokens:7000,usageIncomplete:false,providerFailure:{reason:'output_limit',status:'incomplete'}});
+    expect(current.investigator).toEqual(observed);
+    const stored=(await root.query(`SELECT data FROM ${schema}.support_cases WHERE id=$1`,[current.id])).rows[0].data;
+    expect(stored.execution).toEqual(current.execution);expect(JSON.stringify(stored)).not.toContain('provider-private');
+    await request('/cases');await service.tick();expect(investigateWithCodex).toHaveBeenCalledTimes(1);
+  });
 });

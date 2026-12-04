@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {providerFailureSchema} from './programming-support-provider';
 
 export const researchClosureLabels={
   tool_limit:'Se cerraron las lecturas por el límite de consultas de código.',
@@ -69,6 +70,7 @@ const executionSchema=z.object({
   outcome:z.enum(['complete','incomplete','failed','clarification']),
   partialReason:z.enum(Object.keys(executionReasonLabels) as [keyof typeof executionReasonLabels,...(keyof typeof executionReasonLabels)[]]).optional().catch(undefined),
   failureCode:z.enum(failureCodes).optional().catch(undefined),
+  providerFailure:providerFailureSchema.optional().catch(undefined),
   auditReason:auditReasonSchema.optional().catch(undefined),
   auditSchemaIssues:z.array(auditSchemaIssue).max(4).optional().catch(undefined),
   usageIncomplete:z.boolean().optional().catch(undefined),

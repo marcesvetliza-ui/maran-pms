@@ -64,3 +64,21 @@ it('previews the actual serialized request and history without calling the provi
  await session.run('read result',schema,signal);
  expect(second).toBe(JSON.stringify(create.mock.calls[1][0]).length);
 });
+
+it.each([
+ [{...completed(),status:'incomplete',incomplete_details:{reason:'content_filter'}},'content_filter'],
+ [{...completed(),status:'incomplete',incomplete_details:{reason:'private-provider-reason'}},'incomplete'],
+ [{...completed(),status:'failed'},'response_failed'],
+ [{...completed(),output_text:''},'empty_output'],
+ [{...completed(),usage:null},'missing_usage'],
+ [{...completed(),usage:{input_tokens:1,output_tokens:2,input_tokens_details:{cached_tokens:3}}},'invalid_usage'],
+ [{...completed(),model:''},'missing_model'],
+])('classifies a rejected Responses reply without copying provider prose',async(response,reason)=>{
+ const f=setup(response);
+ const error=await f.transport.session().run('synthetic case',{},new AbortController().signal).catch(error=>error);
+ expect(error).toMatchObject({code:'codex_protocol',providerFailure:{reason}});
+ expect(JSON.stringify(error.providerFailure)).not.toContain('private-provider-reason');
+ if(reason==='invalid_usage'||reason==='missing_usage')expect(error.providerFailure.usage).toBeUndefined();
+ else expect(error.providerFailure.usage).toEqual({input:120,output:30,cachedInput:20});
+ expect(f.create).toHaveBeenCalledTimes(1);
+});

@@ -11,7 +11,7 @@ it('does not present incomplete provider usage as proof of zero cost',()=>{
 it('identifies the requested model while explicitly leaving the effective model unverified',()=>{
  render(<SupportExecutionDetails ticket={{...base,investigator:{engine:'codex',requestedModel:'synthetic-test-model',effectiveModel:null,providerTurns:1,inputTokens:0,cachedInputTokens:0,outputTokens:0}} as any}/>);
  expect(screen.getByText(/modelo solicitado: synthetic-test-model/)).toBeInTheDocument();
- expect(screen.getByText(/El proveedor no informó la identificación del modelo efectivo/)).toBeInTheDocument();
+ expect(screen.getByText(/El registro no incluye la identificación del modelo efectivo/)).toBeInTheDocument();
 });
 it('shows the effective model reported by Responses',()=>{
  render(<SupportExecutionDetails ticket={{...base,investigator:{engine:'codex',requestedModel:'requested-model',effectiveModel:'reported-model',providerTurns:3,inputTokens:100,cachedInputTokens:0,outputTokens:20}} as any}/>);
@@ -42,4 +42,18 @@ it('shows only a recorded validation code and never arbitrary provider text',()=
  view.rerender(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,stages:[{...stage,validationCode:'provider-private-text'}]}} as any}/>);
  expect(screen.queryByText(/provider-private-text/)).not.toBeInTheDocument();
  expect(screen.queryByText(/Una cita incluyó/)).not.toBeInTheDocument();
+});
+
+it('shows a recorded provider output limit with known consumption',()=>{
+ render(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,failureCode:'codex_protocol',tokens:7000,usageIncomplete:false,providerFailure:{reason:'output_limit',status:'incomplete',incompleteReason:'max_output_tokens'}}} as any}/>);
+ expect(screen.getByText(/alcanzó el límite de salida antes de completarse/)).toBeInTheDocument();
+ expect(screen.getByText(/Tokens consumidos: 7000/)).toBeInTheDocument();
+ expect(screen.queryByText(/no demuestra costo cero/)).not.toBeInTheDocument();
+});
+
+it('leaves a historical generic protocol failure unexplained rather than guessing an output limit',()=>{
+ render(<SupportExecutionDetails ticket={{...base,execution:{...base.execution,failureCode:'codex_protocol',usageIncomplete:true}} as any}/>);
+ expect(screen.getByText(/Este intento no guardó el motivo específico/)).toBeInTheDocument();
+ expect(screen.queryByText(/alcanzó el límite de salida/)).not.toBeInTheDocument();
+ expect(screen.getByText(/El registro de este intento no contiene el consumo completo/)).toBeInTheDocument();
 });

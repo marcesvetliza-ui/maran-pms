@@ -403,6 +403,7 @@ export async function createService(
             revision:config.version,finishedAt:new Date().toISOString(),outcome:'failed',
             tokens:metrics?.tokens,calls:metrics?.calls,failureCode:failure.code,
             usageIncomplete:(error as {usageIncomplete?:unknown})?.usageIncomplete===true,
+            providerFailure:(error as {providerFailure?:unknown})?.providerFailure,
             semanticAudits:(error as {semanticAudits?:unknown})?.semanticAudits,
             auditReason:auditFailureReason(error),auditSchemaIssues:auditSchemaFailureDetails(error),
             stages:(error as {stages?:unknown})?.stages,
