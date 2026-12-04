@@ -1,3 +1,4 @@
+import { loadHousekeepingBlockConflicts } from "@/lib/housekeeping-block-conflicts";
 import {useRoomStatusCorrection} from "@/components/use-room-status-correction";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect } from "react";
@@ -679,13 +680,13 @@ export default function MaintenancePage() {
     | null
   >(null);
 
-  // Bloqueo de piso: conflictos agrupados por habitación (a diferencia del
-  // flujo de una sola habitación, acá "confirmar" NO fuerza el bloqueo sobre
-  // las habitaciones con conflicto — las saltea y bloquea solo el resto.
+  // Always review known conflicts and failed checks before scheduling floors.
+  // The operator can keep reservations and schedule all blocks, or skip them.
   type FloorRoomConflict = { room: Room; conflicts: ConflictRes[] };
   const [floorConflicts, setFloorConflicts] = useState<FloorRoomConflict[]>([]);
+  const [floorCheckFailures, setFloorCheckFailures] = useState<Room[]>([]);
   const [pendingFloorBlock, setPendingFloorBlock] = useState<
-    { rooms: Room[]; orderData: WorkOrderFormValues; blockFrom: string; blockTo: string } | null
+    { rooms: Room[]; cleanRooms: Room[]; orderData: WorkOrderFormValues; blockFrom: string; blockTo: string } | null
   >(null);
 
   const { data: dashboardStats, isLoading: isLoadingStats } = useQuery<DashboardStats>({
@@ -1016,35 +1017,30 @@ export default function MaintenancePage() {
     }
   };
 
-  // Helper: check conflicts for every room of a floor, then either proceed
-  // for all of them or show a warning listing which ones have a reserva
-  // activa — confirming skips those rooms rather than blocking them anyway.
+  // A failed/invalid response is unknown, never an empty reservation list.
+  // Keep scheduling possible through an explicit warning instead of silently
+  // proceeding or introducing a mandatory relocation before planning the work.
   const checkFloorConflictsAndProceed = async (
     rooms: Room[],
     orderData: WorkOrderFormValues,
     from: string,
     to: string,
   ) => {
-    try {
-      const perRoom = await Promise.all(rooms.map(async (room) => {
-        const res = await fetch(
-          `/api/maintenance/blocks/check-conflicts?roomId=${encodeURIComponent(room.id)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-          { credentials: "include" }
-        );
-        const conflicts: ConflictRes[] = res.ok ? await res.json() : [];
-        return { room, conflicts: Array.isArray(conflicts) ? conflicts : [] };
-      }));
-      const withConflicts = perRoom.filter((r) => r.conflicts.length > 0);
-      if (withConflicts.length > 0) {
-        const cleanRooms = perRoom.filter((r) => r.conflicts.length === 0).map((r) => r.room);
-        setFloorConflicts(withConflicts);
-        setPendingFloorBlock({ rooms: cleanRooms, orderData, blockFrom: from, blockTo: to });
-      } else {
-        createFloorBlockMutation.mutate({ rooms, orderData, blockFrom: from, blockTo: to });
-      }
-    } catch {
-      // Si falla la verificación, se procede igual que en el flujo de una
-      // sola habitación — no bloquear la carga por un error de consulta.
+    const checks = await Promise.allSettled(rooms.map(room =>
+      loadHousekeepingBlockConflicts(room.id, from, to)
+    ));
+    const conflicts: FloorRoomConflict[] = [], cleanRooms: Room[] = [], failures: Room[] = [];
+    checks.forEach((check, index) => {
+      const room = rooms[index];
+      if (check.status === "rejected") failures.push(room);
+      else if (check.value.length) conflicts.push({ room, conflicts: check.value });
+      else cleanRooms.push(room);
+    });
+    if (conflicts.length || failures.length) {
+      setFloorConflicts(conflicts);
+      setFloorCheckFailures(failures);
+      setPendingFloorBlock({ rooms, cleanRooms, orderData, blockFrom: from, blockTo: to });
+    } else {
       createFloorBlockMutation.mutate({ rooms, orderData, blockFrom: from, blockTo: to });
     }
   };
@@ -2232,18 +2228,18 @@ export default function MaintenancePage() {
       </Dialog>
 
       <Dialog
-        open={floorConflicts.length > 0}
-        onOpenChange={(open) => { if (!open) { setFloorConflicts([]); setPendingFloorBlock(null); } }}
+        open={floorConflicts.length > 0 || floorCheckFailures.length > 0}
+        onOpenChange={(open) => { if (!open) { setFloorConflicts([]); setFloorCheckFailures([]); setPendingFloorBlock(null); } }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
               <AlertTriangle className="h-5 w-5" />
-              {floorConflicts.length} habitacion{floorConflicts.length === 1 ? "" : "es"} con reserva activa
+              {floorConflicts.length ? `${floorConflicts.length} ${floorConflicts.length === 1 ? "habitación" : "habitaciones"} con reserva activa` : "No se pudieron comprobar las reservas"}
             </DialogTitle>
             <DialogDescription>
-              Estas habitaciones tienen reservas que se superponen con el período de bloqueo.
-              Podés bloquear las demás habitaciones seleccionadas salteando estas, o cancelar para revisar primero.
+              Revisá las habitaciones antes de confirmar. Las reservas se conservan: podés programar todos los bloqueos y reubicar después,
+              bloquear sólo las habitaciones comprobadas sin reservas, o cancelar.
             </DialogDescription>
           </DialogHeader>
           <div className="rounded-lg border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/30 divide-y divide-orange-100 dark:divide-orange-900 max-h-64 overflow-y-auto">
@@ -2258,31 +2254,44 @@ export default function MaintenancePage() {
               </div>
             ))}
           </div>
-          {pendingFloorBlock && pendingFloorBlock.rooms.length === 0 && (
+          {floorCheckFailures.length > 0 && <div role="alert" className="rounded-lg border border-orange-300 p-3 text-sm">
+            <p className="font-medium">No se pudieron consultar estas habitaciones. No se puede afirmar que estén libres:</p>
+            <p>{floorCheckFailures.map(room => `Hab. ${room.roomNumber} · Piso ${room.floor}`).join(", ")}</p>
+          </div>}
+          {pendingFloorBlock && pendingFloorBlock.cleanRooms.length === 0 && (
             <p className="text-xs text-destructive">
-              Todas las habitaciones seleccionadas tienen conflicto — no queda ninguna para bloquear.
+              No hay habitaciones comprobadas sin reservas. Podés programar todos los bloqueos conservando las reservas, o revisar primero.
             </p>
           )}
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="gap-2 sm:flex-wrap sm:space-x-0">
             <Button
               variant="outline"
-              onClick={() => { setFloorConflicts([]); setPendingFloorBlock(null); }}
+              onClick={() => { setFloorConflicts([]); setFloorCheckFailures([]); setPendingFloorBlock(null); }}
               data-testid="button-floor-conflict-cancel"
             >
               Cancelar
             </Button>
             <Button
               variant="destructive"
-              disabled={!pendingFloorBlock || pendingFloorBlock.rooms.length === 0}
+              disabled={!pendingFloorBlock || pendingFloorBlock.cleanRooms.length === 0}
               onClick={() => {
                 if (!pendingFloorBlock) return;
-                createFloorBlockMutation.mutate(pendingFloorBlock);
+                createFloorBlockMutation.mutate({ ...pendingFloorBlock, rooms: pendingFloorBlock.cleanRooms });
                 setFloorConflicts([]);
+                setFloorCheckFailures([]);
                 setPendingFloorBlock(null);
               }}
               data-testid="button-floor-conflict-confirm"
             >
-              Bloquear habitaciones sin conflicto ({pendingFloorBlock?.rooms.length ?? 0})
+              Bloquear sólo sin reservas ({pendingFloorBlock?.cleanRooms.length ?? 0})
+            </Button>
+            <Button type="button" disabled={!pendingFloorBlock || createFloorBlockMutation.isPending}
+              onClick={() => {
+                if (!pendingFloorBlock) return;
+                createFloorBlockMutation.mutate(pendingFloorBlock);
+                setFloorConflicts([]); setFloorCheckFailures([]); setPendingFloorBlock(null);
+              }} data-testid="button-floor-conflict-schedule-all">
+              Programar todos ({pendingFloorBlock?.rooms.length ?? 0})
             </Button>
           </DialogFooter>
         </DialogContent>
