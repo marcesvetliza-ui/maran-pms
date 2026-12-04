@@ -1,6 +1,7 @@
 import { InclusionTemplateEditor } from "@/components/inclusion-rules-editor";
 import { useState, useEffect } from "react";
 import { fmtMoney } from "@/lib/utils";
+import { packageRoomPriceInput, packageOccupancyPricesInput } from "@shared/packagePricing";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Package,
@@ -51,7 +52,19 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest, parseApiError } from "@/lib/queryClient";
 import type { PackageWithDetails, RoomType, PackageStatus, PackageItemType } from "@shared/schema";
 
-type RoomPriceRow = { roomTypeId: string; extraAmount: string };
+type RoomPriceRow = {
+  id?: string;
+  roomTypeId: string;
+  extraAmount: string;
+  occupancyPrices: Record<string, string>;
+};
+const roomDraft = (pkg: PackageWithDetails, rp: PackageWithDetails["roomPrices"][number]): RoomPriceRow => ({
+  id: rp.id,
+  roomTypeId: rp.roomTypeId,
+  // Preserve the saved total, including legacy rows with an inconsistent extra.
+  extraAmount: String(Number(rp.price) - Number(pkg.basePrice)),
+  occupancyPrices: { ...(rp.occupancyPrices ?? {}) },
+});
 
 function decimalForApi(value: string | number | null | undefined): string | null {
   if (value === null || value === undefined || value === "") return null;
@@ -80,7 +93,7 @@ const itemTypeLabels: Record<PackageItemType, string> = {
   other: "Otro",
 };
 
-function PackageFormDialog({
+export function PackageFormDialog({
   pkg,
   open,
   onOpenChange,
@@ -103,11 +116,11 @@ function PackageFormDialog({
   const [validUntil, setValidUntil] = useState(pkg?.validUntil || "");
   const [status, setStatus] = useState<PackageStatus>(pkg?.status || "active");
   const [terms, setTerms] = useState(pkg?.terms || "");
-  const [items, setItems] = useState<{ itemType: PackageItemType; description: string; quantity: number }[]>(
-    pkg?.items?.map(i => ({ itemType: i.itemType, description: i.description, quantity: i.quantity })) || []
+  const [items, setItems] = useState<{ id?:string; itemType: PackageItemType; description: string; quantity: number; unitValue?:string|null }[]>(
+    pkg?.items?.map(i => ({ id:i.id,itemType: i.itemType, description: i.description, quantity: i.quantity,unitValue:i.unitValue })) || []
   );
   const [roomPrices, setRoomPrices] = useState<RoomPriceRow[]>(
-    pkg?.roomPrices?.map(rp => ({ roomTypeId: rp.roomTypeId, extraAmount: rp.extraAmount ?? "0" })) || []
+    pkg?.roomPrices?.map(rp => roomDraft(pkg, rp)) || []
   );
 
   useEffect(() => {
@@ -121,8 +134,8 @@ function PackageFormDialog({
       setValidUntil(pkg?.validUntil || "");
       setStatus(pkg?.status || "active");
       setTerms(pkg?.terms || "");
-      setItems(pkg?.items?.map(i => ({ itemType: i.itemType, description: i.description, quantity: i.quantity })) || []);
-      setRoomPrices(pkg?.roomPrices?.map(rp => ({ roomTypeId: rp.roomTypeId, extraAmount: rp.extraAmount ?? "0" })) || []);
+      setItems(pkg?.items?.map(i => ({ id:i.id,itemType: i.itemType, description: i.description, quantity: i.quantity,unitValue:i.unitValue })) || []);
+      setRoomPrices(pkg?.roomPrices?.map(rp => roomDraft(pkg, rp)) || []);
     }
   }, [open, pkg?.id]);
 
@@ -141,20 +154,10 @@ function PackageFormDialog({
         validUntil: validUntil || null,
         status,
         terms,
+        items: items.map(({id,...item}) => isEditing ? {id,...item} : item),
+        roomPrices: priceRowsForSave(),
       });
       const newPkg = await res.json();
-      for (const item of items) {
-        await apiRequest("POST", `/api/packages/${newPkg.id}/items`, item);
-      }
-      for (const rp of roomPrices.filter(r => r.roomTypeId)) {
-        const extra = parseFloat(rp.extraAmount || "0") || 0;
-        const total = (parseFloat(basePrice) || 0) + extra;
-        await apiRequest("POST", `/api/packages/${newPkg.id}/room-prices`, {
-          roomTypeId: rp.roomTypeId,
-          price: fmtMoney(total),
-          extraAmount: fmtMoney(extra),
-        });
-      }
       return newPkg;
     },
     onSuccess: () => {
@@ -181,25 +184,10 @@ function PackageFormDialog({
         validUntil: validUntil || null,
         status,
         terms,
+        items: items.map(({id,...item}) => isEditing ? {id,...item} : item),
+        roomPrices: priceRowsForSave(),
       });
-      for (const existingItem of pkg!.items) {
-        await apiRequest("DELETE", `/api/package-items/${existingItem.id}`);
-      }
-      for (const item of items) {
-        await apiRequest("POST", `/api/packages/${pkg!.id}/items`, item);
-      }
-      for (const existingRp of pkg!.roomPrices) {
-        await apiRequest("DELETE", `/api/package-room-prices/${existingRp.id}`);
-      }
-      for (const rp of roomPrices.filter(r => r.roomTypeId)) {
-        const extra = parseFloat(rp.extraAmount || "0") || 0;
-        const total = (parseFloat(basePrice) || 0) + extra;
-        await apiRequest("POST", `/api/packages/${pkg!.id}/room-prices`, {
-          roomTypeId: rp.roomTypeId,
-          price: fmtMoney(total),
-          extraAmount: fmtMoney(extra),
-        });
-      }
+
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/packages"] });
@@ -212,6 +200,12 @@ function PackageFormDialog({
     },
   });
 
+  const priceRowsForSave = () => roomPrices.map(rp => packageRoomPriceInput.parse({
+    ...(isEditing && rp.id ? {id:rp.id} : {}),roomTypeId:rp.roomTypeId,
+    price:Number(basePrice||0)+Number(rp.extraAmount||0),extraAmount:rp.extraAmount||"0",
+    occupancyPrices:packageOccupancyPricesInput.parse(rp.occupancyPrices),
+  }));
+
   const handleSubmit = () => {
     if (!name || !basePrice) {
       toast({ title: "Nombre y precio base son requeridos", variant: "destructive" });
@@ -222,6 +216,9 @@ function PackageFormDialog({
       toast({ title: "Seleccioná el tipo de habitación en cada fila", variant: "destructive" });
       return;
     }
+    try { priceRowsForSave(); } catch {
+      toast({title:"Revisá los precios del paquete",description:"Los importes deben ser válidos. Dejá vacías las ocupaciones que usen el precio general.",variant:"destructive"});return;
+    }
     if (isEditing) {
       updateMutation.mutate();
     } else {
@@ -229,8 +226,8 @@ function PackageFormDialog({
     }
   };
 
-  const addRoomPrice = () => setRoomPrices([...roomPrices, { roomTypeId: "", extraAmount: "" }]);
-  const updateRoomPrice = (idx: number, field: keyof RoomPriceRow, value: string) => {
+  const addRoomPrice = () => setRoomPrices([...roomPrices, { roomTypeId: "", extraAmount: "", occupancyPrices:{} }]);
+  const updateRoomPrice = (idx: number, field: "roomTypeId" | "extraAmount", value: string) => {
     const updated = [...roomPrices];
     updated[idx][field] = value;
     setRoomPrices(updated);
@@ -408,11 +405,11 @@ function PackageFormDialog({
           </div>
 
           <div className="border-t pt-4">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
               <div>
                 <Label className="text-base font-medium">Tarifas por Tipo de Habitación</Label>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Si no agregás ninguna, se usa el Precio Base para todas las categorías.
+                  Si no agregás ninguna, se usa el Precio Base. Las ocupaciones sin precio usan el precio general de su categoría.
                 </p>
               </div>
               <Button type="button" variant="outline" size="sm" onClick={addRoomPrice} data-testid="button-add-room-price">
@@ -423,10 +420,10 @@ function PackageFormDialog({
 
             {roomPrices.length > 0 ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-[1fr_140px_120px_auto] gap-2 text-xs font-medium text-muted-foreground px-1">
+                <div className="hidden sm:grid grid-cols-[1fr_140px_120px_auto] gap-2 text-xs font-medium text-muted-foreground px-1">
                   <span>Tipo de Habitación</span>
                   <span>Monto extra</span>
-                  <span>Precio final</span>
+                  <span>Precio general</span>
                   <span></span>
                 </div>
                 {roomPrices.map((rp, idx) => {
@@ -434,8 +431,9 @@ function PackageFormDialog({
                   const base = parseFloat(basePrice as string) || 0;
                   const total = base + extra;
                   return (
-                    <div key={idx} className="grid grid-cols-[1fr_140px_120px_auto] gap-2 items-center">
-                      <Select
+                    <div key={rp.id??idx} className="rounded-md border p-3 space-y-3 min-w-0">
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_36px] sm:grid-cols-[1fr_140px_120px_auto] gap-2 items-center">
+                      <div className="col-span-3 sm:col-span-1 min-w-0"><Select
                         value={rp.roomTypeId}
                         onValueChange={(v) => updateRoomPrice(idx, "roomTypeId", v)}
                       >
@@ -449,8 +447,10 @@ function PackageFormDialog({
                             </SelectItem>
                           ))}
                         </SelectContent>
-                      </Select>
-                      <div className="relative">
+                      </Select></div>
+                      <div className="min-w-0">
+                        <Label htmlFor={`room-extra-${idx}`} className="text-xs text-muted-foreground sm:sr-only">Monto extra</Label>
+                        <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">+$</span>
                         <Input
                           type="number"
@@ -460,11 +460,16 @@ function PackageFormDialog({
                           onChange={(e) => updateRoomPrice(idx, "extraAmount", e.target.value)}
                           placeholder="0.00"
                           className="pl-8"
+                          id={`room-extra-${idx}`}
                           data-testid={`input-room-extra-${idx}`}
                         />
+                        </div>
                       </div>
-                      <div className="flex items-center justify-center rounded-md bg-muted px-3 h-10 text-sm font-semibold tabular-nums">
-                        ${fmtMoney(total)}
+                      <div className="min-w-0">
+                        <p className="text-xs text-muted-foreground sm:hidden">Precio general</p>
+                        <div className="flex items-center justify-center rounded-md bg-muted px-2 h-10 text-sm font-semibold tabular-nums">
+                          ${fmtMoney(total)}
+                        </div>
                       </div>
                       <Button
                         type="button"
@@ -475,6 +480,31 @@ function PackageFormDialog({
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
+                    </div>
+                    <details open={Object.keys(rp.occupancyPrices).length>0}>
+                      <summary className="cursor-pointer text-sm font-medium">Precios por ocupación (opcional)</summary>
+                      <p className="text-xs text-muted-foreground mt-2">Precio total del paquete para una habitación, con IVA incluido. No se multiplica por personas.</p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
+                        {Array.from({ length: Math.min(99, Math.max(
+                          1, roomTypes?.find(t => t.id === rp.roomTypeId)?.maxOccupancy || 4,
+                          ...Object.keys(rp.occupancyPrices).map(Number),
+                        )) }, (_, i) => i + 1).map(pax => (
+                          <label key={pax} className="grid gap-1 text-sm min-w-0">
+                            {pax} {pax === 1 ? "persona" : "personas"}
+                            <Input
+                              type="number" min={0} step="0.01"
+                              aria-label={`${roomTypes?.find(t => t.id === rp.roomTypeId)?.name || "Habitación"} · ${pax} ${pax === 1 ? "persona" : "personas"}`}
+                              value={rp.occupancyPrices[String(pax)] ?? ""}
+                              placeholder={`General: $${fmtMoney(total)}`}
+                              onChange={e => setRoomPrices(previous => previous.map((row, index) => index === idx
+                                ? { ...row, occupancyPrices: { ...row.occupancyPrices, [pax]: e.target.value } }
+                                : row))}
+                              data-testid={`input-room-occupancy-${idx}-${pax}`}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </details>
                     </div>
                   );
                 })}
@@ -584,7 +614,7 @@ export default function PackagesPage() {
 
   return (
     <div className="flex flex-col gap-6 p-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-page-title">
             Paquetes Turísticos
@@ -641,7 +671,8 @@ export default function PackagesPage() {
                     {pkg.roomPrices.map((rp) => {
                       const extra = parseFloat(rp.extraAmount ?? "0") || 0;
                       return (
-                        <div key={rp.id} className="flex items-center justify-between text-sm">
+                        <div key={rp.id} className="text-sm rounded border p-2">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1 text-muted-foreground">
                             <Tag className="h-3.5 w-3.5" />
                             <span>{rp.roomType?.name || rp.roomTypeId}</span>
@@ -652,6 +683,8 @@ export default function PackagesPage() {
                               <span className="ml-1 text-xs text-muted-foreground">(+${fmtMoney(extra)})</span>
                             )}
                           </div>
+                        </div>
+                        {Object.entries(rp.occupancyPrices??{}).sort(([a],[b])=>Number(a)-Number(b)).map(([pax,price])=><p key={pax} className="text-xs mt-1 text-muted-foreground">{pax} {pax==="1"?"persona":"personas"}: ${fmtMoney(Number(price))}</p>)}
                         </div>
                       );
                     })}

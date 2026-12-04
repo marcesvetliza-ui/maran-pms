@@ -28,3 +28,14 @@ it.each([{isUpgrade:false,originalRoomTypeId:'executive'},{isUpgrade:true,origin
  const result=packageNightlyProposal({...stay,...upgrade},pkg,nights);
  expect(result.packageTotalCents).toBe(10001);
 });
+it('aplica el total de la ocupación guardada y conserva el reparto exacto de centavos',()=>{
+ const occupancyPkg={...pkg,roomPrices:[{roomTypeId:'premium',price:'100.01',occupancyPrices:{'1':'90.01','2':'160.01','3':'230.02'}}]};
+ const result=packageNightlyProposal({...stay,numberOfGuests:2},occupancyPkg,nights);
+ expect(result.packageTotalCents).toBe(16001);expect(result.occupancy).toBe(2);expect(result.priceSource).toBe('occupancy');expect(result.after.reduce((s,n)=>s+n.rateCents,0)).toBe(16001);
+ expect(packageNightlyProposal({...stay,numberOfGuests:4},occupancyPkg,nights).packageTotalCents).toBe(10001);
+});
+it('combina ocupación y categoría cobrada en un upgrade, sin tocar la habitación física',()=>{
+ const reservation={...stay,numberOfGuests:3,isUpgrade:true,originalRoomTypeId:'executive',roomTypeId:'premium'};
+ const occupancyPkg={...pkg,roomPrices:[{roomTypeId:'executive',price:'100',occupancyPrices:{'3':'210.00'}},{roomTypeId:'premium',price:'300',occupancyPrices:{'3':'400'}}]};
+ expect(packageNightlyProposal(reservation,occupancyPkg,nights).packageTotalCents).toBe(21000);expect(reservation.roomTypeId).toBe('premium');
+});
