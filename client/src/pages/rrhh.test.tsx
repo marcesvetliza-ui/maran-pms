@@ -30,7 +30,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("abre el legajo desde Pendientes y muestra el seguimiento documental sin adjuntos", async () => {
+it("abre el legajo desde Pendientes y muestra el seguimiento documental con adjuntos opcionales", async () => {
   permissions.add(HR_ACCESS.view);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.startsWith("/api/hr/dashboard")) return response({people:[],notes:[],contracts:[],shifts:[],attendance:[],attendanceVisible:false,generatedAt:new Date().toISOString()});
@@ -44,6 +44,7 @@ it("abre el legajo desde Pendientes y muestra el seguimiento documental sin adju
       ...employee, notes: [], history: [], links: [],
       documents: [{ id: "doc", data: { name: "Documento sintético" }, applicable: true, status: "vencido", history: [] }],
     });
+    if (url.endsWith("/attachments")) return response([]);
     return response([employee]);
   }));
   const user = userEvent.setup();
@@ -56,7 +57,8 @@ it("abre el legajo desde Pendientes y muestra el seguimiento documental sin adju
   expect(screen.getByText(/Vencido$/i, { selector: "td.font-medium" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Ejemplo, Pat" }));
   await user.click(await screen.findByRole("tab", { name: "Documentación" }));
-  expect(screen.getByText(/carga de archivos está deshabilitada/)).toBeInTheDocument();
+  expect(screen.getByRole("region", {name:"Archivos del legajo"})).toBeInTheDocument();
+  expect(screen.getByText(/archivos opcionales/)).toBeInTheDocument();
   expect(screen.getByText("Documento sintético · vencido")).toBeInTheDocument();
 });
 

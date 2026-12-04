@@ -18,11 +18,11 @@ Sin configuración válida o sin una copia reciente guardada y verificada, las A
 
 El proceso de respaldo de RRHH arranca en segundo plano después de las migraciones. Genera una copia al iniciar y luego aproximadamente cada 24 horas; revisa el estado cada 15 minutos y reintenta las fallas. Una copia de más de 36 horas o un intento fallido dejan las escrituras de RRHH en modo consulta hasta una nueva verificación correcta.
 
-Se toma una instantánea consistente de las trece tablas de `hr_private`, preservando precisión de fechas, relaciones e identificadores. También se guarda un manifiesto mínimo de las cuentas referenciadas por alcances y vínculos de usuario: ID y nombre de usuario. Los datos se comprimen y cifran con AES-256-GCM, con nonce aleatorio y autenticación del archivo. La clave no forma parte del archivo.
+Se toma una instantánea consistente de las 21 tablas de `hr_private`, preservando precisión de fechas, relaciones e identificadores. También se guarda un manifiesto mínimo de las cuentas referenciadas por alcances y vínculos de usuario: ID y nombre de usuario. Los datos se comprimen y cifran con AES-256-GCM, con nonce aleatorio y autenticación del archivo. La clave no forma parte del archivo.
 
 Antes de darlo por válido se restaura y compara el contenido de todas las tablas en un esquema temporal aislado, dentro de una transacción que siempre se revierte. Luego se escribe el archivo con permisos `0600`, se sincroniza, se comprueban sus bytes y se publica mediante renombrado atómico en el volumen. No se escriben documentos o SQL descifrados en disco. La carpeta se crea o ajusta a permisos `0700`. Se rechazan rutas públicas del PMS, incluso si se llega a ellas por un enlace simbólico.
 
-El tamaño máximo del archivo es 32 MiB y el contenido descomprimido tiene un límite de 128 MiB. Si se supera, se informa una falla y no se habilitan escrituras. Una ampliación del esquema de RRHH requiere revisar y versionar también el formato de respaldo.
+En v5, los adjuntos usan objetos cifrados separados en `.rrhh-files/`; hay que conservar esa carpeta junto al manifiesto. Ver [Adjuntos de legajos](rrhh-adjuntos-xenia.md). El tamaño máximo del manifiesto es 32 MiB y el contenido descomprimido tiene un límite de 128 MiB. Si se supera, se informa una falla y no se habilitan escrituras. Una ampliación del esquema de RRHH requiere revisar y versionar también el formato de respaldo.
 
 La pantalla de RRHH muestra el estado y la última verificación. `Respaldar y verificar ahora` requiere Consultar, Ejecutar respaldo privado, acceso global y acceso confidencial. Ni el estado ni las respuestas de error revelan la clave o la ruta de almacenamiento. No hay un endpoint público de descarga ni de restauración.
 
@@ -60,3 +60,5 @@ Al editar un legajo se conserva una copia en memoria de los datos y la versión 
 Una falla temporal de lectura conserva el formulario y deshabilita Guardar hasta recuperar la consulta. Un rechazo de acceso o un legajo inexistente retira los datos de la pantalla. Los borradores no se guardan en almacenamiento persistente del navegador; cancelar, salir del legajo o cerrar la página los descarta.
 
 La ampliación de dashboard y asistencia usa formato de datos versión 2 con trece tablas. Las copias anteriores versión 1 (siete tablas) siguen siendo verificables y recuperables en un destino RRHH completamente vacío. Ver [Dashboard y asistencia](rrhh-dashboard-asistencia.md).
+
+La versión 5 incorpora adjuntos en dos tablas privadas y objetos de respaldo cifrados. Las versiones de datos 1–4 conservan compatibilidad. El comando de recuperación resuelve la carpeta `.rrhh-files/` junto al archivo seleccionado.

@@ -30,7 +30,7 @@ Las novedades guardan tipo, período, descripción, responsable y próxima revis
 
 En **Configuración → Requisitos documentales**, definí nombre, alcance opcional por sector y modalidad y si es confidencial. Desde cada legajo se registran presentaciones renovables. Para cambiar un requisito, desactivá el anterior y creá uno nuevo. Las presentaciones históricas quedan visibles para quien tenga permiso. La baja no borra sus presentaciones.
 
-La carga de adjuntos está deshabilitada. Para incorporarla se requiere almacenamiento de objetos privado y durable, definición de retención y borrado, controles de tipo y tamaño, análisis de archivos, y un endpoint que valide sesión, permisos de confidencialidad y alcance en cada descarga. El disco del proceso y los enlaces públicos se excluyen del diseño.
+En esta primera entrega la carga de adjuntos estaba deshabilitada; su ampliación actual en Xenia se documenta en [Adjuntos de legajos](rrhh-adjuntos-xenia.md). Para incorporarla se requiere almacenamiento de objetos privado y durable, definición de retención y borrado, controles de tipo y tamaño, análisis de archivos, y un endpoint que valide sesión, permisos de confidencialidad y alcance en cada descarga. El disco del proceso y los enlaces públicos se excluyen del diseño.
 
 ## Permisos y privacidad
 

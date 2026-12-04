@@ -1,4 +1,5 @@
 // Recovery is an operator command, never an HTTP endpoint. No key or personnel data is printed.
+import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { pool } from "../server/db";
 import {
@@ -21,8 +22,8 @@ async function main() {
     throw new Error("Falta la clave privada HR_BACKUP_KEY");
   const key = Buffer.from(encoded, "base64");
   const content = await readFile(file);
-  const verified = await verifyHrBackup(content, key);
-  if (action === "restore") await restoreHrBackupIntoEmptySchema(content, key);
+  const verified = await verifyHrBackup(content, key, path.dirname(path.resolve(file)));
+  if (action === "restore") await restoreHrBackupIntoEmptySchema(content, key, path.dirname(path.resolve(file)));
   console.log(
     JSON.stringify({
       action,

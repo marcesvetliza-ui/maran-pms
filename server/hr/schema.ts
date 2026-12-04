@@ -161,5 +161,22 @@ export async function ensureHrSchema() {
       report_id uuid PRIMARY KEY REFERENCES hr_private.monthly_reports(id), actor_id varchar NOT NULL,
       sent_at timestamptz NOT NULL DEFAULT now(), note text NOT NULL DEFAULT ''
     );
+
+    CREATE TABLE IF NOT EXISTS hr_private.attachments (
+      id uuid PRIMARY KEY, employee_id uuid NOT NULL REFERENCES hr_private.employees(id),
+      submission_id uuid REFERENCES hr_private.submissions(id), note_id uuid REFERENCES hr_private.notes(id),
+      name text NOT NULL, content_type text NOT NULL CHECK(content_type IN ('application/pdf','image/png','image/jpeg')),
+      byte_size integer NOT NULL CHECK(byte_size>0 AND byte_size<=5242880),
+      sha256 text NOT NULL CHECK(sha256 ~ '^[a-f0-9]{64}$'), confidential boolean NOT NULL DEFAULT true,
+      created_by varchar NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+      request_id uuid NOT NULL UNIQUE, request_hash text NOT NULL,
+      retired_at timestamptz, retired_by varchar, retire_reason text,
+      CHECK(submission_id IS NULL OR note_id IS NULL)
+    );
+    CREATE INDEX IF NOT EXISTS hr_attachments_employee_idx ON hr_private.attachments(employee_id,created_at DESC);
+    CREATE TABLE IF NOT EXISTS hr_private.attachment_contents (
+      attachment_id uuid PRIMARY KEY REFERENCES hr_private.attachments(id),
+      content bytea NOT NULL CHECK(octet_length(content)>0 AND octet_length(content)<=5242880)
+    );
   `);
 }

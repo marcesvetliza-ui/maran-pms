@@ -591,7 +591,7 @@ describe.skipIf(!enabled)(
       ).toBe("1");
       expect((await call("/employees/" + a)).status).toBe(200);
     });
-    it("incluye revisiones, versiones y entregas en respaldo v4 y sigue verificando v3", async () => {
+    it("incluye revisiones, versiones y entregas en respaldo v5 y sigue verificando v3", async () => {
       const before = new Set(await readdir(directory));
       await backup.runHrBackupNow();
       const file = await readFile(
@@ -603,8 +603,8 @@ describe.skipIf(!enabled)(
         ),
       );
       const payload = backup.decryptHrBackup(file, key);
-      expect(payload.version).toBe(4);
-      expect((await backup.verifyHrBackup(file, key)).tables).toBe(19);
+      expect(payload.version).toBe(5);
+      expect((await backup.verifyHrBackup(file, key)).tables).toBe(21);
       for (const table of [
         "monthly_checks",
         "monthly_reports",
@@ -623,7 +623,7 @@ describe.skipIf(!enabled)(
               ![
                 "monthly_checks",
                 "monthly_reports",
-                "monthly_dispatches",
+                "monthly_dispatches", "attachments", "attachment_contents",
               ].includes(t.name),
           ),
         },
