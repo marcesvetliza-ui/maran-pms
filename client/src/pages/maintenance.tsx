@@ -1,4 +1,5 @@
 import { loadHousekeepingBlockConflicts } from "@/lib/housekeeping-block-conflicts";
+import { MaintenanceOrderBlocks } from "@/components/maintenance-order-blocks";
 import {useRoomStatusCorrection} from "@/components/use-room-status-correction";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect } from "react";
@@ -103,6 +104,7 @@ type WorkOrder = {
   notes: string | null;
   room?: Room;
   maintenanceBlock?: MaintenanceBlock | null;
+  maintenanceBlocks?: MaintenanceBlock[];
   assignedTo?: MaintenanceStaff;
 };
 
@@ -656,7 +658,7 @@ export default function MaintenancePage() {
   const [blockRoom, setBlockRoom] = useState(false);
   const [blockFrom, setBlockFrom] = useState("");
   const [blockTo, setBlockTo] = useState("");
-  // Floor selection reuses the existing order and block for each room.
+  // A floor selection creates one order and one physical block per room.
   const [floorBlockMode, setFloorBlockMode] = useState(false);
   const [floorSelections, setFloorSelections] = useState<string[]>([""]);
   // Block state for detail/edit dialog
@@ -804,31 +806,25 @@ export default function MaintenancePage() {
     },
   });
 
-  // No hay soporte de orden multi-habitación en el modelo de datos: una
-  // orden = una habitación. "Bloqueo de piso entero" reusa la misma orden
-  // POST /api/maintenance/work-orders una vez por habitación del piso.
   const createFloorBlockMutation = useMutation({
     mutationFn: async ({ rooms, orderData, blockFrom: from, blockTo: to }: {
       rooms: Room[]; orderData: WorkOrderFormValues; blockFrom: string; blockTo: string;
     }) => {
-      const results = await Promise.allSettled(rooms.map((room) =>
-        apiRequest("POST", "/api/maintenance/work-orders", {
+      await apiRequest("POST", "/api/maintenance/work-orders", {
           ...orderData,
-          title: `${orderData.title} — Hab. ${room.roomNumber}`,
-          roomId: room.id,
+          roomId: null,
           location: null,
           assignedToId: orderData.assignedToId && orderData.assignedToId !== "none" ? orderData.assignedToId : null,
           status: orderData.assignedToId && orderData.assignedToId !== "none" ? "assigned" : "pending",
           blockRoom: true,
+          blockRoomIds: rooms.map(room => room.id),
           blockFrom: from,
           blockTo: to,
           blockedBy: user?.username || "Sistema",
-        })
-      ));
-      const failedCount = results.filter((r) => r.status === "rejected").length;
-      return { total: rooms.length, failedCount, floorCount: new Set(rooms.map(room => room.floor)).size };
+        });
+      return { total: rooms.length, floorCount: new Set(rooms.map(room => room.floor)).size };
     },
-    onSuccess: ({ total, failedCount, floorCount }) => {
+    onSuccess: ({ total, floorCount }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
@@ -838,15 +834,7 @@ export default function MaintenancePage() {
       setFloorSelections([""]);
       setBlockFrom("");
       setBlockTo("");
-      if (failedCount > 0) {
-        toast({
-          title: "Bloqueo parcial",
-          description: `${total - failedCount} de ${total} habitaciones bloqueadas. ${failedCount} fallaron — revisá las órdenes de los pisos seleccionados.`,
-          variant: "destructive",
-        });
-      } else {
-        toast({ title: floorCount === 1 ? "Piso bloqueado" : "Pisos bloqueados", description: `Se crearon ${total} órdenes y se bloquearon ${total} habitaciones de ${floorCount} piso${floorCount === 1 ? "" : "s"}.` });
-      }
+      toast({ title: floorCount === 1 ? "Piso bloqueado" : "Pisos bloqueados", description: `Se creó una sola orden con ${total} habitaciones de ${floorCount} piso${floorCount === 1 ? "" : "s"}.` });
     },
     onError: () => {
       toast({ title: "Error", description: "No se pudieron bloquear los pisos seleccionados", variant: "destructive" });
@@ -875,6 +863,7 @@ export default function MaintenancePage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
       setSelectedOrder(null);
       toast({ title: "Orden eliminada" });
     },
@@ -1053,11 +1042,12 @@ export default function MaintenancePage() {
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
       const loc = order.room ? `hab. ${order.room.roomNumber}` : (order.location || "");
+      const affectedRooms = (order.maintenanceBlocks || []).map(block => rooms.find(room => room.id === block.roomId)?.roomNumber || '').join(' ');
       if (
         !order.title.toLowerCase().includes(q) &&
         !order.orderCode.toLowerCase().includes(q) &&
         !(order.reportedBy || "").toLowerCase().includes(q) &&
-        !loc.toLowerCase().includes(q)
+        !loc.toLowerCase().includes(q) && !affectedRooms.toLowerCase().includes(q)
       ) return false;
     }
     return true;
@@ -1290,6 +1280,7 @@ export default function MaintenancePage() {
                       <TableCell>
                         <div className="flex items-center gap-1.5">
                           <span>{order.room ? `Hab. ${order.room.roomNumber}` : order.location || "-"}</span>
+                          {!order.roomId && !!order.maintenanceBlocks?.length && <span className="text-xs text-muted-foreground">({order.maintenanceBlocks.length} habitaciones)</span>}
                           {order.maintenanceBlock && (
                             <span title={`Bloqueada: ${order.maintenanceBlock.blockFrom} → ${order.maintenanceBlock.blockTo}`}>
                               <Lock className="h-3.5 w-3.5 text-orange-500" />
@@ -1610,7 +1601,7 @@ export default function MaintenancePage() {
                     </Button>
                   </div>
                   <p className="text-xs text-orange-700 dark:text-orange-400">
-                    Se creará una orden con su bloqueo por cada habitación de los pisos elegidos, durante el mismo período.
+                    Se creará una sola orden para todos los pisos elegidos, con un bloqueo por habitación durante el mismo período.
                   </p>
                   {selectedFloors.size > 0 && <p className="text-sm font-medium" role="status" data-testid="text-floor-block-summary">{selectedFloors.size} piso{selectedFloors.size === 1 ? "" : "s"} · {selectedFloorRooms.length} habitaciones</p>}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1830,7 +1821,7 @@ export default function MaintenancePage() {
       </Dialog>
 
       <Dialog open={!!selectedOrder} onOpenChange={() => { setSelectedOrder(null); setDetailBlockEnabled(false); setDetailBlockFrom(""); setDetailBlockTo(""); setEditingBlockMode(false); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Orden {selectedOrder?.orderCode}</DialogTitle>
             <DialogDescription>{selectedOrder?.title}</DialogDescription>
@@ -1869,7 +1860,12 @@ export default function MaintenancePage() {
                   <p>{selectedOrder.description}</p>
                 </div>
               )}
-              {selectedOrder.maintenanceBlock ? (
+              {!selectedOrder.roomId && !!selectedOrder.maintenanceBlocks?.length ? (
+                <MaintenanceOrderBlocks blocks={selectedOrder.maintenanceBlocks} rooms={rooms}
+                  busy={updateBlockMutation.isPending || removeBlockMutation.isPending}
+                  onSave={(block, from, to) => { checkConflictsAndProceed(block.roomId, from, to, { type: "edit_block", payload: { blockId: block.id, blockFrom: from, blockTo: to } }); }}
+                  onRemove={block => { if (confirm("¿Quitar el bloqueo de esta habitación? La orden y los demás bloqueos se conservan.")) removeBlockMutation.mutate(block.id); }} />
+              ) : selectedOrder.maintenanceBlock ? (
                 <div className="rounded-lg border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/30 p-3">
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-2">
@@ -2080,7 +2076,9 @@ export default function MaintenancePage() {
                 <Button
                   variant="destructive"
                   onClick={() => {
-                    if (confirm("Eliminar esta orden?")) {
+                    if (confirm((selectedOrder.maintenanceBlocks?.length || 0) > 1
+                      ? `¿Eliminar esta orden y sus ${selectedOrder.maintenanceBlocks!.length} bloqueos de habitaciones?`
+                      : "Eliminar esta orden?")) {
                       deleteOrderMutation.mutate(selectedOrder.id);
                     }
                   }}

@@ -1,11 +1,12 @@
 import type { Express } from "express";
 import { storage } from "../db-storage";
 import { requireAuth, requirePermission } from "../auth";
-import { rooms } from '@shared/schema';
+import { rooms, insertWorkOrderSchema, type MaintenanceBlock } from '@shared/schema';
+import { maintenanceFloorBlocksInput } from '@shared/maintenanceFloorBlocks';
 import { isCustomRole } from '@shared/user-roles';
 import { MAINTENANCE_VIEW } from '@shared/maintenanceRequests';
 import { maintenanceRequestAccess } from '../maintenance/requestAccess';
-import { db } from "../db";
+import { db, withDatabaseTransaction } from "../db";
 import { sql } from "drizzle-orm";
 import { addArgentinaOperationalDays, getArgentinaOperationalDate } from "../utils/argentinaDateTime";
 import { completedInPeriod } from "../maintenance/roomPreventiveSchema";
@@ -98,10 +99,14 @@ export function registerMaintenanceRoutes(app: Express) {
       }
       // Attach maintenance block to each order
       const allBlocks = await storage.getMaintenanceBlocks();
-      const blocksByOrderId = new Map(allBlocks.filter(b => b.workOrderId).map(b => [b.workOrderId!, b]));
+      const blocksByOrderId = new Map<string, MaintenanceBlock[]>();
+      for (const block of allBlocks) {
+        if (block.workOrderId) blocksByOrderId.set(block.workOrderId, [...(blocksByOrderId.get(block.workOrderId) || []), block]);
+      }
       const ordersWithBlocks = orders.map(o => ({
         ...o,
-        maintenanceBlock: blocksByOrderId.get(o.id) || null,
+        maintenanceBlock: blocksByOrderId.get(o.id)?.[0] || null,
+        maintenanceBlocks: blocksByOrderId.get(o.id) || [],
       }));
       res.json(ordersWithBlocks);
     } catch (error) {
@@ -114,8 +119,8 @@ export function registerMaintenanceRoutes(app: Express) {
       const order = await storage.getWorkOrder(req.params.id);
       if (!order) return res.status(404).json({ error: "Work order not found" });
       const allBlocks = await storage.getMaintenanceBlocks();
-      const block = allBlocks.find(b => b.workOrderId === order.id) || null;
-      res.json({ ...order, maintenanceBlock: block });
+      const blocks = allBlocks.filter(b => b.workOrderId === order.id);
+      res.json({ ...order, maintenanceBlock: blocks[0] || null, maintenanceBlocks: blocks });
     } catch (error) {
       res.status(500).json({ error: "Error fetching work order" });
     }
@@ -127,7 +132,7 @@ export function registerMaintenanceRoutes(app: Express) {
         return res.status(400).json({ message: 'Elegí una habitación existente o indicá otra ubicación.' });
       }
       const orderCode = storage.generateWorkOrderCode();
-      const { blockRoom, blockFrom, blockTo, blockedBy, ...rest } = req.body;
+      const { blockRoom, blockRoomIds, blockFrom, blockTo, blockedBy, ...rest } = req.body;
       const body = { ...rest };
       if (body.scheduledDate === "") body.scheduledDate = null;
       if (body.estimatedCost === "") body.estimatedCost = null;
@@ -136,6 +141,32 @@ export function registerMaintenanceRoutes(app: Express) {
       if (body.location === "") body.location = null;
       if (body.description === "") body.description = null;
       if (body.notes === "") body.notes = null;
+
+      // One work order owns all physical room blocks. The existing Planning
+      // and relocation circuits continue reading the same maintenance_blocks.
+      if (blockRoomIds !== undefined) {
+        const scope = maintenanceFloorBlocksInput.safeParse({ blockRoomIds, blockFrom, blockTo });
+        if (!scope.success) return res.status(400).json({ message: scope.error.issues[0]?.message || 'Revisá habitaciones y fechas.' });
+        const affectedRooms = await Promise.all(scope.data.blockRoomIds.map(id => storage.getRoom(id)));
+        if (affectedRooms.some(room => !room)) return res.status(400).json({ message: 'Una de las habitaciones ya no existe. Actualizá la selección.' });
+        const floors = [...new Set(affectedRooms.map(room => room!.floor))].sort((a, b) => a - b);
+        const input = insertWorkOrderSchema.safeParse({ ...body, roomId: null,
+          title: typeof body.title === 'string' ? body.title.trim() : body.title,
+          location: `${floors.length === 1 ? 'Piso' : 'Pisos'} ${floors.join(', ')}`,
+          orderCode, reportedBy: req.user!.fullName?.trim() || req.user!.username, reportedAt: new Date(),
+        });
+        if (!input.success || !input.data.title) return res.status(400).json({ message: 'Revisá los datos de la orden.' });
+        const result = await withDatabaseTransaction(async () => {
+          const order = await storage.createWorkOrder(input.data);
+          const blocks = [];
+          for (const roomId of scope.data.blockRoomIds) blocks.push(await storage.createMaintenanceBlock({
+            workOrderId: order.id, roomId, blockFrom: scope.data.blockFrom, blockTo: scope.data.blockTo,
+            blockedBy: req.user!.username, notes: input.data.notes || null,
+          }));
+          return { ...order, maintenanceBlock: blocks[0], maintenanceBlocks: blocks };
+        });
+        return res.status(201).json(result);
+      }
 
       const order = await storage.createWorkOrder({
         ...body,
@@ -185,8 +216,10 @@ export function registerMaintenanceRoutes(app: Express) {
   app.delete("/api/maintenance/work-orders/:id", async (req, res) => {
     try {
       // Remove associated maintenance block if any
-      await storage.deleteMaintenanceBlockByWorkOrder(req.params.id);
-      await storage.deleteWorkOrder(req.params.id);
+      await withDatabaseTransaction(async () => {
+        await storage.deleteMaintenanceBlockByWorkOrder(req.params.id);
+        await storage.deleteWorkOrder(req.params.id);
+      });
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Error deleting work order" });

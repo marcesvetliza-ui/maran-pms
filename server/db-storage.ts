@@ -6875,7 +6875,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getWorkOrdersByRoom(roomId: string): Promise<WorkOrderWithDetails[]> {
-    const allOrders = await db.select().from(workOrders).where(eq(workOrders.roomId, roomId));
+    const allOrders = await db.select().from(workOrders).where(or(
+      eq(workOrders.roomId, roomId),
+      sql`EXISTS (SELECT 1 FROM ${maintenanceBlocks} mb WHERE mb.work_order_id = ${workOrders.id} AND mb.room_id = ${roomId})`,
+    ));
     const results: WorkOrderWithDetails[] = [];
     for (const wo of allOrders) {
       results.push(await this.enrichWorkOrder(wo));
