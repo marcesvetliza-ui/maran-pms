@@ -31,7 +31,12 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     server: Server,
     endpoint: string;
   let db: typeof import("../db"), backup: typeof import("../hr/backup");
-  let first: string, other: string, source: string, token: string, day: string;
+  let first: string,
+    other: string,
+    source: string,
+    token: string,
+    day: string,
+    originalDay: string;
   const actor = {
     full: randomUUID(),
     approver: randomUUID(),
@@ -277,6 +282,11 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
       ).status,
     ).toBe(204);
     const punch = record("first");
+    // The fixture is one hour old and may belong to yesterday in Argentina.
+    // History is a daily view: request the original's day, not the wall-clock day.
+    originalDay = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "America/Argentina/Buenos_Aires",
+    }).format(new Date(punch.at));
     expect(
       (
         await call("/attendance/import/preview", "full", "POST", {
@@ -442,7 +452,7 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
       (await call(`/employees/${other}/attendance/history`, "limited")).status,
     ).toBe(404);
     const history = await (
-      await call(`/employees/${first}/attendance/history`)
+      await call(`/employees/${first}/attendance/history?date=${originalDay}`)
     ).json();
     expect(history.originals.length).toBeGreaterThanOrEqual(1);
     expect(history.corrections.map((r: any) => r.state)).toContain("revocada");
