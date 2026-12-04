@@ -2,7 +2,11 @@ import {LodgingNotice} from "@/components/lodging-notice";
 import { fetchReportJson } from "@/lib/report-request";
 import { ReportQueryError } from "@/components/report-query-error";
 import { formatDisplayDate } from "@shared/date-display";
-import { useState } from "react";
+import { useState,useEffect } from "react";
+import {useSearch} from "wouter";
+import {useAuth} from "@/App";
+import {MonthlyFinancialClose} from "@/components/monthly-financial-close";
+import {MONTHLY_CLOSE_PERMISSION} from "@shared/monthlyFinancialClose";
 import { useQuery } from "@tanstack/react-query";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import { getArgentinaToday } from "@/lib/date-utils";
@@ -129,9 +133,13 @@ function LineaResultados({ label, value, bold = false, indent = false, color }: 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AdminReportesPage() {
-  const [activeTab, setActiveTab] = useState("estado-resultados");
+  const search=useSearch(),{hasPermission,permissionsReady}=useAuth(),canClose=hasPermission(MONTHLY_CLOSE_PERMISSION);
+  const [activeTab, setActiveTab] = useState(new URLSearchParams(search).get('tab')==='monthly-close'?'monthly-close':'estado-resultados');
+  useEffect(()=>{if(permissionsReady&&new URLSearchParams(search).get('tab')==='monthly-close'&&canClose)setActiveTab('monthly-close');},[search,permissionsReady,canClose]);
+  useEffect(()=>{if(permissionsReady&&activeTab==='monthly-close'&&!canClose)setActiveTab('estado-resultados');},[activeTab,permissionsReady,canClose]);
 
   const NAV = [
+    ...(canClose?[{id:"monthly-close",label:"Cierre mensual",icon:FileText}]:[]),
     { id: "estado-resultados", label: "Estado de Resultados", icon: BarChart2 },
     { id: "kpis",              label: "KPIs Hoteleros",       icon: TrendingUp },
     { id: "ocupacion",         label: "Análisis de Ocupación", icon: Calendar },
@@ -145,11 +153,11 @@ export default function AdminReportesPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-background flex">
+    <div className="min-h-screen bg-background flex flex-col md:flex-row">
       {/* Sidebar nav */}
-      <aside className="w-52 shrink-0 border-r bg-muted/20 p-3">
+      <aside className="w-full md:w-52 shrink-0 border-r bg-muted/20 p-3">
         <h2 className="text-sm font-bold text-muted-foreground px-2 mb-3">Reportes Gerenciales</h2>
-        <div className="space-y-0.5">
+        <div className="flex flex-wrap md:block gap-1 md:space-y-0.5">
           {NAV.map(n => {
             const Icon = n.icon;
             return (
@@ -169,7 +177,8 @@ export default function AdminReportesPage() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-auto p-6">
+      <main className="min-w-0 flex-1 overflow-auto p-4 md:p-6">
+        {activeTab === "monthly-close" && canClose && <MonthlyFinancialClose/>}
         {activeTab === "estado-resultados" && <EstadoResultadosReport />}
         {activeTab === "kpis" && <KpisReport />}
         {activeTab === "ocupacion" && <OcupacionReport />}

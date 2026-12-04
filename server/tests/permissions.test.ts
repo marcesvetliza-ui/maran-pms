@@ -1,3 +1,4 @@
+import {MONTHLY_CLOSE_PERMISSION} from "@shared/monthlyFinancialClose";
 import { HR_ACCESS } from "@shared/hr";
 import { RECONCILIATION_MENU, RECONCILIATION_PERMISSION } from "@shared/bankReconciliation";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -138,6 +139,10 @@ describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
       expect(hasPermission(role, RECONCILIATION_MENU)).toBe(false);
       expect(hasPermission(role, RECONCILIATION_PERMISSION)).toBe(false);
     }
+  });
+  it("habilita la revisión mensual solo a Administración y Gerencia por defecto",()=>{
+    expect(API_RESOURCE_PERMISSIONS[MONTHLY_CLOSE_PERMISSION]).toEqual(['admin','manager','resp_administracion']);
+    expect(RESOURCE_KEY_LABELS[MONTHLY_CLOSE_PERMISSION].label).toContain('sin bloquear');
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);

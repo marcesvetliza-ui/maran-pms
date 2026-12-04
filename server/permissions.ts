@@ -345,6 +345,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   "api:cash:repair-movements": ["admin", "manager"],
   "api:cash:force-anular": ["admin", "manager"],
 
+  "api:reports:monthly-close": ["admin", "manager", "resp_administracion"],
   "api:bank-reconciliation:manage": ["admin", "manager", "resp_administracion"],
   "api:accounting-accounts:write": ["admin", "resp_administracion"],
 
@@ -542,6 +543,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "api:cash:repair-movements": { label: "Reparar movimientos de Caja faltantes", section: "API — Administración" },
   "api:cash:force-anular": { label: "Forzar anulación de movimientos en turnos cerrados", section: "API — Administración" },
 
+  "api:reports:monthly-close": { label: "Revisar, aprobar y exportar versiones mensuales sin bloquear operaciones", section: "API — Administración" },
   "api:bank-reconciliation:manage": { label: "Importar extractos y supervisar conciliaciones sin alterar cobros", section: "API — Administración" },
   "api:accounting-accounts:write": { label: "Alta, edición y listado completo de Plan de Cuentas", section: "API — Administración" },
 
