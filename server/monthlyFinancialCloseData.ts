@@ -159,7 +159,7 @@ export async function financialCloseData(
     FROM account_movements m LEFT JOIN companies c ON m.entity_type='company' AND c.id=m.entity_id LEFT JOIN agencies a ON m.entity_type='agency' AND a.id=m.entity_id LEFT JOIN guests g ON m.entity_type='guest' AND g.id=m.entity_id
     WHERE m.date<=${to}::date AND ${activeSalesRecord("account_movement", sql`m.id`)} GROUP BY m.entity_type,m.entity_id,c.razon_social,a.razon_social,g.last_name,g.first_name ORDER BY m.entity_type,m.entity_id`);
   const payableCandidates = await rows(
-    sql`SELECT p.id,p.tipo_comprobante,p.numero_comprobante,p.fecha_emision::text,p.periodo,p.estado,p.monto_total::text,p.saldo_pendiente::text,COALESCE(s.razon_social,p.proveedor_nombre,'Sin proveedor') AS name FROM purchase_invoices p LEFT JOIN accounting_suppliers s ON s.id=p.supplier_id WHERE p.fecha_emision<=${to}::date AND COALESCE(p.estado,'')<>'anulado' AND p.saldo_pendiente<>0 ORDER BY p.id`,
+    sql`SELECT p.id,p.tipo_comprobante,p.numero_comprobante,p.fecha_emision::text,p.periodo,p.estado,p.monto_total::text,p.saldo_pendiente::text,COALESCE(s.razon_social,p.proveedor_nombre,'Sin proveedor') AS name FROM purchase_invoices p LEFT JOIN accounting_suppliers s ON s.id=p.supplier_id WHERE p.fecha_emision<=${to}::date AND p.estado IN('pendiente','parcial') AND p.saldo_pendiente<>0 ORDER BY p.id`,
   );
   const payables = payableCandidates.filter((r) =>
     isSupplierPayableDocument(r.tipo_comprobante),

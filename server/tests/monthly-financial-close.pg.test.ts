@@ -115,6 +115,7 @@ describe.skipIf(!enabled)(
           "INSERT INTO purchase_invoices(tipo_comprobante,numero_comprobante,fecha_emision,periodo,monto_neto,monto_total,saldo_pendiente,estado)VALUES($1,$2,$3,$4,$5,$5,$5,'pendiente')",
           [type, id(key), issue, assigned, amount],
         );
+      await pool.query("UPDATE purchase_invoices SET estado='pagado' WHERE numero_comprobante=$1",[id('credit-negative')]);
       await pool.query(
         "INSERT INTO companies(id,razon_social,cuil_cuit,is_active)VALUES($1,$2,'synthetic','true')",
         [id("company"), id("Company")],
@@ -270,6 +271,7 @@ describe.skipIf(!enabled)(
       expect(cash.evidence.some((r: any) => r.id === id("archived-cash"))).toBe(
         false,
       );
+      expect(at(p,'payables').evidence.some((r:any)=>r.label.includes(id('credit-negative')))).toBe(false);
       expect(
         cash.evidence.find((r: any) => r.id === id("midnight-nov")).date,
       ).toBe("2026-11-30");
