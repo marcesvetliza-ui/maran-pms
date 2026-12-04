@@ -655,10 +655,9 @@ export default function MaintenancePage() {
   const [blockRoom, setBlockRoom] = useState(false);
   const [blockFrom, setBlockFrom] = useState("");
   const [blockTo, setBlockTo] = useState("");
-  // Bloqueo de piso entero: reemplaza el selector de habitación única por uno
-  // de piso, y crea una orden + bloqueo por cada habitación de ese piso.
+  // Floor selection reuses the existing order and block for each room.
   const [floorBlockMode, setFloorBlockMode] = useState(false);
-  const [selectedFloor, setSelectedFloor] = useState("");
+  const [floorSelections, setFloorSelections] = useState<string[]>([""]);
   // Block state for detail/edit dialog
   const [detailBlockEnabled, setDetailBlockEnabled] = useState(false);
   const [detailBlockFrom, setDetailBlockFrom] = useState("");
@@ -717,6 +716,11 @@ export default function MaintenancePage() {
   const { data: rooms = [], isError: roomsError } = useQuery<Room[]>({
     queryKey: [customRole ? '/api/maintenance/request-rooms' : '/api/rooms'],
   });
+
+  const availableFloors = [...new Set(rooms.map(room => room.floor))].sort((a, b) => a - b);
+  const selectedFloors = new Set(floorSelections.filter(Boolean));
+  // Filter the room list once, so a room is never submitted twice.
+  const selectedFloorRooms = rooms.filter(room => selectedFloors.has(String(room.floor)));
 
   const orderForm = useForm<WorkOrderFormValues>({
     resolver: zodResolver(workOrderFormSchema),
@@ -821,30 +825,30 @@ export default function MaintenancePage() {
         })
       ));
       const failedCount = results.filter((r) => r.status === "rejected").length;
-      return { total: rooms.length, failedCount };
+      return { total: rooms.length, failedCount, floorCount: new Set(rooms.map(room => room.floor)).size };
     },
-    onSuccess: ({ total, failedCount }) => {
+    onSuccess: ({ total, failedCount, floorCount }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
       setIsNewOrderDialogOpen(false);
       orderForm.reset();
       setFloorBlockMode(false);
-      setSelectedFloor("");
+      setFloorSelections([""]);
       setBlockFrom("");
       setBlockTo("");
       if (failedCount > 0) {
         toast({
-          title: "Bloqueo de piso parcial",
-          description: `${total - failedCount} de ${total} habitaciones bloqueadas. ${failedCount} fallaron — revisá el piso.`,
+          title: "Bloqueo parcial",
+          description: `${total - failedCount} de ${total} habitaciones bloqueadas. ${failedCount} fallaron — revisá las órdenes de los pisos seleccionados.`,
           variant: "destructive",
         });
       } else {
-        toast({ title: "Piso bloqueado", description: `Se crearon ${total} órdenes y se bloquearon ${total} habitaciones.` });
+        toast({ title: floorCount === 1 ? "Piso bloqueado" : "Pisos bloqueados", description: `Se crearon ${total} órdenes y se bloquearon ${total} habitaciones de ${floorCount} piso${floorCount === 1 ? "" : "s"}.` });
       }
     },
     onError: () => {
-      toast({ title: "Error", description: "No se pudo bloquear el piso", variant: "destructive" });
+      toast({ title: "Error", description: "No se pudieron bloquear los pisos seleccionados", variant: "destructive" });
     },
   });
 
@@ -1500,25 +1504,25 @@ export default function MaintenancePage() {
       </Tabs>
 
       <Dialog open={!customRole && isNewOrderDialogOpen} onOpenChange={setIsNewOrderDialogOpen}>
-        <DialogContent className="max-w-2xl w-[95vw] flex flex-col max-h-[90vh]">
-          <DialogHeader className="flex-shrink-0">
+        <DialogContent className="max-w-2xl w-[calc(100vw-1rem)] min-w-0 overflow-clip flex flex-col max-h-[90dvh] p-4 sm:p-6">
+          <DialogHeader className="min-w-0 flex-shrink-0">
             <DialogTitle>Nueva Orden de Trabajo</DialogTitle>
             <DialogDescription>Complete los datos para crear una nueva orden de trabajo</DialogDescription>
           </DialogHeader>
           <Form {...orderForm}>
             <form onSubmit={orderForm.handleSubmit(async (data) => {
               if (floorBlockMode) {
-                if (!selectedFloor || !blockFrom || !blockTo) {
-                  toast({ title: "Completá piso, desde y hasta", variant: "destructive" });
+                if (selectedFloors.size === 0 || !blockFrom || !blockTo) {
+                  toast({ title: "Elegí al menos un piso y completá desde y hasta", variant: "destructive" });
                   return;
                 }
                 if (blockTo < blockFrom) {
                   toast({ title: "La fecha de fin debe ser posterior a la de inicio", variant: "destructive" });
                   return;
                 }
-                const floorRooms = rooms.filter((r) => String(r.floor) === selectedFloor);
+                const floorRooms = selectedFloorRooms;
                 if (floorRooms.length === 0) {
-                  toast({ title: "Ese piso no tiene habitaciones cargadas", variant: "destructive" });
+                  toast({ title: "Los pisos seleccionados no tienen habitaciones cargadas", variant: "destructive" });
                   return;
                 }
                 await checkFloorConflictsAndProceed(floorRooms, data, blockFrom, blockTo);
@@ -1534,8 +1538,8 @@ export default function MaintenancePage() {
               } else {
                 createOrderMutation.mutate(data);
               }
-            })} className="flex flex-col min-h-0 flex-1">
-              <div className="overflow-y-auto flex-1 space-y-4 pr-1">
+            })} className="min-w-0 flex flex-col min-h-0 flex-1 overflow-hidden">
+              <div className="min-w-0 min-h-0 overflow-y-auto overflow-x-hidden flex-1 space-y-4 pr-1">
               <FormField
                 control={orderForm.control}
                 name="title"
@@ -1571,7 +1575,7 @@ export default function MaintenancePage() {
                   checked={floorBlockMode}
                   onCheckedChange={(checked) => {
                     setFloorBlockMode(checked);
-                    setSelectedFloor("");
+                    setFloorSelections([""]);
                     setBlockFrom("");
                     setBlockTo("");
                     setBlockRoom(false);
@@ -1582,27 +1586,38 @@ export default function MaintenancePage() {
               </div>
               {floorBlockMode ? (
                 <div className="rounded-lg border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/30 p-4 space-y-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Piso</Label>
-                    <Select value={selectedFloor} onValueChange={setSelectedFloor}>
-                      <SelectTrigger data-testid="select-order-floor">
-                        <SelectValue placeholder="Seleccionar piso" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {[...new Set(rooms.map((r) => r.floor))]
-                          .sort((a, b) => a - b)
-                          .map((floor) => (
-                            <SelectItem key={floor} value={String(floor)}>
-                              Piso {floor} ({rooms.filter((r) => r.floor === floor).length} habitaciones)
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
+                  <div className="space-y-2 min-w-0">
+                    <Label className="text-xs text-muted-foreground">Pisos a bloquear</Label>
+                    {floorSelections.map((value, index) => (
+                      <div key={index} className="flex min-w-0 items-center gap-2">
+                        <Select value={value} onValueChange={floor => setFloorSelections(previous => previous.map((entry, i) => i === index ? floor : entry))}>
+                          <SelectTrigger className="min-w-0 flex-1" aria-label={`Piso a bloquear ${index + 1}`} data-testid={index === 0 ? "select-order-floor" : `select-order-floor-${index}`}>
+                            <SelectValue placeholder="Seleccionar piso" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {availableFloors.filter(floor => !floorSelections.some((entry, i) => i !== index && entry === String(floor))).map(floor => (
+                              <SelectItem key={floor} value={String(floor)}>
+                                Piso {floor} ({rooms.filter(room => room.floor === floor).length} habitaciones)
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {floorSelections.length > 1 && (
+                          <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label={`Quitar piso ${index + 1}`} onClick={() => setFloorSelections(previous => previous.filter((_, i) => i !== index))} data-testid={`button-remove-floor-${index}`}>
+                            <X className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                    <Button type="button" variant="outline" size="sm" onClick={() => setFloorSelections(previous => [...previous, ""])} disabled={floorSelections.length >= availableFloors.length} data-testid="button-add-floor">
+                      <Plus className="mr-2 h-4 w-4" />Agregar piso
+                    </Button>
                   </div>
                   <p className="text-xs text-orange-700 dark:text-orange-400">
-                    Se creará una orden y se bloqueará cada habitación del piso durante el período indicado.
+                    Se creará una orden con su bloqueo por cada habitación de los pisos elegidos, durante el mismo período.
                   </p>
-                  <div className="grid grid-cols-2 gap-3">
+                  {selectedFloors.size > 0 && <p className="text-sm font-medium" role="status" data-testid="text-floor-block-summary">{selectedFloors.size} piso{selectedFloors.size === 1 ? "" : "s"} · {selectedFloorRooms.length} habitaciones</p>}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <Label className="text-xs text-muted-foreground">Desde</Label>
                       <Input
@@ -1610,7 +1625,7 @@ export default function MaintenancePage() {
                         value={blockFrom}
                         onChange={(e) => setBlockFrom(e.target.value)}
                         data-testid="input-floor-block-from"
-                        className="text-sm"
+                        className="min-w-0 w-full max-w-full text-sm"
                       />
                     </div>
                     <div className="space-y-1">
@@ -1620,7 +1635,7 @@ export default function MaintenancePage() {
                         value={blockTo}
                         onChange={(e) => setBlockTo(e.target.value)}
                         data-testid="input-floor-block-to"
-                        className="text-sm"
+                        className="min-w-0 w-full max-w-full text-sm"
                       />
                     </div>
                   </div>
@@ -1629,7 +1644,7 @@ export default function MaintenancePage() {
                   )}
                 </div>
               ) : (
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <FormField
                   control={orderForm.control}
                   name="roomId"
@@ -1672,7 +1687,7 @@ export default function MaintenancePage() {
                 />
               </div>
               )}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <FormField
                   control={orderForm.control}
                   name="category"
@@ -1761,7 +1776,7 @@ export default function MaintenancePage() {
                       <p className="text-xs text-orange-700 dark:text-orange-400">
                         La habitación aparecerá bloqueada en el planning durante el período indicado.
                       </p>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
                           <Label className="text-xs text-muted-foreground">Desde</Label>
                           <Input
@@ -1769,7 +1784,7 @@ export default function MaintenancePage() {
                             value={blockFrom}
                             onChange={e => setBlockFrom(e.target.value)}
                             data-testid="input-block-from"
-                            className="text-sm"
+                            className="min-w-0 w-full max-w-full text-sm"
                           />
                         </div>
                         <div className="space-y-1">
@@ -1779,7 +1794,7 @@ export default function MaintenancePage() {
                             value={blockTo}
                             onChange={e => setBlockTo(e.target.value)}
                             data-testid="input-block-to"
-                            className="text-sm"
+                            className="min-w-0 w-full max-w-full text-sm"
                           />
                         </div>
                       </div>
@@ -1808,9 +1823,9 @@ export default function MaintenancePage() {
                 <Button type="button" variant="outline" onClick={() => setIsNewOrderDialogOpen(false)}>
                   Cancelar
                 </Button>
-                <Button type="submit" disabled={!hasPermission?.(MAINTENANCE_REQUEST_CREATE) || createOrderMutation.isPending || createFloorBlockMutation.isPending} data-testid="button-submit-order">
-                  {(createOrderMutation.isPending || createFloorBlockMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  {floorBlockMode ? "Bloquear Piso" : "Crear Orden"}
+                <Button type="submit" disabled={!hasPermission?.(MAINTENANCE_REQUEST_CREATE) || orderForm.formState.isSubmitting || createOrderMutation.isPending || createFloorBlockMutation.isPending} data-testid="button-submit-order">
+                  {(orderForm.formState.isSubmitting || createOrderMutation.isPending || createFloorBlockMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {floorBlockMode ? selectedFloors.size > 1 ? "Bloquear Pisos" : "Bloquear Piso" : "Crear Orden"}
                 </Button>
               </DialogFooter>
             </form>
@@ -2227,15 +2242,14 @@ export default function MaintenancePage() {
               {floorConflicts.length} habitacion{floorConflicts.length === 1 ? "" : "es"} con reserva activa
             </DialogTitle>
             <DialogDescription>
-              Estas habitaciones del piso tienen reservas que se superponen con el período de bloqueo.
-              Podés confirmar y bloquear el resto del piso salteando estas habitaciones, o cancelar todo
-              para revisar primero.
+              Estas habitaciones tienen reservas que se superponen con el período de bloqueo.
+              Podés bloquear las demás habitaciones seleccionadas salteando estas, o cancelar para revisar primero.
             </DialogDescription>
           </DialogHeader>
           <div className="rounded-lg border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/30 divide-y divide-orange-100 dark:divide-orange-900 max-h-64 overflow-y-auto">
             {floorConflicts.map(({ room, conflicts }) => (
               <div key={room.id} className="px-3 py-2">
-                <p className="font-medium text-sm">Hab. {room.roomNumber}</p>
+                <p className="font-medium text-sm">Hab. {room.roomNumber} · Piso {room.floor}</p>
                 {conflicts.map((c) => (
                   <p key={c.id} className="text-xs text-muted-foreground">
                     {c.guestName || "Sin nombre"} · Check-in: {formatDisplayDate(c.checkInDate)} · Check-out: {formatDisplayDate(c.checkOutDate)} · <span className="capitalize">{c.status}</span>
@@ -2246,7 +2260,7 @@ export default function MaintenancePage() {
           </div>
           {pendingFloorBlock && pendingFloorBlock.rooms.length === 0 && (
             <p className="text-xs text-destructive">
-              Todas las habitaciones del piso tienen conflicto — no queda ninguna para bloquear.
+              Todas las habitaciones seleccionadas tienen conflicto — no queda ninguna para bloquear.
             </p>
           )}
           <DialogFooter className="gap-2 sm:gap-0">
@@ -2268,7 +2282,7 @@ export default function MaintenancePage() {
               }}
               data-testid="button-floor-conflict-confirm"
             >
-              Bloquear el resto del piso ({pendingFloorBlock?.rooms.length ?? 0})
+              Bloquear habitaciones sin conflicto ({pendingFloorBlock?.rooms.length ?? 0})
             </Button>
           </DialogFooter>
         </DialogContent>
