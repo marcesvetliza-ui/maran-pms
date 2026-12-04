@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   writes: [] as any[],
   checks: [] as string[],
   failRoom: "",
+  checkError: "",
+  checkFailure: "http",
   gate: null as Promise<void> | null,
   orders: [] as any[],
   toast: vi.fn(),
@@ -35,6 +37,10 @@ const rooms = [
   { id: "r22", roomNumber: "202", floor: 2, status: "available" },
   { id: "r31", roomNumber: "301", floor: 3, status: "available" },
   { id: "r41", roomNumber: "401", floor: 4, status: "available" },
+  { id: "r91", roomNumber: "901", floor: 9, status: "available" },
+  { id: "r1002", roomNumber: "1002", floor: 10, status: "available" },
+  { id: "r111", roomNumber: "1101", floor: 11, status: "available" },
+  { id: "r121", roomNumber: "1201", floor: 12, status: "available" },
 ];
 beforeEach(() => {
   queryClient.clear();
@@ -42,6 +48,8 @@ beforeEach(() => {
   state.writes = [];
   state.checks = [];
   state.failRoom = "";
+  state.checkError = "";
+  state.checkFailure = "http";
   state.gate = null;
   state.orders = [];
   state.toast.mockClear();
@@ -55,6 +63,12 @@ beforeEach(() => {
           "roomId",
         )!;
         state.checks.push(roomId);
+        if (roomId === state.checkError) {
+          if (state.checkFailure === "network") throw new TypeError("Failed to fetch");
+          if (state.checkFailure === "shape") return Response.json({ error: "Incompatible" });
+          if (state.checkFailure === "row") return Response.json([{ id: "incomplete" }]);
+          return Response.json({ error: "No se pudieron consultar reservas" }, { status: 503 });
+        }
         if (roomId === "r21" && state.gate) await state.gate;
         return Response.json(state.conflicts[roomId] || []);
       }
@@ -294,4 +308,68 @@ it("impide un segundo envío mientras consulta los conflictos de los pisos", asy
   release();
   await waitFor(() => expect(state.writes).toHaveLength(2));
   expect(state.checks.sort()).toEqual(["r21", "r22"]);
+});
+
+it("permite programar todos los pisos sólo después del aviso, conservando las habitaciones con reserva para reubicar después", async () => {
+  state.conflicts = { r21: conflict("a"), r31: conflict("b") };
+  const user = await mount();
+  await choose(user, 0, 2); await user.click(screen.getByTestId("button-add-floor")); await choose(user, 1, 3);
+  await submit(user);
+  const dialog = await screen.findByRole("dialog", { name: "2 habitaciones con reserva activa" });
+  expect(within(dialog).getByText(/Las reservas se conservan/)).toBeInTheDocument();
+  expect(state.writes).toHaveLength(0);
+  await user.click(screen.getByTestId("button-floor-conflict-schedule-all"));
+  await waitFor(() => expect(state.writes).toHaveLength(3));
+  expect(state.writes.map(row => row.roomId).sort()).toEqual(["r21", "r22", "r31"]);
+  expect(state.writes.every(row => row.blockRoom === true)).toBe(true);
+});
+it.each(["http", "network", "shape", "row"])("muestra una consulta %s fallida como desconocida y no bloquea silenciosamente", async kind => {
+  state.checkError = "r21"; state.checkFailure = kind;
+  const user = await mount(); await choose(user, 0, 2); await submit(user);
+  const dialog = await screen.findByRole("dialog", { name: "No se pudieron comprobar las reservas" });
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Hab. 201 · Piso 2");
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("No se puede afirmar que estén libres");
+  expect(state.writes).toHaveLength(0);
+  await user.click(screen.getByTestId("button-floor-conflict-cancel"));
+  expect(state.writes).toHaveLength(0);
+  expect(screen.getByTestId("text-floor-block-summary")).toHaveTextContent("1 piso · 2 habitaciones");
+});
+it("reúne reservas y consultas fallidas; bloquear sólo sin reservas excluye ambos casos", async () => {
+  state.checkError = "r21"; state.conflicts = { r31: conflict("reserved") };
+  const user = await mount(); await choose(user, 0, 2); await user.click(screen.getByTestId("button-add-floor")); await choose(user, 1, 3);
+  await submit(user);
+  const dialog = await screen.findByRole("dialog", { name: "1 habitación con reserva activa" });
+  expect(within(dialog).getByText("Hab. 301 · Piso 3")).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("Hab. 201 · Piso 2");
+  expect(state.writes).toHaveLength(0);
+  await user.click(screen.getByTestId("button-floor-conflict-confirm"));
+  await waitFor(() => expect(state.writes).toHaveLength(1));
+  expect(state.writes[0].roomId).toBe("r22");
+});
+it("permite continuar expresamente si no pudo consultar una habitación, sin convertirlo en una traba obligatoria", async () => {
+  state.checkError = "r0";
+  const user = await mount(); await choose(user, 0, 0); await submit(user);
+  await screen.findByRole("dialog", { name: "No se pudieron comprobar las reservas" });
+  expect(state.writes).toHaveLength(0);
+  expect(screen.getByTestId("button-floor-conflict-confirm")).toBeDisabled();
+  await user.click(screen.getByTestId("button-floor-conflict-schedule-all"));
+  await waitFor(() => expect(state.writes).toHaveLength(1));
+  expect(state.writes[0].roomId).toBe("r0");
+});
+
+it("avisa por la 1002 antes de programar los pisos 9, 10, 11 y 12 para el 15/12", async () => {
+  state.conflicts = { r1002: [{ id: "reservation-1002", guestName: "Huésped de prueba", checkInDate: "2026-12-15", checkOutDate: "2026-12-17", status: "confirmed" }] };
+  const user = await mount(); await choose(user, 0, 9);
+  for (const [index, floor] of [[1, 10], [2, 11], [3, 12]]) { await user.click(screen.getByTestId("button-add-floor")); await choose(user, index, floor); }
+  fireEvent.change(screen.getByTestId("input-floor-block-from"), { target: { value: "2026-12-15" } });
+  fireEvent.change(screen.getByTestId("input-floor-block-to"), { target: { value: "2026-12-17" } });
+  await submit(user);
+  const dialog = await screen.findByRole("dialog", { name: "1 habitación con reserva activa" });
+  expect(within(dialog).getByText("Hab. 1002 · Piso 10")).toBeInTheDocument();
+  expect(within(dialog).getByText(/Huésped de prueba/)).toBeInTheDocument();
+  expect(state.writes).toHaveLength(0);
+  await user.click(screen.getByTestId("button-floor-conflict-schedule-all"));
+  await waitFor(() => expect(state.writes).toHaveLength(4));
+  expect(state.writes.map(row => row.roomId).sort()).toEqual(["r91", "r1002", "r111", "r121"].sort());
+  expect(state.writes.every(row => row.blockFrom === "2026-12-15" && row.blockTo === "2026-12-17")).toBe(true);
 });

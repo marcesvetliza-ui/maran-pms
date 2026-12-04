@@ -6921,20 +6921,29 @@ export class DatabaseStorage implements IStorage {
   }
 
   async checkMaintenanceBlockConflicts(roomId: string, blockFrom: string, blockTo: string) {
-    return db.select({
+    // Use the same physical-room spans as availability and Planning. roomId alone
+    // loses stays that occupied this room before a move, and can warn on the
+    // current room for nights spent elsewhere. Checkout remains exclusive.
+    const candidates = await db.select({
       id: reservations.id,
-      guestName: sql<string>`CONCAT(COALESCE(${guests.firstName}, ''), ' ', COALESCE(${guests.lastName}, ''))`,
+      guestName: sql<string>`TRIM(CONCAT(COALESCE(${guests.firstName}, ''), ' ', COALESCE(${guests.lastName}, '')))`,
       checkInDate: reservations.checkInDate,
       checkOutDate: reservations.checkOutDate,
       status: reservations.status,
+      roomId: reservations.roomId,
+      roomTypeId: reservations.roomTypeId,
+      roomHistory: reservations.roomHistory,
     }).from(reservations).leftJoin(guests, eq(reservations.guestId, guests.id)).where(
       and(
-        eq(reservations.roomId, roomId),
+        or(eq(reservations.roomId, roomId), sql`${reservations.roomHistory} @> ${JSON.stringify([{roomId}])}::jsonb`),
         lt(reservations.checkInDate, blockTo),
         gt(reservations.checkOutDate, blockFrom),
         not(inArray(reservations.status, ["cancelled", "checked_out"] as any))
       )
     );
+    return candidates.filter(stay => roomAssignments(stay).some(span =>
+      span.roomId === roomId && span.from < blockTo && span.to > blockFrom
+    )).map(({ roomId: _roomId, roomTypeId: _roomType, roomHistory: _history, ...conflict }) => conflict);
   }
 
   async createMaintenanceBlock(block: InsertMaintenanceBlock): Promise<MaintenanceBlock> {
