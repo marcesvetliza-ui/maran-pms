@@ -1,6 +1,6 @@
-# Adjuntos de legajos · piloto Xenia
+# Adjuntos de legajos
 
-Ruta: **RRHH → abrir colaborador → Documentación → Archivos del legajo**. La entrega se integra sólo en la rama de Xenia; no cambia Maran, el asistente, los saldos de vacaciones, asistencia ni el informe para el estudio.
+Ruta: **RRHH → abrir colaborador → Documentación → Archivos del legajo**. La función probada en Xenia se promueve selectivamente a Maran; no modifica el asistente, los saldos de vacaciones, asistencia ni el informe para el estudio.
 
 ## Operación y permisos
 
@@ -26,4 +26,4 @@ La herramienta `dist/hr-backup.mjs verify ARCHIVO` o `restore ARCHIVO --confirm-
 
 ## Validación operativa
 
-En Xenia, usar un colaborador de prueba y un documento sintético: cargarlo como confidencial, descargarlo, vincular otro a una presentación existente y comprobar que ésta no cambia, y archivar con motivo. Probar un rol sin acceso confidencial y otro fuera del alcance. Verificar una copia privada y su recuperación antes de incorporar documentación real. Las pruebas automatizadas utilizan bases y archivos sintéticos aislados, nunca personas reales ni servicios externos.
+En un ambiente de prueba aislado, usar un colaborador de prueba y un documento sintético: cargarlo como confidencial, descargarlo, vincular otro a una presentación existente y comprobar que ésta no cambia, y archivar con motivo. Probar un rol sin acceso confidencial y otro fuera del alcance. Verificar una copia privada y su recuperación antes de incorporar documentación real. Las pruebas automatizadas utilizan bases y archivos sintéticos aislados, nunca personas reales ni servicios externos.

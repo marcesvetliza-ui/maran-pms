@@ -1,6 +1,6 @@
-# Vacaciones y escalas de RRHH en Xenia
+# Vacaciones y escalas de RRHH
 
-Esta entrega amplía RRHH en la rama del piloto de Xenia. No modifica `main`, el servicio de Maran, Caja, cobros, facturación ni el código del asistente.
+Funciones verificadas en Xenia y promovidas selectivamente a Maran. Amplían el módulo existente de RRHH; no alteran Caja, cobros, facturación ni el asistente. La carga inicial de datos del sistema anterior se revisa y confirma por separado.
 
 ## Criterios operativos
 

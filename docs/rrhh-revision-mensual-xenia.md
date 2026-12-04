@@ -1,4 +1,4 @@
-# Revisión mensual y novedades para el estudio en Xenia
+# Revisión mensual y novedades para el estudio
 
 La pestaña **RRHH → Revisión mensual** reutiliza colaboradores, turnos, fichadas efectivas y novedades del módulo. El período incluye a quienes trabajaron durante el mes, aunque hoy estén de baja. No depende de haber terminado la conexión física del fichador: los días sin registros se identifican sin declararlos ausencias, ni generar descuentos o fichadas.
 
@@ -30,4 +30,4 @@ Descargar no implica que el archivo haya sido enviado. **Marcar esta versión co
 
 Las tres tablas nuevas permanecen en `hr_private`. Se conserva el requisito existente de respaldo privado para las escrituras; la consulta sigue disponible sin él. Las copias v4 incluyen revisiones, versiones y constancias de entrega. Se siguen verificando copias v1, v2 y v3. Los actores quedan incluidos en la conciliación de usuarios al restaurar y las descargas requieren sesión, permisos y alcance global; los archivos no se publican por URL abierta.
 
-Esta entrega se prepara exclusivamente sobre la rama del piloto de Xenia. No modifica Maran, el asistente, su configuración ni sus presupuestos. Los ejemplos de prueba son sintéticos y no se incluye personal real en el repositorio.
+Funciones verificadas en Xenia y promovidas selectivamente a Maran. No modifica el asistente, su configuración ni sus presupuestos. Los ejemplos de prueba son sintéticos y no se incluye personal real en el repositorio.
