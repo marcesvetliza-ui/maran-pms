@@ -619,6 +619,7 @@ export async function registerSupportChat(
           ticket.execution = safeSupportExecution({
             revision: config.version, finishedAt: new Date().toISOString(), outcome: "failed",
             failureCode: failure.code, tokens: metrics?.tokens, calls: metrics?.calls,
+            providerFailure: (error as {providerFailure?:unknown})?.providerFailure,
             usageIncomplete: (error as { usageIncomplete?: unknown })?.usageIncomplete === true,
             semanticAudits: (error as { semanticAudits?: unknown })?.semanticAudits,
             auditReason: auditFailureReason(error), auditSchemaIssues: auditSchemaFailureDetails(error),

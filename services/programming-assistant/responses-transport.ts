@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import type { ResponseCreateParamsNonStreaming, Response } from 'openai/resources/responses/responses';
 import type { AgentTransport } from './codex-transport';
+import {safeProviderFailure,safeProviderUsage,type ProviderFailure} from '../../shared/programming-support-provider';
 
 export type ResponsesClient={responses:{create(body:ResponseCreateParamsNonStreaming,options:{signal:AbortSignal}):PromiseLike<Response>}};
 /** No native tools, remote sessions, host authentication, or operational access. */
@@ -16,15 +17,26 @@ export function responsesTransport(client:ResponsesClient,model:string,onModel:(
         const input=[...history,{role:'user' as const,content:prompt}];
         if(input.reduce((n,item)=>n+item.content.length,0)>maxContextChars)throw Object.assign(Error('Contexto excedido'),{code:'codex_budget',budgetReason:'transport_context_limit'});
         const response=await client.responses.create(request(prompt,schema), {signal});
+        const usage=safeProviderUsage(response?.usage?{input:response.usage.input_tokens,output:response.usage.output_tokens,cachedInput:response.usage.input_tokens_details?.cached_tokens}:undefined);
+        const observed=safeProviderFailure({reason:'malformed_response',status:response?.status,incompleteReason:response?.incomplete_details?.reason,model:response?.model,usage})!;
+        // A rejected answer can still have verified, billable usage. Attach only
+        // these bounded facts; never return a partial answer or retry the call.
+        const reject=(reason:ProviderFailure['reason']):never=>{throw Object.assign(Error('Respuesta del proveedor no utilizable'),{code:reason==='native_tool'?'codex_native_tool':'codex_protocol',providerFailure:{...observed,reason}});};
+        if(observed.model)onModel(observed.model);
+        if(!Array.isArray(response?.output))reject('malformed_response');
         // No tool output is executed, even if a provider unexpectedly returns it.
-        if(response.output.some(item=>!['message','reasoning'].includes(item.type)))throw Object.assign(Error('Herramienta no permitida'),{code:'codex_native_tool'});
-        const usage=response.usage;
-        if(response.status!=='completed'||!response.output_text||response.output_text.length>40000||!usage||!response.model)throw Object.assign(Error('Respuesta incompleta'),{code:'codex_protocol'});
-        const values=[usage.input_tokens,usage.output_tokens,usage.input_tokens_details.cached_tokens];
-        if(values.some(value=>!Number.isSafeInteger(value)||value<0)||values[2]>values[0])throw Object.assign(Error('Uso inválido'),{code:'codex_protocol'});
-        onModel(response.model);
+        if(response.output.some(item=>!['message','reasoning'].includes(item?.type)))reject('native_tool');
+        if(response.status==='incomplete')reject(observed.incompleteReason==='max_output_tokens'?'output_limit':observed.incompleteReason==='content_filter'?'content_filter':'incomplete');
+        if(response.status==='failed')reject('response_failed');
+        if(response.status!=='completed')reject('invalid_status');
+        if(response.output.some(item=>item.type==='message'&&Array.isArray(item.content)&&item.content.some(part=>part.type==='refusal')))reject('refusal');
+        if(typeof response.output_text!=='string'||!response.output_text.trim())reject('empty_output');
+        if(response.output_text.length>40000)reject('output_too_long');
+        if(!response.usage)reject('missing_usage');
+        if(!usage)return reject('invalid_usage');
+        if(!observed.model)reject('missing_model');
         history.push({role:'user',content:prompt},{role:'assistant',content:response.output_text});
-        return {text:response.output_text,model:response.model,usage:{input:values[0],output:values[1],cachedInput:values[2]}};
+        return {text:response.output_text,model:observed.model,usage};
       }};
     },
     async close(){},

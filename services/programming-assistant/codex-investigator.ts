@@ -9,6 +9,7 @@ import {createResponsesTransport} from './responses-transport';
 import { agentStepSchema, agentOutputSchema, closingOutputSchema, reviewSchema, reviewOutputSchema, clarificationReviewSchema, clarificationReviewOutputSchema, feedbackReviewOutputSchema, feedbackReviewSchema, validFeedbackReview } from './codex-protocol';
 import { StageTelemetry, RequestBudget } from './lifecycle';
 import type {ResearchClosure} from '../../shared/programming-support-execution';
+import {safeProviderFailure} from '../../shared/programming-support-provider';
 const instruction=conclusionInstruction+"\n"+`Sos el investigador de soporte de Xenia/Maran. Conversá en español claro.
 Investigá el caso recorriendo pantalla, endpoint y las dependencias necesarias para comprobar la causa. Revisá persistencia cuando la conclusión o la solución dependa de ella. Devolvé una acción JSON por turno.
 Tus únicas acciones son locate_screen(path=URL de pantalla,term=texto del problema), find_files(term,prefix), search_code(term,prefix), read_code(path,start,end), inspect_symbol(term), trace_endpoint(path,term=método HTTP opcional), clarify(question o missing) y report(report).
@@ -70,7 +71,17 @@ export async function investigateWithCodex(ticket:SupportTicket,source:CodeSourc
     const estimate=estimateCall(session,prompt,schema,stage==='audit'||stage==='reaudit'?prompt.length:contextChars),availableTokens=maxTokens-input-output;
     if(estimate.tokens>availableTokens)throw Object.assign(budget('next_turn_reservation'),{budgetPhase:stage});
     const started=telemetry.start();turns++;pendingUsage=true;
-    const reply=await session.run(prompt,schema,signal);
+    let reply;
+    try{reply=await session.run(prompt,schema,signal);}
+    catch(error){
+      const providerFailure=safeProviderFailure((error as {providerFailure?:unknown})?.providerFailure);
+      if(providerFailure?.model)reportedModels.add(providerFailure.model);
+      const usage=providerFailure?.usage;
+      if(usage){input+=usage.input;output+=usage.output;cachedInput+=usage.cachedInput;pendingUsage=false;}
+      telemetry.record(stage,'failed',started,usage?usage.input+usage.output:0,input+output,{estimatedTokens:estimate.tokens,availableTokens:Math.max(0,maxTokens-input-output)});
+      if(input+output>maxTokens)throw Object.assign(budget('reported_token_limit'),{providerFailure});
+      throw error;
+    }
     if(reply.model)reportedModels.add(reply.model);
     for(const value of [reply.usage.input,reply.usage.output,reply.usage.cachedInput])if(!Number.isSafeInteger(value)||value<0)throw fail('codex_protocol');
     if(reply.usage.cachedInput>reply.usage.input)throw fail('codex_protocol');
