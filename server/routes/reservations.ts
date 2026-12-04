@@ -233,22 +233,7 @@ export function registerReservationsRoutes(app: Express) {
   // DEBE ir antes de /:id para evitar colisión de rutas
   app.get("/api/reservations/no-shows", requireAuth, async (req, res) => {
     try {
-      const today = getArgentinaToday();
-      const rows = await db.execute(sql`
-        SELECT
-          r.*,
-          row_to_json(g.*) AS guest,
-          row_to_json(rm.*) AS room,
-          row_to_json(rt.*) AS room_type
-        FROM reservations r
-        LEFT JOIN guests g ON g.id = r.guest_id
-        LEFT JOIN rooms rm ON rm.id = r.room_id
-        LEFT JOIN room_types rt ON rt.id = r.room_type_id
-        WHERE r.status IN ('confirmed','pending','tentative')
-          AND r.check_in_date < ${today}
-        ORDER BY r.check_in_date ASC
-      `);
-      res.json(rows.rows);
+      res.json(await storage.getReservationsForNoShow());
     } catch (error: any) {
       console.error("[no-shows] Error:", error?.message);
       res.status(500).json({ error: "Error al obtener no-shows" });
