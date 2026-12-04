@@ -2166,6 +2166,7 @@ export type WorkOrderWithDetails = WorkOrder & {
   room?: Room;
   assignedTo?: { id: string; name: string };
   maintenanceBlock?: MaintenanceBlock;
+  maintenanceBlocks?: MaintenanceBlock[];
 };
 
 // Maintenance Room Blocks (bloqueos de habitación por mantenimiento con fechas)

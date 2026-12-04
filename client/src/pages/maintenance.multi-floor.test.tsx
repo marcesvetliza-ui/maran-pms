@@ -75,15 +75,16 @@ beforeEach(() => {
       if (method === "POST" && path === "/api/maintenance/work-orders") {
         const body = JSON.parse(init.body);
         state.writes.push(body);
-        if (body.roomId === state.failRoom)
+        if (state.failRoom && (body.roomId === state.failRoom || body.blockRoomIds?.includes(state.failRoom)))
           return Response.json({ error: "Falla de prueba" }, { status: 500 });
         const order = {
           ...body,
-          id: "order-" + body.roomId,
+          id: "order-" + (body.blockRoomIds ? "floors" : body.roomId),
           orderCode: "OT-" + body.roomId,
           reportedAt: "2026-12-04T15:00:00Z",
           reportedBy: "Recepción",
           room: rooms.find((r) => r.id === body.roomId),
+          maintenanceBlocks: (body.blockRoomIds || []).map((roomId: string) => ({ id: "block-" + roomId, roomId, blockFrom: body.blockFrom, blockTo: body.blockTo })),
         };
         state.orders.push(order);
         return Response.json(order, { status: 201 });
@@ -151,7 +152,7 @@ async function submit(_user: ReturnType<typeof userEvent.setup>) {
   // Chromium checks cover native button activation; dispatch the form event here.
   fireEvent.submit(button.form!);
 }
-it("bloquea ambos pisos en la misma carga, con fechas comunes y una sola orden por habitación", async () => {
+it("bloquea ambos pisos en la misma carga, con fechas comunes y una sola orden para todas las habitaciones", async () => {
   const user = await mount();
   await choose(user, 0, 2);
   await user.click(screen.getByTestId("button-add-floor"));
@@ -164,9 +165,9 @@ it("bloquea ambos pisos en la misma carga, con fechas comunes y una sola orden p
     "2 pisos · 3 habitaciones",
   );
   await submit(user);
-  await waitFor(() => expect(state.writes).toHaveLength(3));
+  await waitFor(() => expect(state.writes).toHaveLength(1));
   expect(state.checks.sort()).toEqual(["r21", "r22", "r31"]);
-  expect(state.writes.map((r) => r.roomId).sort()).toEqual([
+  expect(state.writes.flatMap((r) => r.blockRoomIds).sort()).toEqual([
     "r21",
     "r22",
     "r31",
@@ -187,6 +188,16 @@ it("bloquea ambos pisos en la misma carga, con fechas comunes y una sola orden p
       expect.objectContaining({ title: "Pisos bloqueados" }),
     ),
   );
+  expect(state.orders).toHaveLength(1);
+  expect(state.orders[0].title).toBe('Renovación');
+  await user.click(await screen.findByTestId('button-view-order-order-floors'));
+  const detail = await screen.findByRole('dialog', { name: 'Orden OT-null' });
+  expect(within(detail).getByText('Habitaciones de esta orden · 3 bloqueos')).toBeInTheDocument();
+  for (const label of ['Hab. 201 · Piso 2', 'Hab. 202 · Piso 2', 'Hab. 301 · Piso 3']) {
+    expect(within(detail).getByText(label)).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: 'Editar fechas ' + label })).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: 'Quitar bloqueo ' + label })).toBeInTheDocument();
+  }
 });
 it("conserva el bloqueo de un piso, incluido piso cero, sin exigir completar un selector adicional vacío", async () => {
   const user = await mount();
@@ -194,7 +205,7 @@ it("conserva el bloqueo de un piso, incluido piso cero, sin exigir completar un 
   await user.click(screen.getByTestId("button-add-floor"));
   await submit(user);
   await waitFor(() => expect(state.writes).toHaveLength(1));
-  expect(state.writes[0].roomId).toBe("r0");
+  expect(state.writes[0].blockRoomIds).toEqual(["r0"]);
   expect(state.checks).toEqual(["r0"]);
 });
 it("quitar un piso lo excluye de las consultas y los bloqueos", async () => {
@@ -207,7 +218,7 @@ it("quitar un piso lo excluye de las consultas y los bloqueos", async () => {
     "1 piso · 2 habitaciones",
   );
   await submit(user);
-  await waitFor(() => expect(state.writes).toHaveLength(2));
+  await waitFor(() => expect(state.writes).toHaveLength(1));
   expect(state.checks.sort()).toEqual(["r21", "r22"]);
 });
 const conflict = (id: string) => [
@@ -234,7 +245,7 @@ it("reúne los conflictos de todos los pisos y sólo bloquea las habitaciones re
   expect(state.writes).toHaveLength(0);
   await user.click(screen.getByTestId("button-floor-conflict-confirm"));
   await waitFor(() => expect(state.writes).toHaveLength(1));
-  expect(state.writes[0].roomId).toBe("r22");
+  expect(state.writes[0].blockRoomIds).toEqual(["r22"]);
   expect(state.writes[0].blockRoom).toBe(true);
 });
 it("cancelar conflictos conserva la selección y no crea órdenes, incluso si todas las habitaciones están ocupadas", async () => {
@@ -261,7 +272,7 @@ it("cancelar conflictos conserva la selección y no crea órdenes, incluso si to
     "2026-12-08",
   );
 });
-it("informa un fallo parcial sin anunciar éxito completo ni reenviar automáticamente órdenes", async () => {
+it("conserva el formulario e informa el fallo de la única orden sin anunciar un bloqueo parcial", async () => {
   state.failRoom = "r22";
   const user = await mount();
   await choose(user, 0, 2);
@@ -271,15 +282,14 @@ it("informa un fallo parcial sin anunciar éxito completo ni reenviar automátic
   await waitFor(() =>
     expect(state.toast).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Bloqueo parcial",
-        description: expect.stringContaining(
-          "2 de 3 habitaciones bloqueadas. 1 fallaron",
-        ),
+        title: "Error",
+        description: "No se pudieron bloquear los pisos seleccionados",
       }),
     ),
   );
-  expect(state.writes).toHaveLength(3);
-  expect(new Set(state.writes.map((r) => r.roomId)).size).toBe(3);
+  expect(state.writes).toHaveLength(1);
+  expect(state.orders).toHaveLength(0);
+  expect(screen.getByTestId("input-order-title")).toHaveValue("Renovación");
 });
 it("conserva la creación de una orden común sin activar bloqueos", async () => {
   const user = await mount(false);
@@ -306,7 +316,7 @@ it("impide un segundo envío mientras consulta los conflictos de los pisos", asy
   expect(state.writes).toHaveLength(0);
   await user.click(screen.getByTestId("button-submit-order"));
   release();
-  await waitFor(() => expect(state.writes).toHaveLength(2));
+  await waitFor(() => expect(state.writes).toHaveLength(1));
   expect(state.checks.sort()).toEqual(["r21", "r22"]);
 });
 
@@ -319,8 +329,8 @@ it("permite programar todos los pisos sólo después del aviso, conservando las 
   expect(within(dialog).getByText(/Las reservas se conservan/)).toBeInTheDocument();
   expect(state.writes).toHaveLength(0);
   await user.click(screen.getByTestId("button-floor-conflict-schedule-all"));
-  await waitFor(() => expect(state.writes).toHaveLength(3));
-  expect(state.writes.map(row => row.roomId).sort()).toEqual(["r21", "r22", "r31"]);
+  await waitFor(() => expect(state.writes).toHaveLength(1));
+  expect(state.writes.flatMap(row => row.blockRoomIds).sort()).toEqual(["r21", "r22", "r31"]);
   expect(state.writes.every(row => row.blockRoom === true)).toBe(true);
 });
 it.each(["http", "network", "shape", "row"])("muestra una consulta %s fallida como desconocida y no bloquea silenciosamente", async kind => {
@@ -344,7 +354,7 @@ it("reúne reservas y consultas fallidas; bloquear sólo sin reservas excluye am
   expect(state.writes).toHaveLength(0);
   await user.click(screen.getByTestId("button-floor-conflict-confirm"));
   await waitFor(() => expect(state.writes).toHaveLength(1));
-  expect(state.writes[0].roomId).toBe("r22");
+  expect(state.writes[0].blockRoomIds).toEqual(["r22"]);
 });
 it("permite continuar expresamente si no pudo consultar una habitación, sin convertirlo en una traba obligatoria", async () => {
   state.checkError = "r0";
@@ -354,7 +364,7 @@ it("permite continuar expresamente si no pudo consultar una habitación, sin con
   expect(screen.getByTestId("button-floor-conflict-confirm")).toBeDisabled();
   await user.click(screen.getByTestId("button-floor-conflict-schedule-all"));
   await waitFor(() => expect(state.writes).toHaveLength(1));
-  expect(state.writes[0].roomId).toBe("r0");
+  expect(state.writes[0].blockRoomIds).toEqual(["r0"]);
 });
 
 it("avisa por la 1002 antes de programar los pisos 9, 10, 11 y 12 para el 15/12", async () => {
@@ -369,7 +379,7 @@ it("avisa por la 1002 antes de programar los pisos 9, 10, 11 y 12 para el 15/12"
   expect(within(dialog).getByText(/Huésped de prueba/)).toBeInTheDocument();
   expect(state.writes).toHaveLength(0);
   await user.click(screen.getByTestId("button-floor-conflict-schedule-all"));
-  await waitFor(() => expect(state.writes).toHaveLength(4));
-  expect(state.writes.map(row => row.roomId).sort()).toEqual(["r91", "r1002", "r111", "r121"].sort());
+  await waitFor(() => expect(state.writes).toHaveLength(1));
+  expect(state.writes.flatMap(row => row.blockRoomIds).sort()).toEqual(["r91", "r1002", "r111", "r121"].sort());
   expect(state.writes.every(row => row.blockFrom === "2026-12-15" && row.blockTo === "2026-12-17")).toBe(true);
 });
