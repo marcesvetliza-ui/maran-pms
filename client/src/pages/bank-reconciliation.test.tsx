@@ -59,7 +59,7 @@ const fee = {
 };
 function setup() {
   const writes: any[] = [],
-    state = { fail: false };
+    state = { fail: false, version: 1, detailReads: 0, sourceReads: 0 };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: any) => {
@@ -95,10 +95,17 @@ function setup() {
           total: 1,
           accounts: [{ key: "bank", label: "Banco sintético" }],
         });
-      if (path === "/lines/" + line.id)
-        return Response.json({ line, groups: [] });
-      if (path === "/sources")
+      if (path === "/lines/" + line.id) {
+        state.detailReads++;
+        return Response.json({
+          line: { ...line, version: state.version },
+          groups: [],
+        });
+      }
+      if (path === "/sources") {
+        state.sourceReads++;
         return Response.json({ items: [cash, fee], total: 2, page: 1 });
+      }
       if (path === "/imports") return Response.json([]);
       throw Error("Unhandled fixture URL " + url);
     }),
@@ -217,4 +224,36 @@ it("guardar una observación no crea una conciliación", async () => {
     path: "/lines/" + line.id,
     body: { version: 1, note: "Esperar liquidación", excludedReason: null },
   });
+});
+it("actualiza cambios de otra computadora conservando el borrador, y permite repetir una consulta", async () => {
+  const t = setup();
+  t.mount();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Revisar movimiento" }),
+  );
+  fireEvent.change(await screen.findByLabelText("Observación de seguimiento"), {
+    target: { value: "Mi observación en curso" },
+  });
+  t.state.version = 2;
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actualizar información" }),
+  );
+  await waitFor(() => expect(t.state.detailReads).toBe(2));
+  expect(screen.getByLabelText("Observación de seguimiento")).toHaveValue(
+    "Mi observación en curso",
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Actualizar información" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Guardar observación" }));
+  await waitFor(() => expect(t.writes[0]?.body.version).toBe(2));
+  const form = screen
+    .getByRole("button", { name: "Buscar cobros y comprobantes" })
+    .closest("form")!;
+  fireEvent.submit(form);
+  await waitFor(() => expect(t.state.sourceReads).toBe(1));
+  fireEvent.submit(form);
+  await waitFor(() => expect(t.state.sourceReads).toBe(2));
 });

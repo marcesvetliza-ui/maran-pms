@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDisplayDate } from "@shared/date-display";
+import { formatHotelDateTime } from "@/lib/hotelTime";
 import {
   RECONCILIATION_PERMISSION,
   parseBankCsv,
@@ -522,15 +523,15 @@ function MatchEditor({ id, onClose }: { id: string; onClose: () => void }) {
   } catch {}
   const makeQuery = (n = 1) => {
     setPage(n);
-    setQuery(
-      new URLSearchParams({
-        from,
-        to,
-        search,
-        kind,
-        page: String(n),
-      }).toString(),
-    );
+    const next = new URLSearchParams({
+      from,
+      to,
+      search,
+      kind,
+      page: String(n),
+    }).toString();
+    if (next === query) void sources.refetch();
+    else setQuery(next);
   };
   if (!l)
     return (
@@ -557,9 +558,21 @@ function MatchEditor({ id, onClose }: { id: string; onClose: () => void }) {
             Pendiente de vincular: {amountLabel(l.remaining)}
           </p>
         </div>
-        <Button variant="outline" onClick={onClose}>
-          Volver a la bandeja
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            disabled={detail.isFetching || change.isPending || match.isPending}
+            onClick={() => {
+              void detail.refetch();
+              if (query) void sources.refetch();
+            }}
+          >
+            Actualizar información
+          </Button>
+          <Button variant="outline" onClick={onClose}>
+            Volver a la bandeja
+          </Button>
+        </div>
       </div>
       <fieldset disabled={change.isPending || !!attempt} className="space-y-2">
         <Field label="Observación de seguimiento">
@@ -861,7 +874,7 @@ function MatchEditor({ id, onClose }: { id: string; onClose: () => void }) {
                   : "Confirmada"}
             </p>
             <p>
-              {g.createdBy} · {g.createdAt.slice(0, 10)} · {g.note}
+              {g.createdBy} · {formatHotelDateTime(g.createdAt)} · {g.note}
             </p>
             {g.sources.map((s) => (
               <p className="break-words" key={s.kind + s.id}>
