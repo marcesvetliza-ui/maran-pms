@@ -273,3 +273,20 @@ it('checks actual reported usage even when a preview estimate is small',async()=
  await expect(investigateWithCodex(ticket,source,{...options,maxTokens:100000},factory)).rejects.toMatchObject({code:'codex_budget',budgetReason:'reported_token_limit'});
  expect(run).toHaveBeenCalledTimes(1);
 });
+
+it('gives the reviewer server context omitted from the draft citations and repairs against it',async()=>{
+ await mkdir(path.join(root,'client/src/pages'),{recursive:true});
+ await writeFile(path.join(root,'client/src/App.tsx'),'const Example = lazy(() => import("@/pages/example"));\n<Route path="/example" component={Example} />');
+ await writeFile(path.join(root,'client/src/pages/example.tsx'),'const saveMutation = useMutation({\nmutationFn: data => apiRequest("POST", "/api/records", data),\nonSuccess:()=>toast({title:"Registro creado"}),\n});');
+ await writeFile(path.join(root,'server/routes.ts'),'import {repository} from "./store";\napp.post("/api/records",async(req,res)=>res.json(await repository.save(req.body)));');
+ await writeFile(path.join(root,'server/store.ts'),'export class RecordStore {\n  async save(data) {\n    return {...data,assigned_by_server:true};\n  }\n}\nexport const repository = new RecordStore();');
+ const draft={...report,summary:'El cliente no asigna el valor.',cause:'El payload no contiene el valor.',evidence:[{path:'client/src/pages/example.tsx',start:2,end:2,explanation:'Payload del cliente.'}]};
+ const corrected={...report,summary:'El servidor ya asigna el valor.',cause:'La implementación del repositorio lo agrega.',evidence:[{path:'server/store.ts',start:3,end:3,explanation:'Asignación existente.'}]};
+ const agent=fake([step('report',{report:draft}),{approved:false,issues:['La ausencia en el payload no demuestra ausencia de asignación en el servidor.']},step('report',{report:corrected}),{approved:true,issues:[]}]);
+ const result=await investigateWithCodex({...ticket,page:'/example',title:'Registro creado',actual:'Registro creado pero no veo el valor.',expected:'Ver el valor.'},source,{...options,groundScreen:true,maxTokens:100000,maxTurns:16},agent.factory);
+ expect(agent.run.mock.calls[0][0]).toContain('assigned_by_server');
+ expect(agent.run.mock.calls[1][0]).toContain('assigned_by_server');
+ expect(agent.run.mock.calls[1][0]).toContain('serverContext');
+ expect(result.report.summary).toBe('El servidor ya asigna el valor.');
+ expect(result.semanticAudits).toBe(2);expect(result.calls).toBe(0);
+});

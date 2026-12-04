@@ -1,5 +1,6 @@
 import { readdir, realpath, readFile } from "node:fs/promises";
 import path from "node:path";
+import {literalImports,literalReexports,literalMemberRange} from './source-members';
 // This service exposes code inspection only. No shell, imports, tests or database tools.
 const roots = ["server", "client/src", "shared", "docs"];
 // Investigator tests verify code discovery, not the behavior of hotel operations.
@@ -135,6 +136,7 @@ export class CodeSource {
       return {line:index+1,score};
     }).filter(item=>item.score>0).sort((a,b)=>b.score-a.score||a.line-b.line);
     const readings=[];
+    const mutationRequests:Array<{method:string;endpoint:string}>=[];
     const routeLine=app.slice(0,route.index).split('\n').length,importLine=app.slice(0,match.index).split('\n').length;
     readings.push(await this.read(router,routeLine,routeLine));
     readings.push(await this.read(router,importLine,importLine));
@@ -146,8 +148,13 @@ export class CodeSource {
       // prepare its payload. Follow the owning mutation within this same page;
       // these are source locations, never evidence that an action was executed.
       const preceding=lines.slice(seed.start-1,anchor).join('\n');
-      const owner=[...preceding.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*useMutation\b/g)].at(-1)?.[1];
+      const owningMutation=[...preceding.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*useMutation\b/g)].at(-1);
+      const owner=owningMutation?.[1];
       if(owner){
+        const mutationText=preceding.slice(owningMutation!.index);
+        for(const request of mutationText.matchAll(/\bapiRequest\s*\(\s*['"](POST|PUT|PATCH|DELETE)['"]\s*,\s*['"](\/api\/[A-Za-z0-9_/:.-]{1,180})['"]/g)){
+          if(!mutationRequests.some(item=>item.method===request[1]&&item.endpoint===request[2]))mutationRequests.push({method:request[1],endpoint:request[2]});
+        }
         const escaped=owner.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
         const invocation=new RegExp(`\\b${escaped}\\s*\\.\\s*mutate(?:Async)?\\s*\\(`);
         let followed=0;
@@ -160,7 +167,11 @@ export class CodeSource {
       }
     }
     const endpoints=[...new Set(readings.filter(item=>item.path===file).flatMap(item=>[...item.content.matchAll(/["'`](\/api\/[A-Za-z0-9_/:.-]+)["'`]/g)].map(value=>value[1])))].slice(0,5);
-    return {resolved:true,page:pathname,file,readings,endpoints,guidance:'La ruta prueba qué pantalla corresponde; los fragmentos son ubicaciones candidatas, no una causa. Si el mensaje pertenece a una mutación se incluyen hasta dos usos del mismo archivo para seguir la preparación de sus datos. Continuar los cálculos y peticiones con read_code, trace_endpoint e inspect_symbol. Los resultados de búsqueda no equivalen a lecturas.'};
+    const endpointContext=[];
+    if(mutationRequests.length===1)endpointContext.push(await this.traceEndpoint(mutationRequests[0].endpoint,{method:mutationRequests[0].method,includeTests:false,includeCallers:false,compact:true}));
+    return {resolved:true,page:pathname,file,readings,endpoints,mutationRequests,endpointContext,
+      mutationContextStatus:mutationRequests.length>1?'ambiguous_requests':mutationRequests.length===1?'traced':'not_detected',
+      guidance:'La ruta prueba qué pantalla corresponde; los fragmentos son ubicaciones candidatas, no una causa. Para una mutación literal y única se incluyen handler y dependencias del servidor, sin ejecutar peticiones. Los miembros de objetos sólo se siguen cuando el import y su constructor local son explícitos; las resoluciones parciales no prueban comportamiento en ejecución. Comparar cliente y servidor antes de inferir una ausencia desde el payload. Continuar cuerpos parciales con read_code, trace_endpoint e inspect_symbol. Los resultados de búsqueda no equivalen a lecturas.'};
   }
   /** Only locally registered page paths; never fetches a URL supplied in chat. */
   async screenContextFromText(text:string):Promise<Awaited<ReturnType<CodeSource['screenContext']>>> {
@@ -187,14 +198,25 @@ export class CodeSource {
     );
     return { files: files.slice(0, 60), limited: files.length > 60 };
   }
-  async inspectSymbol(symbol: string, limits={maxDefinitions:3,maxTests:2,lines:140}) {
+  async inspectSymbol(symbol: string, limits:{maxDefinitions:number;maxTests:number;lines:number;file?:string}={maxDefinitions:3,maxTests:2,lines:140}) {
     if (typeof symbol !== "string" || !/^[A-Za-z_$][\w$]{2,79}$/.test(symbol)) throw new Error("Símbolo inválido.");
-    const escaped=symbol.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    let scopedFile=limits.file,definitionSymbol=symbol;
+    const reexports:Awaited<ReturnType<CodeSource['read']>>[]=[],catalog=await this.files(),visited=new Set<string>();
+    // Follow at most two explicit re-exports; never fall back to a same-named
+    // declaration in an unrelated module when a scoped lookup cannot resolve.
+    for(let hop=0;scopedFile&&hop<2;hop++){
+      const key=scopedFile+':'+definitionSymbol;if(visited.has(key))break;visited.add(key);
+      const bindings=literalReexports(scopedFile,await this.content(scopedFile),catalog).filter(item=>item.local===definitionSymbol);
+      if(bindings.length!==1||!bindings[0].file)break;
+      const binding=bindings[0];reexports.push(await this.read(scopedFile,binding.start,Math.min(binding.end,binding.start+9)));
+      scopedFile=binding.file;definitionSymbol=binding.original;
+    }
+    const escaped=definitionSymbol.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
     const definition=new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:(?:private|protected|public)\\s+)?(?:async\\s+)?(?:function\\s+${escaped}\\b|(?:const|let|class)\\s+${escaped}\\b|${escaped}\\s*\\()`);
     const occurrence=new RegExp(`\\b${escaped}\\b`);
     const definitions: Awaited<ReturnType<CodeSource["read"]>>[]=[];
     const tests: Awaited<ReturnType<CodeSource["read"]>>[]=[];
-    for (const file of (await this.files()).filter(f=>/\.(ts|tsx)$/.test(f))) {
+    for (const file of catalog.filter(f=>/\.(ts|tsx)$/.test(f)&&(!scopedFile||f===scopedFile))) {
       const isTest=file.includes("/tests/") || file.includes(".test.");
       if(isTest && investigatorTest(file)) continue;
       if (isTest && tests.length>=limits.maxTests) continue;
@@ -217,10 +239,10 @@ export class CodeSource {
       (isTest?tests:definitions).push(await this.read(file,start,end));
     }
     this.searches.push(`symbol:${symbol}`);
-    return {symbol,definitions,tests,partial:true,
+    return {symbol,definitions,tests,reexports,partial:true,
       guidance:"Fragmentos leídos, no funciones ejecutadas. Si no termina el cuerpo, continuar con read_code. Los tests sin mención literal del símbolo no están incluidos: buscar también por endpoint y comportamiento."};
   }
-  async traceEndpoint(endpoint: string, options: { includeTests?: boolean; method?: string } = {}) {
+  async traceEndpoint(endpoint: string, options: { includeTests?: boolean; method?: string;includeCallers?:boolean;compact?:boolean } = {}) {
     if(typeof endpoint!=="string" || !/^\/api\/[A-Za-z0-9_/:.-]{1,180}$/.test(endpoint)) throw new Error("Endpoint inválido.");
     const escaped=endpoint.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
     const method = options.method?.toUpperCase();
@@ -230,9 +252,11 @@ export class CodeSource {
     const callers:Awaited<ReturnType<CodeSource["read"]>>[]=[];
     const handlers:Awaited<ReturnType<CodeSource["read"]>>[]=[];
     const dependencies:Awaited<ReturnType<CodeSource["inspectSymbol"]>>[]=[];
+    const memberDependencies:Array<{receiver:string;member:string;resolved:boolean;reason?:string;readings:Awaited<ReturnType<CodeSource['read']>>[]}>=[];
     const tests:Awaited<ReturnType<CodeSource["read"]>>[]=[];
-    const symbols=new Set<string>();
-    for(const file of (await this.files()).filter(f=>f.startsWith("server/") && /\.tsx?$/.test(f))){
+    const symbols=new Map<string,{symbol:string;file:string}>();
+    const catalog=await this.files(),definitionLines=options.compact?48:80;
+    for(const file of catalog.filter(f=>f.startsWith("server/") && /\.tsx?$/.test(f))){
       const text=await this.content(file),lines=text.split("\n");
       if(file.includes("/tests/")){
         if(options.includeTests === false || investigatorTest(file))continue;
@@ -244,24 +268,38 @@ export class CodeSource {
       const index=lines.findIndex(line=>route.test(line));
       if(index<0)continue;
       const following=lines.findIndex((line,i)=>i>index && nextRoute.test(line));
-      const end=Math.min(index+(method ? 280 : 80),following<0?lines.length:following);
+      const end=Math.min(index+(method&&!options.compact ? 280 : 80),following<0?lines.length:following);
       const routeReads: Awaited<ReturnType<CodeSource["read"]>>[]=[];
       for(let start=index+1;start<=end;){
         const read=await this.read(file,start,Math.min(start+139,end));
         routeReads.push(read);handlers.push(read);start=read.end+1;
       }
       const handler={content:routeReads.map(read=>read.content).join("\n")};
-      for(const match of text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['\"][^'\"]+['\"]/g)){
-        for(const part of match[1].split(',')){
-          if(/^\s*type\b/.test(part))continue;
-          const [original,alias]=part.trim().split(/\s+as\s+/),local=alias||original;
-          if(!/^[A-Za-z_$][\w$]{2,79}$/.test(original))continue;
-          const escapedLocal=local.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-          if(new RegExp(`\\b${escapedLocal}\\s*\\(`).test(handler.content))symbols.add(original);
+      for(const binding of literalImports(file,text,catalog)){
+        const escapedLocal=binding.local.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+        if(binding.file&&/^[A-Za-z_$][\w$]{2,79}$/.test(binding.original)&&new RegExp(`\\b${escapedLocal}\\s*\\(`).test(handler.content))symbols.set(binding.file+':'+binding.original,{symbol:binding.original,file:binding.file});
+        if(memberDependencies.length>=4)continue;
+        const members=[...new Set([...handler.content.matchAll(new RegExp(`\\b${escapedLocal}\\s*\\.\\s*([A-Za-z_$][\\w$]*)\\s*\\(`,'g'))].map(match=>match[1]))].slice(0,2);
+        for(const member of members){
+          if(memberDependencies.length>=4)break;
+          const memberText=binding.file?await this.content(binding.file):'';
+          const location=binding.file?literalMemberRange(memberText,binding.original,member,definitionLines):{resolved:false as const,reason:'module_outside_catalog'};
+          const memberReads:Awaited<ReturnType<CodeSource['read']>>[]=[];
+          if(location.resolved){
+            memberReads.push(await this.read(file,binding.start,Math.min(binding.end,binding.start+9)));
+            memberReads.push(await this.read(binding.file!,location.bindingLine,location.bindingLine));
+            memberReads.push(await this.read(binding.file!,location.classLine,location.classLine));
+            const definition=await this.read(binding.file!,location.start,location.end);memberReads.push(definition);
+            for(const imported of literalImports(binding.file!,memberText,catalog)){
+              const local=imported.local.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+              if(imported.file&&/^[A-Za-z_$][\w$]{2,79}$/.test(imported.original)&&new RegExp(`\\b${local}\\s*\\(`).test(definition.content))symbols.set(imported.file+':'+imported.original,{symbol:imported.original,file:imported.file});
+            }
+          }
+          memberDependencies.push({receiver:binding.local,member,resolved:location.resolved,...(!location.resolved?{reason:location.reason}:{}),readings:memberReads});
         }
       }
     }
-    for(const file of (await this.files()).filter(f=>f.startsWith("client/src/") && /\.tsx?$/.test(f) && !f.includes(".test."))) {
+    for(const file of (options.includeCallers===false?[]:catalog).filter(f=>f.startsWith("client/src/") && /\.tsx?$/.test(f) && !f.includes(".test."))) {
       if(callers.length>=2)break;
       const lines=(await this.content(file)).split("\n");
       const canonical=(value:string)=>value.split("?")[0].replace(/\$\{[^}]+\}/g,":id").replace(/:[A-Za-z_][\w]*/g,":id");
@@ -272,21 +310,20 @@ export class CodeSource {
       });
       if(index>=0){const start=Math.max(1,index+1-12);callers.push(await this.read(file,start,start+69));}
     }
-    for(const symbol of [...symbols].slice(0,4))dependencies.push(await this.inspectSymbol(symbol,{maxDefinitions:1,maxTests:0,lines:80}));
-    // Follow one further import hop (e.g. unitFactor -> inventoryUnitFactor).
-    const extra=new Set<string>();
+    for(const item of [...symbols.values()].slice(0,options.compact?3:4))dependencies.push(await this.inspectSymbol(item.symbol,{maxDefinitions:1,maxTests:0,lines:definitionLines,file:item.file}));
+    const extra=new Map<string,{symbol:string;file:string}>();
     for(const dependency of dependencies)for(const definition of dependency.definitions){
       const text=await this.content(definition.path);
-      for(const match of text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"][^'"]+['"]/g))for(const part of match[1].split(',')){
-        if(/^\s*type\b/.test(part))continue;
-        const [original,alias]=part.trim().split(/\s+as\s+/),local=alias||original;
-        if(!/^[A-Za-z_$][\w$]{2,79}$/.test(original) || symbols.has(original))continue;
-        const escapedLocal=local.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-        if(new RegExp(`\\b${escapedLocal}\\s*\\(`).test(definition.content))extra.add(original);
+      for(const imported of literalImports(definition.path,text,catalog)){
+        if(!imported.file||!/^[A-Za-z_$][\w$]{2,79}$/.test(imported.original))continue;
+        const key=imported.file+':'+imported.original;
+        if(symbols.has(key))continue;
+        const escapedLocal=imported.local.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+        if(new RegExp(`\\b${escapedLocal}\\s*\\(`).test(definition.content))extra.set(key,{symbol:imported.original,file:imported.file});
       }
     }
-    for(const symbol of [...extra].slice(0,2))dependencies.push(await this.inspectSymbol(symbol,{maxDefinitions:1,maxTests:0,lines:80}));
-    return {endpoint,method,callers,handlers,dependencies,tests,partial:true,guidance:"Fragmentos realmente leídos. Continuar cuerpos parciales con read_code; no ejecutar ni inferir ausencia de otros tests."};
+    for(const item of [...extra.values()].slice(0,2))dependencies.push(await this.inspectSymbol(item.symbol,{maxDefinitions:1,maxTests:0,lines:definitionLines,file:item.file}));
+    return {endpoint,method,callers,handlers,dependencies,memberDependencies,tests,partial:true,guidance:"Fragmentos realmente leídos. Los imports acotan las dependencias a su módulo local; un miembro no resuelto no demuestra ausencia de implementación. Continuar cuerpos parciales con read_code; no ejecutar ni inferir ausencia de otros tests."};
   }
   async search(term: string, prefix = "") {
     if (typeof term !== "string" || term.trim().length < 3 || term.length > 120)
