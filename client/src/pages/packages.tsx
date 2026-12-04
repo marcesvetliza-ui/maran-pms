@@ -52,9 +52,18 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest, parseApiError } from "@/lib/queryClient";
 import type { PackageWithDetails, RoomType, PackageStatus, PackageItemType } from "@shared/schema";
 
-type RoomPriceRow = { id?: string; roomTypeId: string; extraAmount: string; occupancyPrices: Record<string,string> };
+type RoomPriceRow = {
+  id?: string;
+  roomTypeId: string;
+  extraAmount: string;
+  occupancyPrices: Record<string, string>;
+};
 const roomDraft = (pkg: PackageWithDetails, rp: PackageWithDetails["roomPrices"][number]): RoomPriceRow => ({
-  id:rp.id,roomTypeId:rp.roomTypeId,extraAmount:String(Number(rp.price)-Number(pkg.basePrice)),occupancyPrices:{...(rp.occupancyPrices??{})},
+  id: rp.id,
+  roomTypeId: rp.roomTypeId,
+  // Preserve the saved total, including legacy rows with an inconsistent extra.
+  extraAmount: String(Number(rp.price) - Number(pkg.basePrice)),
+  occupancyPrices: { ...(rp.occupancyPrices ?? {}) },
 });
 
 function decimalForApi(value: string | number | null | undefined): string | null {
@@ -396,7 +405,7 @@ export function PackageFormDialog({
           </div>
 
           <div className="border-t pt-4">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
               <div>
                 <Label className="text-base font-medium">Tarifas por Tipo de Habitación</Label>
                 <p className="text-xs text-muted-foreground mt-0.5">
@@ -439,7 +448,9 @@ export function PackageFormDialog({
                           ))}
                         </SelectContent>
                       </Select></div>
-                      <div className="relative">
+                      <div className="min-w-0">
+                        <Label htmlFor={`room-extra-${idx}`} className="text-xs text-muted-foreground sm:sr-only">Monto extra</Label>
+                        <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">+$</span>
                         <Input
                           type="number"
@@ -449,11 +460,16 @@ export function PackageFormDialog({
                           onChange={(e) => updateRoomPrice(idx, "extraAmount", e.target.value)}
                           placeholder="0.00"
                           className="pl-8"
+                          id={`room-extra-${idx}`}
                           data-testid={`input-room-extra-${idx}`}
                         />
+                        </div>
                       </div>
-                      <div className="flex items-center justify-center rounded-md bg-muted px-3 h-10 text-sm font-semibold tabular-nums">
-                        ${fmtMoney(total)}
+                      <div className="min-w-0">
+                        <p className="text-xs text-muted-foreground sm:hidden">Precio general</p>
+                        <div className="flex items-center justify-center rounded-md bg-muted px-2 h-10 text-sm font-semibold tabular-nums">
+                          ${fmtMoney(total)}
+                        </div>
                       </div>
                       <Button
                         type="button"
@@ -469,10 +485,24 @@ export function PackageFormDialog({
                       <summary className="cursor-pointer text-sm font-medium">Precios por ocupación (opcional)</summary>
                       <p className="text-xs text-muted-foreground mt-2">Precio total del paquete para una habitación, con IVA incluido. No se multiplica por personas.</p>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
-                        {Array.from({length:Math.min(99,Math.max(1,roomTypes?.find(t=>t.id===rp.roomTypeId)?.maxOccupancy||4,...Object.keys(rp.occupancyPrices).map(Number)))},(_,i)=>i+1).map(pax=><label key={pax} className="grid gap-1 text-sm min-w-0">
-                          {pax} {pax===1?"persona":"personas"}
-                          <Input type="number" min={0} step="0.01" aria-label={`${roomTypes?.find(t=>t.id===rp.roomTypeId)?.name||"Habitación"} · ${pax} ${pax===1?"persona":"personas"}`} value={rp.occupancyPrices[String(pax)]??""} placeholder={`General: $${fmtMoney(total)}`} onChange={e=>setRoomPrices(previous=>previous.map((row,index)=>index===idx?{...row,occupancyPrices:{...row.occupancyPrices,[pax]:e.target.value}}:row))} data-testid={`input-room-occupancy-${idx}-${pax}`}/>
-                        </label>)}
+                        {Array.from({ length: Math.min(99, Math.max(
+                          1, roomTypes?.find(t => t.id === rp.roomTypeId)?.maxOccupancy || 4,
+                          ...Object.keys(rp.occupancyPrices).map(Number),
+                        )) }, (_, i) => i + 1).map(pax => (
+                          <label key={pax} className="grid gap-1 text-sm min-w-0">
+                            {pax} {pax === 1 ? "persona" : "personas"}
+                            <Input
+                              type="number" min={0} step="0.01"
+                              aria-label={`${roomTypes?.find(t => t.id === rp.roomTypeId)?.name || "Habitación"} · ${pax} ${pax === 1 ? "persona" : "personas"}`}
+                              value={rp.occupancyPrices[String(pax)] ?? ""}
+                              placeholder={`General: $${fmtMoney(total)}`}
+                              onChange={e => setRoomPrices(previous => previous.map((row, index) => index === idx
+                                ? { ...row, occupancyPrices: { ...row.occupancyPrices, [pax]: e.target.value } }
+                                : row))}
+                              data-testid={`input-room-occupancy-${idx}-${pax}`}
+                            />
+                          </label>
+                        ))}
                       </div>
                     </details>
                     </div>
@@ -584,7 +614,7 @@ export default function PackagesPage() {
 
   return (
     <div className="flex flex-col gap-6 p-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-page-title">
             Paquetes Turísticos
