@@ -331,6 +331,11 @@ describe.skipIf(!enabled)(
         "receivables",
         "payables",
         "reconciliation",
+        "area-lodging",
+        "area-restaurant",
+        "area-spa",
+        "area-events",
+        "expense-shared",
       ]);
     });
     it("mantiene estable la huella ante consultas repetidas y exige revisión explícita", async () => {

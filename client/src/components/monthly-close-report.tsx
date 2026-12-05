@@ -14,7 +14,7 @@ function Metrics({rows,hero=false}:{rows:CloseMetric[];hero?:boolean}){
  )}</dl>;
 }
 export function CloseRankingCard({ranking:r}:{ranking:CloseRanking}){
- const [by,setBy]=useState<"quantity"|"amount">("quantity"),[all,setAll]=useState(false),[page,setPage]=useState(1);
+ const [by,setBy]=useState<"quantity"|"amount">(r.id==="purchases"?"amount":"quantity"),[all,setAll]=useState(false),[page,setPage]=useState(1);
  const sorted=rankedCloseRows(r,by,all?r.rows.length:5),shown=all?sorted.slice((page-1)*25,page*25):sorted;
  return <section className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800" aria-label={r.label}>
   <div className="flex flex-wrap items-start justify-between gap-3">

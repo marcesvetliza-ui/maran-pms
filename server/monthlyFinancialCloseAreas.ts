@@ -60,7 +60,7 @@ export async function monthlyAreaSections(from:string,to:string,lodging:Awaited<
   const map=new Map<string,{id:string;label:string;quantity:number;amount:number|null}>();
   for(const r of rows){const key=id(r),a=amount(r);let item=map.get(key);
    if(!item){item={id:key,label:label(r),quantity:0,amount:a===null?null:0};map.set(key,item);}
-   item.quantity+=qty(r);if(a!==null)item.amount=(item.amount??0)+Math.round(a*100);
+   item.quantity+=qty(r);if(a===null)item.amount=null;else if(item.amount!==null)item.amount+=Math.round(a*100);
   }
   return [...map.values()].map(r=>({...r,quantity:String(r.quantity),amount:r.amount===null?null:money(r.amount/100)}));
  };
@@ -85,6 +85,7 @@ export async function monthlyAreaSections(from:string,to:string,lodging:Awaited<
   ],[
    ...(lodging.summary.missingRateNights?["Hay noches sin importe confiable: la producción es parcial."]:[]),
    "La capacidad usa el inventario operativo actual y sus bloqueos; no reconstruye altas y bajas históricas.",
+   "Los gastos de Housekeeping, Mantenimiento y generales se consultan por separado; no se imputan automáticamente a Recepción.",
    ...(packageRows.length?["Paquetes: este ranking comercial usa fecha de ingreso, no las noches devengadas del mes. No sumar sus importes a la producción."]:[]),
   ]),
   area("restaurant","Restaurant","Órdenes cerradas durante el mes, mismo importe del reporte de ingresos de Restaurant, con anticipos aplicados. Ranking sobre líneas guardadas y no canceladas; no utiliza precios del menú actual.",[

@@ -42,7 +42,7 @@ export function monthlyClosePdf(v:FinancialCloseVersion):Promise<Buffer>{
     room(90);doc.font("Helvetica-Bold").fontSize(12).fillColor(navy).text(r.label,{width});doc.moveDown(0.4);
     paragraph(r.criterion,8);
     if(!r.rows.length){paragraph("Sin registros para este criterio.");return;}
-    for(const by of (r.amountLabel?["quantity","amount"]:["quantity"]) as Array<"quantity"|"amount">){
+    for(const by of (r.id==="purchases"?["amount"]:r.amountLabel?["quantity","amount"]:["quantity"]) as Array<"quantity"|"amount">){
      room(55);doc.font("Helvetica-Bold").fontSize(9).fillColor(navy).text("TOP 5 · "+(by==="quantity"?r.quantityLabel:r.amountLabel),{width});doc.moveDown(0.6);
      const tableHead=()=>{room(42);const y=doc.y;
       doc.font("Helvetica-Bold").fontSize(8).fillColor("#64748b").text("Concepto",44,y,{width:270});
