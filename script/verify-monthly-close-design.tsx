@@ -29,6 +29,10 @@ try{
   const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
   if(layout.scroll>layout.width)throw Error("Horizontal overflow "+JSON.stringify({width,dark,...layout}));
   await page.screenshot({path:dir+"/informe-"+width+(dark?"-oscuro":"")+".png",fullPage:true});
+  if(!dark && [390,1440].includes(width)){
+   const bytes=await page.screenshot({fullPage:false});
+   console.log("MONTHLY_SCREENSHOT_"+width+"="+bytes.toString("base64"));
+  }
   results.push({width,dark,...layout});await page.close();
  }
  await writeFile(dir+"/validacion-diseno.json",JSON.stringify(results,null,2));

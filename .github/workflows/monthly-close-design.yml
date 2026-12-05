@@ -67,6 +67,7 @@ jobs:
           for(const value of ['El mes de un vistazo','Restaurant','SPA','Eventos','Observaciones de la revisión','12345678','Documento generado exclusivamente']){
             if(!text.replace(/[.,]/g,'').includes(value))throw Error('PDF sin texto esperado: '+value);
           }
+          console.log("MONTHLY_PDF_COVER="+readFileSync('/tmp/monthly-close-design/pdf-portada.png').toString('base64'));
           const pages=text.split('\f').filter(p=>p.trim());
           if(pages.length<5||pages.length>30)throw Error('Paginación inesperada: '+pages.length);
           for(let i=0;i<pages.length;i++)if(!pages[i].includes('Página '+(i+1)+' de '+pages.length))throw Error('Falta pie en página '+(i+1));
