@@ -4,7 +4,7 @@ Entrada: Hospitalidad → Presentes de Hospitalidad, o `/hospitality/presents` p
 
 ## Permiso
 
-«Gestionar presentes de Hospitalidad» (`sidebar:/hospitality/presents`) protege pantalla, búsquedas, historial y todas las escrituras. Inicialmente se otorga a Admin, Gerencia y Comercial. El permiso general de Hospitalidad no lo reemplaza. Se administra con los permisos existentes; una revocación no se restablece al reiniciar.
+«Gestionar presentes de Hospitalidad» (`sidebar:/hospitality/presents`) protege pantalla, búsquedas, historial y todas las escrituras. Inicialmente se otorga a Admin, Gerencia y Comercial. El permiso general de Hospitalidad no lo reemplaza. La auditoría general también oculta los registros de presentes si falta este permiso. Se administra con los permisos existentes; una revocación no se restablece al reiniciar.
 
 ## Uso
 
