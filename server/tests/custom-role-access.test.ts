@@ -57,3 +57,11 @@ it('permite crear solicitudes sólo con los dos permisos, conservando el resto d
   keys.delete(MAINTENANCE_VIEW);
   expect(check('/api/maintenance/work-orders','POST').status).toBe(403);
 });
+it('novedades tiene su propio acceso y delega sus escrituras a los permisos finos sin abrir Hospitalidad',()=>{
+  keys.clear();keys.add('sidebar:/hospitality/internal-news');
+  expect(check('/api/internal-news/items').allowed).toBe(true);
+  expect(check('/api/internal-news/items','POST').allowed).toBe(true);
+  expect(check('/api/internal-news-other/items').status).toBe(403);
+  expect(check('/api/hospitality/dashboard').status).toBe(403);
+  expect(check('/api/hospitality/stay-notes','POST').status).toBe(403);
+});

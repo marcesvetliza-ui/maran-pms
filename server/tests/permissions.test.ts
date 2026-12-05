@@ -124,8 +124,8 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 56 resourceKey del sidebar, incluida la conciliación de Administración", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(56);
+  it("tiene los 57 resourceKey del sidebar, incluida la consulta independiente de novedades", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(57);
   });
   it("limita los accesos iniciales de conciliación a Administración sin ampliar roles operativos", () => {
     const roles = ["admin", "manager", "resp_administracion"];

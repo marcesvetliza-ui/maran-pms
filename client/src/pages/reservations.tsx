@@ -1,3 +1,4 @@
+import { ReservationInternalNews } from "@/components/internal-news";
 import { OtaRoomDetailsSummary } from "@/components/ota-room-details";
 import type { ChargeType } from "@shared/schema";
 import { RoomChargeHospitalityPreview, useRoomChargeHospitality, roomChargeHospitalityFields } from "@/components/room-charge-hospitality";
@@ -3811,6 +3812,7 @@ export function ReservationDetailDialog({
               )}
             </StaySection>
 
+            {open && <ReservationInternalNews reservationId={reservation.id}/>}
             <ReservationStayDetails reservationId={reservation.id} guestId={reservation.guestId} />
             {showHolderCorrection && <ReservationHolderCorrection key={reservation.id} reservationId={reservation.id} onClose={()=>setShowHolderCorrection(false)}/>}
             {open && <ReservationIncludedServices reservationId={reservation.id}/>}

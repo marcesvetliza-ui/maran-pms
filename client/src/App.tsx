@@ -1,3 +1,5 @@
+import { InternalNews } from "@/components/internal-news";
+import { NEWS } from "@shared/internalNews";
 import { isCustomRole, customRoleHome, customRolePageAllowed, type RoleOption } from "@shared/user-roles";
 import { HR_ACCESS } from "@shared/hr";
 import {useSessionPermissions} from "@/hooks/use-session-permissions";
@@ -208,6 +210,8 @@ function getRoleHomePage(role: string): string {
 // server/permissions.ts). Antes AdminRoute usaba una lógica fija (admin o
 // manager) para dos rutas que en realidad necesitaban permisos distintos
 // entre sí — eso ya no puede pasar: cada ruta declara su propio resourceKey.
+function InternalNewsPage() { return <PermissionRoute component={InternalNewsScreen} resourceKey={NEWS.view}/>; }
+function InternalNewsScreen() { return <div className="min-w-0 p-4 sm:p-6"><InternalNews/></div>; }
 function PermissionRoute({ component: Component, resourceKey }: { component: React.ComponentType; resourceKey: string }) {
   const { user, hasPermission, permissionsReady } = useAuth();
   const [, navigate] = useLocation();
@@ -304,6 +308,7 @@ function Router() {
         <Route path="/companies" component={CompaniesPage} />
         <Route path="/agencies" component={AgenciesPage} />
         <Route path="/chatbot" component={ChatbotDashboardPage} />
+        <Route path="/hospitality/internal-news" component={InternalNewsPage} />
         <Route path="/hospitality" component={HospitalityPage} />
         <Route path="/reports" component={ReportsPage} />
         <Route path="/revenue-management" component={RevenueManagementPage} />

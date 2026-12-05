@@ -1,3 +1,4 @@
+import { NEWS, NEWS_DEFAULTS, NEWS_CATALOG } from "@shared/internalNews";
 import { HR_ACCESS } from "@shared/hr";
 import { HANDOVER_PERMISSION } from "@shared/receptionHandover";
 import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
@@ -34,6 +35,7 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
 export const PILOT_EXTERNAL_RESOURCE_KEYS = ["sidebar:/", "sidebar:/planning", "sidebar:/reservations", "sidebar:/new-reservation", "sidebar:/check-in", "sidebar:/check-out", "sidebar:/rooms", "sidebar:/guests", "sidebar:/rate-plans", "sidebar:/admin/booking-engine", "sidebar:/ota-channels", "sidebar:/groups", "sidebar:/companies", "sidebar:/agencies", "sidebar:/restaurant", "sidebar:/spa", "sidebar:/spa-clients", "sidebar:/events", "sidebar:/gift-vouchers", "sidebar:/cash-register"] as const;
 
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
   "sidebar:/": [
     "admin", "manager", "ama_de_llaves", "spa", "restaurant", "events", "reception",
@@ -203,6 +205,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  ...Object.fromEntries(Object.entries(NEWS_DEFAULTS).filter(([key])=>key!==NEWS.view)),
   "api:support:view-all": ["admin"],
   "api:support:review": ["admin"],
   [MAINTENANCE_REQUEST_CREATE]: [...Object.keys(SYSTEM_ROLE_LABELS) as SystemUserRole[], HR_MANAGER_ROLE as SystemUserRole],
@@ -504,6 +507,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   "api:reports:export-excel": { label: "Exportar informe a Excel", section: "API — Reportes" },
 
   "api:hospitality:campaigns": {label:"Fechas especiales: contactos, mensajes y envíos",section:"API — Hospitalidad"},
+  ...NEWS_CATALOG,
   [HANDOVER_PERMISSION]: {label:"Pase de turno de Recepción: pendientes, responsables y constancia de recepción",section:"API — Hospitalidad"},
   "api:reviews:manage": {label:"Reseñas: cargar opiniones, dar seguimiento y reenviar encuestas",section:"API — Reseñas"},
   "api:reviews:sector:spa": {label:"Reseñas: bandeja y seguimiento del SPA",section:"API — Reseñas"},

@@ -1,3 +1,4 @@
+import { NEWS } from "@shared/internalNews";
 import { isCustomRole } from "@shared/user-roles";
 import { HR_ACCESS } from "@shared/hr";
 import { canReadReviews } from "@shared/survey-sectors";
@@ -510,7 +511,8 @@ export function AppSidebar() {
 
       <SidebarContent>
         {menuSections.map((section) => {
-          const visibleItems = section.items.filter(item => {
+          const visibleItems = section.items.map(item => (item as any).resourceKey === "sidebar:/hospitality" && !hasPermission("sidebar:/hospitality") && hasPermission(NEWS.view)
+            ? {...item, href:"/hospitality/internal-news", label:"Novedades internas", resourceKey:NEWS.view} : item).filter(item => {
             const resourceKey = (item as any).resourceKey as string | undefined;
             if (resourceKey && !hasPermission(resourceKey)) return false;
             if ((item as any).devOnly && !import.meta.env.DEV) return false;

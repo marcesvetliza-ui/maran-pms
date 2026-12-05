@@ -1,3 +1,4 @@
+import {NEWS, NEWS_AREAS, areaPermission, type NewsArea} from "@shared/internalNews";
 import type { Express, Request, Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
@@ -93,7 +94,7 @@ async function validUser(id: string | null) {
 
 // Every state comes from its original source. Follow-ups only hold the reception
 // owner/deadline; a saved pass is evidence, never another pending-task ledger.
-function sourceCte() {
+export function sourceCte(includeInternalNews = false) {
   const today = getArgentinaToday();
   return sql`WITH sources AS (
   SELECT 'alert'::text AS kind,a.id,a.alert_message AS title,''::text AS description,a.priority,to_jsonb(ARRAY[a.target_area]) AS areas,
@@ -115,6 +116,7 @@ function sourceCte() {
   SELECT 'general',n.id,n.title,n.description,n.priority,to_jsonb(ARRAY['reception']::text[]),NULL,NULL,NULL,NULL,NULL,NULL,n.is_resolved,
     CASE WHEN n.is_resolved THEN 'completed' ELSE 'pending' END,n.resolved_by,n.resolved_at,n.created_at,true,jsonb_build_object('version',n.version,'createdBy',n.created_by)
   FROM reception_handover_notes n
+  WHERE ${includeInternalNews ? sql`true` : sql`NOT EXISTS(SELECT 1 FROM internal_news_metadata m WHERE m.source_type='general' AND m.source_id=n.id)`}
 ), items AS (
  SELECT s.*,f.source_id IS NOT NULL AS followed,COALESCE(f.version,0) AS version,f.owner_id,COALESCE(u.full_name,u.username) AS owner_name,f.due_on::text AS due_on
  FROM sources s LEFT JOIN reception_handover_followups f ON f.source_type=s.kind AND f.source_id=s.id LEFT JOIN system_users u ON u.id=f.owner_id
@@ -152,13 +154,29 @@ function item(r: any): HandoverItem {
     },
   };
 }
-async function picked(refs: Array<{ kind: string; id: string }>) {
+async function picked(
+  refs: Array<{ kind: string; id: string }>,
+  includeInternalNews = false,
+  allowedMetadataAreas: string[] = [],
+) {
   if (!refs.length) return [];
+  const metadataAccess = allowedMetadataAreas.length
+    ? sql`EXISTS(SELECT 1 FROM internal_news_metadata m
+        WHERE m.source_type=items.kind AND m.source_id=items.id
+        AND (m.areas @> ARRAY['all']::text[] OR ${sql.join(
+          allowedMetadataAreas.map(a=>sql`m.areas @> ARRAY[${a}]::text[]`),
+          sql` OR `,
+        )}))`
+    : sql`false`;
+  const audienceGuard = includeInternalNews
+    ? sql`AND (NOT EXISTS(SELECT 1 FROM internal_news_metadata m
+        WHERE m.source_type=items.kind AND m.source_id=items.id) OR ${metadataAccess})`
+    : sql``;
   const found = await rows(
-    sql`${sourceCte()} SELECT * FROM items WHERE ${sql.join(
+    sql`${sourceCte(includeInternalNews)} SELECT * FROM items WHERE (${sql.join(
       refs.map((r) => sql`(kind=${r.kind} AND id=${r.id})`),
       sql` OR `,
-    )}`,
+    )}) ${audienceGuard}`,
   );
   const map = new Map(found.map((r) => [itemKey(r), item(r)]));
   return refs.map((r) => map.get(itemKey(r)) ?? null);
@@ -463,7 +481,10 @@ export function registerReceptionHandover(app: Express) {
   });
   route("get", "/passes/:id", async (req, res) => {
     const p = await pass(sourceId.parse(req.params.id));
-    const current = await picked(p.data.items);
+    // A historical receipt does not grant access to later communications
+    // retargeted to another area. Keep its snapshot, redact the live reference.
+    const areas=hasPermission(req.user!.role,NEWS.view) ? (Object.keys(NEWS_AREAS) as NewsArea[]).filter(a=>hasPermission(req.user!.role,areaPermission(a))) : [];
+    const current = await picked(p.data.items, true, areas);
     const { data, ...metadata } = p;
     res.json({ ...metadata, items: data.items, current });
   });
