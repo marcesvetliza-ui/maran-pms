@@ -1,3 +1,4 @@
+import {NEWS, NEWS_AREAS, areaPermission, type NewsArea} from "@shared/internalNews";
 import type { Express, Request, Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
@@ -153,13 +154,29 @@ function item(r: any): HandoverItem {
     },
   };
 }
-async function picked(refs: Array<{ kind: string; id: string }>, includeInternalNews = false) {
+async function picked(
+  refs: Array<{ kind: string; id: string }>,
+  includeInternalNews = false,
+  allowedMetadataAreas: string[] = [],
+) {
   if (!refs.length) return [];
+  const metadataAccess = allowedMetadataAreas.length
+    ? sql`EXISTS(SELECT 1 FROM internal_news_metadata m
+        WHERE m.source_type=items.kind AND m.source_id=items.id
+        AND (m.areas @> ARRAY['all']::text[] OR ${sql.join(
+          allowedMetadataAreas.map(a=>sql`m.areas @> ARRAY[${a}]::text[]`),
+          sql` OR `,
+        )}))`
+    : sql`false`;
+  const audienceGuard = includeInternalNews
+    ? sql`AND (NOT EXISTS(SELECT 1 FROM internal_news_metadata m
+        WHERE m.source_type=items.kind AND m.source_id=items.id) OR ${metadataAccess})`
+    : sql``;
   const found = await rows(
-    sql`${sourceCte(includeInternalNews)} SELECT * FROM items WHERE ${sql.join(
+    sql`${sourceCte(includeInternalNews)} SELECT * FROM items WHERE (${sql.join(
       refs.map((r) => sql`(kind=${r.kind} AND id=${r.id})`),
       sql` OR `,
-    )}`,
+    )}) ${audienceGuard}`,
   );
   const map = new Map(found.map((r) => [itemKey(r), item(r)]));
   return refs.map((r) => map.get(itemKey(r)) ?? null);
@@ -464,7 +481,10 @@ export function registerReceptionHandover(app: Express) {
   });
   route("get", "/passes/:id", async (req, res) => {
     const p = await pass(sourceId.parse(req.params.id));
-    const current = await picked(p.data.items, true);
+    // A historical receipt does not grant access to later communications
+    // retargeted to another area. Keep its snapshot, redact the live reference.
+    const areas=hasPermission(req.user!.role,NEWS.view) ? (Object.keys(NEWS_AREAS) as NewsArea[]).filter(a=>hasPermission(req.user!.role,areaPermission(a))) : [];
+    const current = await picked(p.data.items, true, areas);
     const { data, ...metadata } = p;
     res.json({ ...metadata, items: data.items, current });
   });

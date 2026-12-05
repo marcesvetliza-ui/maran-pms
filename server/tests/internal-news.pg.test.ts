@@ -14,7 +14,7 @@ let pool: typeof import("../db").pool,
   base: string,
   today: string,
   finance: any;
-const users = ["rec", "rest", "reader", "editor", "multi", "admin"];
+const users = ["rec", "rest", "reader", "editor", "multi", "history", "admin"];
 async function api(path: string, who = "rec", method = "GET", body?: any) {
   return fetch(base + "/api/internal-news" + path, {
     method,
@@ -95,7 +95,7 @@ describe.skipIf(!enabled)(
             "INSERT INTO role_permissions(role,resource_key)VALUES($1,$2) ON CONFLICT DO NOTHING",
             [role(who), key],
           );
-        if (who === "admin")
+        if (who === "admin" || who === "history")
           for (const key of [
             "sidebar:/reservations",
             "sidebar:/check-in",
@@ -525,29 +525,37 @@ describe.skipIf(!enabled)(
         ),
       ).toHaveLength(1);
     });
-    it("un pendiente anterior puede completarse en Novedades sin perder el snapshot del pase", async () => {
+    it("un pase conserva su snapshot pero no revela cambios posteriores dirigidos a otra área", async () => {
       const oldApi = async (path: string, body: any) =>
         fetch(base + "/api/hospitality/handover" + path, {
           method: "POST",
           headers: { "content-type": "application/json", "x-fixture": "admin" },
           body: JSON.stringify(body),
         });
-      const created = await oldApi("/general", {
-        requestId: randomUUID(),
-        title: "Legado original",
-        description: "",
-        priority: "normal",
-        ownerId: null,
-        dueOn: today,
-      });
-      expect(created.status).toBe(201);
-      const old = await created.json();
+      const make = async () => {
+        const r = await oldApi("/general", {
+          requestId: randomUUID(),
+          title: "Legado original",
+          description: "",
+          priority: "normal",
+          ownerId: null,
+          dueOn: today,
+        });
+        expect(r.status).toBe(201);
+        return r.json();
+      };
+      const [old, companion] = (await Promise.all([make(), make()])).sort(
+        (a, b) => a.id.localeCompare(b.id),
+      );
       const saved = await oldApi("/passes", {
         requestId: randomUUID(),
         title: "Pase anterior",
         message: "Guardar historia",
         recipientId: null,
-        items: [{ kind: "general", id: old.id }],
+        items: [
+          { kind: "general", id: old.id },
+          { kind: "general", id: companion.id },
+        ],
       });
       expect(saved.status).toBe(201);
       const pass = await saved.json();
@@ -575,12 +583,36 @@ describe.skipIf(!enabled)(
       );
       expect(history.status).toBe(200);
       const p = await history.json();
+      expect(p.items[0].id).toBe(old.id);
       expect(p.items[0].title).toBe("Legado original");
       expect(p.items[0].isResolved).toBe(false);
       expect(p.current[0]).toMatchObject({
         title: "Legado corregido",
         isResolved: true,
       });
+      const moved = await detail(old, "admin");
+      expect(
+        (
+          await api("/items/" + old.id, "admin", "PUT", {
+            ...edit,
+            text: "Comunicación posterior privada de Restaurant",
+            areas: ["restaurant"],
+            expectedFingerprint: moved.fingerprint,
+          })
+        ).status,
+      ).toBe(200);
+      const restricted = await fetch(
+        base + "/api/hospitality/handover/passes/" + pass.id,
+        { headers: { "x-fixture": "history" } },
+      );
+      expect(restricted.status).toBe(200);
+      const h = await restricted.json();
+      expect(h.items[0].title).toBe("Legado original");
+      expect(h.current[0]).toBeNull();
+      expect(h.current[1].id).toBe(companion.id);
+      expect((await api("/items/general/" + old.id, "history")).status).toBe(
+        404,
+      );
     });
     it("una auditoría fallida revierte nota y metadatos juntos; no toca Caja ni pagos", async () => {
       await pool.query(
