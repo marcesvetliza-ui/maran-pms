@@ -14,8 +14,18 @@ beforeEach(async()=>{root=await mkdtemp(path.join(tmpdir(),'codex-investigator-t
 afterEach(async()=>{await rm(root,{recursive:true,force:true});});
 const step=(action:string,fields:Record<string,unknown>={})=>({action,path:null,term:null,prefix:null,start:null,end:null,missing:null,report:null,...fields});
 const report={summary:'El código lanza un mensaje de equivalencia.',certainty:'sustentado_en_codigo',cause:'La validación construye el error.',proposal:'Revisar la presentación del error sin modificar datos.',proposedTests:['Comprobar en un entorno de pruebas'],questions:[],dataRepair:'',limitations:['No se verificó la pantalla real'],evidence:[{path:'server/example.ts',start:1,end:1,explanation:'Construye el error.'}]};
+const causalFit=(fact:string)=>({coversReportedBehavior:true,checks:[{reportedFact:fact.slice(0,240),prediction:'La explicación es compatible con el mensaje informado.',assessment:'compatible'}]});
 function fake(replies:unknown[]){
- const run=vi.fn(async()=>{if(!replies.length)throw Error('Unexpected provider turn');const value=replies.shift();return {text:typeof value==='string'?value:JSON.stringify(value),usage:{input:100,cachedInput:20,output:50}};});
+ const run=vi.fn(async(prompt:string)=>{
+  if(!replies.length)throw Error('Unexpected provider turn');let value=replies.shift();
+  // These pre-existing tests simulate a conforming reviewer. Causal-contract
+  // failures and ownership are exercised explicitly in causal-review.test.ts.
+  if(value&&typeof value==='object'&&'approved' in value&&'issues' in value&&!('causalFit' in value)){
+   const payload=JSON.parse(prompt.split('\n').find(line=>line.startsWith('{"case":'))!);
+   value={...value,causalFit:causalFit(payload.case.actual||payload.case.title)};
+  }
+  return {text:typeof value==='string'?value:JSON.stringify(value),usage:{input:100,cachedInput:20,output:50}};
+ });
  const close=vi.fn(async()=>{}),session=vi.fn(()=>({run}));
  return {run,close,session,factory:vi.fn(async()=>({session,close}))};
 }
@@ -251,7 +261,7 @@ it('stops after two rejected clarification candidates and never publishes either
 
 it('calibrates reservations from measured serialized Responses input while retaining the closing review',async()=>{
  await writeFile(path.join(root,'server/example.ts'),Array.from({length:60},(_,i)=>`// ${i}: `+'x'.repeat(990)).join('\n'));
- const sequence=[...Array.from({length:4},(_,i)=>step('read_code',{path:'server/example.ts',start:i*14+1,end:(i+1)*14})),step('report',{report:{...report,certainty:'hipotesis'}}),{approved:true,issues:[]}];
+ const sequence=[...Array.from({length:4},(_,i)=>step('read_code',{path:'server/example.ts',start:i*14+1,end:(i+1)*14})),step('report',{report:{...report,certainty:'hipotesis'}}),{approved:true,issues:[],causalFit:causalFit(ticket.actual)}];
  const sessions:any[]=[];
  const factory=async()=>({session:()=>{
   const history:any[]=[];

@@ -470,7 +470,13 @@ suite("conversational support on its own PostgreSQL schema", () => {
         end: 15,
       }),
       step("report", { report }),
-      { approved: true, issues: [] },
+      {
+        approved: true, issues: [],
+        causalFit: {
+          coversReportedBehavior: true,
+          checks: [{ reportedFact: "Tengo una duda con una reserva", prediction: "La propuesta sintética responde al alcance declarado de la consulta.", assessment: "compatible" }],
+        },
+      },
     );
     const created = await create();
     await service.tick();
@@ -504,6 +510,44 @@ suite("conversational support on its own PostgreSQL schema", () => {
       (await req(`/cases/${ticket.id}/analyze`, { requestId: randomUUID() }))
         .status,
     ).toBe(409);
+  });
+  it.each(["corrected", "invalid_review"])("settles every provider call for causal review outcome %s", async outcome => {
+    const report = {
+      summary: "Hipótesis inicial del proveedor simulado", recommendedAction: "verification", certainty: "hipotesis",
+      cause: "El registro podría pertenecer a otro grupo.", proposal: "Comprobar el alcance del registro.",
+      proposedTests: [], questions: [], dataRepair: "", limitations: ["Proveedor simulado; sin operaciones reales."],
+      evidence: [{ path: "shared/support-recommendation.ts", start: 1, end: 3, explanation: "Lectura de procedencia para el fixture." }],
+    };
+    const step = (action: string, extra: Record<string, unknown>) => ({ action, path: null, term: null, prefix: null,
+      start: null, end: null, missing: null, question: null, report: null, ...extra });
+    const causalFit = (assessment: string) => ({ coversReportedBehavior: true, checks: [{
+      reportedFact: "en el listado del mismo grupo", prediction: "Si perteneciera a otro grupo, faltaría también en ese listado.", assessment,
+    }] });
+    steps.push(
+      { action: "investigate", reply: "Voy a revisar el código.", observations: "" },
+      step("read_code", { path: "shared/support-recommendation.ts", start: 1, end: 15 }),
+      step("report", { report }),
+      outcome === "corrected" ? { approved: true, issues: [], causalFit: causalFit("contradicted") } : { approved: true, issues: [] },
+    );
+    if (outcome === "corrected") steps.push(
+      step("report", { report: { ...report, summary: "Hipótesis corregida con el alcance del caso" } }),
+      { approved: true, issues: [], causalFit: causalFit("compatible") },
+    );
+    const created = await create({ text: "El registro está en el listado del mismo grupo, pero falta en el diagrama." });
+    await service.tick();
+    const saved = (await req("/cases")).data[0];
+    expect(saved.id).toBe(created.data.id);
+    if (outcome === "corrected") expect(saved.report).toMatchObject({ summary: "Hipótesis corregida con el alcance del caso", validationStatus: "complete" });
+    else expect(saved.report).toBeNull();
+    expect(saved.changeCandidate).toBeUndefined();
+    const expectedCalls = outcome === "corrected" ? 6 : 4;
+    expect(provider.responses.create).toHaveBeenCalledTimes(expectedCalls);
+    expect((await service.pool.query("SELECT count(*)::int AS n FROM support_provider_calls WHERE status='settled'")).rows[0].n).toBe(expectedCalls);
+    const usage = (await req("/usage")).data;
+    expect(usage.responsesUsed).toBe(1);
+    expect(usage.investigationsUsed).toBe(1);
+    expect(usage.spentUsd).toBeGreaterThan(0);
+    expect(usage.reservedUsd).toBe(0);
   });
   it("honors the shared research cap and does not consume the research model when it is full", async () => {
     for (let i = 0; i < 10; i++)
