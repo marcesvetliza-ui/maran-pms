@@ -32,7 +32,8 @@ it('includes the actual review comment in both investigation and independent aud
 it('retains adjustments through a read, a rejected speculative change, correction and independent re-review (simulated provider)',async()=>{
  const source=new CodeSource(process.cwd(),version);
  const checks=(supported:boolean)=>[{topic:'cause',field:'cause',supported:true},{topic:'repair',field:'proposal',supported},{topic:'tests',field:'cause',supported:true}].map(check=>({...check,reason:'El catch presenta el error recibido.',counterexample:'El error ya se presenta; no hace falta otra reparación.',evidenceIndex:0,codeQuote:'const detail = parseApiErrorPayload(error)?.error'}));
- const answers=[step('read_code',{path:ref.path,start:ref.start,end:ref.end}),step('report',{report:bad}),{approved:false,issues:['La corrección ya está implementada. El pedido de ajustes exige retirar esa mejora sin defecto demostrado.'],checks:checks(false)},step('report',{report:corrected}),{approved:true,issues:[],checks:checks(true)}];
+ const causalFit={coversReportedBehavior:true,checks:[{reportedFact:ticket.actual.slice(0,240),prediction:'El código ya conserva el mensaje que la persona solicita.',assessment:'compatible'}]};
+ const answers=[step('read_code',{path:ref.path,start:ref.start,end:ref.end}),step('report',{report:bad}),{approved:false,issues:['La corrección ya está implementada. El pedido de ajustes exige retirar esa mejora sin defecto demostrado.'],checks:checks(false),causalFit},step('report',{report:corrected}),{approved:true,issues:[],checks:checks(true),causalFit}];
  const run=vi.fn(async(prompt:string)=>{
   if(run.mock.calls.length===1)expect(prompt).toContain(received.reviewComment);
   if(run.mock.calls.length===3||run.mock.calls.length===5){

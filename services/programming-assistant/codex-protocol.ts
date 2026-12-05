@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { diagnosisSchema } from '../../shared/programming-support';
+import { causalFitSchema, causalFitOutputSchema } from './causal-fit';
 export const agentStepSchema=z.object({
   action:z.enum(['locate_screen','find_files','search_code','read_code','inspect_symbol','trace_endpoint','clarify','report']),
   path:z.string().max(300).nullable(),term:z.string().max(120).nullable(),prefix:z.string().max(200).nullable(),
@@ -42,3 +43,21 @@ export function validFeedbackReview(review:z.infer<typeof feedbackReviewSchema>,
     && (!review.approved||check.supported)
     && (check.evidenceIndex===null ? !check.supported&&check.codeQuote==='' : !!check.codeQuote.trim()&&!!evidence[check.evidenceIndex]?.content.includes(check.codeQuote)));
 }
+
+// Keep the historical review contracts available to their other consumers.
+// Every new Codex report review additionally checks the reported behavior.
+const consistentReview = (review: { approved: boolean; issues: string[] }) => review.approved ? review.issues.length === 0 : review.issues.length > 0;
+export const causalReviewSchema = reviewSchema.innerType().extend({ causalFit: causalFitSchema })
+  .refine(consistentReview, 'Veredicto y observaciones inconsistentes');
+export const causalFeedbackReviewSchema = feedbackReviewSchema.innerType().extend({ causalFit: causalFitSchema })
+  .refine(consistentReview, 'Veredicto y observaciones inconsistentes');
+export const causalReviewOutputSchema = {
+  ...reviewOutputSchema,
+  properties: { ...reviewOutputSchema.properties, causalFit: causalFitOutputSchema },
+  required: [...reviewOutputSchema.required, 'causalFit'],
+};
+export const causalFeedbackReviewOutputSchema = {
+  ...feedbackReviewOutputSchema,
+  properties: { ...feedbackReviewOutputSchema.properties, causalFit: causalFitOutputSchema },
+  required: [...feedbackReviewOutputSchema.required, 'causalFit'],
+};
