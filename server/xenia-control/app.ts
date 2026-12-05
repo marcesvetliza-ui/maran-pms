@@ -16,6 +16,8 @@ import { ControlStore, ControlError, type Principal } from "./store";
 import { PmsBroker } from "./pms";
 import { CustomerManagement } from "./customer-management";
 import { assertCustomerSchema } from "./customer-schema";
+import { XENIA_MODULE_IDS, XENIA_MODULE_LABELS } from "../../shared/xeniaModules";
+import { createBaseInstallationProfile, reviewInstallationProfile } from "../../shared/xeniaInstallationProfile";
 
 declare module "express-session" {
   interface SessionData {
@@ -29,7 +31,7 @@ declare module "express-session" {
 const name = z.string().trim().min(2).max(100).refine(value => !/[\r\n\0]/.test(value));
 const uuid = z.string().uuid();
 const modules = z
-  .array(z.enum(["lodging", "restaurant", "spa", "events", "groups"]))
+  .array(z.enum(XENIA_MODULE_IDS))
   .min(1)
   .max(5)
   .refine((values) => new Set(values).size === values.length);
@@ -485,6 +487,17 @@ export async function createControlApp(config: ControlConfig) {
     }),
   );
   const accountInput = userInput.omit({ propertyIds: true, role: true }).extend({ requestId: uuid }).strict();
+  app.get("/api/admin/installation-profile", authorize, route(async (_req, res) => {
+    store.requireAdmin(actor(res));
+    res.set("Cache-Control", "no-store").json({
+      profile: createBaseInstallationProfile(config.origin.startsWith("https://") ? config.origin : null),
+      modules: XENIA_MODULE_IDS.map(id => ({ id, label: XENIA_MODULE_LABELS[id] })),
+    });
+  }));
+  app.post("/api/admin/installation-profile/review", authorize, route(async (req, res) => {
+    store.requireAdmin(actor(res));
+    res.set("Cache-Control", "no-store").json(reviewInstallationProfile(req.body));
+  }));
   const staffInput = userInput.extend({ requestId: uuid }).strict();
   app.get("/api/organizations", authorize, route(async (_req, res) => res.json(await customers.organizations(actor(res)))));
   app.get("/api/admin/organizations/:organizationId/administrators", authorize, route(async (req, res) =>

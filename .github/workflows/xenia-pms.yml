@@ -56,6 +56,7 @@ jobs:
         run: |
           npm run xenia:test
           npm run xenia:customers:test
+          npm run xenia:profiles:test
           npm run xenia:pms:test
           npm run xenia:pms:customer:test
           npx vitest run client/src/lib/xenia-qa-operation.test.ts client/src/components/xenia-qa-checkout.test.tsx
@@ -63,6 +64,7 @@ jobs:
           npx vitest run --config vitest.server.config.ts server/tests/cash-user-access.test.ts server/tests/cash-user-access-middleware.test.ts
           npm run xenia:test:browser
           npm run xenia:customers:browser
+          npm run xenia:profiles:browser
       - name: Compilar las imágenes independientes
         run: |
           docker build -f Dockerfile.xenia-control -t xenia-control:review .

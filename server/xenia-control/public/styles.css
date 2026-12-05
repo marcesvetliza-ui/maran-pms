@@ -99,6 +99,16 @@ select:focus-visible {
 .primary:hover {
   background: #052e36;
 }
+.profile-check { display: flex; gap: 8px; align-items: center; }
+.profile-check input { width: auto; }
+.profile-review { margin-top: 24px; }
+.profile-review details { margin-top: 16px; }
+.profile-review li { margin: 8px 0; line-height: 1.5; }
+.draft-pill { display: inline-block; color: #7b5c1d; border-color: #e4d6b4; background: #fcf8eb; white-space: normal; }
+#profile-download:disabled { cursor: not-allowed; }
+@media (max-width: 720px) {
+  #installation-profile-form .field-pair { grid-template-columns: minmax(0, 1fr); }
+}
 .danger {
   color: #994a42;
   border: 1px solid #e6d6d1;
