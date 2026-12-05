@@ -1,3 +1,24 @@
+import {
+  Pin,
+  Plus,
+  Pencil,
+  CalendarDays,
+  CalendarClock,
+  Archive,
+  Search,
+  RefreshCw,
+  MessageSquare,
+  ListTodo,
+  Check,
+  CheckCircle2,
+  Clock3,
+  Users,
+  DoorOpen,
+  Utensils,
+  Sparkles,
+  Wrench,
+  Megaphone,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/App";
@@ -22,8 +43,9 @@ import {
 import { LegacyHandoverHistory } from "./reception-handover";
 import { HANDOVER_PERMISSION } from "@shared/receptionHandover";
 const input =
-  "w-full min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-sm";
-const box = "min-w-0 space-y-3 rounded-lg border bg-card p-4";
+  "w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 disabled:opacity-60 dark:[color-scheme:dark] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
+const box =
+  "min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-950";
 const base = "/api/internal-news";
 async function request<T>(
   path: string,
@@ -99,6 +121,79 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 const areaName = (a: string) =>
   NEWS_AREAS[a as NewsArea] ?? (a === "all" ? "Todas las áreas" : a);
+const areaStyle: Record<
+  string,
+  {
+    icon: typeof Users;
+    accent: string;
+    tile: string;
+    line: string;
+    placeholder: string;
+  }
+> = {
+  reception: {
+    icon: DoorOpen,
+    accent: "text-blue-700 dark:text-blue-300",
+    tile: "bg-blue-50 dark:bg-blue-950/60",
+    line: "bg-blue-500",
+    placeholder:
+      "Llegadas especiales, paquetes a destacar o indicaciones para Recepción.",
+  },
+  restaurant: {
+    icon: Utensils,
+    accent: "text-orange-700 dark:text-orange-300",
+    tile: "bg-orange-50 dark:bg-orange-950/60",
+    line: "bg-orange-500",
+    placeholder:
+      "Especiales del día, platos no disponibles o recomendaciones para el servicio.",
+  },
+  spa: {
+    icon: Sparkles,
+    accent: "text-teal-700 dark:text-teal-300",
+    tile: "bg-teal-50 dark:bg-teal-950/60",
+    line: "bg-teal-500",
+    placeholder:
+      "Tratamientos a destacar, recomendaciones o cambios para el equipo de SPA.",
+  },
+  maintenance: {
+    icon: Wrench,
+    accent: "text-slate-700 dark:text-slate-300",
+    tile: "bg-slate-100 dark:bg-slate-800",
+    line: "bg-slate-500",
+    placeholder: "Indicaciones y prioridades para el equipo de Mantenimiento.",
+  },
+  events: {
+    icon: CalendarDays,
+    accent: "text-violet-700 dark:text-violet-300",
+    tile: "bg-violet-50 dark:bg-violet-950/60",
+    line: "bg-violet-500",
+    placeholder: "Indicaciones importantes para los eventos y el equipo.",
+  },
+  commercial: {
+    icon: Megaphone,
+    accent: "text-indigo-700 dark:text-indigo-300",
+    tile: "bg-indigo-50 dark:bg-indigo-950/60",
+    line: "bg-indigo-500",
+    placeholder:
+      "Paquetes, propuestas o indicaciones para el equipo Comercial.",
+  },
+};
+const defaultAreaStyle = {
+  icon: Users,
+  accent: "text-blue-700 dark:text-blue-300",
+  tile: "bg-blue-50 dark:bg-blue-950/60",
+  line: "bg-blue-500",
+  placeholder:
+    "Indicaciones, cambios o información que tu equipo necesita tener a mano.",
+};
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
 type PendingNews = { requestId: string; body: any };
 function NewsForm({
   config,
@@ -159,7 +254,7 @@ function NewsForm({
   const locked = write.isPending || uncertain;
   return (
     <form
-      className="space-y-4"
+      className="space-y-5"
       onSubmit={async (e) => {
         e.preventDefault();
         if (write.isPending) return;
@@ -209,20 +304,29 @@ function NewsForm({
         }
       }}
     >
-      <fieldset disabled={locked} className="space-y-4 min-w-0">
+      <fieldset disabled={locked} className="space-y-5 min-w-0">
         <Field label="Qué hay que comunicar">
           <textarea
             autoFocus
-            className={input + " min-h-24"}
+            className={input + " min-h-32 resize-y text-base leading-relaxed"}
             value={text}
             maxLength={2000}
             required
+            placeholder="Escribí lo que tu equipo necesita saber…"
             onChange={(e) => setText(e.target.value)}
           />
         </Field>
-        <label className="flex gap-2 text-sm">
+        <label
+          className={
+            "flex items-center gap-3 rounded-xl border p-3 text-sm transition-colors " +
+            (type === "task"
+              ? "border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
+              : "border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900")
+          }
+        >
           <input
             type="checkbox"
+            className="h-4 w-4 shrink-0 accent-blue-600"
             checked={type === "task"}
             onChange={(e) => setType(e.target.checked ? "task" : "notice")}
           />
@@ -230,11 +334,20 @@ function NewsForm({
         </label>
         <fieldset className="space-y-2">
           <legend className="text-sm mb-2">Para qué áreas</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <div className="flex flex-wrap gap-2">
             {Object.entries(NEWS_AREAS).map(([a, label]) => (
-              <label key={a} className="flex items-center gap-2 text-sm">
+              <label
+                key={a}
+                className={
+                  "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors " +
+                  (areas.includes(a)
+                    ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300")
+                }
+              >
                 <input
                   type="checkbox"
+                  className="h-3.5 w-3.5 accent-blue-600"
                   checked={areas.includes(a)}
                   onChange={(e) =>
                     setAreas(
@@ -277,7 +390,7 @@ function NewsForm({
         </div>
         <details
           open={!!item?.reservationId || !!item?.roomId}
-          className="space-y-3"
+          className="rounded-xl border border-slate-200 p-3.5 open:space-y-3 dark:border-slate-800"
         >
           <summary className="cursor-pointer text-sm font-medium">
             Relacionar con reserva o habitación (opcional)
@@ -383,6 +496,7 @@ function NewsForm({
         <Button
           type="button"
           variant="outline"
+          className="h-auto max-w-full whitespace-normal text-left"
           disabled={write.isPending}
           onClick={async () => {
             try {
@@ -411,7 +525,7 @@ function NewsForm({
             Se enviará a otras áreas y no aparecerá en tu vista.
           </p>
         )}
-      <div className="flex flex-wrap gap-2">
+      <div className="sticky -bottom-6 -mx-6 flex flex-wrap gap-2 border-t bg-white/95 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
         <Button
           type="submit"
           disabled={write.isPending || !text.trim() || !areas.length}
@@ -465,166 +579,238 @@ function Board({
     attempt = useRef<any>(null),
     definitiveFailure = useRef(false);
   const active = item && newsBucket(item, config.today) === "today";
+  const style = areaStyle[area] ?? defaultAreaStyle,
+    AreaIcon = style.icon;
   return (
     <section
-      className={box + " bg-amber-50/40 dark:bg-amber-950/10"}
+      className="relative min-w-0 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900"
       aria-label={"Pizarra de " + areaName(area)}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-semibold">{areaName(area)}</h4>
-        {config.canOperate && !editing && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setEditing(true);
-              setText(active ? item!.text.split("\n").slice(1).join("\n") : "");
-              setExpected(item?.id ?? null);
-              setValidity(
-                active && !item?.endsOn
-                  ? "forever"
-                  : active && item?.endsOn !== config.today
-                    ? "date"
-                    : "today",
-              );
-              setDate(item?.endsOn ?? config.today);
-              attempt.current = null;
-              write.reset();
-            }}
-          >
-            Editar pizarra
-          </Button>
-        )}
-      </div>
-      {!editing &&
-        (active ? (
-          <>
-            <p className="whitespace-pre-wrap break-words text-sm">
-              {item!.text.split("\n").slice(1).join("\n")}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {item!.createdByName} · {formatDisplayDateTime(item!.createdAt)} ·{" "}
-              {item!.endsOn
-                ? "Hasta " + formatDisplayDate(item!.endsOn)
-                : "Hasta que se quite"}
-            </p>
-          </>
-        ) : (
-          <p className="text-sm text-muted-foreground">Sin notas vigentes.</p>
-        ))}
-      {editing && (
-        <form
-          className="space-y-3"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!attempt.current)
-              attempt.current = {
-                requestId: crypto.randomUUID(),
-                text,
-                endsOn:
-                  validity === "forever"
-                    ? null
-                    : validity === "today"
-                      ? config.today
-                      : date,
-                expectedId,
-              };
-            try {
-              await write.mutateAsync({
-                method: "PUT",
-                path: "/boards/" + area,
-                body: attempt.current,
-              });
-              setEditing(false);
-            } catch (error: any) {
-              definitiveFailure.current = typeof error?.status === "number";
-            }
-          }}
-        >
-          <fieldset
-            disabled={write.isPending || !!attempt.current}
-            className="space-y-3"
-          >
-            <Field label={"Notas de " + areaName(area)}>
-              <textarea
-                className={input + " min-h-24"}
-                value={text}
-                maxLength={2000}
-                onChange={(e) => setText(e.target.value)}
-              />
-            </Field>
-            <Field label="Vigencia">
-              <select
-                className={input}
-                value={validity}
-                onChange={(e) => setValidity(e.target.value)}
-              >
-                <option value="today">Solo hoy</option>
-                <option value="date">Hasta una fecha</option>
-                <option value="forever">Hasta que se quite</option>
-              </select>
-            </Field>
-            {validity === "date" && (
-              <Field label="Hasta qué fecha">
-                <input
-                  type="date"
-                  className={input}
-                  min={config.today}
-                  required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </Field>
-            )}
-          </fieldset>
-          <ErrorMessage error={write.error} />
-          {write.isError && (
-            <p className="text-sm">
-              Tu texto está conservado. Reintentá el mismo envío o consultá si
-              se guardó.
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={write.isPending}>
-              {attempt.current ? "Reintentar" : "Guardar pizarra"}
-            </Button>
+      <div className={"absolute inset-x-0 top-0 h-1 " + style.line} />
+      <div className="space-y-5 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className={
+                "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl " +
+                style.tile +
+                " " +
+                style.accent
+              }
+            >
+              <AreaIcon aria-hidden="true" className="h-5 w-5" />
+            </div>
+            <div>
+              <h4 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
+                {areaName(area)}
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Nota del equipo
+              </p>
+            </div>
+          </div>
+          {config.canOperate && !editing && (
             <Button
               type="button"
+              size="sm"
               variant="outline"
-              disabled={write.isPending}
-              onClick={async () => {
-                if (attempt.current) {
-                  try {
-                    const saved = await request<{ id: string | null }>(
-                      "/requests/" + attempt.current.requestId,
-                    );
-                    if (saved.id) {
-                      setEditing(false);
-                      return;
-                    }
-                    if (!definitiveFailure.current) return;
-                    const current = await request<NewsItem[]>("/boards");
-                    attempt.current = null;
-                    setExpected(
-                      current.find((b) => b.areas.includes(area))?.id ?? null,
-                    );
-                    write.reset();
-                  } catch {
-                    return;
-                  }
-                } else setEditing(false);
+              className="min-h-10 gap-2 rounded-lg border-slate-200 bg-white text-slate-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+              onClick={() => {
+                setEditing(true);
+                setText(
+                  active ? item!.text.split("\n").slice(1).join("\n") : "",
+                );
+                setExpected(item?.id ?? null);
+                setValidity(
+                  active && !item?.endsOn
+                    ? "forever"
+                    : active && item?.endsOn !== config.today
+                      ? "date"
+                      : "today",
+                );
+                setDate(item?.endsOn ?? config.today);
+                attempt.current = null;
+                write.reset();
               }}
             >
-              {attempt.current ? "Comprobar y habilitar edición" : "Cancelar"}
+              <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
+              Editar pizarra
             </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Dejá el texto vacío para quitar la pizarra. Las versiones anteriores
-            quedan en el historial.
-          </p>
-        </form>
-      )}
+          )}
+        </div>
+        {!editing &&
+          (active ? (
+            <>
+              <div className="min-h-24 border-l-2 border-stone-100 pl-4 dark:border-slate-700">
+                <p className="whitespace-pre-wrap break-words text-[17px] leading-8 text-slate-800 dark:text-slate-100">
+                  {item!.text.split("\n").slice(1).join("\n")}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 dark:border-slate-800">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {initials(item!.createdByName ?? areaName(area))}
+                  </span>
+                  <p className="min-w-0 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                    <span className="block font-medium text-slate-700 dark:text-slate-200">
+                      {item!.createdByName ?? areaName(area)}
+                    </span>
+                    {formatDisplayDateTime(item!.createdAt)}
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  <Clock3 aria-hidden="true" className="h-3 w-3" />
+                  {item!.endsOn
+                    ? item!.endsOn === config.today
+                      ? "Vigente hoy"
+                      : "Hasta " + formatDisplayDate(item!.endsOn)
+                    : "Hasta que se quite"}
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="flex min-h-32 items-start gap-3 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 p-4 dark:border-slate-700 dark:bg-slate-950/40">
+              <Pin
+                aria-hidden="true"
+                className="mt-0.5 h-5 w-5 shrink-0 text-stone-400"
+              />
+              <div>
+                <p className="font-medium text-slate-700 dark:text-slate-200">
+                  Sin notas vigentes.
+                </p>
+                <p className="mt-1 max-w-lg text-sm leading-6 text-slate-500 dark:text-slate-400">
+                  {config.canOperate
+                    ? style.placeholder
+                    : "Acá vas a encontrar las indicaciones compartidas por tu equipo."}
+                </p>
+              </div>
+            </div>
+          ))}
+        {editing && (
+          <form
+            className="space-y-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!attempt.current)
+                attempt.current = {
+                  requestId: crypto.randomUUID(),
+                  text,
+                  endsOn:
+                    validity === "forever"
+                      ? null
+                      : validity === "today"
+                        ? config.today
+                        : date,
+                  expectedId,
+                };
+              try {
+                await write.mutateAsync({
+                  method: "PUT",
+                  path: "/boards/" + area,
+                  body: attempt.current,
+                });
+                setEditing(false);
+              } catch (error: any) {
+                definitiveFailure.current = typeof error?.status === "number";
+              }
+            }}
+          >
+            <fieldset
+              disabled={write.isPending || !!attempt.current}
+              className="space-y-4"
+            >
+              <Field label={"Notas de " + areaName(area)}>
+                <textarea
+                  autoFocus
+                  className={input + " min-h-40 resize-y text-base leading-7"}
+                  placeholder={style.placeholder}
+                  value={text}
+                  maxLength={2000}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              </Field>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Vigencia">
+                  <select
+                    className={input}
+                    value={validity}
+                    onChange={(e) => setValidity(e.target.value)}
+                  >
+                    <option value="today">Solo hoy</option>
+                    <option value="date">Hasta una fecha</option>
+                    <option value="forever">Hasta que se quite</option>
+                  </select>
+                </Field>
+                {validity === "date" && (
+                  <Field label="Hasta qué fecha">
+                    <input
+                      type="date"
+                      className={input}
+                      min={config.today}
+                      required
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                    />
+                  </Field>
+                )}
+              </div>
+            </fieldset>
+            <ErrorMessage error={write.error} />
+            {write.isError && (
+              <p className="text-sm">
+                Tu texto está conservado. Reintentá el mismo envío o consultá si
+                se guardó.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                disabled={write.isPending}
+                className="gap-2 rounded-lg"
+              >
+                <Check aria-hidden="true" className="h-4 w-4" />
+                {attempt.current ? "Reintentar" : "Guardar pizarra"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={write.isPending}
+                onClick={async () => {
+                  if (attempt.current) {
+                    try {
+                      const saved = await request<{ id: string | null }>(
+                        "/requests/" + attempt.current.requestId,
+                      );
+                      if (saved.id) {
+                        setEditing(false);
+                        return;
+                      }
+                      if (!definitiveFailure.current) return;
+                      const current = await request<NewsItem[]>("/boards");
+                      attempt.current = null;
+                      setExpected(
+                        current.find((b) => b.areas.includes(area))?.id ?? null,
+                      );
+                      write.reset();
+                    } catch {
+                      return;
+                    }
+                  } else setEditing(false);
+                }}
+              >
+                {attempt.current ? "Comprobar y habilitar edición" : "Cancelar"}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Dejá el texto vacío para quitar la pizarra. Las versiones
+              anteriores quedan en el historial.
+            </p>
+          </form>
+        )}
+      </div>
     </section>
   );
 }
@@ -653,16 +839,33 @@ function Card({
     } catch {}
   };
   return (
-    <article className={box}>
-      <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-        <span>
+    <article className={box + " relative shadow-sm"}>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span
+          className={
+            "inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium " +
+            (item.isResolved
+              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+              : item.type === "task"
+                ? "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                : "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300")
+          }
+        >
+          {item.isResolved ? (
+            <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : item.type === "task" ? (
+            <ListTodo aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
           {item.type === "task"
             ? "Por hacer"
             : item.type === "board"
               ? "Pizarra"
               : "Aviso"}
         </span>
-        <span>
+        <span className="inline-flex items-center gap-1">
+          <CalendarDays aria-hidden="true" className="h-3.5 w-3.5" />
           {formatDisplayDate(item.startsOn)}
           {item.endsOn && item.endsOn !== item.startsOn
             ? " al " + formatDisplayDate(item.endsOn)
@@ -671,21 +874,36 @@ function Card({
               : ""}
         </span>
         {item.areas.map((a) => (
-          <span key={a} className="rounded bg-muted px-2 py-0.5">
+          <span
+            key={a}
+            className="rounded-md border border-slate-100 px-2 py-0.5 text-slate-500 dark:border-slate-800 dark:text-slate-400"
+          >
             {areaName(a)}
           </span>
         ))}
       </div>
-      <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>
+      <p className="whitespace-pre-wrap break-words text-[15px] leading-7 text-slate-800 dark:text-slate-100">
+        {item.text}
+      </p>
       {(item.roomNumber || item.reservationCode) && (
         <p className="break-words text-sm">
-          {item.roomNumber ? "Hab. " + item.roomNumber + " · " : ""}
-          {item.guestName} {item.reservationCode}
+          {[
+            item.roomNumber ? "Hab. " + item.roomNumber : null,
+            item.guestName,
+            item.reservationCode,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
           {item.dateMode === "arrival" ? " · Para la llegada" : ""}
           {["cancelled", "no_show", "checked_out"].includes(
             item.stayStatus ?? "",
           )
-            ? " · Revisar: reserva " + item.stayStatus
+            ? " · Revisar: reserva " +
+              ({
+                cancelled: "cancelada",
+                no_show: "no show",
+                checked_out: "con salida realizada",
+              }[item.stayStatus as string] ?? item.stayStatus)
             : ""}
         </p>
       )}
@@ -705,20 +923,28 @@ function Card({
       {item.withdrawn && (
         <p className="text-xs">Retirada · conservada en el historial</p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 pt-3 dark:border-slate-800">
         {item.canComplete && (!item.isResolved || item.kind === "general") && (
           <Button
             size="sm"
             variant={item.isResolved ? "outline" : "default"}
             disabled={write.isPending}
+            className="mr-1 min-h-10 gap-1.5 rounded-lg"
             onClick={() => void act(item.isResolved ? "reopen" : "resolve")}
           >
+            <Check aria-hidden="true" className="h-3.5 w-3.5" />
             {item.isResolved ? "Reabrir" : "Hecho"}
           </Button>
         )}
         {item.canEdit && !item.withdrawn && item.type !== "board" && (
           <>
-            <Button variant="outline" size="sm" onClick={() => onEdit(item)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-10 gap-1.5 text-slate-600 dark:text-slate-300"
+              onClick={() => onEdit(item)}
+            >
+              <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
               Editar
             </Button>
             <Button
@@ -743,6 +969,14 @@ function Card({
             Ver reserva
           </a>
         )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto min-h-10 px-2 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setActivity(!activity)}
+        >
+          {activity ? "Ocultar actividad" : "Ver actividad"}
+        </Button>
       </div>
       {confirm && (
         <div className="text-sm space-y-2">
@@ -757,9 +991,7 @@ function Card({
           </Button>
         </div>
       )}
-      <Button size="sm" variant="ghost" onClick={() => setActivity(!activity)}>
-        {activity ? "Ocultar actividad" : "Ver actividad"}
-      </Button>
+
       {activity && (
         <div className="space-y-2 text-xs">
           <ErrorMessage error={audit.error} />
@@ -825,26 +1057,37 @@ export function InternalNews() {
   if (!boardAreas.length && !area && config.data?.areas[0])
     boardAreas.push(config.data.areas[0]);
   return (
-    <div className="min-w-0 space-y-5" data-testid="internal-news">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Novedades internas</h2>
-          <p className="text-sm text-muted-foreground">
-            Lo que tus áreas necesitan saber. Leer un aviso no marca una tarea
-            como hecha.
-          </p>
+    <div className="min-w-0 space-y-6 pb-4" data-testid="internal-news">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-blue-700 sm:flex dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300">
+            <MessageSquare aria-hidden="true" className="h-6 w-6" />
+          </div>
+          <div>
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-[28px] dark:text-white">
+              Novedades internas
+            </h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Información y pendientes para tus áreas.
+            </p>
+          </div>
         </div>
         {config.data?.canOperate && (
           <Button
             onClick={() => setModal("new")}
             disabled={!config.data.areas.length}
+            className="min-h-11 gap-2 rounded-xl px-4 shadow-sm"
           >
+            <Plus aria-hidden="true" className="h-4 w-4" />
             {paused ? "Retomar novedad sin confirmar" : "Nueva novedad"}
           </Button>
         )}
-      </div>
+      </header>
       {paused && !modal && (
-        <p role="status" className="text-sm">
+        <p
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+        >
           Conservamos el envío pendiente en esta pantalla. Podés seguir
           consultando novedades y retomarlo para confirmar el resultado.
         </p>
@@ -852,112 +1095,182 @@ export function InternalNews() {
       <ErrorMessage error={config.error} />
       {config.isPending && <p role="status">Consultando tus áreas…</p>}
       {config.data && !config.data.areas.length && (
-        <p role="status">
+        <p role="status" className="rounded-xl border p-4 text-sm">
           Todavía no hay áreas de novedades asignadas a tu rol. Administración
           puede asignarlas en Permisos.
         </p>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Field label="Fecha">
-          <input
-            className={input}
-            type="date"
-            value={day}
-            onChange={(e) => {
-              if (e.target.value) setDay(e.target.value);
-              setPage(1);
-            }}
-          />
-        </Field>
-        <Field label="Área">
-          <select
-            className={input}
-            value={area}
-            onChange={(e) => {
-              setArea(e.target.value);
-              setPage(1);
-            }}
+      <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4 dark:border-slate-800 dark:bg-slate-950">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <div
+            className="inline-flex max-w-full gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
+            role="group"
+            aria-label="Vista de novedades"
           >
-            <option value="">Mis áreas</option>
-            {config.data?.areas.map((a) => (
-              <option key={a} value={a}>
-                {areaName(a)}
-              </option>
+            {(
+              [
+                ["today", "Hoy", CalendarDays],
+                ["upcoming", "Próximas", CalendarClock],
+                ["history", "Historial", Archive],
+              ] as const
+            ).map(([id, label, Icon]) => (
+              <Button
+                key={id}
+                variant="ghost"
+                aria-pressed={view === id}
+                className={
+                  "min-h-10 gap-1.5 rounded-lg px-3 text-sm " +
+                  (view === id
+                    ? "bg-white text-blue-800 shadow-sm hover:bg-white dark:bg-slate-800 dark:text-blue-200"
+                    : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white")
+                }
+                onClick={() => {
+                  setView(id);
+                  setPage(1);
+                  setLegacy(false);
+                }}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className="hidden h-4 w-4 min-[380px]:block"
+                />
+                {label}
+              </Button>
             ))}
-          </select>
-        </Field>
-        <Field label="Buscar novedades">
-          <input
-            className={input}
-            value={search}
-            maxLength={120}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-          />
-        </Field>
-      </div>
-      <div
-        className="flex flex-wrap gap-2"
-        role="group"
-        aria-label="Vista de novedades"
-      >
-        {(
-          [
-            ["today", "Hoy"],
-            ["upcoming", "Próximas"],
-            ["history", "Historial"],
-          ] as const
-        ).map(([id, label]) => (
+          </div>
           <Button
-            key={id}
-            variant={view === id ? "default" : "outline"}
-            aria-pressed={view === id}
+            variant="ghost"
+            size="sm"
+            className="min-h-10 gap-1.5 text-slate-500 dark:text-slate-400"
             onClick={() => {
-              setView(id);
-              setPage(1);
-              setLegacy(false);
+              void feed.refetch();
+              void config.refetch();
+              void boards.refetch();
             }}
           >
-            {label}
+            <RefreshCw
+              aria-hidden="true"
+              className={
+                "h-3.5 w-3.5 " +
+                (feed.isFetching && !feed.isPending ? "animate-spin" : "")
+              }
+            />
+            Actualizar
           </Button>
-        ))}
-        <Button
-          variant="ghost"
-          onClick={() => {
-            void feed.refetch();
-            void config.refetch();
-            void boards.refetch();
-          }}
-        >
-          Actualizar
-        </Button>
+        </div>
+        <div className="grid min-w-0 gap-3 pt-3 min-[380px]:grid-cols-2 lg:grid-cols-[minmax(160px,0.8fr)_minmax(160px,1fr)_minmax(220px,1.6fr)]">
+          <Field label="Fecha">
+            <input
+              className={input}
+              type="date"
+              value={day}
+              onChange={(e) => {
+                if (e.target.value) setDay(e.target.value);
+                setPage(1);
+              }}
+            />
+          </Field>
+          <Field label="Área">
+            <select
+              className={input}
+              value={area}
+              onChange={(e) => {
+                setArea(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">Mis áreas</option>
+              {config.data?.areas.map((a) => (
+                <option key={a} value={a}>
+                  {areaName(a)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="min-w-0 min-[380px]:col-span-2 lg:col-span-1">
+            <Field label="Buscar novedades">
+              <span className="relative block">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400"
+                />
+                <input
+                  className={input + " pl-9"}
+                  value={search}
+                  placeholder="Texto o habitación…"
+                  maxLength={120}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </span>
+            </Field>
+          </div>
+        </div>
       </div>
       {view === "today" && config.data && (
-        <section className="space-y-3">
-          <h3 className="font-semibold">Pizarra del área · hoy</h3>
-          {config.data.areas.length > 1 && (
-            <p className="text-sm text-muted-foreground">
-              Elegí un área en el filtro para ver o editar su pizarra, aunque no
-              tenga notas vigentes.
-            </p>
-          )}
-          <ErrorMessage error={boards.error} />
-          {boards.isPending ? (
-            <p role="status">Consultando pizarras…</p>
-          ) : (
-            <div className="grid gap-3 lg:grid-cols-2">
-              {boardAreas.map((a) => (
-                <Board
-                  key={a}
-                  area={a}
-                  item={boards.data?.find((b) => b.areas.includes(a))}
-                  config={config.data!}
-                />
-              ))}
+        <section
+          className="min-w-0 overflow-hidden rounded-[20px] border border-stone-200 bg-[#f6f4ef] shadow-sm dark:border-slate-700 dark:bg-slate-900/60"
+          aria-label="Pizarra del equipo"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 bg-[#17324d] px-5 py-5 text-white sm:px-6">
+            <div className="flex items-center gap-3.5">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-amber-200">
+                <Pin aria-hidden="true" className="h-6 w-6 -rotate-12" />
+              </span>
+              <div>
+                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-blue-200">
+                  Indicaciones a mano
+                </p>
+                <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
+                  Pizarra del equipo
+                </h3>
+              </div>
             </div>
-          )}
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-blue-100">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-300"
+              />
+              Hoy · {formatDisplayDate(config.data.today)}
+            </span>
+          </div>
+          <div className="space-y-4 p-3 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-sm leading-6 text-stone-600 dark:text-slate-400">
+                Lo importante para tener presente durante el día.
+              </p>
+              {config.data.areas.length > 1 && (
+                <p className="inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-slate-400">
+                  <Users aria-hidden="true" className="h-3.5 w-3.5" />
+                  Elegí un área en el filtro para ver su pizarra.
+                </p>
+              )}
+            </div>
+            <ErrorMessage error={boards.error} />
+            {boards.isPending ? (
+              <p role="status" className="px-1 text-sm">
+                Consultando pizarras…
+              </p>
+            ) : (
+              <div
+                className={
+                  "grid gap-4 " +
+                  (boardAreas.length > 1 ? "xl:grid-cols-2" : "")
+                }
+              >
+                {boardAreas.map((a) => (
+                  <Board
+                    key={a}
+                    area={a}
+                    item={boards.data?.find((b) => b.areas.includes(a))}
+                    config={config.data!}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </section>
       )}
       <ErrorMessage error={feed.error} />
@@ -965,56 +1278,90 @@ export function InternalNews() {
         <p role="status">Consultando novedades…</p>
       ) : (
         <>
-          <section className="space-y-3">
-            <h3 className="font-semibold">
-              {view === "history"
-                ? "Historial de novedades"
-                : view === "upcoming"
-                  ? "Novedades próximas"
-                  : "Novedades del día"}
-            </h3>
+          <section className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                  <MessageSquare aria-hidden="true" className="h-4 w-4" />
+                </span>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                  {view === "history"
+                    ? "Historial de novedades"
+                    : view === "upcoming"
+                      ? "Novedades próximas"
+                      : "Novedades del día"}
+                </h3>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {formatDisplayDate(day)}
+              </span>
+            </div>
             {!current.length && (
-              <p className="text-sm text-muted-foreground">
-                No hay novedades en esta vista.
-              </p>
+              <div className="flex items-center gap-3 rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-6 dark:border-slate-800 dark:bg-slate-950">
+                <MessageSquare
+                  aria-hidden="true"
+                  className="h-5 w-5 shrink-0 text-slate-300 dark:text-slate-600"
+                />
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  No hay novedades en esta vista.
+                </p>
+              </div>
             )}
-            {current.map((i) => (
-              <Card key={i.kind + ":" + i.id} item={i} onEdit={setModal} />
-            ))}
-          </section>
-          {view === "today" && previous.length > 0 && (
-            <section className="space-y-3">
-              <h3 className="font-semibold">Pendientes anteriores</h3>
-              <p className="text-sm text-muted-foreground">
-                Siguen aquí hasta que se marquen hechos. No bloquean la
-                operación.
-              </p>
-              {previous.map((i) => (
+            <div className="grid gap-3">
+              {current.map((i) => (
                 <Card key={i.kind + ":" + i.id} item={i} onEdit={setModal} />
               ))}
+            </div>
+          </section>
+          {view === "today" && previous.length > 0 && (
+            <section className="min-w-0 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                  <Clock3 aria-hidden="true" className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                    Pendientes anteriores
+                  </h3>
+                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                    Siguen aquí hasta que se marquen hechos.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-3">
+                {previous.map((i) => (
+                  <Card key={i.kind + ":" + i.id} item={i} onEdit={setModal} />
+                ))}
+              </div>
             </section>
           )}
           {feed.data && (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
               <span>
-                {feed.data.total} novedades · página {page}
+                {feed.data.total}{" "}
+                {feed.data.total === 1 ? "novedad" : "novedades"} · página{" "}
+                {page}
               </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page === 1}
-                onClick={() => setPage(page - 1)}
-              >
-                Anterior
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page >= feed.data.maxPages}
-                onClick={() => setPage(page + 1)}
-              >
-                Siguiente
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-10 rounded-lg"
+                  disabled={page === 1}
+                  onClick={() => setPage(page - 1)}
+                >
+                  Anterior
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-10 rounded-lg"
+                  disabled={page >= feed.data.maxPages}
+                  onClick={() => setPage(page + 1)}
+                >
+                  Siguiente
+                </Button>
+              </div>
             </div>
           )}
         </>
@@ -1023,7 +1370,12 @@ export function InternalNews() {
         hasPermission(HANDOVER_PERMISSION) &&
         hasPermission("sidebar:/hospitality") && (
           <>
-            <Button variant="outline" onClick={() => setLegacy(!legacy)}>
+            <Button
+              variant="outline"
+              className="min-h-10 gap-2 rounded-lg"
+              onClick={() => setLegacy(!legacy)}
+            >
+              <Archive aria-hidden="true" className="h-4 w-4" />
               Consultar pases de turno anteriores
             </Button>
             {legacy && <LegacyHandoverHistory />}
@@ -1036,7 +1388,7 @@ export function InternalNews() {
         }}
       >
         <DialogContent
-          className="max-h-[90dvh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto [&>button:last-child]:hidden"
+          className="max-h-[90dvh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto rounded-2xl bg-white dark:bg-slate-950 [&>button:last-child]:hidden"
           onInteractOutside={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => e.preventDefault()}
         >
@@ -1045,8 +1397,8 @@ export function InternalNews() {
               {modal === "new" ? "Nueva novedad" : "Editar novedad"}
             </DialogTitle>
             <DialogDescription>
-              Un solo aviso para todas las áreas seleccionadas. Los avisos
-              vencen; las tareas pendientes se conservan.
+              Agregá las novedades que necesites y compartí cada una con las
+              áreas correspondientes.
             </DialogDescription>
           </DialogHeader>
           {modal && config.data && (
