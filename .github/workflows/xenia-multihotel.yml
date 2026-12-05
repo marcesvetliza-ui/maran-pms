@@ -1,7 +1,7 @@
 name: Fundamentos multihotel de Xenia
 on:
   pull_request:
-    branches: [main, feat/xenia-pms-integration-20261118]
+    branches: [main, feat/xenia-pms-integration-20261118, release/xenia-control]
     paths:
       - "server/xenia-control/**"
       - "shared/xeniaModules.ts"
