@@ -96,8 +96,13 @@ export function monthlyClosePdf(v:FinancialCloseVersion):Promise<Buffer>{
    paragraph("Huella del informe: "+v.fingerprint,8);
    paragraph("Documento generado exclusivamente desde la versión guardada. Las correcciones posteriores se consultan comparando versiones y no cambian este informe.",8);
    const pages=doc.bufferedPageRange();
-   for(let i=pages.start;i<pages.start+pages.count;i++){doc.switchToPage(i);doc.font("Helvetica").fontSize(8).fillColor("#64748b").text(v.period+" · v"+v.version+" · ARS",44,doc.page.height-33,{width:width/2,lineBreak:false});
-    doc.text("Página "+(i-pages.start+1)+" de "+pages.count,44+width/2,doc.page.height-33,{width:width/2,align:"right",lineBreak:false});}
+   for(let i=pages.start;i<pages.start+pages.count;i++){doc.switchToPage(i);
+    // Footers live below the content margin. Temporarily free that strip so
+    // PDFKit does not move the footer onto a new page while stamping it.
+    const marginBottom=doc.page.margins.bottom;doc.page.margins.bottom=0;
+    doc.font("Helvetica").fontSize(8).fillColor("#64748b").text(v.period+" · v"+v.version+" · ARS",44,doc.page.height-33,{width:width/2,lineBreak:false});
+    doc.text("Página "+(i-pages.start+1)+" de "+pages.count,44+width/2,doc.page.height-33,{width:width/2,align:"right",lineBreak:false});doc.page.margins.bottom=marginBottom;}
+   if(doc.bufferedPageRange().count!==pages.count)throw Error("El pie agregó páginas al informe");
    doc.end();
   }catch(error){doc.destroy();reject(error);}
  });

@@ -492,6 +492,22 @@ describe.skipIf(!enabled)(
       );
       expect(await ok("/versions?period=2026-10")).toHaveLength(1);
     });
+    it("guarda la comparación con el mes anterior sin recalcular su versión al exportar",async()=>{
+      const current=await preview();
+      expect(current.data.comparison).toMatchObject({period:"2026-10",version:1});
+      const saved=await ok("/approve","POST",approval(current));
+      const baseline=structuredClone(saved.payload.comparison);
+      await pool.query("INSERT INTO cash_movements(id,area,source_type,source_label,payment_method,amount,movement_type,created_at,anulado)VALUES($1::text,'reception','manual',$1::text,'efectivo',13,'income','2026-10-20 15:00',false)",[id("previous-month-correction")]);
+      expect((await preview()).data.comparison).toEqual(baseline);
+      const previous=await preview("2026-10");
+      await ok("/approve","POST",approval(previous));
+      const next=await preview();
+      expect(next.data.comparison).toMatchObject({period:"2026-10",version:2});
+      expect((await ok("/versions/"+saved.id)).payload.comparison).toEqual(baseline);
+      expect((await ok("/versions/"+saved.id+"/export.json")).payload.comparison).toEqual(baseline);
+      const diff=await ok("/versions/"+saved.id+"/compare");
+      expect(diff.differences.some((d:any)=>d.section==="comparison")).toBe(true);
+    });
     it("revierte la versión si falla su auditoría y conserva las operaciones originales", async () => {
       const p = await preview("2026-09"),
         before = await originalFinance(),
