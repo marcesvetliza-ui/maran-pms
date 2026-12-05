@@ -99,32 +99,47 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 const areaName = (a: string) =>
   NEWS_AREAS[a as NewsArea] ?? (a === "all" ? "Todas las áreas" : a);
+type PendingNews = { requestId: string; body: any };
 function NewsForm({
   config,
   item,
   onSaved,
   onCancel,
+  onPause,
+  retry,
 }: {
   config: NewsConfig;
   item?: NewsItem;
   onSaved: () => void;
   onCancel: () => void;
+  onPause: (attempt: PendingNews) => void;
+  retry: PendingNews | null;
 }) {
-  const [text, setText] = useState(item?.text ?? ""),
+  const [text, setText] = useState<string>(
+      retry?.body.text ?? item?.text ?? "",
+    ),
     [type, setType] = useState<"notice" | "task">(
-      item?.type === "task" ? "task" : "notice",
+      retry?.body.type ?? (item?.type === "task" ? "task" : "notice"),
     ),
     [areas, setAreas] = useState<string[]>(
-      item?.areas ?? config.areas.slice(0, 1),
+      retry?.body.areas ?? item?.areas ?? config.areas.slice(0, 1),
     ),
-    [startsOn, setStart] = useState(item?.startsOn ?? config.today),
-    [endsOn, setEnd] = useState(item?.endsOn ?? config.today),
-    [reservationId, setReservation] = useState(item?.reservationId ?? ""),
-    [roomId, setRoom] = useState(item?.roomId ?? ""),
-    [dateMode, setMode] = useState(item?.dateMode ?? "fixed"),
+    [startsOn, setStart] = useState(
+      retry?.body.startsOn ?? item?.startsOn ?? config.today,
+    ),
+    [endsOn, setEnd] = useState(
+      retry?.body.endsOn ?? item?.endsOn ?? config.today,
+    ),
+    [reservationId, setReservation] = useState(
+      retry?.body.reservationId ?? item?.reservationId ?? "",
+    ),
+    [roomId, setRoom] = useState(retry?.body.roomId ?? item?.roomId ?? ""),
+    [dateMode, setMode] = useState(
+      retry?.body.dateMode ?? item?.dateMode ?? "fixed",
+    ),
     [lookup, setLookup] = useState(""),
     [fingerprint, setFingerprint] = useState(item?.fingerprint),
-    [uncertain, setUncertain] = useState(false),
+    [uncertain, setUncertain] = useState(!!retry),
     [referenceError, setReferenceError] = useState<unknown>(null);
   const rooms = useRead<{ id: string; roomNumber: string }[]>("/rooms"),
     reservations = useRead<
@@ -140,7 +155,7 @@ function NewsForm({
       config.canLinkReservation && lookup.trim().length >= 2,
     ),
     write = useWrite(),
-    attempt = useRef<{ requestId: string; body: any } | null>(null);
+    attempt = useRef<PendingNews | null>(retry);
   const locked = write.isPending || uncertain;
   return (
     <form
@@ -308,7 +323,7 @@ function NewsForm({
                   <p className="text-sm">
                     Reserva:{" "}
                     {item?.reservationId === reservationId
-                      ? item.reservationCode
+                      ? item?.reservationCode
                       : reservations.data?.find((r) => r.id === reservationId)
                           ?.code}
                   </p>
@@ -409,14 +424,25 @@ function NewsForm({
                 ? "Guardar cambios"
                 : "Guardar novedad"}
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={write.isPending || uncertain}
-          onClick={onCancel}
-        >
-          Cancelar
-        </Button>
+        {uncertain ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={write.isPending}
+            onClick={() => onPause(attempt.current!)}
+          >
+            Cerrar por ahora
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={write.isPending}
+            onClick={onCancel}
+          >
+            Cancelar
+          </Button>
+        )}
       </div>
     </form>
   );
@@ -760,6 +786,7 @@ export function InternalNews() {
     [page, setPage] = useState(1),
     [search, setSearch] = useState(""),
     [modal, setModal] = useState<NewsItem | "new" | null>(null),
+    [paused, setPaused] = useState<PendingNews | null>(null),
     [legacy, setLegacy] = useState(false),
     lastDay = useRef(getArgentinaToday());
   const config = useRead<NewsConfig>("/config"),
@@ -812,10 +839,16 @@ export function InternalNews() {
             onClick={() => setModal("new")}
             disabled={!config.data.areas.length}
           >
-            Nueva novedad
+            {paused ? "Retomar novedad sin confirmar" : "Nueva novedad"}
           </Button>
         )}
       </div>
+      {paused && !modal && (
+        <p role="status" className="text-sm">
+          Conservamos el envío pendiente en esta pantalla. Podés seguir
+          consultando novedades y retomarlo para confirmar el resultado.
+        </p>
+      )}
       <ErrorMessage error={config.error} />
       {config.isPending && <p role="status">Consultando tus áreas…</p>}
       {config.data && !config.data.areas.length && (
@@ -1021,8 +1054,19 @@ export function InternalNews() {
               key={modal === "new" ? "new" : modal.id}
               config={config.data}
               item={modal === "new" ? undefined : modal}
-              onSaved={() => setModal(null)}
-              onCancel={() => setModal(null)}
+              retry={modal === "new" ? paused : null}
+              onPause={(attempt) => {
+                setPaused(attempt);
+                setModal(null);
+              }}
+              onSaved={() => {
+                if (modal === "new") setPaused(null);
+                setModal(null);
+              }}
+              onCancel={() => {
+                if (modal === "new") setPaused(null);
+                setModal(null);
+              }}
             />
           )}
         </DialogContent>

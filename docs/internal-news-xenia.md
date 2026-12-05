@@ -26,7 +26,7 @@ Reservas y nombres de huéspedes solo se muestran a quien tiene acceso a Reserva
 
 El texto y la resolución siguen en sus fuentes originales: `reception_handover_notes`, `stay_notes`, `hospitality_alerts`. `internal_news_metadata` agrega únicamente audiencia, fecha, relación y retiro; no crea otro ledger de pendientes. Las notas y alertas se resuelven en su origen, incluida la campana existente.
 Los pases guardados no se reescriben. La nueva tabla entra en el respaldo público dinámico existente. Las relaciones opcionales usan SET NULL: una comunicación no impide borrar la entidad relacionada.
-Creación y pizarra usan identificadores de solicitud para reintentar sin duplicar. Ediciones usan huellas del contenido/versión; los conflictos conservan el texto. Nota, metadatos y auditoría se guardan en la misma transacción.
+Creación y pizarra usan identificadores de solicitud para reintentar sin duplicar. Ediciones usan huellas del contenido/versión; los conflictos conservan el texto. Nota, metadatos y auditoría se guardan en la misma transacción. Ante un resultado de guardado incierto puede cerrarse el formulario y retomarse en la misma pantalla, conservando texto e identificador en memoria sin reenviarlo automáticamente.
 No se abren/cierran turnos de Caja, no se registran cobros y ninguna operación del PMS depende de resolver novedades.
 
 ## Alcance de publicación

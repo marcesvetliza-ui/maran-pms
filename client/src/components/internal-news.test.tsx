@@ -170,7 +170,7 @@ it("un resultado incierto conserva texto, bloquea cambios y reintenta exactament
       first = false;
       throw Error("Corte de red");
     }
-    if (path.startsWith("/requests/")) throw Error("Sin conexión");
+    if (path.startsWith("/requests/")) return Response.json({id:null});
     return undefined;
   });
   await user.click(
@@ -191,8 +191,21 @@ it("un resultado incierto conserva texto, bloquea cambios y reintenta exactament
     "No perder este texto",
   );
   expect(within(dialog).getByLabelText("Qué hay que comunicar")).toBeDisabled();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Cerrar por ahora" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Retomar novedad sin confirmar" }),
+  );
+  const resumed = screen.getByRole("dialog");
+  expect(within(resumed).getByLabelText("Qué hay que comunicar")).toHaveValue(
+    "No perder este texto",
+  );
   fireEvent.submit(
-    within(dialog)
+    within(resumed)
       .getByRole("button", { name: "Reintentar mismo envío" })
       .closest("form")!,
   );
