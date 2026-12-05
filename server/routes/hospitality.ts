@@ -1,4 +1,5 @@
 import { registerInternalNews } from "../internalNews";
+import { registerHospitalityGifts } from "../hospitalityGifts";
 import {hospitalityStayIsRelevant} from '@shared/hospitalityNotifications';
 import {requestHospitalityNotificationRefresh,closeHospitalityBellItem,lockHospitalityNotifications} from '../hospitalityNotifications';
 import { registerHospitalityInclusions } from "../hospitalityInclusions";
@@ -53,6 +54,7 @@ async function enrichAlerts(alerts: any[]) {
 }
 
 export function registerHospitalityRoutes(app: Express) {
+  registerHospitalityGifts(app);
   registerReceptionHandover(app);
   registerInternalNews(app);
   registerHospitalityInclusions(app);

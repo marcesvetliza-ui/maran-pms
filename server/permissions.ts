@@ -1,4 +1,5 @@
 import { NEWS, NEWS_DEFAULTS, NEWS_CATALOG } from "@shared/internalNews";
+import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { HR_ACCESS } from "@shared/hr";
 import { HANDOVER_PERMISSION } from "@shared/receptionHandover";
 import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
@@ -35,6 +36,7 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
 export const PILOT_EXTERNAL_RESOURCE_KEYS = ["sidebar:/", "sidebar:/planning", "sidebar:/reservations", "sidebar:/new-reservation", "sidebar:/check-in", "sidebar:/check-out", "sidebar:/rooms", "sidebar:/guests", "sidebar:/rate-plans", "sidebar:/admin/booking-engine", "sidebar:/ota-channels", "sidebar:/groups", "sidebar:/companies", "sidebar:/agencies", "sidebar:/restaurant", "sidebar:/spa", "sidebar:/spa-clients", "sidebar:/events", "sidebar:/gift-vouchers", "sidebar:/cash-register"] as const;
 
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [HOSPITALITY_GIFTS_PERMISSION]: ["admin", "manager", "comercial"],
   [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
   "sidebar:/": [
@@ -381,6 +383,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  [HOSPITALITY_GIFTS_PERMISSION]: { label: "Gestionar presentes de Hospitalidad", section: "Hospitalidad" },
   [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
   [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
   [HR_ACCESS.edit]: {label:"Editar RRHH", section:"Recursos Humanos"},

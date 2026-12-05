@@ -124,8 +124,13 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 57 resourceKey del sidebar, incluida la consulta independiente de novedades", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(57);
+  it("tiene los 58 resourceKey del sidebar, incluidas novedades y presentes independientes", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(58);
+  });
+  it("limita presentes a Admin, Gerencia y Comercial sin habilitarlos a otros sectores",()=>{
+    const key="sidebar:/hospitality/presents";
+    expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(["admin","manager","comercial"]);
+    expect(RESOURCE_KEY_LABELS[key]).toEqual({label:"Gestionar presentes de Hospitalidad",section:"Hospitalidad"});
   });
   it("limita los accesos iniciales de conciliación a Administración sin ampliar roles operativos", () => {
     const roles = ["admin", "manager", "resp_administracion"];

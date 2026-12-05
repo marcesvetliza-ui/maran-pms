@@ -1,3 +1,4 @@
+import { HOSPITALITY_GIFTS_PERMISSION } from "./hospitalityGifts";
 import { NEWS, areaPermission } from "./internalNews";
 import { it, expect } from "vitest";
 import { MAINTENANCE_REQUEST_CREATE } from './maintenanceRequests';
@@ -41,4 +42,13 @@ it("HR abre en su dashboard y un rol sin accesos no hereda el dashboard general"
   expect(customRolePageAllowed("/rooms", ["sidebar:/rooms?tab=ocupadas"])).toBe(
     false,
   );
+});
+
+it("un permiso de presentes abre su página sin exponer otras secciones de Hospitalidad", () => {
+  const keys = [HOSPITALITY_GIFTS_PERMISSION];
+  expect(customRoleHome((k) => keys.includes(k), keys)).toBe("/hospitality/presents");
+  expect(customRolePageAllowed("/hospitality/presents", keys)).toBe(true);
+  expect(customRolePageAllowed("/hospitality", keys)).toBe(false);
+  expect(customRolePageAllowed("/hospitality/news", keys)).toBe(false);
+  expect(customRolePageAllowed("/inventory", keys)).toBe(false);
 });
