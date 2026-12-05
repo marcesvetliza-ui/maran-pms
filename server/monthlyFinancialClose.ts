@@ -1,3 +1,4 @@
+import { monthlyClosePdf } from "./monthlyFinancialClosePdf";
 import type { Express, Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
@@ -16,6 +17,7 @@ import {
   closePeriod,
   compareFinancialClose,
   type FinancialCloseVersion,
+  monthlyCloseOverview,
 } from "@shared/monthlyFinancialClose";
 import { formatArgentinaDateTime } from "./utils/argentinaDateTime";
 const rows = async (q: SQL) => (await db.execute(q)).rows as any[];
@@ -125,6 +127,40 @@ export async function monthlyCloseWorkbook(v: FinancialCloseVersion) {
     );
     sheet.getCell("B2").alignment = { wrapText: true, vertical: "top" };
   }
+
+  summary.getRow(1).font={bold:true,size:16,color:{argb:"FF17324D"}};
+  summary.getRow(11).font={bold:true,color:{argb:"FFFFFFFF"}};
+  summary.getRow(11).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF17324D"}};
+  summary.views=[{state:"frozen",ySplit:11}];
+  summary.pageSetup={paperSize:9,orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0};
+  const overview=workbook.addWorksheet("Resumen del hotel");
+  overview.addRows([["El mes de un vistazo"],["Período",v.period],["Versión",v.version],
+    ["Responsable",v.createdBy],["Criterio","Lecturas distintas: facturación, cobros, compras y deuda no se suman entre sí."],
+    [],["Indicador","Valor","Unidad"]]);
+  for(const m of monthlyCloseOverview(v.payload))overview.addRow([m.label,Number(m.value),m.unit==="money"?"ARS":m.unit==="percent"?"%":"Cantidad"]);
+  overview.addRow([]);overview.addRow(["Observaciones",v.note]);
+  if(v.payload.comparison){
+   overview.addRow(["Comparación",v.payload.comparison.period+" · versión "+v.payload.comparison.version]);
+   overview.addRow(["Indicador","Anterior","Actual","Unidad"]);
+   for(const m of v.payload.comparison.metrics)overview.addRow([m.label,Number(m.previous),Number(m.value),m.unit]);
+  }
+  overview.columns=[{width:42},{width:55},{width:24},{width:20}];
+  overview.getColumn(2).alignment={wrapText:true,vertical:"top"};
+  overview.getRow(1).font={bold:true,size:16,color:{argb:"FF17324D"}};
+  for(const [si,s] of v.payload.sections.entries())for(const [ri,r] of (s.rankings??[]).entries()){
+   const sheet=workbook.addWorksheet(("R"+(si+1)+"-"+(ri+1)+" "+r.id).slice(0,31));
+   sheet.addRows([[s.label+" · "+r.label],["Criterio",r.criterion],["Período",v.period],["Versión",v.version],[],
+    ["ID","Concepto",r.quantityLabel,r.amountLabel??"Sin importe independiente"]]);
+   for(const row of r.rows)sheet.addRow([row.id,row.label,Number(row.quantity),row.amount===null?null:Number(row.amount)]);
+   sheet.columns=[{width:32},{width:65},{width:25},{width:28}];
+   sheet.getColumn(2).alignment={wrapText:true,vertical:"top"};
+   sheet.getColumn(4).numFmt="#,##0.00";sheet.getRow(2).height=Math.ceil(r.criterion.length/70)*15;
+   sheet.getRow(6).font={bold:true,color:{argb:"FFFFFFFF"}};
+   sheet.getRow(6).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF17324D"}};
+   sheet.views=[{state:"frozen",ySplit:6}];sheet.autoFilter={from:"A6",to:"D"+Math.max(6,sheet.rowCount)};
+   sheet.pageSetup={paperSize:9,orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:"1:6"};
+  }
+
   return workbook.xlsx.writeBuffer();
 }
 export function registerMonthlyFinancialClose(app: Express) {
@@ -224,6 +260,13 @@ export function registerMonthlyFinancialClose(app: Express) {
         };
       }),
     );
+  });
+  route("get", "/versions/:id/export.pdf", async (req,res)=>{
+    const v=await getVersion(z.string().uuid().parse(req.params.id));
+    const bytes=await monthlyClosePdf(v);
+    res.setHeader("Content-Type","application/pdf");
+    res.setHeader("Content-Disposition",`attachment; filename="cierre-${v.period}-v${v.version}.pdf"`);
+    res.send(bytes);
   });
   route("get", "/versions/:id/export.xlsx", async (req, res) => {
     const v = await getVersion(z.string().uuid().parse(req.params.id));

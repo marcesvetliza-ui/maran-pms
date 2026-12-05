@@ -1,3 +1,4 @@
+import { monthlyAreaSections } from "./monthlyFinancialCloseAreas";
 import { createHash } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
@@ -11,6 +12,7 @@ import { purchaseReportTotals } from "@shared/purchase-invoice-report";
 import { CASH_DOCUMENT_LABELS } from "@shared/cash-document-classification";
 import {
   canonicalClose,
+  monthlyCloseOverview,
   closeRange,
   type CloseEvidence,
   type CloseMetric,
@@ -555,8 +557,9 @@ export async function financialCloseData(
       .warnings.push(
         "El gerencial incluye pagos de Eventos no vigentes según su criterio actual; revisar antes de usar ese resultado.",
       );
-  return {
-    schemaVersion: 1,
+  sections.push(...await monthlyAreaSections(from, to, lodging, activePurchases.map(normalizeClosePurchase)));
+  const payload: ClosePayload = {
+    schemaVersion: 2,
     period,
     from,
     to,
@@ -565,4 +568,22 @@ export async function financialCloseData(
     sections,
     managementReport: management,
   };
+  // Compare only closed months and the approved snapshot of the preceding month.
+  // The baseline and its values become part of this immutable payload.
+  if(!payload.provisional){
+    const [year,month]=period.split("-").map(Number);
+    const previousPeriod=new Date(Date.UTC(year,month-2,1)).toISOString().slice(0,7);
+    const [previous]=await rows(sql`SELECT period,version,payload FROM monthly_financial_closes WHERE period=${previousPeriod} ORDER BY version DESC LIMIT 1`);
+    if(previous && previous.payload.schemaVersion===2 && !previous.payload.provisional){
+      const before=monthlyCloseOverview(previous.payload), metrics=monthlyCloseOverview(payload).flatMap(m=>{
+        const old=before.find(b=>b.key===m.key);
+        const sectionId=m.key.split(":")[0];
+        const a=previous.payload.sections.find((s:CloseSection)=>s.id===sectionId);
+        const b=sections.find(s=>s.id===sectionId);
+        return old && a?.criterion===b?.criterion ? [{label:m.label,value:m.value,previous:old.value,unit:m.unit}]:[];
+      });
+      if(metrics.length)payload.comparison={period:previous.period,version:previous.version,metrics};
+    }
+  }
+  return payload;
 }

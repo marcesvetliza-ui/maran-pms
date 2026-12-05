@@ -39,3 +39,18 @@ Permiso: `api:reports:monthly-close`, asignable a roles personalizados. Valores 
 Excel contiene resumen y todas las filas de origen, con criterios y observaciones. El respaldo JSON conserva el informe completo, incluidas las instantáneas originales. Las descargas no hacen consultas a los registros actuales. No se envían correos ni se llama al asistente o a proveedores fiscales.
 
 La primera revisión operativa debería usar un mes conocido por Administración y contrastar los criterios señalados, especialmente el gerencial mixto, las NC, documentos asignados a otro período y el pendiente actual de proveedores. Una aprobación registra la revisión; no afirma que esos criterios mixtos sean una contabilidad mensual uniforme.
+
+## Informe por áreas y PDF (diciembre 2026)
+
+Las nuevas versiones guardan schemaVersion 2 con indicadores, rankings completos y orígenes. Las versiones anteriores se leen tal como fueron aprobadas, sin completar sus rankings desde tablas actuales. Pantalla, Excel y PDF leen la misma versión. El PDF tiene resumen, sectores, lecturas administrativas y observaciones; el Excel conserva todos los registros y rankings.
+
+- Alojamiento reutiliza noches, ocupación y categorías del reporte canónico; no suma proyección. Capacidad según inventario operativo actual, con advertencia histórica.
+- Paquetes utilizados: una reserva alojada que comienza en el mes y tiene paquete vinculado. Cantidad de estadías e importe de alojamiento guardado de la estadía completa. No se presume que ese importe sea el precio íntegro del paquete ni se distribuye entre sectores; no es otra venta para sumar.
+- Restaurant reutiliza la consulta de platos con un modo explícito de órdenes cerradas y líneas no canceladas. Importes de línea guardados antes de descuentos generales, distintos del total de órdenes. El reporte anterior conserva sus filtros y su límite visible. No se infieren devoluciones por plato desde una NC fiscal; esas NC se ven en Facturación.
+- SPA reutiliza la consulta de tratamientos con modo completados. No valora turnos usando precios actuales. Ranking por importe únicamente sobre tratamientos registrados en cuentas cerradas de turnos completados; incluye solo su subtotal guardado, con cobertura explícita. Turnos incluidos en paquetes pueden contar sin importe independiente.
+- Eventos reutiliza la agrupación por tipo con modo completados o facturados, por inicio. El monto es contratado guardado, no facturación fiscal ni cobro.
+- Compras se clasifican una sola vez por los mismos prefijos de cuentas de Costos por Departamento, conservando la ventana por período asignado del cierre. El neto documental, IVA y total se distinguen; NC normalizadas restan una vez y certificados/anulados quedan fuera. No se reparten documentos entre áreas ni se infieren imputaciones desde textos libres. Los generales quedan separados. Neto PMS puede ser importe final para B/C, por lo que no se lo presenta como costo devengado ni como ganancia.
+- Las dos listas Top 5 se ordenan sobre el universo completo, no sobre un top ya recortado. Pantalla permite consultar todos con paginación; Excel incluye todas las filas.
+- Comparación: solo meses finalizados, usando la última versión aprobada del mes anterior con schema 2 y criterios iguales por indicador. La referencia y valores anteriores quedan dentro de la versión actual; no se recalculan al exportar.
+
+No se modifican registros financieros ni se agregan bloqueos de operación. El PDF usa el mismo permiso mensual y no tiene ruta pública. No incluye datos privados de legajos ni llama al asistente.

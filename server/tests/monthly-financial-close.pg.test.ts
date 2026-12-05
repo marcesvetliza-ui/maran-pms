@@ -394,6 +394,10 @@ describe.skipIf(!enabled)(
       expect(
         (await ok("/versions/" + first.id + "/export.json")).payload,
       ).toEqual(first.payload);
+      const pdfResponse=await api("/versions/"+first.id+"/export.pdf");
+      expect(pdfResponse.status).toBe(200);
+      expect(pdfResponse.headers.get("content-type")).toContain("application/pdf");
+      expect(Buffer.from(await pdfResponse.arrayBuffer()).subarray(0,5).toString()).toBe("%PDF-");
       const response = await api("/versions/" + first.id + "/export.xlsx");
       expect(response.status).toBe(200);
       const workbook = new ExcelJS.Workbook();

@@ -44,6 +44,19 @@ export type CloseEvidence = {
   fingerprint: string;
   details?: Record<string, unknown>;
 };
+export type CloseRanking = {
+  id: string;
+  label: string;
+  quantityLabel: string;
+  amountLabel: string | null;
+  criterion: string;
+  rows: Array<{ id: string; label: string; quantity: string; amount: string | null }>;
+};
+export function rankedCloseRows(ranking: CloseRanking, by: "quantity" | "amount", limit = 5) {
+  return ranking.rows.filter(r => by !== "amount" || r.amount !== null).slice().sort((a,b) =>
+    Number(b[by]) - Number(a[by]) || a.label.localeCompare(b.label, "es") || a.id.localeCompare(b.id)
+  ).slice(0, limit);
+}
 export type CloseSection = {
   id: string;
   label: string;
@@ -51,9 +64,10 @@ export type CloseSection = {
   metrics: CloseMetric[];
   evidence: CloseEvidence[];
   warnings: string[];
+  rankings?: CloseRanking[];
 };
 export type ClosePayload = {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   period: string;
   from: string;
   to: string;
@@ -61,7 +75,22 @@ export type ClosePayload = {
   provisional: boolean;
   sections: CloseSection[];
   managementReport: unknown;
+  comparison?: { period: string; version: number; metrics: Array<{ label: string; value: string; previous: string; unit: CloseMetric["unit"] }> };
 };
+export function monthlyCloseOverview(payload: ClosePayload): CloseMetric[] {
+ const selected = [
+  ["sales","total","Facturación fiscal neta"],
+  ["collections","total","Cobros registrados"],
+  ["purchases","net","Neto documental de compras"],
+  ["receivables","debt","Deuda de C.C. al corte"],
+  ["area-lodging","occupancy","Ocupación"],
+  ["area-lodging","nights","Noches ocupadas"],
+ ];
+ return selected.flatMap(([section,key,label]) => {
+  const m=payload.sections.find(s=>s.id===section)?.metrics.find(m=>m.key===key);
+  return m ? [{...m,key:section+":"+key,label}] : [];
+ });
+}
 export type FinancialCloseVersion = {
   id: string;
   period: string;
@@ -92,6 +121,7 @@ export type CloseDifference = {
   }>;
   criterionChanged: boolean;
   warningsChanged: boolean;
+  rankingsChanged?: boolean;
 };
 export function compareFinancialClose(
   before: ClosePayload,
@@ -134,7 +164,8 @@ export function compareFinancialClose(
     const criterionChanged = a?.criterion !== b?.criterion,
       warningsChanged =
         canonicalClose(a?.warnings ?? []) !== canonicalClose(b?.warnings ?? []);
-    if (metrics.length || records.length || criterionChanged || warningsChanged)
+    const rankingsChanged = canonicalClose(a?.rankings ?? []) !== canonicalClose(b?.rankings ?? []);
+    if (metrics.length || records.length || criterionChanged || warningsChanged || rankingsChanged)
       result.push({
         section: id,
         label: b?.label ?? a!.label,
@@ -142,8 +173,11 @@ export function compareFinancialClose(
         records,
         criterionChanged,
         warningsChanged,
+        ...(rankingsChanged ? { rankingsChanged: true } : {}),
       });
   }
+  if(canonicalClose(before.comparison ?? null)!==canonicalClose(after.comparison ?? null))
+    result.push({section:"comparison",label:"Comparación con el mes anterior",metrics:[],records:[],criterionChanged:true,warningsChanged:false});
   return result;
 }
 export const approveCloseInput = z

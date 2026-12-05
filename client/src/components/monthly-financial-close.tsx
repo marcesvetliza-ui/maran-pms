@@ -1,3 +1,5 @@
+import { MonthlyCloseReport } from "./monthly-close-report";
+import { FileDown, BarChart3, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/App";
@@ -237,6 +239,7 @@ function Difference({ difference }: { difference: CloseDifference }) {
       {difference.criterionChanged && (
         <p>Se modificó el criterio del informe.</p>
       )}
+      {difference.rankingsChanged && <p>Se modificaron los rankings o sus datos de origen.</p>}
       {difference.warningsChanged && (
         <p>Se modificaron las observaciones del informe.</p>
       )}
@@ -355,7 +358,7 @@ function MonthReview({ period }: { period: string }) {
       }
     },
   });
-  const download = async (format: "xlsx" | "json") => {
+  const download = async (format: "xlsx" | "json" | "pdf") => {
     if (!selected) return;
     setDownloading(true);
     setDownloadError(null);
@@ -393,15 +396,16 @@ function MonthReview({ period }: { period: string }) {
   };
   return (
     <div className="min-w-0 space-y-5">
-      <header className="space-y-2">
-        <h2 className="text-2xl font-bold">Cierre mensual</h2>
-        <p className="text-muted-foreground">
+      <header className="space-y-4 rounded-2xl bg-[#17324d] p-5 text-white sm:p-6">
+        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-blue-200"><BarChart3 aria-hidden="true" className="h-4 w-4"/>Administración · informe mensual</div>
+        <h2 className="text-3xl font-semibold tracking-tight">Cierre mensual</h2>
+        <p className="max-w-3xl text-sm leading-6 text-blue-100">
           Guardá lo revisado del mes con sus criterios y observaciones.
           Reservas, cobros, facturación y correcciones siguen habilitados.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
-            variant={selected ? "outline" : "default"}
+            variant="secondary"
             onClick={() => {
               setSelected("");
               setCompare(false);
@@ -410,11 +414,11 @@ function MonthReview({ period }: { period: string }) {
             Datos actuales
           </Button>
           <Button
-            variant="outline"
+            variant="secondary"
             disabled={preview.isFetching || approve.isPending}
             onClick={refresh}
           >
-            Actualizar informe
+            <RefreshCw aria-hidden="true" className="mr-2 h-4 w-4"/>Actualizar informe
           </Button>
         </div>
       </header>
@@ -423,7 +427,7 @@ function MonthReview({ period }: { period: string }) {
           {success}
         </p>
       )}
-      <section className="space-y-3 rounded border p-4">
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
         <h3 className="font-semibold">Versiones guardadas · {period}</h3>
         <ErrorBox error={history.error} />
         {history.data?.length === 0 && (
@@ -477,6 +481,9 @@ function MonthReview({ period }: { period: string }) {
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
+                <Button disabled={downloading} onClick={()=>download("pdf")}>
+                  <FileDown aria-hidden="true" className="mr-2 h-4 w-4"/>Descargar PDF guardado
+                </Button>
                 <Button
                   variant="outline"
                   disabled={downloading}
@@ -548,16 +555,18 @@ function MonthReview({ period }: { period: string }) {
               otra versión cuando corresponda.
             </p>
           )}
-          <DataSections
-            key={selected || preview.dataUpdatedAt}
-            payload={payload}
-          />
+          <MonthlyCloseReport key={"report:"+(selected||preview.dataUpdatedAt)} payload={payload}/>
+          <details open={payload.schemaVersion===1} className="min-w-0 rounded-2xl border p-4 sm:p-5">
+            <summary className="cursor-pointer font-semibold">Detalle administrativo y registros de origen</summary>
+            <p className="my-3 text-sm text-muted-foreground">Criterios, indicadores y evidencia de esta versión. Los importes de referencia no se vuelven a sumar.</p>
+            <DataSections key={selected || preview.dataUpdatedAt} payload={payload}/>
+          </details>
         </>
       )}
       {!selected && current && !preview.error && (
         <form
           aria-label="Aprobar revisión mensual"
-          className="space-y-4 rounded-lg border p-4"
+          className="space-y-4 rounded-2xl border border-blue-100 bg-blue-50/30 p-5 dark:border-blue-950 dark:bg-blue-950/10"
           onSubmit={(e) => {
             e.preventDefault();
             if (!reviewed || preview.isFetching || attempt) return;
