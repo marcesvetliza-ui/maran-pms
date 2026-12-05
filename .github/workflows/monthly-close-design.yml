@@ -1,0 +1,81 @@
+name: Informe mensual Xenia
+on:
+  pull_request:
+    branches: [feature/xenia-support-approval-foundation]
+    paths:
+      - 'shared/monthlyFinancialClose*'
+      - 'server/monthlyFinancialClose*'
+      - 'server/reports/**'
+      - 'server/tests/monthly-financial-close*'
+      - 'client/src/components/monthly*close*'
+      - 'script/verify-monthly-close-design.tsx'
+      - '.github/workflows/monthly-close-design.yml'
+permissions:
+  contents: read
+jobs:
+  monthly-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: monthly_report_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/monthly_report_test
+      ALLOW_DESTRUCTIVE_PG_TESTS: 'true'
+      APP_ENV: pilot
+      TZ: UTC
+      MONTHLY_CLOSE_ARTIFACT_DIR: /tmp/monthly-close-design
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run lint:dates
+      - run: npm run build
+      - run: npm run db:migrate:ci
+      - name: Verificar revisión, reintentos, ordenamientos y exportaciones guardadas
+        run: |
+          npx vitest run shared/monthlyFinancialClose.test.ts client/src/components/monthly-financial-close.test.tsx client/src/components/monthly-close-report.test.tsx
+          npx vitest run --config vitest.server.config.ts server/tests/monthly-financial-close-pdf.test.ts
+          npx vitest run --config vitest.server.pg.config.ts server/tests/monthly-financial-close.pg.test.ts server/tests/monthly-financial-close-areas.pg.test.ts
+      - name: Preparar comprobación visual reproducible
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+      - name: Comprobar tamaños de pantalla y PDF
+        run: |
+          npx tsx script/verify-monthly-close-design.tsx
+          pdftotext -layout /tmp/monthly-close-design/cierre-ejemplo.pdf /tmp/monthly-close-design/cierre-ejemplo.txt
+          pdftoppm -f 1 -singlefile -scale-to 1400 -png /tmp/monthly-close-design/cierre-ejemplo.pdf /tmp/monthly-close-design/pdf-portada
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const text=readFileSync('/tmp/monthly-close-design/cierre-ejemplo.txt','utf8');
+          for(const value of ['El mes de un vistazo','Restaurant','SPA','Eventos','Observaciones de la revisión','12345678','Documento generado exclusivamente']){
+            if(!text.replace(/[.,]/g,'').includes(value))throw Error('PDF sin texto esperado: '+value);
+          }
+          const pages=text.split('\f').filter(p=>p.trim());
+          if(pages.length<5||pages.length>30)throw Error('Paginación inesperada: '+pages.length);
+          for(let i=0;i<pages.length;i++)if(!pages[i].replace(/\s+/g,' ').includes('Página '+(i+1)+' de '+pages.length))throw Error('Falta pie en página '+(i+1));
+          const cover=readFileSync('/tmp/monthly-close-design/pdf-portada.png').toString('base64');
+          for(let i=0;i<cover.length;i+=4096)console.log("MONTHLY_PDF_COVER_CHUNK_"+(i/4096)+"="+cover.slice(i,i+4096));
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: informe-mensual-ejemplo
+          path: /tmp/monthly-close-design
+          if-no-files-found: ignore
