@@ -1382,3 +1382,84 @@ export function ReceptionHandover({
     </div>
   );
 }
+
+// Previous pass snapshots remain consultable; this view creates no receipts or
+// new pass workflow and never changes a source state.
+export function LegacyHandoverHistory() {
+  const [page, setPage] = useState(1),
+    [selected, setSelected] = useState<string | null>(null);
+  const list = useRead<{ total: number; passes: ReceptionPass[] }>(
+    `/passes?page=${page}&pendingOnly=false`,
+  );
+  const detail = useRead<ReceptionPassDetail>(
+    "/passes/" + encodeURIComponent(selected ?? ""),
+    !!selected,
+  );
+  return (
+    <section className={box}>
+      <h3 className="font-semibold">Pases anteriores · solo consulta</h3>
+      <Alert error={list.error} />
+      {list.data?.passes.map((p) => (
+        <Button
+          key={p.id}
+          variant="outline"
+          className="h-auto whitespace-normal justify-start text-left"
+          onClick={() => setSelected(p.id)}
+        >
+          {formatDisplayDateTime(p.createdAt)} · {p.title} · {p.createdByName}
+        </Button>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          disabled={page === 1}
+          onClick={() => setPage(page - 1)}
+        >
+          Anterior
+        </Button>
+        <Button
+          variant="outline"
+          disabled={!list.data || page * 20 >= list.data.total}
+          onClick={() => setPage(page + 1)}
+        >
+          Siguiente
+        </Button>
+      </div>
+      {selected && (
+        <>
+          <Alert error={detail.error} />
+          {detail.data && (
+            <div className="space-y-3">
+              <h4 className="font-medium">{detail.data.title}</h4>
+              <p className="text-sm whitespace-pre-wrap break-words">
+                {detail.data.message}
+              </p>
+              {detail.data.items.map((i, n) => (
+                <article
+                  key={itemKey(i)}
+                  className="rounded-md border p-3 text-sm"
+                >
+                  <p className="font-medium">{i.title}</p>
+                  <p className="whitespace-pre-wrap break-words">
+                    {i.description}
+                  </p>
+                  <p>
+                    {i.guestName}{" "}
+                    {i.roomNumber ? " · Hab. " + i.roomNumber : ""}
+                  </p>
+                  <p>{handoverItemProgress(i, detail.data!.current[n])}</p>
+                </article>
+              ))}
+              {detail.data.receipts.map((r) => (
+                <p className="text-sm" key={r.id}>
+                  Recibido por {r.name} · {formatDisplayDateTime(r.at)} ·{" "}
+                  {r.message}
+                </p>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

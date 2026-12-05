@@ -93,7 +93,7 @@ async function validUser(id: string | null) {
 
 // Every state comes from its original source. Follow-ups only hold the reception
 // owner/deadline; a saved pass is evidence, never another pending-task ledger.
-function sourceCte() {
+export function sourceCte(includeInternalNews = false) {
   const today = getArgentinaToday();
   return sql`WITH sources AS (
   SELECT 'alert'::text AS kind,a.id,a.alert_message AS title,''::text AS description,a.priority,to_jsonb(ARRAY[a.target_area]) AS areas,
@@ -115,6 +115,7 @@ function sourceCte() {
   SELECT 'general',n.id,n.title,n.description,n.priority,to_jsonb(ARRAY['reception']::text[]),NULL,NULL,NULL,NULL,NULL,NULL,n.is_resolved,
     CASE WHEN n.is_resolved THEN 'completed' ELSE 'pending' END,n.resolved_by,n.resolved_at,n.created_at,true,jsonb_build_object('version',n.version,'createdBy',n.created_by)
   FROM reception_handover_notes n
+  WHERE ${includeInternalNews ? sql`true` : sql`NOT EXISTS(SELECT 1 FROM internal_news_metadata m WHERE m.source_type='general' AND m.source_id=n.id)`}
 ), items AS (
  SELECT s.*,f.source_id IS NOT NULL AS followed,COALESCE(f.version,0) AS version,f.owner_id,COALESCE(u.full_name,u.username) AS owner_name,f.due_on::text AS due_on
  FROM sources s LEFT JOIN reception_handover_followups f ON f.source_type=s.kind AND f.source_id=s.id LEFT JOIN system_users u ON u.id=f.owner_id
@@ -152,10 +153,10 @@ function item(r: any): HandoverItem {
     },
   };
 }
-async function picked(refs: Array<{ kind: string; id: string }>) {
+async function picked(refs: Array<{ kind: string; id: string }>, includeInternalNews = false) {
   if (!refs.length) return [];
   const found = await rows(
-    sql`${sourceCte()} SELECT * FROM items WHERE ${sql.join(
+    sql`${sourceCte(includeInternalNews)} SELECT * FROM items WHERE ${sql.join(
       refs.map((r) => sql`(kind=${r.kind} AND id=${r.id})`),
       sql` OR `,
     )}`,
@@ -463,7 +464,7 @@ export function registerReceptionHandover(app: Express) {
   });
   route("get", "/passes/:id", async (req, res) => {
     const p = await pass(sourceId.parse(req.params.id));
-    const current = await picked(p.data.items);
+    const current = await picked(p.data.items, true);
     const { data, ...metadata } = p;
     res.json({ ...metadata, items: data.items, current });
   });

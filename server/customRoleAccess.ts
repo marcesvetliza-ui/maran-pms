@@ -1,3 +1,4 @@
+import { NEWS } from "@shared/internalNews";
 import type { RequestHandler } from "express";
 import { isCustomRole } from "@shared/user-roles";
 import { hasPermission } from "./permissions";
@@ -9,6 +10,7 @@ const modules: Array<{
   write?: string[];
   fine?: boolean;
 }> = [
+  { view: NEWS.view, prefixes: ["/api/internal-news"], fine: true },
   { view: "sidebar:/rrhh", prefixes: ["/api/hr"], fine: true },
   {
     view: "sidebar:/revenue-management",

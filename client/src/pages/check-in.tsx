@@ -1,3 +1,4 @@
+import { ReservationInternalNews } from "@/components/internal-news";
 import { useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { getLocalToday, formatDateAR, fmtMoney, toArgentinaDateStr } from "@/lib/utils";
@@ -1423,6 +1424,7 @@ export default function CheckInPage() {
                       Verificá los datos con el huésped antes de confirmar.
                     </p>
 
+                    <ReservationInternalNews reservationId={selectedReservation.id}/>
                     {/* Reservation summary card */}
                     <div className="mb-3 rounded-lg border bg-muted/30 divide-y text-sm">
                       <div className="flex items-center gap-3 p-3">
