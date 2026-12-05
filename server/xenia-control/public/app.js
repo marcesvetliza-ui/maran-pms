@@ -27,6 +27,9 @@ const state = {
   teamOrganizationId: "",
   teamGeneration: 0,
   teamProperties: [],
+  installationProfile: null,
+  reviewedProfile: null,
+  profileGeneration: 0,
 };
 let dirty = false,
   generation = 0,
@@ -78,6 +81,7 @@ function clearAccount() {
   state.teamOrganizationId = "";
   state.teamProperties = [];
   state.teamGeneration++;
+  clearInstallationProfile();
   $("#team-view").hidden = true;
   $("#team-tab").hidden = true;
   clearPmsCredentials();
@@ -217,7 +221,83 @@ async function enterWorkspace() {
   await refreshCustomerOrganizations();
   if (!state.user) return;
   if (state.user.platformAdmin) await refreshAdministration();
+  if (state.user?.platformAdmin) await loadInstallationProfile();
 }
+
+function clearInstallationProfile() {
+  state.profileGeneration++;
+  state.installationProfile = null;
+  state.reviewedProfile = null;
+  $("#installation-profile-card").hidden = true;
+  $("#installation-profile-form").reset();
+  $("#profile-module-options").replaceChildren();
+  $("#profile-review").hidden = true;
+  for (const id of ["profile-module-review", "profile-missing", "profile-production-requirements"]) $("#" + id).replaceChildren();
+  $("#profile-download").disabled = true;
+  $("#profile-stays-cash").disabled = true;
+}
+async function loadInstallationProfile() {
+  if (!state.user?.platformAdmin || state.installationProfile) return;
+  const principalId = state.user.id, identity = identityGeneration, epoch = state.profileGeneration;
+  const result = await api("/admin/installation-profile");
+  if (!state.user?.platformAdmin || state.user.id !== principalId || identity !== identityGeneration || epoch !== state.profileGeneration) return;
+  state.installationProfile = result.profile;
+  const form = $("#installation-profile-form"), profile = result.profile;
+  form.elements.profileName.value = profile.profileName;
+  for (const name of ["countryCode", "currencyCode", "timeZone"]) form.elements[name].value = profile.regional[name];
+  for (const name of ["fiscal", "channels", "email", "assistant"]) form.elements[name].value = profile.integrations[name];
+  $("#profile-module-options").replaceChildren(...result.modules.map(module => {
+    const label = node("label"), input = node("input");
+    input.type = "checkbox"; input.name = "requestedModule"; input.value = module.id;
+    input.checked = profile.requestedModules.includes(module.id);
+    label.append(input, document.createTextNode(module.label)); return label;
+  }));
+  $("#installation-profile-card").hidden = false;
+}
+function invalidateProfileReview() {
+  state.profileGeneration++;
+  state.reviewedProfile = null;
+  $("#notice").hidden = true;
+  $("#profile-download").disabled = true;
+  $("#profile-review").hidden = true;
+  const lodging = $("#profile-module-options input[value=lodging]")?.checked;
+  $("#profile-stays-cash").disabled = !lodging;
+  if (!lodging) $("#profile-stays-cash").checked = false;
+}
+$("#installation-profile-form").addEventListener("input", invalidateProfileReview);
+$("#installation-profile-form").addEventListener("change", invalidateProfileReview);
+$("#installation-profile-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void submit(form, async data => {
+    if (!state.user?.platformAdmin || !state.installationProfile) return;
+    const principalId = state.user.id, identity = identityGeneration, epoch = state.profileGeneration;
+    const profile = JSON.parse(JSON.stringify(state.installationProfile));
+    profile.profileName = String(data.get("profileName") || "").trim();
+    profile.requestedModules = data.getAll("requestedModule");
+    profile.operations.staysAndCash = data.has("staysAndCash");
+    for (const name of ["countryCode", "currencyCode", "timeZone"]) profile.regional[name] = String(data.get(name) || "").trim();
+    for (const name of ["fiscal", "channels", "email", "assistant"]) profile.integrations[name] = data.get(name);
+    if (profile.requestedModules.length && !profile.requestedModules.includes("lodging")) throw Error("Seleccioná Alojamiento para preparar un PMS independiente.");
+    try { new Intl.DateTimeFormat("es", { timeZone: profile.regional.timeZone }); } catch { throw Error("Revisá la zona horaria del borrador."); }
+    if (profile.integrations.fiscal === "arca" && profile.regional.countryCode !== "AR") throw Error("La preparación de ARCA requiere el país AR.");
+    const result = await api("/admin/installation-profile/review", { method: "POST", body: profile });
+    if (!state.user?.platformAdmin || state.user.id !== principalId || identity !== identityGeneration || epoch !== state.profileGeneration) return;
+    state.reviewedProfile = result.profile;
+    $("#profile-module-review").replaceChildren(...result.moduleReview.map(module => node("p", "muted", `${module.label}: ${module.qaScope} ${module.productionStatus}`)));
+    $("#profile-missing").replaceChildren(...result.configurationMissing.map(item => node("li", "", item)));
+    $("#profile-production-requirements").replaceChildren(...result.productionRequirements.map(item => node("li", "", item)));
+    $("#profile-review").hidden = false;
+    $("#profile-download").disabled = false;
+  });
+});
+$("#profile-download").addEventListener("click", () => {
+  if (!state.user?.platformAdmin || !state.reviewedProfile) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(state.reviewedProfile, null, 2) + "\n"], { type: "application/json" }));
+  const link = node("a"); link.href = url; link.download = "xenia-base-configurable.json"; link.hidden = true;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 async function refreshProperties(preferred) {
   const principalId = state.user?.id;
   const [properties, pmsLinks] = await Promise.all([

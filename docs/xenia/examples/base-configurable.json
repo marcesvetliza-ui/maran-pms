@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "status": "draft",
+  "profileName": "Base configurable de Xenia",
+  "organization": {
+    "id": null,
+    "name": null
+  },
+  "property": {
+    "id": null,
+    "name": null,
+    "slug": null
+  },
+  "installation": {
+    "clientId": null,
+    "controlOrigin": null,
+    "pmsOrigin": null,
+    "productRevision": null
+  },
+  "requestedModules": [],
+  "regional": {
+    "countryCode": "AR",
+    "currencyCode": "ARS",
+    "timeZone": "America/Argentina/Buenos_Aires"
+  },
+  "operations": {
+    "staysAndCash": false
+  },
+  "integrations": {
+    "fiscal": "none",
+    "channels": "none",
+    "email": "none",
+    "assistant": "none"
+  }
+}

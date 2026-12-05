@@ -233,6 +233,35 @@
           </div>
         </div>
         <section id="administration-view" hidden>
+          <section id="installation-profile-card" class="card" hidden>
+            <span class="eyebrow">PREPARACIÓN DE FUTURAS INSTALACIONES</span>
+            <h2>Base configurable</h2>
+            <p class="muted">Prepará un borrador estándar de módulos y ajustes antes de asignar un cliente y un hotel.</p>
+            <form id="installation-profile-form">
+              <div class="field"><label for="profile-name">Nombre del borrador</label><input id="profile-name" name="profileName" required minlength="2" maxlength="100" /></div>
+              <fieldset><legend>Módulos previstos</legend><div id="profile-module-options" class="checkbox-grid"></div><small>El PMS independiente requiere Alojamiento. Cada módulo tiene su propia validación antes del uso comercial.</small></fieldset>
+              <fieldset><legend>Operación prevista</legend><label class="profile-check"><input id="profile-stays-cash" name="staysAndCash" type="checkbox" disabled /> Estadía y Caja</label></fieldset>
+              <div class="field-pair">
+                <div class="field"><label for="profile-country">Código de país</label><input id="profile-country" name="countryCode" required pattern="[A-Z]{2}" maxlength="2" /></div>
+                <div class="field"><label for="profile-currency">Código de moneda</label><input id="profile-currency" name="currencyCode" required pattern="[A-Z]{3}" maxlength="3" /></div>
+              </div>
+              <div class="field"><label for="profile-timezone">Zona horaria</label><input id="profile-timezone" name="timeZone" required maxlength="80" /><small>Por ejemplo: America/Argentina/Buenos_Aires.</small></div>
+              <div class="field-pair">
+                <div class="field"><label for="profile-fiscal">Facturación prevista</label><select id="profile-fiscal" name="fiscal"><option value="none">Sin integrar en este borrador</option><option value="arca">ARCA</option></select></div>
+                <div class="field"><label for="profile-channels">Canales previstos</label><select id="profile-channels" name="channels"><option value="none">Sin integrar en este borrador</option><option value="channex">Channex</option></select></div>
+                <div class="field"><label for="profile-email">Correo previsto</label><select id="profile-email" name="email"><option value="none">Sin integrar en este borrador</option><option value="smtp">SMTP</option><option value="resend">Resend</option></select></div>
+                <div class="field"><label for="profile-assistant">Asistente previsto</label><select id="profile-assistant" name="assistant"><option value="none">Sin incluir en este borrador</option><option value="requested">Incluir en la preparación</option></select></div>
+              </div>
+              <button class="primary" type="submit">Revisar borrador</button>
+              <button id="profile-download" class="quiet" type="button" disabled>Descargar borrador</button>
+            </form>
+            <div id="profile-review" class="profile-review" aria-live="polite" hidden>
+              <p class="pill draft-pill">Borrador revisado · preparación comercial pendiente</p>
+              <div id="profile-module-review"></div>
+              <details><summary>Datos pendientes de la instalación</summary><ul id="profile-missing"></ul></details>
+              <details><summary>Requisitos para operar con clientes</summary><ul id="profile-production-requirements"></ul></details>
+            </div>
+          </section>
           <section id="pms-configuration" class="card" hidden>
             <span class="eyebrow">CONEXIÓN DEL PMS DE PRUEBAS</span>
             <h2 id="pms-configuration-title"></h2>
