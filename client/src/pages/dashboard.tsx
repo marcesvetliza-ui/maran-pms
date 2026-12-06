@@ -651,7 +651,7 @@ export default function Dashboard() {
                 <LogIn className="h-5 w-5 text-green-600" />
                 Llegadas del Dia
               </CardTitle>
-              <CardDescription>{arrivals.length} check-ins pendientes</CardDescription>
+              <CardDescription>{arrivalsError ? "Sin datos disponibles" : `${arrivals.length} check-ins pendientes`}</CardDescription>
             </div>
           </CardHeader>
           <CardContent>
@@ -727,7 +727,7 @@ export default function Dashboard() {
                 <LogOut className="h-5 w-5 text-orange-600" />
                 Salidas del Dia
               </CardTitle>
-              <CardDescription>{departures.length} check-outs pendientes</CardDescription>
+              <CardDescription>{departuresError ? "Sin datos disponibles" : `${departures.length} check-outs pendientes`}</CardDescription>
             </div>
           </CardHeader>
           <CardContent>

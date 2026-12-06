@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -27,6 +28,7 @@ afterEach(() => {
   cleanup();
   client?.clear();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   auth.user = { id: "first", role: "spa" };
   auth.grants = new Set(["sidebar:/", "sidebar:/spa"]);
 });
@@ -117,4 +119,57 @@ it("retains editor choices after a failed save and adapts immediately when acces
   auth.grants.delete("sidebar:/spa");
   rerender();
   expect(screen.queryByText("Agenda lista")).not.toBeInTheDocument();
+});
+
+it("lets the operator close a slow preference save and continue working", async () => {
+  mount({ version: 1, cards: [{ id: "spa", visible: true }] });
+  expect(await screen.findByText("Agenda lista")).toBeInTheDocument();
+  const originalFetch = globalThis.fetch;
+  let finish!: (response: Response) => void;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: any) =>
+      init?.method === "PUT"
+        ? new Promise<Response>((resolve) => {
+            finish = resolve;
+          })
+        : originalFetch(url, init),
+    ),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Personalizar mi dashboard" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Seguir trabajando" }),
+  );
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByText("Agenda lista")).toBeInTheDocument();
+  // A pending write cannot open a second editor that its late result could discard.
+  expect(
+    screen.getByRole("button", { name: "Personalizar mi dashboard" }),
+  ).toBeDisabled();
+  finish(Response.json({ version: 1, cards: [{ id: "spa", visible: true }] }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Personalizar mi dashboard" }),
+    ).toBeEnabled(),
+  );
+});
+
+it("bounds a stalled save and retains the selection for retry", async () => {
+  mount({ version: 1, cards: [{ id: "spa", visible: true }] });
+  expect(await screen.findByText("Agenda lista")).toBeInTheDocument();
+  vi.useFakeTimers();
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn((url: string, init: any) => init?.method === "PUT" ? new Promise<Response>((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+  }) : originalFetch(url, init)));
+  fireEvent.click(screen.getByRole("button", { name: "Personalizar mi dashboard" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Agenda de SPA/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(12_100); });
+  expect(screen.getByRole("alert")).toHaveTextContent("Conservamos tus cambios");
+  expect(screen.getByRole("checkbox", { name: /Agenda de SPA/ })).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Guardar", exact: true })).toBeEnabled();
 });

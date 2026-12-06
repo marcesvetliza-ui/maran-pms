@@ -37,25 +37,37 @@ async function request<T>(
   signal?: AbortSignal,
   body?: unknown,
 ): Promise<T> {
-  const r = await fetch(url, {
-    credentials: "include",
-    cache: "no-store",
-    signal,
-    ...(body === undefined
-      ? {}
-      : {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-  });
-  if (!r.ok)
-    throw new Error(
-      body === undefined
-        ? "No se pudo consultar esta información."
-        : "No se pudo guardar. Conservamos tus cambios para reintentar.",
-    );
-  return r.json();
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
+  const timeout = window.setTimeout(abort, 12_000);
+  const message =
+    body === undefined
+      ? "No se pudo consultar esta información."
+      : "No se pudo confirmar el guardado. Conservamos tus cambios para reintentar.";
+  try {
+    const r = await fetch(url, {
+      credentials: "include",
+      cache: "no-store",
+      signal: controller.signal,
+      ...(body === undefined
+        ? {}
+        : {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+    });
+    if (!r.ok) throw new Error(message);
+    return await r.json();
+  } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) throw new Error(message);
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 const endpoint = "/api/dashboard/personal";
 export function usePersonalDashboard() {
@@ -138,7 +150,7 @@ export function DashboardEditor({
       <Button
         variant="outline"
         className="min-h-10 gap-2 rounded-xl"
-        disabled={!personal.ready}
+        disabled={!personal.ready || save.isPending}
         onClick={() => {
           setDraft(personal.layout);
           save.reset();
@@ -148,12 +160,7 @@ export function DashboardEditor({
         <SlidersHorizontal className="h-4 w-4" />
         Personalizar mi dashboard
       </Button>
-      <Dialog
-        open={open}
-        onOpenChange={(value) => {
-          if (!save.isPending) setOpen(value);
-        }}
-      >
+      <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[92dvh] w-[96vw] max-w-2xl flex-col overflow-hidden rounded-2xl p-0 [&>button:last-child]:hidden">
           <DialogHeader className="shrink-0 border-b p-5 text-left">
             <DialogTitle>Tu dashboard, a tu manera</DialogTitle>
@@ -241,12 +248,8 @@ export function DashboardEditor({
                 Restaurar distribución inicial
               </Button>
               <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  disabled={save.isPending}
-                  onClick={() => setOpen(false)}
-                >
-                  Cancelar
+                <Button variant="outline" onClick={() => setOpen(false)}>
+                  {save.isPending ? "Seguir trabajando" : "Cancelar"}
                 </Button>
                 <Button
                   disabled={save.isPending}
