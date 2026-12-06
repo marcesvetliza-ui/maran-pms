@@ -649,5 +649,15 @@ describe.skipIf(!enabled)(
       ).toBe(0);
       expect(await counts()).toEqual(finance);
     });
+    it("counts the same active sources as the full board, without exposing another area's totals", async () => {
+      for (const who of ["rec", "rest", "multi"]) {
+        const summary = await json("/summary", who);
+        const feed = await json("/items?view=today", who);
+        expect(summary.today + summary.previous).toBe(feed.total);
+      }
+      expect((await api("/summary?area=reception", "rest")).status).toBe(403);
+      expect((await api("/summary", "")).status).toBe(401);
+      expect(await counts()).toEqual(finance);
+    });
   },
 );

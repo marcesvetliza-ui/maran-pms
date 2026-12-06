@@ -1,3 +1,4 @@
+import { dashboardCardAllowed } from "@shared/personalDashboard";
 import { NEWS } from "@shared/internalNews";
 import type { RequestHandler } from "express";
 import { isCustomRole } from "@shared/user-roles";
@@ -85,6 +86,8 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
   if (!role || !isCustomRole(role)) return next();
   const pathname = req.originalUrl.split("?")[0],
     read = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+  if (read && ["/api/dashboard/inhouse", "/api/dashboard/inhouse/export-xls"].includes(pathname) && dashboardCardAllowed("hotel", key => hasPermission(role, key))) return next();
+  if (under(pathname, "/api/dashboard/personal") && hasPermission(role, "sidebar:/")) return next();
   // Preserve public booking/survey flows even when the visitor has an HR session.
   if (
     under(pathname, "/api/public") ||

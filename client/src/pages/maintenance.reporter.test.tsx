@@ -2,7 +2,7 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {render,screen,cleanup,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach,it,expect,vi} from 'vitest';
-vi.mock('@/App',()=>({useAuth:()=>({user:{username:'technician',role:'maintenance'}})}));
+vi.mock('@/App',()=>({useAuth:()=>({user:{id:'reporter-fixture',username:'technician',role:'maintenance'},hasPermission:(key:string)=>key==='sidebar:/maintenance'})}));
 vi.mock('@/hooks/use-toast',()=>({useToast:()=>({toast:vi.fn()})}));
 import MaintenancePage from './maintenance';
 let client:QueryClient;

@@ -44,6 +44,9 @@ describe("authorizePilotExternalRole — reglas exhaustivas (Fase 6)", () => {
   });
 
   const ALLOWED: Array<[string, string]> = [
+    ["GET", "/api/dashboard/personal"],
+    ["PUT", "/api/dashboard/personal"],
+    ["GET", "/api/dashboard/personal/data/spa"],
     // Reservas
     ["GET", "/api/reservations"],
     ["GET", "/api/reservations/abc"],

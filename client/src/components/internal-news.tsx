@@ -25,6 +25,7 @@ import { useAuth } from "@/App";
 import {
   NEWS,
   NEWS_AREAS,
+  areaPermission,
   newsBucket,
   type NewsArea,
   type NewsItem,
@@ -69,11 +70,12 @@ async function request<T>(
   return r.json();
 }
 function useRead<T>(path: string, enabled = true) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const scope = Object.keys(NEWS_AREAS).filter(a => hasPermission(areaPermission(a as NewsArea))).join(",");
   return useQuery<T>({
-    queryKey: ["internal-news", user?.id, path],
+    queryKey: ["internal-news", user?.id, user?.role, scope, path],
     queryFn: () => request<T>(path),
-    enabled: !!user && enabled,
+    enabled: !!user && enabled && hasPermission(NEWS.view),
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -1010,10 +1012,10 @@ function Card({
     </article>
   );
 }
-export function InternalNews() {
+export function InternalNews({ initialArea = "", embedded = false }: { initialArea?: NewsArea | ""; embedded?: boolean }) {
   const { hasPermission } = useAuth(),
     [view, setView] = useState<"today" | "upcoming" | "history">("today"),
-    [area, setArea] = useState(""),
+    [area, setArea] = useState<string>(initialArea),
     [day, setDay] = useState(getArgentinaToday),
     [page, setPage] = useState(1),
     [search, setSearch] = useState(""),
@@ -1056,10 +1058,74 @@ export function InternalNews() {
     ) ?? [];
   if (!boardAreas.length && !area && config.data?.areas[0])
     boardAreas.push(config.data.areas[0]);
+  const boardPanel = (view === "today" && config.data && (
+        <section
+          className="min-w-0 overflow-hidden rounded-[20px] border border-stone-200 bg-[#f6f4ef] shadow-sm dark:border-slate-700 dark:bg-slate-900/60"
+          aria-label="Pizarra del equipo"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 bg-[#17324d] px-5 py-5 text-white sm:px-6">
+            <div className="flex items-center gap-3.5">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-amber-200">
+                <Pin aria-hidden="true" className="h-6 w-6 -rotate-12" />
+              </span>
+              <div>
+                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-blue-200">
+                  Indicaciones a mano
+                </p>
+                <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
+                  Pizarra del equipo
+                </h3>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-blue-100">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-300"
+              />
+              Hoy · {formatDisplayDate(config.data.today)}
+            </span>
+          </div>
+          <div className="space-y-4 p-3 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-sm leading-6 text-stone-600 dark:text-slate-400">
+                Lo importante para tener presente durante el día.
+              </p>
+              {config.data.areas.length > 1 && !area && (
+                <p className="inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-slate-400">
+                  <Users aria-hidden="true" className="h-3.5 w-3.5" />
+                  Elegí un área en el filtro para ver su pizarra.
+                </p>
+              )}
+            </div>
+            <ErrorMessage error={boards.error} />
+            {boards.isPending ? (
+              <p role="status" className="px-1 text-sm">
+                Consultando pizarras…
+              </p>
+            ) : (
+              <div
+                className={
+                  "grid gap-4 " +
+                  (boardAreas.length > 1 ? "xl:grid-cols-2" : "")
+                }
+              >
+                {boardAreas.map((a) => (
+                  <Board
+                    key={a}
+                    area={a}
+                    item={boards.data?.find((b) => b.areas.includes(a))}
+                    config={config.data!}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ));
   return (
     <div className="min-w-0 space-y-6 pb-4" data-testid="internal-news">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3">
+      {(!embedded || config.data?.canOperate) && <header className="flex flex-wrap items-start justify-between gap-4">
+        {!embedded && <div className="flex min-w-0 items-center gap-3">
           <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-blue-700 sm:flex dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300">
             <MessageSquare aria-hidden="true" className="h-6 w-6" />
           </div>
@@ -1071,7 +1137,7 @@ export function InternalNews() {
               Información y pendientes para tus áreas.
             </p>
           </div>
-        </div>
+        </div>}
         {config.data?.canOperate && (
           <Button
             onClick={() => setModal("new")}
@@ -1082,7 +1148,8 @@ export function InternalNews() {
             {paused ? "Retomar novedad sin confirmar" : "Nueva novedad"}
           </Button>
         )}
-      </header>
+      </header>}
+      {embedded && boardPanel}
       {paused && !modal && (
         <p
           role="status"
@@ -1209,70 +1276,7 @@ export function InternalNews() {
           </div>
         </div>
       </div>
-      {view === "today" && config.data && (
-        <section
-          className="min-w-0 overflow-hidden rounded-[20px] border border-stone-200 bg-[#f6f4ef] shadow-sm dark:border-slate-700 dark:bg-slate-900/60"
-          aria-label="Pizarra del equipo"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4 bg-[#17324d] px-5 py-5 text-white sm:px-6">
-            <div className="flex items-center gap-3.5">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-amber-200">
-                <Pin aria-hidden="true" className="h-6 w-6 -rotate-12" />
-              </span>
-              <div>
-                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-blue-200">
-                  Indicaciones a mano
-                </p>
-                <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
-                  Pizarra del equipo
-                </h3>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-blue-100">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-emerald-300"
-              />
-              Hoy · {formatDisplayDate(config.data.today)}
-            </span>
-          </div>
-          <div className="space-y-4 p-3 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-              <p className="text-sm leading-6 text-stone-600 dark:text-slate-400">
-                Lo importante para tener presente durante el día.
-              </p>
-              {config.data.areas.length > 1 && (
-                <p className="inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-slate-400">
-                  <Users aria-hidden="true" className="h-3.5 w-3.5" />
-                  Elegí un área en el filtro para ver su pizarra.
-                </p>
-              )}
-            </div>
-            <ErrorMessage error={boards.error} />
-            {boards.isPending ? (
-              <p role="status" className="px-1 text-sm">
-                Consultando pizarras…
-              </p>
-            ) : (
-              <div
-                className={
-                  "grid gap-4 " +
-                  (boardAreas.length > 1 ? "xl:grid-cols-2" : "")
-                }
-              >
-                {boardAreas.map((a) => (
-                  <Board
-                    key={a}
-                    area={a}
-                    item={boards.data?.find((b) => b.areas.includes(a))}
-                    config={config.data!}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+      {!embedded && boardPanel}
       <ErrorMessage error={feed.error} />
       {feed.isPending ? (
         <p role="status">Consultando novedades…</p>
@@ -1404,7 +1408,7 @@ export function InternalNews() {
           {modal && config.data && (
             <NewsForm
               key={modal === "new" ? "new" : modal.id}
-              config={config.data}
+              config={{ ...config.data, areas: area ? [area as NewsArea, ...config.data.areas.filter(a => a !== area)] : config.data.areas }}
               item={modal === "new" ? undefined : modal}
               retry={modal === "new" ? paused : null}
               onPause={(attempt) => {

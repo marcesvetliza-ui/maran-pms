@@ -1,3 +1,4 @@
+import { AreaNewsAccess } from "@/components/area-news-access";
 import {useRoomStatusCorrection} from "@/components/use-room-status-correction";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect } from "react";
@@ -1114,10 +1115,11 @@ export default function MaintenancePage() {
           <h1 className="text-2xl font-bold" data-testid="text-page-title">Mantenimiento</h1>
           <p className="text-muted-foreground">Gestione ordenes de trabajo y personal de mantenimiento</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2"><AreaNewsAccess area="maintenance" />
         {customRole ? <MaintenanceRequestButton allowed={canRequest} rooms={rooms} roomsError={roomsError}/> : <Button disabled={!hasPermission?.(MAINTENANCE_REQUEST_CREATE)} onClick={() => setIsNewOrderDialogOpen(true)} data-testid="button-new-order">
           <Plus className="mr-2 h-4 w-4" />
           Nueva Orden
-        </Button>}
+        </Button>}</div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
