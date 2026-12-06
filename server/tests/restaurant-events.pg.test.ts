@@ -742,6 +742,197 @@ describe.skipIf(!url)(
         "otros datos",
       );
     });
+    it("inspects a saved advance without another collection, fiscal issue or cross-user disclosure", async () => {
+      const e = await event(),
+        b = await reserve(e),
+        id = op(),
+        a = await advance(b, "20.00", id);
+      const counts = async () =>
+        (
+          await pool.query(
+            `SELECT (SELECT count(*)::int FROM restaurant_reservation_advances WHERE reservation_id=$1) AS advances,(SELECT count(*)::int FROM cash_movements WHERE registered_by=$2) AS cash,(SELECT count(*)::int FROM sales_invoices) AS invoices`,
+            [b, actor],
+          )
+        ).rows[0];
+      const before = await counts();
+      for (let i = 0; i < 2; i++) {
+        const r = await request(
+          "GET",
+          `/api/restaurant/events/operations/${id}`,
+        );
+        expect(r.status).toBe(200);
+        expect(r.body).toMatchObject({
+          status: "completed",
+          kind: "collect-advance",
+          result: { id: a.id },
+        });
+      }
+      expect(await counts()).toEqual(before);
+      await expect(
+        service.restaurantEventOperationStatus(id, actor + "-other"),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(
+        (
+          await request(
+            "GET",
+            `/api/restaurant/events/operations/${id}`,
+            undefined,
+            false,
+          )
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await request(
+            "GET",
+            `/api/restaurant/events/operations/${id}`,
+            undefined,
+            true,
+            "housekeeping",
+          )
+        ).status,
+      ).toBe(403);
+      await pool.query(
+        "UPDATE restaurant_event_operations SET actor_id=NULL WHERE id=$1",
+        [id],
+      );
+      expect(
+        await service.restaurantEventOperationStatus(id, actor),
+      ).toMatchObject({ status: "completed", result: { id: a.id } });
+      await expect(
+        service.restaurantEventOperationStatus(id, actor + "-other"),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+    it("retiring an unsaved attempt rejects its delayed original without creating a collection", async () => {
+      const e = await event(),
+        b = await reserve(e),
+        id = op();
+      expect(await service.restaurantEventOperationStatus(id, actor)).toEqual({
+        status: "not_found",
+      });
+      expect(
+        (
+          await pool.query(
+            "SELECT id FROM restaurant_event_operations WHERE id=$1",
+            [id],
+          )
+        ).rows,
+      ).toHaveLength(0);
+      const r = await request(
+        "POST",
+        `/api/restaurant/events/operations/${id}/retire`,
+        {},
+      );
+      expect(r.status).toBe(200);
+      expect(r.body).toEqual({ status: "retired" });
+      await expect(advance(b, "20.00", id)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(
+        (
+          await pool.query(
+            "SELECT id FROM restaurant_reservation_advances WHERE reservation_id=$1",
+            [b],
+          )
+        ).rows,
+      ).toHaveLength(0);
+      expect(await service.retireRestaurantEventOperation(id, actor)).toEqual({
+        status: "retired",
+      });
+      await expect(
+        service.retireRestaurantEventOperation(id, actor + "-other"),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+    it("retiring a committed advance recovers it without a refund or another collection", async () => {
+      const e = await event(),
+        b = await reserve(e),
+        id = op(),
+        a = await advance(b, "20.00", id);
+      const r = await request(
+        "POST",
+        `/api/restaurant/events/operations/${id}/retire`,
+        {},
+      );
+      expect(r.body).toMatchObject({
+        status: "completed",
+        result: { id: a.id },
+      });
+      expect((await savedBooking(b)).advances).toBe("20.00");
+      expect(
+        (
+          await pool.query(
+            "SELECT id FROM restaurant_reservation_advances WHERE reservation_id=$1",
+            [b],
+          )
+        ).rows,
+      ).toHaveLength(1);
+    });
+    it("waits for an in-flight original before deciding whether to retire it", async () => {
+      const e = await event(),
+        b = await reserve(e),
+        id = op(),
+        hold = await pool.connect();
+      await hold.query("BEGIN");
+      await hold.query(
+        "SELECT reservation_id FROM restaurant_event_bookings WHERE reservation_id=$1 FOR UPDATE",
+        [b],
+      );
+      const sending = advance(b, "20.00", id);
+      try {
+        let owned = false;
+        for (let i = 0; i < 80; i++) {
+          const r = await pool.query(
+            "SELECT pg_try_advisory_xact_lock(hashtext($1)) AS free",
+            ["restaurant-event-operation:" + id],
+          );
+          if (!r.rows[0].free) {
+            owned = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        expect(owned).toBe(true);
+        expect(await service.restaurantEventOperationStatus(id, actor)).toEqual(
+          { status: "not_found" },
+        );
+        let retired = false;
+        const retiring = service
+          .retireRestaurantEventOperation(id, actor)
+          .then((r) => {
+            retired = true;
+            return r;
+          });
+        await new Promise((r) => setTimeout(r, 15));
+        expect(retired).toBe(false);
+        await hold.query("COMMIT");
+        const a = await sending;
+        expect(await retiring).toMatchObject({
+          status: "completed",
+          result: { id: a.id },
+        });
+        expect(
+          (
+            await pool.query(
+              "SELECT id FROM restaurant_reservation_advances WHERE reservation_id=$1",
+              [b],
+            )
+          ).rows,
+        ).toHaveLength(1);
+      } finally {
+        await hold.query("ROLLBACK");
+        hold.release();
+        await sending.catch(() => {});
+      }
+    });
+    it("returns a bounded recovery response if the original is still locked, without retiring or collecting",async()=>{
+      const id=op(),hold=await pool.connect();await hold.query('BEGIN');await hold.query("SELECT pg_advisory_xact_lock(hashtext($1))",['restaurant-event-operation:'+id]);
+      try{
+        const r=await request('POST',`/api/restaurant/events/operations/${id}/retire`,{});
+        expect(r.status).toBe(409);expect(r.body.error).toContain('todavía se está confirmando');
+        expect((await pool.query('SELECT id FROM restaurant_event_operations WHERE id=$1',[id])).rows).toHaveLength(0);
+      }finally{await hold.query('ROLLBACK');hold.release();}
+      expect(await service.restaurantEventOperationStatus(id,actor)).toEqual({status:'not_found'});
+    });
     it("keeps pending fiscal documentation retryable without duplicating collection", async () => {
       const e = await event(),
         id = await reserve(e),

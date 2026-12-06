@@ -49,8 +49,12 @@ async function mutate<T>(
 ): Promise<T> {
   return withDatabaseTransaction(async () => {
     await db.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${inventory ? "restaurant-event-inventory" : "restaurant-event-operation:" + operationId}))`,
+      sql`SELECT pg_advisory_xact_lock(hashtext(${"restaurant-event-operation:" + operationId}))`,
     );
+    if (inventory)
+      await db.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext('restaurant-event-inventory'))`,
+      );
     const old = (
       await rows(
         sql`SELECT * FROM restaurant_event_operations WHERE id=${operationId}::uuid`,
@@ -58,16 +62,75 @@ async function mutate<T>(
     )[0];
     const requestHash = hash({ actor, kind, input });
     if (old) {
+      if (old.kind === "retired")
+        fail(
+          "Este envío se cerró sin ejecutarlo. Sus datos se conservaron para revisar y guardar de nuevo.",
+        );
       if (old.kind !== kind || old.request_hash !== requestHash)
         fail("El intento ya se usó con otros datos.");
       return old.result as T;
     }
     const result = await action();
     await db.execute(
-      sql`INSERT INTO restaurant_event_operations(id,kind,request_hash,result) VALUES(${operationId}::uuid,${kind},${requestHash},${JSON.stringify(result)}::jsonb)`,
+      sql`INSERT INTO restaurant_event_operations(id,kind,request_hash,result,actor_id) VALUES(${operationId}::uuid,${kind},${requestHash},${JSON.stringify(result)}::jsonb,${actor})`,
     );
     await audit(actor, kind, operationId, input);
     return result;
+  });
+}
+/** Read-only recovery. Legacy operations already have their actor in the
+ * transactional audit; never expose another user's operation result. */
+export async function restaurantEventOperationStatus(
+  id: string,
+  actor: string,
+) {
+  const [operation] = await rows(sql`SELECT o.*,coalesce(o.actor_id,
+    (SELECT a.user_id FROM audit_logs a WHERE a.module='restaurant' AND a.entity_type='restaurant_event' AND a.entity_id=o.id::text ORDER BY a.timestamp DESC LIMIT 1)) AS owner
+    FROM restaurant_event_operations o WHERE o.id=${id}::uuid`);
+  if (!operation) return { status: "not_found" as const };
+  if (operation.owner !== actor)
+    fail("Ese intento pertenece a otro usuario.", 403);
+  if (operation.kind === "retired") return { status: "retired" as const };
+  let result = operation.result;
+  if (operation.kind === "collect-advance") {
+    const [document] = await rows(
+      sql`SELECT document_status,invoice_id FROM restaurant_event_collections WHERE operation_id=${id}::uuid`,
+    );
+    if (document)
+      result = {
+        ...result,
+        documentStatus: document.document_status,
+        invoiceId: document.invoice_id,
+      };
+  }
+  return { status: "completed" as const, kind: operation.kind, result };
+}
+/** Resolve an abandoned browser request without executing it. The same lock as
+ * mutation waits for any in-flight original; committed collections are returned,
+ * never reversed. A tombstone rejects a delayed original request. */
+export async function retireRestaurantEventOperation(
+  id: string,
+  actor: string,
+) {
+  return withDatabaseTransaction(async () => {
+    await db.execute(sql`SET LOCAL lock_timeout='5000ms'`);
+    await db.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${"restaurant-event-operation:" + id}))`,
+    );
+    // Also synchronize with inventory operations from the previous deployment.
+    await db.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext('restaurant-event-inventory'))`,
+    );
+    const status = await restaurantEventOperationStatus(id, actor);
+    if (status.status !== "not_found") return status;
+    await db.execute(
+      sql`INSERT INTO restaurant_event_operations(id,kind,request_hash,result,actor_id) VALUES(${id}::uuid,'retired',${hash({ actor, retired: true })},'{}'::jsonb,${actor})`,
+    );
+    await audit(actor, "retire-unsent-attempt", id, {
+      operationId: id,
+      financialWrites: 0,
+    });
+    return { status: "retired" as const };
   });
 }
 export async function listRestaurantEvents() {
@@ -102,7 +165,10 @@ export async function restaurantEventDetail(id: string) {
  FROM restaurant_event_bookings b JOIN table_reservations r ON r.id=b.reservation_id LEFT JOIN restaurant_event_services s ON s.reservation_id=b.reservation_id LEFT JOIN restaurant_orders ro ON ro.id=s.order_id LEFT JOIN restaurant_event_final_documents fd ON fd.order_id=s.order_id WHERE b.event_id=${id} ORDER BY r.created_at,b.reservation_id`);
   return {
     event,
-    bookings: bookings.map(b => ({...b, editVersion: bookingEditVersion(b)})),
+    bookings: bookings.map((b) => ({
+      ...b,
+      editVersion: bookingEditVersion(b),
+    })),
     tables: await rows(
       sql`SELECT id,table_number AS number,capacity,status FROM restaurant_tables WHERE area_id=${event.area_id} AND is_active='true' ORDER BY table_number`,
     ),
