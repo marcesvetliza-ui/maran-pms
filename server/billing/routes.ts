@@ -1386,9 +1386,11 @@ export function registerBillingRoutes(app: Express) {
             WHERE reservation_id = ${reservationId}
             LIMIT 1
           `);
-          if (linkedGroup.rows.length > 0 && ['FA','FB','FC','FM','FMB'].includes(tipoComprobante) && req.body.prefacturaRecovery?.version===2 && !isReservationCcSettlement && !groupId && typeof creditOperationId==='string' && /^[0-9a-f-]{36}$/i.test(creditOperationId)) {
+          if (linkedGroup.rows.length > 0 && ['FA','FB','FC','FM','FMB'].includes(tipoComprobante) && req.body.prefacturaRecovery?.version===2 && !groupId && typeof creditOperationId==='string' && /^[0-9a-f-]{36}$/i.test(creditOperationId)) {
             individualGroupId=String((linkedGroup.rows[0] as any).group_id);
-            individualGroupPayments=groupDocumentationOnly?[]:validateIndividualGroupPlan(reservationId,req.body.prefacturaRecovery,newSettlement);
+            // CC transfers debt through the existing reservation settlement;
+            // it is not a new cash collection or a group-payment distribution.
+            if (!isReservationCcSettlement) individualGroupPayments=validateIndividualGroupPlan(reservationId,req.body.prefacturaRecovery,newSettlement);
           } else if (linkedGroup.rows.length > 0) {
             return res.status(409).json({
               error: "No se permite una nueva cobranza directa de una reserva grupal. Registre el cobro desde el Folio Maestro/grupal; los extras personales se registran por separado.",
@@ -1805,9 +1807,9 @@ export function registerBillingRoutes(app: Express) {
             invoiceTotal,
             [{ amount: appliedCredit + Math.min(invoiceTotal - appliedCredit, ordinaryAdvanceAmount) }],
           );
-          // Reject an already-covered group balance before persisting a new
+          // Reject an already-covered group balance before a new invoice or
           // closure. The ledger rechecks under the parent row lock at commit.
-          if (isReservationCcSettlement && tipoComprobante === "cierre_habitacion" && uncoveredAmount > 0) {
+          if (isReservationCcSettlement && uncoveredAmount > 0 && (individualGroupId || tipoComprobante === "cierre_habitacion")) {
             await db.transaction(async tx => {
               const linkedGroup = await lockAccountTransferGroup(tx, reservationId);
               if (linkedGroup) await assertGroupAccountTransferBalance(tx, linkedGroup, reservationId, uncoveredAmount.toFixed(2));
@@ -1860,7 +1862,7 @@ export function registerBillingRoutes(app: Express) {
           creditIntent = {
             ...(closedStayDocumentationOnly ? { closedStayDocumentationOnly: true } : {}),
             ...(groupDocumentationOnly?{groupDocumentationOnly:true,...(req.body.groupRoomInvoiceBatchId?{groupRoomInvoiceBatchId:req.body.groupRoomInvoiceBatchId}:{})}:{}),
-            ...(individualGroupId&&!groupDocumentationOnly?{individualGroupSettlement:{groupId:individualGroupId,payments:individualGroupPayments,acknowledgeUnassignedAdvance:req.body.acknowledgeUnassignedAdvance===true}}:{}),
+            ...(individualGroupPayments&&!groupDocumentationOnly?{individualGroupSettlement:{groupId:individualGroupId,payments:individualGroupPayments,acknowledgeUnassignedAdvance:req.body.acknowledgeUnassignedAdvance===true}}:{}),
             ...(req.body.correctionOriginalInvoiceId ? {correctionOriginalInvoiceId:Number(req.body.correctionOriginalInvoiceId)} : {}),
             operationId: creditOperationId,
             ...immutableSnapshot,

@@ -139,10 +139,11 @@ it.each([true,false])('unblocks an unsent group collection while preserving the 
   expect(f.writes().filter(([url])=>String(url)==='/api/payments')).toHaveLength(1);
 });
 
-it('retains original intent after a failed automatic request without an unbounded render retry loop', async () => {
-  const f = setup({ failure: true });
+it.each([true,false])('retains the original CC condition after a failed automatic request without extra steps (local=%s)', async local => {
+  const f = setup({ failure: true, local });
   expect(await screen.findByText(/ARCA no disponible/)).toBeInTheDocument();
   expect(f.writes()).toHaveLength(1);
+  expect(screen.getByTestId('select-sale-condition')).toHaveTextContent('Cuenta Corriente');
   expect(JSON.parse(window.sessionStorage.getItem('prefactura-pending:fixture-room-a')!)).toMatchObject({ invoiceRequest: f.attempt.invoiceRequest });
   expect(f.close).not.toHaveBeenCalled();
 });
