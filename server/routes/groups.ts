@@ -40,6 +40,7 @@ import { assertInvoiceEmittedForLink, canonicalInvoiceReference } from "../billi
 import { countReservationExtraFolioCharges } from "../groupReservationExtraCharges";
 import { canEditAccommodation } from "../accommodationPermissions";
 import { moneyCents } from "@shared/nightlyPricing";
+import { groupCommercialAgreement } from "@shared/groupCommercialAgreement";
 
 // A retención (IIBB/Ganancias) withheld by the payer is persisted on the
 // room-level payment's notes as { retencion: { tipo, monto, neto } } — the
@@ -2710,6 +2711,18 @@ export function registerGroupsRoutes(app: Express) {
         doc.font("Helvetica").text(group.contactName, 110, y);
         y += 16;
       }
+
+      // Display the existing commercial agreement without changing the ledger,
+      // payment allocation or the invoice recipient.
+      y += 8;
+      const agreementText = groupCommercialAgreement(config);
+      doc.fontSize(9).font("Helvetica");
+      const agreementHeight = doc.heightOfString(agreementText, { width: 491 });
+      doc.rect(40, y, 515, agreementHeight + 38).fill("#f3f4f6");
+      doc.fillColor("#000000").font("Helvetica-Bold")
+        .text("Responsabilidad de los gastos", 52, y + 10, { width: 491 });
+      doc.font("Helvetica").text(agreementText, 52, y + 25, { width: 491 });
+      y += agreementHeight + 38;
 
       y += 8;
       doc.moveTo(40, y).lineTo(555, y).lineWidth(0.5).stroke("#cccccc");
