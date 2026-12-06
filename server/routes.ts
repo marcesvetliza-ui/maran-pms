@@ -1,3 +1,5 @@
+import { visibleHospitalityGiftAudit } from "./hospitalityGiftsAccess";
+import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { customRoleAccess } from "./customRoleAccess";
 import { isKnownUserRole } from "./userRoles";
 import {hospitalityNotificationAreas} from '@shared/hospitalityNotifications';
@@ -1047,13 +1049,13 @@ export async function registerRoutes(
       
       if (module) {
         const logs = await storage.getAuditLogsByModule(module);
-        res.json(logs);
+        res.json(visibleHospitalityGiftAudit(logs, hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       } else if (userId) {
         const logs = await storage.getAuditLogsByUser(userId);
-        res.json(logs);
+        res.json(visibleHospitalityGiftAudit(logs, hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       } else {
         const logs = await storage.getAuditLogs();
-        res.json(logs);
+        res.json(visibleHospitalityGiftAudit(logs, hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       }
     } catch (error) {
       res.status(500).json({ error: "Error fetching audit logs" });
