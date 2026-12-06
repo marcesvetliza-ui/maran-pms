@@ -1,4 +1,20 @@
-import { useRef, useState, useId, isValidElement, cloneElement } from "react";
+import {
+  loadRestaurantRecovery,
+  saveRestaurantRecovery,
+  bookingTarget,
+  isFinancialAttempt,
+  attemptTitle,
+  type RestaurantEventAttempt as Pending,
+  type RestaurantEventRecovery,
+} from "@/lib/restaurant-event-recovery";
+import {
+  useRef,
+  useState,
+  useEffect,
+  useId,
+  isValidElement,
+  cloneElement,
+} from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -31,6 +47,57 @@ import {
   type RestaurantEventProduct,
 } from "./restaurant-event-product-select";
 
+export function RestaurantEvents(props: {
+  onOpenOrder: (id: string) => Promise<void>;
+}) {
+  const { user } = useAuth();
+  return user?.id ? (
+    <RestaurantEventsWorkspace key={user.id} {...props} />
+  ) : null;
+}
+function SavedAttemptDetails({ attempt }: { attempt: Pending }) {
+  const labels: Record<string, string> = {
+    guestName: "Nombre",
+    guestPhone: "Teléfono",
+    guestEmail: "Correo",
+    adults: "Adultos",
+    children: "Niños",
+    notes: "Observaciones",
+    amount: "Importe",
+    method: "Medio de pago",
+    receiptType: "Comprobante",
+    dni: "Documento",
+    reason: "Motivo",
+    name: "Evento",
+    description: "Qué incluye",
+    date: "Fecha",
+    time: "Desde",
+    endTime: "Hasta",
+    capacity: "Capacidad",
+    adultPrice: "Precio adulto",
+    childPrice: "Precio infantil",
+  };
+  const values = Object.entries(attempt.data).filter(
+    ([k, v]) => labels[k] && v !== "" && v != null,
+  );
+  return (
+    <dl className="mt-2 grid min-w-0 gap-2 text-sm">
+      {values.map(([k, v]) => (
+        <div key={k} className="min-w-0">
+          <dt className="text-xs text-muted-foreground">{labels[k]}</dt>
+          <dd className="whitespace-pre-wrap break-words">
+            {k === "amount"
+              ? new Intl.NumberFormat("es-AR", {
+                  style: "currency",
+                  currency: "ARS",
+                }).format(Number(v))
+              : String(v)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 type Row = Record<string, any>;
 const root = "/api/restaurant/events";
 const peso = (value: unknown) =>
@@ -67,7 +134,7 @@ const emptyBooking = () => ({
   children: "0",
   notes: "",
 });
-export function RestaurantEvents({
+function RestaurantEventsWorkspace({
   onOpenOrder,
 }: {
   onOpenOrder: (id: string) => Promise<void>;
@@ -99,28 +166,46 @@ export function RestaurantEvents({
   const [loadingBooking, setLoadingBooking] = useState(false);
   const bookingRead = useRef(false);
   const { user } = useAuth();
-  type Pending = {
-    signature: string;
-    id: string;
-    method: string;
-    path: string;
-    data: Row;
-    eventId: string;
+  const userId = user!.id;
+  const [recovery, setRecovery] = useState<RestaurantEventRecovery>(() =>
+    loadRestaurantRecovery(userId),
+  );
+  const ledger = useRef(recovery),
+    restoredDraft = useRef<string | null>(null),
+    formNavigation = useRef(0),
+    alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const [targetNames, setTargetNames] = useState<Record<string, string>>({});
+  const [checking, setChecking] = useState(false),
+    [recoveryMessage, setRecoveryMessage] = useState("");
+  const [checkMessages, setCheckMessages] = useState<Record<string, string>>(
+    {},
+  );
+  const persist = (state: RestaurantEventRecovery) => {
+    if (!alive.current) return;
+    saveRestaurantRecovery(userId, state);
+    ledger.current = state;
+    setRecovery(state);
   };
-  const storageKey = "restaurant-event-pending:" + user?.id;
-  const [pending, setPending] = useState<Pending | null>(() => {
-    try {
-      return JSON.parse(sessionStorage.getItem(storageKey) || "null");
-    } catch {
-      return null;
-    }
-  });
-  const operation = useRef<Pending | null>(pending);
-  const remember = (value: Pending | null) => {
-    operation.current = value;
-    setPending(value);
-    if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
-    else sessionStorage.removeItem(storageKey);
+  const remember = (p: Pending) =>
+    persist({
+      ...ledger.current,
+      pending: [...ledger.current.pending.filter((x) => x.id !== p.id), p],
+    });
+  const finish = (p: Pending, draft = false) => {
+    const state = ledger.current;
+    if (!state.pending.some((x) => x.id === p.id)) return;
+    persist({
+      pending: state.pending.filter((x) => x.id !== p.id),
+      drafts: draft
+        ? [...state.drafts.filter((x) => x.id !== p.id), p]
+        : state.drafts.filter((x) => x.id !== p.id),
+    });
   };
   const events = useQuery<Row[]>({
     queryKey: [root],
@@ -153,48 +238,186 @@ export function RestaurantEvents({
       queryClient.invalidateQueries({ queryKey: ["/api/restaurant/orders"] }),
     ]);
   };
+  const inspect = async (p: Pending) => {
+    const r = await apiRequest("GET", root + "/operations/" + p.id);
+    const v = await r.json();
+    if (!["completed", "not_found", "retired"].includes(v.status))
+      throw Error("No se pudo confirmar el estado del intento.");
+    return v;
+  };
+  const settle = async (p: Pending, retire = false) => {
+    let v = await inspect(p);
+    if (v.status === "not_found" && retire) {
+      const r = await apiRequest(
+        "POST",
+        root + "/operations/" + p.id + "/retire",
+        {},
+      );
+      v = await r.json();
+    }
+    if (v.status === "completed") {
+      finish(p);
+      setRecoveryMessage(
+        attemptTitle(p) +
+          " ya estaba registrado. Se recuperó el resultado sin volver a ejecutar la operación.",
+      );
+      await refresh();
+      if (mode === "advance" && selected?.reservation_id === bookingTarget(p)) {
+        const current = queryClient.getQueryData<{ bookings: Row[] }>([
+          root,
+          p.eventId,
+        ]);
+        const updated = current?.bookings.find(
+          (b) => b.reservation_id === selected.reservation_id,
+        );
+        if (updated) setSelected(updated);
+      }
+    } else if (v.status === "retired") {
+      finish(p, true);
+      setRecoveryMessage(
+        "El intento no se ejecutó. Conservamos todos sus datos en Borradores recuperados.",
+      );
+    } else
+      setCheckMessages((x) => ({
+        ...x,
+        [p.id]:
+          "No figura guardado. Podés recuperar sus datos para revisarlos sin ejecutar la operación.",
+      }));
+    return v;
+  };
+  const checkAttempt = async (p: Pending) => {
+    setChecking(true);
+    try {
+      await settle(p);
+    } catch (e) {
+      setCheckMessages((x) => ({ ...x, [p.id]: parseApiError(e) }));
+    } finally {
+      setChecking(false);
+    }
+  };
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      for (const p of ledger.current.pending) {
+        if (!live) break;
+        try {
+          if (!p.targetName && bookingTarget(p) && p.eventId) {
+            const r = await apiRequest("GET", root + "/" + p.eventId);
+            const d = await r.json();
+            const b = d.bookings?.find(
+              (b: Row) => b.reservation_id === bookingTarget(p),
+            );
+            if (live && b)
+              setTargetNames((x) => ({ ...x, [p.id]: b.guestName }));
+          }
+        } catch {}
+        try {
+          if (live) await settle(p);
+        } catch {}
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [userId]);
   const mutation = useMutation({
     mutationFn: async ({
       method,
       path,
       data,
+      retry,
+      draftId,
     }: {
       method: string;
       path: string;
       data: Row;
+      retry?: Pending;
+      draftId?: string;
     }) => {
+      formNavigation.current++;
       const signature = JSON.stringify({ method, path, data });
-      if (operation.current && operation.current.signature !== signature)
-        throw new Error(
-          "Primero verificá el intento pendiente con sus datos originales.",
-        );
-      if (!operation.current)
-        remember({
+      let work =
+        retry || ledger.current.pending.find((p) => p.signature === signature);
+      if (!work && isFinancialAttempt({ path })) {
+        for (const p of [...ledger.current.pending].filter(
+          (p) => bookingTarget(p) === bookingTarget({ path }),
+        )) {
+          const v = await settle(p, true);
+          if (v.status === "completed") return { recoveredBeforeSubmit: true };
+          if (v.status !== "retired")
+            throw Error(
+              "Falta confirmar un intento de esta reserva. Sus datos están conservados; las demás reservas siguen disponibles.",
+            );
+        }
+      }
+      if (!work)
+        work = {
           signature,
           id: crypto.randomUUID(),
           method,
           path,
           data,
           eventId,
+          targetName:
+            detail.data?.bookings.find(
+              (b) => b.reservation_id === bookingTarget({ path }),
+            )?.guestName ||
+            data.guestName ||
+            selected?.guestName,
+        };
+      remember(work);
+      try {
+        const response = await apiRequest(work.method, root + work.path, {
+          ...work.data,
+          operationId: work.id,
         });
-      const response = await apiRequest(method, root + path, {
-        ...data,
-        operationId: operation.current!.id,
-      });
-      return response.json();
+        return {
+          ...(await response.json()),
+          completedAttempt: work,
+          completedDraftId: draftId,
+        };
+      } catch (e) {
+        // Even a 4xx can follow a committed collection whose document failed.
+        // Inspect before releasing the request identifier or sending another.
+        try {
+          const v = await settle(work, /^4\d\d:/.test((e as Error).message));
+          if (v.status === "completed")
+            return {
+              ...v.result,
+              completedAttempt: work,
+              completedDraftId: draftId,
+            };
+        } catch {}
+        throw e;
+      }
     },
     onSuccess: async (result) => {
-      const completed = operation.current;
-      remember(null);
+      if (result.recoveredBeforeSubmit) {
+        toast({
+          title: "El intento anterior ya se guardó",
+          description:
+            "Revisá los anticipos y el saldo actualizado. Conservamos lo escrito en el formulario para que decidas si corresponde otro anticipo.",
+        });
+        return;
+      }
+      const completed = result.completedAttempt as Pending | undefined;
+      if (completed) {
+        finish(completed);
+        if (result.completedDraftId) {
+          const id = result.completedDraftId;
+          persist({
+            ...ledger.current,
+            drafts: ledger.current.drafts.filter((p) => p.id !== id),
+          });
+          restoredDraft.current = null;
+        }
+      }
       if (completed?.eventId) setEventId(completed.eventId);
       if (completed?.path === "" && result.id) setEventId(result.id);
       await refresh();
       setMode(null);
-      if (result.orderId) {
-        await onOpenOrder(result.orderId);
-      } else if (mode === "event") {
-        setEventId(result.id);
-      }
+      if (result.orderId) await onOpenOrder(result.orderId);
+      else if (mode === "event") setEventId(result.id);
       toast({
         title:
           result.documentStatus === "pending"
@@ -203,14 +426,12 @@ export function RestaurantEvents({
         description: result.message,
       });
     },
-    onError: (e: Error) => {
-      if ((e as any).notSent || /^4\d\d:/.test(e.message)) remember(null);
+    onError: (e: Error) =>
       toast({
         title: "No se pudo completar",
         description: parseApiError(e),
         variant: "destructive",
-      });
-    },
+      }),
   });
   const retryDocument = useMutation({
     mutationFn: async (id: string) => {
@@ -264,16 +485,15 @@ export function RestaurantEvents({
         variant: "destructive",
       }),
   });
-  const open = async (value: typeof mode, booking?: Row) => {
+  const open = async (
+    value: typeof mode,
+    booking?: Row,
+    alreadyRead = false,
+  ) => {
     if (bookingRead.current) return;
-    if (operation.current) {
-      toast({
-        title: "Hay un intento pendiente",
-        description: "Verificalo antes de registrar otra operación.",
-      });
-      return;
-    }
-    if (value === "booking" && booking) {
+    formNavigation.current++;
+    restoredDraft.current = null;
+    if (value === "booking" && booking && !alreadyRead) {
       bookingRead.current = true;
       setLoadingBooking(true);
       try {
@@ -343,9 +563,96 @@ export function RestaurantEvents({
       setTableIds(booking?.tables.map((t: Row) => t.id) || []);
     if (value === "cancel") setReason("");
   };
+  const recoverDraft = async (p: Pending, alreadyDraft = false) => {
+    const navigation = formNavigation.current;
+    setChecking(true);
+    try {
+      if (!alreadyDraft) {
+        const v = await settle(p, true);
+        if (v.status === "completed") return;
+        if (v.status !== "retired")
+          throw Error(
+            "No se pudo liberar el intento todavía. Los datos siguen conservados.",
+          );
+      }
+      const target = bookingTarget(p);
+      let b: Row | undefined;
+      if (target) {
+        const response = await apiRequest("GET", root + "/" + p.eventId);
+        const current = await response.json();
+        b = current.bookings.find((b: Row) => b.reservation_id === target);
+        if (!b)
+          throw Error(
+            "La reserva ya no está disponible. Conservamos el borrador para consultar sus datos.",
+          );
+      }
+      if (formNavigation.current !== navigation) {
+        toast({
+          title: "Borrador conservado",
+          description:
+            "Terminá el formulario actual; los datos recuperados siguen disponibles sin reemplazar lo escrito.",
+        });
+        return;
+      }
+      setEventId(p.eventId);
+      if (p.path.endsWith("/start")) {
+        setExpandedBookingId(target || "");
+        setRecoveryMessage(
+          "Datos recuperados. Abrí la reserva y revisá su estado antes de iniciar el servicio.",
+        );
+        return;
+      }
+      const kind = p.path.endsWith("/advances")
+        ? "advance"
+        : p.path.endsWith("/tables")
+          ? "tables"
+          : p.path.endsWith("/cancel")
+            ? "cancel"
+            : target || p.path.endsWith("/bookings")
+              ? "booking"
+              : "event";
+      await open(kind, b, true);
+      restoredDraft.current = p.id;
+      if (kind === "advance")
+        setAdvance({
+          amount: String(p.data.amount || ""),
+          method: p.data.method || "efectivo",
+          receiptType: p.data.receiptType || "ticket",
+          dni: p.data.dni || "",
+          notes: p.data.notes || "",
+        });
+      if (kind === "booking")
+        setGuest({
+          ...emptyBooking(),
+          ...p.data,
+          adults: String(p.data.adults),
+          children: String(p.data.children),
+        });
+      if (kind === "tables") setTableIds(p.data.tableIds || []);
+      if (kind === "cancel") setReason(p.data.reason || "");
+      if (kind === "event") {
+        setSelected(p.path ? { event_id: p.path.slice(1) } : null);
+        setEvent({
+          ...p.data,
+          capacity: String(p.data.capacity),
+          adultPrice: String(p.data.adultPrice),
+          childPrice: String(p.data.childPrice),
+        } as ReturnType<typeof emptyEvent>);
+      }
+    } catch (e) {
+      toast({
+        title: "Los datos siguen conservados",
+        description: parseApiError(e),
+        variant: "destructive",
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
   const submit = () => {
     if (mode === "event")
       mutation.mutate({
+        draftId: restoredDraft.current || undefined,
         method: selected?.event_id ? "PATCH" : "POST",
         path: selected?.event_id ? "/" + selected.event_id : "",
         data: {
@@ -358,6 +665,7 @@ export function RestaurantEvents({
       });
     if (mode === "booking")
       mutation.mutate({
+        draftId: restoredDraft.current || undefined,
         method: selected ? "PATCH" : "POST",
         path: selected
           ? "/bookings/" + selected.reservation_id
@@ -371,18 +679,21 @@ export function RestaurantEvents({
       });
     if (mode === "advance" && selected)
       mutation.mutate({
+        draftId: restoredDraft.current || undefined,
         method: "POST",
         path: "/bookings/" + selected.reservation_id + "/advances",
         data: { ...advance, amount: advance.amount.replace(",", ".") },
       });
     if (mode === "tables" && selected)
       mutation.mutate({
+        draftId: restoredDraft.current || undefined,
         method: "PATCH",
         path: "/bookings/" + selected.reservation_id + "/tables",
         data: { tableIds },
       });
     if (mode === "cancel" && selected)
       mutation.mutate({
+        draftId: restoredDraft.current || undefined,
         method: "POST",
         path: "/bookings/" + selected.reservation_id + "/cancel",
         data: { reason },
@@ -490,29 +801,125 @@ export function RestaurantEvents({
         </div>
       </div>
       {loadingBooking && <p role="status">Actualizando datos de la reserva…</p>}
-      {pending && (
-        <div
+      {recoveryMessage && (
+        <p
           role="status"
-          className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+          className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 dark:bg-blue-950/30 dark:text-blue-100"
         >
-          <p>
-            Hay un intento cuyo resultado falta confirmar. Conservamos sus datos
-            para verificarlo sin repetir cobros.
+          {recoveryMessage}
+        </p>
+      )}
+      {recovery.pending.map((p) => (
+        <div
+          key={p.id}
+          className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+        >
+          <p className="font-semibold">
+            Envío por confirmar · {attemptTitle(p)}
           </p>
-          <Button
-            className="mt-2"
-            disabled={busy}
-            onClick={() =>
-              mutation.mutate({
-                method: pending.method,
-                path: pending.path,
-                data: pending.data,
-              })
-            }
-          >
-            Verificar intento pendiente
-          </Button>
+          <p className="text-sm">
+            {p.targetName ||
+              targetNames[p.id] ||
+              p.data.guestName ||
+              "Reserva del evento"}{" "}
+            · Conservamos los datos originales. Podés seguir consultando y
+            editando reservas.
+          </p>
+          <details className="text-sm">
+            <summary className="cursor-pointer">Ver datos conservados</summary>
+            <SavedAttemptDetails attempt={p} />
+          </details>
+          {checkMessages[p.id] && (
+            <p role="status" className="text-sm">
+              {checkMessages[p.id]}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={busy || checking}
+              onClick={() => void checkAttempt(p)}
+            >
+              Consultar resultado
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || checking}
+              onClick={() => void recoverDraft(p)}
+            >
+              Recuperar para revisar
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || checking}
+              onClick={() =>
+                mutation.mutate({
+                  method: p.method,
+                  path: p.path,
+                  data: p.data,
+                  retry: p,
+                })
+              }
+            >
+              Reintentar envío original
+            </Button>
+          </div>
+          <p className="text-xs">
+            Consultar solo lee el resultado. Reintentar puede completar el envío
+            original con el mismo identificador, sin duplicarlo.
+          </p>
         </div>
+      ))}
+      {recovery.drafts.length > 0 && (
+        <details className="rounded-2xl border bg-muted/30 p-4" open>
+          <summary className="cursor-pointer font-medium">
+            Borradores recuperados · {recovery.drafts.length}
+          </summary>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Estos envíos no se ejecutaron. Sus datos están conservados para
+            revisar y guardar cuando corresponda.
+          </p>
+          {recovery.drafts.map((p) => (
+            <div
+              key={p.id}
+              className="mt-3 space-y-2 rounded-xl border bg-background p-3"
+            >
+              <p className="font-medium">
+                {attemptTitle(p)} ·{" "}
+                {p.targetName ||
+                  targetNames[p.id] ||
+                  p.data.guestName ||
+                  "Reserva del evento"}
+              </p>
+              <details className="text-sm">
+                <summary>Ver datos conservados</summary>
+                <SavedAttemptDetails attempt={p} />
+              </details>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  disabled={busy || checking}
+                  onClick={() => void recoverDraft(p, true)}
+                >
+                  Recuperar formulario
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy || checking}
+                  onClick={() =>
+                    persist({
+                      ...ledger.current,
+                      drafts: ledger.current.drafts.filter(
+                        (x) => x.id !== p.id,
+                      ),
+                    })
+                  }
+                >
+                  Descartar borrador
+                </Button>
+              </div>
+            </div>
+          ))}
+        </details>
       )}
       {error && (
         <p
@@ -872,7 +1279,11 @@ export function RestaurantEvents({
       <Dialog
         open={!!mode}
         onOpenChange={(value) => {
-          if (!value && !busy) setMode(null);
+          if (!value && !busy) {
+            formNavigation.current++;
+            restoredDraft.current = null;
+            setMode(null);
+          }
         }}
       >
         <DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col overflow-hidden rounded-3xl p-0 sm:rounded-3xl">
@@ -1383,7 +1794,11 @@ export function RestaurantEvents({
           <DialogFooter className="border-t px-6 py-4">
             <Button
               variant="outline"
-              onClick={() => setMode(null)}
+              onClick={() => {
+                formNavigation.current++;
+                restoredDraft.current = null;
+                setMode(null);
+              }}
               disabled={busy}
             >
               Volver

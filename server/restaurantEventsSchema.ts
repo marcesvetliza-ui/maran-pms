@@ -47,6 +47,7 @@ export async function ensureRestaurantEventsSchema() {
  CREATE TABLE IF NOT EXISTS restaurant_event_operations (
   id uuid PRIMARY KEY, kind text NOT NULL, request_hash text NOT NULL, result jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
  );
+ ALTER TABLE restaurant_event_operations ADD COLUMN IF NOT EXISTS actor_id text;
  CREATE UNIQUE INDEX IF NOT EXISTS restaurant_event_collection_invoice_unique ON restaurant_event_collections(invoice_id) WHERE invoice_id IS NOT NULL;
  CREATE INDEX IF NOT EXISTS restaurant_event_bookings_event_idx ON restaurant_event_bookings(event_id);
  CREATE INDEX IF NOT EXISTS restaurant_event_assignments_table_idx ON restaurant_event_assignments(table_id);

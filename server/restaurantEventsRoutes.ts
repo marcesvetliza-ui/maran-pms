@@ -63,6 +63,38 @@ export function registerRestaurantEventsRoutes(app: Express) {
       }
     },
   );
+  app.get(prefix + "/operations/:id", ...access, async (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(
+        await service.restaurantEventOperationStatus(
+          z.string().uuid().parse(req.params.id),
+          req.user!.id,
+        ),
+      );
+    } catch (e) {
+      error(res, e);
+    }
+  });
+  app.post(prefix + "/operations/:id/retire", ...access, async (req, res) => {
+    try {
+      res.json(
+        await service.retireRestaurantEventOperation(
+          z.string().uuid().parse(req.params.id),
+          req.user!.id,
+        ),
+      );
+    } catch (e: any) {
+      if ((e.code || e.cause?.code) === "55P03")
+        return res
+          .status(409)
+          .json({
+            error:
+              "El envío original todavía se está confirmando. Conservamos sus datos; podés trabajar con las demás reservas.",
+          });
+      error(res, e);
+    }
+  });
   app.get(prefix + "/:id", ...access, async (req, res) => {
     try {
       res.json(await service.restaurantEventDetail(req.params.id));

@@ -236,7 +236,7 @@ it("retains an ambiguous collection attempt across a reload and retries the orig
   show();
   failWrite = false;
   await user.click(
-    await screen.findByRole("button", { name: "Verificar intento pendiente" }),
+    await screen.findByRole("button", { name: "Reintentar envío original" }),
   );
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[1].body.operationId).toBe(first);
@@ -607,7 +607,7 @@ it("recovers an ambiguous edit using the same operation and frozen payload after
   failWrite = false;
   show();
   await user.click(
-    await screen.findByRole("button", { name: "Verificar intento pendiente" }),
+    await screen.findByRole("button", { name: "Reintentar envío original" }),
   );
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[1]).toEqual(first);
@@ -784,4 +784,328 @@ it("avisa de comprobantes pendientes en la tarjeta cerrada y permite recuperarlo
     url: "/api/restaurant/events/advances/a/document",
     body: {},
   });
+});
+
+function oldAttempt(overrides: any = {}) {
+  const method = "POST",
+    path = "/bookings/booking/advances",
+    data = {
+      amount: "50",
+      method: "efectivo",
+      receiptType: "ticket",
+      dni: "",
+      notes: "Texto que no se debe perder",
+    };
+  const p = {
+    id: "c242b674-ef9a-48cc-9f9b-fc28ba7eae5d",
+    eventId: "event",
+    method,
+    path,
+    data,
+    ...overrides,
+  };
+  return {
+    ...p,
+    signature: JSON.stringify({ method: p.method, path: p.path, data: p.data }),
+  };
+}
+function seedAttempt(p = oldAttempt()) {
+  sessionStorage.setItem(
+    "restaurant-event-pending:synthetic-user",
+    JSON.stringify(p),
+  );
+  return p;
+}
+function recoveryBackend(status: () => any) {
+  const original = globalThis.fetch,
+    retireCalls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: any, options: any = {}) => {
+      const url = String(input);
+      if (url.includes("/operations/")) {
+        if (options.method === "POST") retireCalls.push(url);
+        const s = status();
+        return Response.json(
+          options.method === "POST" && s.status === "not_found"
+            ? { status: "retired" }
+            : s,
+        );
+      }
+      return original(input, options);
+    }),
+  );
+  return retireCalls;
+}
+function savedRecovery() {
+  return JSON.parse(
+    sessionStorage.getItem("restaurant-event-recovery:v2:synthetic-user") ||
+      "null",
+  );
+}
+
+it("recovers an already registered legacy attempt by reading without posting another collection", async () => {
+  seedAttempt();
+  recoveryBackend(() => ({
+    status: "completed",
+    kind: "collect-advance",
+    result: { id: "saved-advance" },
+  }));
+  show();
+  await screen.findByText(/ya estaba registrado/);
+  expect(requests).toEqual([]);
+  expect(
+    sessionStorage.getItem("restaurant-event-pending:synthetic-user"),
+  ).toBeNull();
+});
+it("lets another reservation collect while an unrelated attempt remains unresolved and preserved", async () => {
+  const p = seedAttempt();
+  recoveryBackend(() => ({ status: "not_found" }));
+  currentBookings = [
+    booking,
+    { ...booking, reservation_id: "other", guestName: "Otra familia" },
+  ];
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(
+    screen.getByRole("button", { name: "Ver detalle de Otra familia" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Agregar anticipo" }));
+  await user.type(screen.getByLabelText("Importe del anticipo"), "25");
+  await user.click(screen.getByRole("button", { name: "Registrar anticipo" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].url).toContain("/bookings/other/advances");
+  expect(requests[0].body.operationId).not.toBe(p.id);
+  await waitFor(() =>
+    expect(savedRecovery().pending.map((x: any) => x.id)).toEqual([p.id]),
+  );
+  expect(savedRecovery().pending[0].data).toEqual(p.data);
+});
+it("lets contact editing continue without clearing or executing an unresolved advance", async () => {
+  const p = seedAttempt();
+  recoveryBackend(() => ({ status: "not_found" }));
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Editar reserva" }));
+  const d = screen.getByRole("dialog");
+  await user.type(
+    within(d).getByLabelText("Observaciones / necesidades alimentarias"),
+    "Dato de contacto actualizado",
+  );
+  await user.click(within(d).getByRole("button", { name: "Guardar cambios" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].url).toBe("/api/restaurant/events/bookings/booking");
+  await waitFor(() => expect(savedRecovery().pending[0].id).toBe(p.id));
+  expect(savedRecovery().pending[0].data.notes).toBe(p.data.notes);
+});
+it("retires an unsaved original safely, preserves its draft and submits only the new amount", async () => {
+  const p = seedAttempt(),
+    retired = recoveryBackend(() => ({ status: "not_found" }));
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Agregar anticipo" }));
+  await user.type(screen.getByLabelText("Importe del anticipo"), "80");
+  await user.click(screen.getByRole("button", { name: "Registrar anticipo" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(retired).toEqual([
+    "/api/restaurant/events/operations/" + p.id + "/retire",
+  ]);
+  expect(requests[0].body.amount).toBe("80");
+  expect(requests[0].body.operationId).not.toBe(p.id);
+  await screen.findByRole("button", { name: "Recuperar formulario" });
+  expect(savedRecovery().drafts[0].data).toEqual(p.data);
+  await user.click(
+    screen.getByRole("button", { name: "Recuperar formulario" }),
+  );
+  expect(await screen.findByLabelText("Importe del anticipo")).toHaveValue(
+    "50",
+  );
+  expect(screen.getByLabelText("Referencia / observaciones")).toHaveValue(
+    p.data.notes,
+  );
+  expect(requests).toHaveLength(1);
+});
+it("does not submit a new amount automatically if the original committed while the form was open", async () => {
+  seedAttempt();
+  let completed = false;
+  recoveryBackend(() =>
+    completed
+      ? {
+          status: "completed",
+          kind: "collect-advance",
+          result: { id: "saved" },
+        }
+      : { status: "not_found" },
+  );
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Agregar anticipo" }));
+  await user.type(screen.getByLabelText("Importe del anticipo"), "80");
+  completed = true;
+  await user.click(screen.getByRole("button", { name: "Registrar anticipo" }));
+  await waitFor(() =>
+    expect(notices).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "El intento anterior ya se guardó" }),
+    ),
+  );
+  expect(requests).toHaveLength(0);
+  expect(screen.getByLabelText("Importe del anticipo")).toHaveValue("80");
+  await user.click(screen.getByRole("button", { name: "Registrar anticipo" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].body.amount).toBe("80");
+});
+it("preserves multiple uncertain payloads across reloads without automatically replaying any of them", async () => {
+  const p = seedAttempt();
+  recoveryBackend(() => ({ status: "not_found" }));
+  currentBookings = [
+    booking,
+    { ...booking, reservation_id: "other", guestName: "Otra familia" },
+  ];
+  const user = userEvent.setup(),
+    view = show();
+  await openEvent(user);
+  await user.click(
+    screen.getByRole("button", { name: "Ver detalle de Otra familia" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Agregar anticipo" }));
+  await user.type(screen.getByLabelText("Importe del anticipo"), "25");
+  failWrite = true;
+  await user.click(screen.getByRole("button", { name: "Registrar anticipo" }));
+  await waitFor(() => expect(savedRecovery().pending).toHaveLength(2));
+  const state = savedRecovery();
+  view.unmount();
+  client.clear();
+  show();
+  await screen.findByText(/Envío por confirmar · Anticipo ·.*25/);
+  expect(savedRecovery()).toEqual(state);
+  expect(state.pending.find((x: any) => x.id === p.id).data).toEqual(p.data);
+  expect(requests).toHaveLength(1);
+});
+it("consulting an unknown attempt does not execute it or discard its original data", async () => {
+  const p = seedAttempt(),
+    retireCalls = recoveryBackend(() => ({ status: "not_found" }));
+  const user = userEvent.setup();
+  show();
+  await user.click(
+    await screen.findByRole("button", { name: "Consultar resultado" }),
+  );
+  await screen.findByText(/No figura guardado/);
+  expect(requests).toEqual([]);
+  expect(retireCalls).toEqual([]);
+  expect(
+    JSON.parse(
+      sessionStorage.getItem("restaurant-event-pending:synthetic-user")!,
+    ).data,
+  ).toEqual(p.data);
+});
+it("keeps the original identifier when a document error follows an already committed collection", async () => {
+  let saved = false;
+  const original = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: any, options: any = {}) => {
+      const url = String(input);
+      if (url.includes("/operations/"))
+        return Response.json(
+          saved
+            ? {
+                status: "completed",
+                kind: "collect-advance",
+                result: { id: "saved", documentStatus: "pending" },
+              }
+            : { status: "not_found" },
+        );
+      if (url.endsWith("/advances") && options.method === "POST") {
+        requests.push({ url, body: JSON.parse(options.body) });
+        saved = true;
+        return Response.json(
+          { error: "Falló el comprobante después del cobro" },
+          { status: 409 },
+        );
+      }
+      return original(input, options);
+    }),
+  );
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(screen.getByRole("button", { name: "Agregar anticipo" }));
+  await user.type(screen.getByLabelText("Importe del anticipo"), "50");
+  await user.click(screen.getByRole("button", { name: "Registrar anticipo" }));
+  await waitFor(() =>
+    expect(notices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Anticipo registrado · comprobante pendiente",
+      }),
+    ),
+  );
+  expect(requests).toHaveLength(1);
+  expect(
+    sessionStorage.getItem("restaurant-event-pending:synthetic-user"),
+  ).toBeNull();
+});
+it("does not discard a restored draft when the operator closes it and performs a different action", async () => {
+  const p = oldAttempt();
+  sessionStorage.setItem(
+    "restaurant-event-recovery:v2:synthetic-user",
+    JSON.stringify({ pending: [], drafts: [p] }),
+  );
+  recoveryBackend(() => ({ status: "not_found" }));
+  currentBookings = [
+    { ...booking, tables: [{ id: "one", number: "1", capacity: 8 }] },
+  ];
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  await user.click(
+    screen.getByRole("button", { name: "Recuperar formulario" }),
+  );
+  expect(await screen.findByLabelText("Importe del anticipo")).toHaveValue(
+    "50",
+  );
+  await user.click(screen.getByRole("button", { name: "Volver" }));
+  await user.click(screen.getByRole("button", { name: "Iniciar servicio" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].url).toContain("/start");
+  await waitFor(() => expect(onOpenOrder).toHaveBeenCalled());
+  expect(savedRecovery().drafts[0].data).toEqual(p.data);
+});
+it("does not replace a new form if a delayed draft recovery finishes afterwards", async () => {
+  const p = oldAttempt();
+  sessionStorage.setItem(
+    "restaurant-event-recovery:v2:synthetic-user",
+    JSON.stringify({ pending: [], drafts: [p] }),
+  );
+  const user = userEvent.setup();
+  show();
+  await openEvent(user);
+  let resolve!: (r: Response) => void;
+  delayedDetail = new Promise<Response>((r) => {
+    resolve = r;
+  });
+  await user.click(
+    screen.getByRole("button", { name: "Recuperar formulario" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Agregar anticipo" }));
+  await user.type(screen.getByLabelText("Importe del anticipo"), "80");
+  delayedDetail = null;
+  resolve(
+    Response.json({
+      event: currentEvent,
+      bookings: currentBookings,
+      tables: [],
+    }),
+  );
+  await waitFor(() =>
+    expect(notices).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Borrador conservado" }),
+    ),
+  );
+  expect(screen.getByLabelText("Importe del anticipo")).toHaveValue("80");
+  expect(savedRecovery().drafts[0].data).toEqual(p.data);
+  expect(requests).toHaveLength(0);
 });
