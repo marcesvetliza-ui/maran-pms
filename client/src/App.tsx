@@ -1,3 +1,4 @@
+import { AreaNewsAccess } from "@/components/area-news-access";
 import { CommercialFollowup } from '@/components/commercial-followup';
 import { COMMERCIAL } from '@shared/commercialFollowup';
 import { InternalNews } from "@/components/internal-news";
@@ -399,6 +400,7 @@ function AppLayout() {
           <header className="flex items-center justify-between gap-2 sm:gap-4 px-2 sm:px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50 shrink-0 min-w-0">
             <SidebarTrigger data-testid="button-sidebar-toggle" className="shrink-0" />
             <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 overflow-hidden">
+              <AreaNewsAccess area="reception" compact />
               {selectedPosNumero && (
                 <button
                   onClick={changePosMode}

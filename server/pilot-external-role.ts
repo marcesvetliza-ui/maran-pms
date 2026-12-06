@@ -139,6 +139,8 @@ const DENY_RULES: PathRule[] = [
 // Módulos permitidos (Fase 6): Reservas, Huéspedes, Check-in/out, Folios y
 // Caja. DENY_RULES arriba tiene prioridad sobre estas reglas.
 const ALLOW_RULES: PathRule[] = [
+  exact(["GET", "PUT"], "/api/dashboard/personal", "preferencias del propio dashboard; permisos y usuario verificados en la ruta"),
+  exact("GET", "/api/dashboard/personal/data/:card", "lectura de tarjetas autorizadas por los permisos existentes"),
   // Revenue demo: visualización, sin alta/edición de eventos, competencia o configuración.
   exact("GET", "/api/revenue/board", "ver tablero Revenue"),
   exact("GET", "/api/revenue/board/:date", "ver detalle Revenue"),

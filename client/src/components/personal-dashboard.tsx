@@ -1,0 +1,375 @@
+import { useEffect, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUp,
+  ArrowDown,
+  SlidersHorizontal,
+  RotateCcw,
+  CalendarDays,
+} from "lucide-react";
+import { useAuth } from "@/App";
+import {
+  DASHBOARD_CARDS,
+  dashboardLayout,
+  type DashboardCardId,
+  type DashboardLayout,
+} from "@shared/personalDashboard";
+import { useHousekeepingDay } from "@/hooks/use-housekeeping-day";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  CardDescription,
+} from "./ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "./ui/dialog";
+import { Button } from "./ui/button";
+import { Link } from "wouter";
+
+async function request<T>(
+  url: string,
+  signal?: AbortSignal,
+  body?: unknown,
+): Promise<T> {
+  const r = await fetch(url, {
+    credentials: "include",
+    cache: "no-store",
+    signal,
+    ...(body === undefined
+      ? {}
+      : {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+  });
+  if (!r.ok)
+    throw new Error(
+      body === undefined
+        ? "No se pudo consultar esta información."
+        : "No se pudo guardar. Conservamos tus cambios para reintentar.",
+    );
+  return r.json();
+}
+const endpoint = "/api/dashboard/personal";
+export function usePersonalDashboard() {
+  const { user, hasPermission } = useAuth();
+  const queryKey = ["personal-dashboard-layout", user?.id, user?.role];
+  const q = useQuery<DashboardLayout>({
+    queryKey,
+    queryFn: ({ signal }) => request(endpoint, signal),
+    enabled: !!user && hasPermission("sidebar:/"),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const layout = dashboardLayout(q.data, user?.role ?? "", hasPermission);
+  const allowed = hasPermission("sidebar:/");
+  const ready = !allowed || !q.isPending;
+  return {
+    layout,
+    ready,
+    allowed,
+    queryKey,
+    error: q.isError,
+    visible: (id: DashboardCardId) =>
+      ready && layout.cards.some((c) => c.id === id && c.visible),
+  };
+}
+export function useDashboardCardQuery<T>(
+  card: DashboardCardId,
+  enabled: boolean,
+) {
+  const { user } = useAuth();
+  const day = useHousekeepingDay();
+  return useQuery<T>({
+    queryKey: ["personal-dashboard-data", user?.id, user?.role, card, day],
+    queryFn: ({ signal }) => request(`${endpoint}/data/${card}`, signal),
+    enabled: !!user && enabled,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: 30_000,
+  });
+}
+
+export function DashboardEditor({
+  personal,
+}: {
+  personal: ReturnType<typeof usePersonalDashboard>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(personal.layout);
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: (body: DashboardLayout | { reset: true }) =>
+      request<DashboardLayout>(endpoint, undefined, body),
+    onSuccess: (data) => {
+      qc.setQueryData(personal.queryKey, data);
+      setOpen(false);
+    },
+  });
+  // Permissions may change while the editor is open. Remove revoked cards now.
+  const allowedIds = personal.layout.cards.map((c) => c.id).join(",");
+  useEffect(() => {
+    setDraft((old) => ({
+      ...old,
+      cards: old.cards.filter((c) => allowedIds.split(",").includes(c.id)),
+    }));
+  }, [allowedIds]);
+  const move = (index: number, delta: number) =>
+    setDraft((old) => {
+      const cards = [...old.cards];
+      [cards[index], cards[index + delta]] = [
+        cards[index + delta],
+        cards[index],
+      ];
+      return { ...old, cards };
+    });
+  if (!personal.allowed) return null;
+  return (
+    <>
+      <Button
+        variant="outline"
+        className="min-h-10 gap-2 rounded-xl"
+        disabled={!personal.ready}
+        onClick={() => {
+          setDraft(personal.layout);
+          save.reset();
+          setOpen(true);
+        }}
+      >
+        <SlidersHorizontal className="h-4 w-4" />
+        Personalizar mi dashboard
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(value) => {
+          if (!save.isPending) setOpen(value);
+        }}
+      >
+        <DialogContent className="flex max-h-[92dvh] w-[96vw] max-w-2xl flex-col overflow-hidden rounded-2xl p-0 [&>button:last-child]:hidden">
+          <DialogHeader className="shrink-0 border-b p-5 text-left">
+            <DialogTitle>Tu dashboard, a tu manera</DialogTitle>
+            <DialogDescription>
+              Elegí qué ver y en qué orden. Se guarda para tu usuario en todos
+              tus dispositivos.
+            </DialogDescription>
+          </DialogHeader>
+          <fieldset
+            disabled={save.isPending}
+            className="min-h-0 space-y-2 overflow-y-auto p-4"
+          >
+            {draft.cards.map((card, index) => {
+              const info = DASHBOARD_CARDS.find((c) => c.id === card.id)!;
+              return (
+                <div
+                  key={card.id}
+                  className="flex items-center gap-3 rounded-xl border bg-muted/20 p-3"
+                >
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={card.visible}
+                      className="mt-1 h-4 w-4"
+                      onChange={(e) =>
+                        setDraft((old) => ({
+                          ...old,
+                          cards: old.cards.map((c) =>
+                            c.id === card.id
+                              ? { ...c, visible: e.target.checked }
+                              : c,
+                          ),
+                        }))
+                      }
+                    />
+                    <span>
+                      <span className="block text-sm font-medium">
+                        {info.label}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {info.description}
+                      </span>
+                    </span>
+                  </label>
+                  <div className="flex shrink-0 gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={index === 0}
+                      aria-label={`Subir ${info.label}`}
+                      onClick={() => move(index, -1)}
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={index === draft.cards.length - 1}
+                      aria-label={`Bajar ${info.label}`}
+                      onClick={() => move(index, 1)}
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </fieldset>
+          <div className="shrink-0 space-y-3 border-t bg-background p-4">
+            {save.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {save.error.message}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                variant="ghost"
+                className="gap-2"
+                disabled={save.isPending}
+                onClick={() => save.mutate({ reset: true })}
+              >
+                <RotateCcw className="h-4 w-4" />
+                Restaurar distribución inicial
+              </Button>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  disabled={save.isPending}
+                  onClick={() => setOpen(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  disabled={save.isPending}
+                  onClick={() => save.mutate(draft)}
+                >
+                  {save.isPending ? "Guardando…" : "Guardar"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function ServiceDashboardCard({ area }: { area: "restaurant" | "spa" }) {
+  const q = useDashboardCardQuery<
+    {
+      id: string;
+      guestName: string;
+      guestLastName?: string;
+      partySize?: number;
+      reservationTime?: string;
+      startTime?: string;
+      status: string;
+      treatment?: { name: string };
+    }[]
+  >(area, true);
+  const restaurant = area === "restaurant";
+  const title = restaurant
+    ? "Reservas de Restaurant · Hoy"
+    : "Agenda de SPA · Hoy";
+  const items = Array.isArray(q.data) ? q.data : [];
+  return (
+    <Card
+      className="h-full rounded-2xl"
+      data-testid={`dashboard-service-${area}`}
+    >
+      <CardHeader>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <CalendarDays className="h-5 w-5 text-primary" />
+              {title}
+            </CardTitle>
+            <CardDescription className="mt-2">
+              {q.isPending
+                ? "Consultando…"
+                : q.isError
+                  ? "Información no disponible"
+                  : `${items.length} ${restaurant ? "reservas registradas" : "turnos registrados"}`}
+            </CardDescription>
+          </div>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/${area}`}>
+              Abrir {restaurant ? "Restaurant" : "SPA"}
+            </Link>
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {q.isError ? (
+          <div role="alert" className="text-sm">
+            <p>No se pudo consultar esta tarjeta.</p>
+            <Button variant="ghost" onClick={() => void q.refetch()}>
+              Reintentar
+            </Button>
+          </div>
+        ) : !q.isPending && !items.length ? (
+          <p className="text-sm text-muted-foreground">
+            No hay registros para hoy.
+          </p>
+        ) : (
+          <ul className="divide-y">
+            {items.slice(0, 8).map((item) => (
+              <li
+                key={item.id}
+                className="flex items-start justify-between gap-3 py-3 text-sm"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium">
+                    {restaurant
+                      ? item.guestName
+                      : `${item.guestLastName ?? ""} ${item.guestName ?? ""}`.trim() ||
+                        "Cliente"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {restaurant
+                      ? `${item.partySize ?? ""} personas`
+                      : (item.treatment?.name ?? "Turno de SPA")}{" "}
+                    ·{" "}
+                    {(
+                      {
+                        pending: "Pendiente",
+                        confirmed: "Confirmado",
+                        check_in: "Presente",
+                        seated: "En mesa",
+                        in_progress: "En curso",
+                        completed: "Finalizado",
+                        cancelled: "Cancelado",
+                        no_show: "No se presentó",
+                        historical: "Histórico",
+                      } as Record<string, string>
+                    )[item.status] ?? item.status}
+                  </p>
+                </div>
+                <span className="shrink-0 font-medium tabular-nums">
+                  {String(item.reservationTime ?? item.startTime ?? "").slice(
+                    0,
+                    5,
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {items.length > 8 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Abrí el módulo para consultar todos los registros y sus estados.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

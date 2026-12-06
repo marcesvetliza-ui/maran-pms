@@ -1,3 +1,4 @@
+import { registerPersonalDashboard } from "./personalDashboard";
 import { COMMERCIAL } from '@shared/commercialFollowup';
 import { visibleHospitalityGiftAudit } from "./hospitalityGiftsAccess";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
@@ -527,6 +528,7 @@ export async function registerRoutes(
   });
 
   // Dashboard
+  registerPersonalDashboard(app);
   registerDashboardOnlineAssignments(app,pool);
   app.get("/api/dashboard/stats", async (req, res) => {
     try {

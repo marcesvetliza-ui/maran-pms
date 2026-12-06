@@ -100,6 +100,10 @@ function projection() {
     LEFT JOIN guests g ON g.id=r.guest_id
   )`;
 }
+// The compact entry points and the full board share the same active-date rules.
+const activeNews = () => sql`NOT withdrawn AND NOT is_resolved AND (NOT legacy OR kind='general' OR relevant OR followed)`;
+const currentNews = (day: string) => sql`${activeNews()} AND starts_on<=${day}::text AND (ends_on IS NULL OR ends_on>=${day}::text OR entry_type='task')`;
+const previousNews = (day: string) => sql`entry_type='task' AND COALESCE(ends_on<${day}::text,false)`;
 function visible(req: Request, area?: string) {
   const allowed = areasFor(req);
   if (area && !allowed.includes(area as NewsArea))
@@ -279,6 +283,15 @@ export function registerInternalNews(app: Express) {
       ).map((r) => serialise(req, r)),
     );
   });
+  route("get", "/summary", async (req, res) => {
+    const day = getArgentinaToday();
+    const area = z.string().parse(req.query.area ?? "");
+    const [result] = await rows(sql`${projection()}
+      SELECT count(*) FILTER(WHERE NOT (${previousNews(day)}))::int AS today,
+             count(*) FILTER(WHERE ${previousNews(day)})::int AS previous
+      FROM news WHERE entry_type<>'board' AND ${visible(req, area)} AND ${currentNews(day)}`);
+    res.json({ day, today: result.today, previous: result.previous });
+  });
   route("get", "/items", async (req, res) => {
     const view = z
         .enum(["today", "upcoming", "history"])
@@ -296,8 +309,8 @@ export function registerInternalNews(app: Express) {
         .max(120)
         .parse(req.query.search ?? ""),
       area = z.string().parse(req.query.area ?? "");
-    const active = sql`NOT withdrawn AND NOT is_resolved AND (NOT legacy OR kind='general' OR relevant OR followed)`;
-    const current = sql`${active} AND starts_on<=${day}::text AND (ends_on IS NULL OR ends_on>=${day}::text OR entry_type='task')`;
+    const active = activeNews();
+    const current = currentNews(day);
     const condition =
       view === "today"
         ? current
@@ -307,7 +320,7 @@ export function registerInternalNews(app: Express) {
     const where = sql`${view === "history" ? sql`true` : sql`entry_type<>'board'`} AND ${visible(req, area)} AND ${condition} ${search ? sql`AND concat_ws(' ',title,description,linked_room_number) ILIKE ${"%" + search + "%"}` : sql``}`;
     res.json(
       await withReadOnlyDatabaseTransaction(async () => {
-        const previous = sql`entry_type='task' AND COALESCE(ends_on<${day}::text,false)`;
+        const previous = previousNews(day);
         const [count] = await rows(
           sql`${projection()} SELECT count(*)::int AS total,count(*) FILTER(WHERE ${previous})::int AS previous FROM news WHERE ${where}`,
         );

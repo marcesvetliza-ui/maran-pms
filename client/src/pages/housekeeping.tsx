@@ -1,3 +1,4 @@
+import { AreaNewsAccess } from "@/components/area-news-access";
 import { isSelectableGuest } from "@shared/guest-selection";
 import "./housekeeping.css";
 import {loadHousekeepingBlockConflicts} from "@/lib/housekeeping-block-conflicts";
@@ -1825,9 +1826,10 @@ export default function Housekeeping() {
   return (
     <div className="housekeeping-page p-4 sm:p-6 space-y-5">
       {updateRoomStatusMutation.dialog}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2">
         <ClipboardCheck className="h-6 w-6 text-muted-foreground" />
-        <h1 className="text-2xl font-bold" data-testid="text-page-title">Housekeeping</h1>
+        <h1 className="text-2xl font-bold" data-testid="text-page-title">Housekeeping</h1></div>
+        <AreaNewsAccess area="housekeeping" />
       </div>
 
       {isSupervisor&&<HousekeepingTaskManager rooms={rooms||[]} staff={hkStaff} open={taskPlannerOpen} initialRoomIds={plannerRooms} initialDate={plannerDate} initialTask={plannerTask} onOpenChange={value=>{setTaskPlannerOpen(value);if(!value){setPlannerRooms([]);setPlannerDate(undefined);setPlannerTask(null);}}}/>}
