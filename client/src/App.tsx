@@ -1,3 +1,5 @@
+import { CommercialFollowup } from '@/components/commercial-followup';
+import { COMMERCIAL } from '@shared/commercialFollowup';
 import { InternalNews } from "@/components/internal-news";
 import { HospitalityGifts } from "@/components/hospitality-gifts";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
@@ -213,6 +215,9 @@ function getRoleHomePage(role: string): string {
 // manager) para dos rutas que en realidad necesitaban permisos distintos
 // entre sí — eso ya no puede pasar: cada ruta declara su propio resourceKey.
 function InternalNewsPage() { return <PermissionRoute component={InternalNewsScreen} resourceKey={NEWS.view}/>; }
+function CommercialPage(){return <PermissionRoute component={CommercialScreen} resourceKey={COMMERCIAL.view}/>;}
+function CommercialNewPage(){return <PermissionRoute component={CommercialScreen} resourceKey={COMMERCIAL.create}/>;}
+function CommercialScreen(){return <div className="min-w-0 p-4 sm:p-6"><CommercialFollowup/></div>;}
 function HospitalityGiftsPage() { return <PermissionRoute component={HospitalityGiftsScreen} resourceKey={HOSPITALITY_GIFTS_PERMISSION}/>; }
 function HospitalityGiftsScreen() { return <div className="min-w-0 p-4 sm:p-6"><HospitalityGifts/></div>; }
 function InternalNewsScreen() { return <div className="min-w-0 p-4 sm:p-6"><InternalNews/></div>; }
@@ -313,6 +318,8 @@ function Router() {
         <Route path="/agencies" component={AgenciesPage} />
         <Route path="/chatbot" component={ChatbotDashboardPage} />
         <Route path="/hospitality/internal-news" component={InternalNewsPage} />
+        <Route path="/hospitality/commercial/new" component={CommercialNewPage} />
+        <Route path="/hospitality/commercial" component={CommercialPage} />
         <Route path="/hospitality/presents" component={HospitalityGiftsPage} />
         <Route path="/hospitality" component={HospitalityPage} />
         <Route path="/reports" component={ReportsPage} />

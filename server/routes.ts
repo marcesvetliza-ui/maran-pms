@@ -1,3 +1,4 @@
+import { COMMERCIAL } from '@shared/commercialFollowup';
 import { visibleHospitalityGiftAudit } from "./hospitalityGiftsAccess";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { customRoleAccess } from "./customRoleAccess";
@@ -1049,13 +1050,13 @@ export async function registerRoutes(
       
       if (module) {
         const logs = await storage.getAuditLogsByModule(module);
-        res.json(visibleHospitalityGiftAudit(logs, hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
+        res.json(visibleHospitalityGiftAudit(logs.filter(log => log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       } else if (userId) {
         const logs = await storage.getAuditLogsByUser(userId);
-        res.json(visibleHospitalityGiftAudit(logs, hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
+        res.json(visibleHospitalityGiftAudit(logs.filter(log => log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       } else {
         const logs = await storage.getAuditLogs();
-        res.json(visibleHospitalityGiftAudit(logs, hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
+        res.json(visibleHospitalityGiftAudit(logs.filter(log => log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       }
     } catch (error) {
       res.status(500).json({ error: "Error fetching audit logs" });

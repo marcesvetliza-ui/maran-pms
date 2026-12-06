@@ -1,3 +1,4 @@
+import { COMMERCIAL } from '@shared/commercialFollowup';
 import {MONTHLY_CLOSE_PERMISSION} from "@shared/monthlyFinancialClose";
 import { HR_ACCESS } from "@shared/hr";
 import { RECONCILIATION_MENU, RECONCILIATION_PERMISSION } from "@shared/bankReconciliation";
@@ -124,8 +125,13 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 58 resourceKey del sidebar, incluidas novedades y presentes independientes", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(58);
+  it('separa consulta, carga y gestión comercial sin abrirlo a Recepción o SPA por defecto', () => {
+    for (const key of Object.values(COMMERCIAL)) {
+      expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(['admin', 'manager', 'comercial', 'resp_administracion']);
+    }
+  });
+  it("incluye los recursos de novedades, presentes y seguimiento comercial", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(61);
   });
   it("limita presentes a Admin, Gerencia y Comercial sin habilitarlos a otros sectores",()=>{
     const key="sidebar:/hospitality/presents";
