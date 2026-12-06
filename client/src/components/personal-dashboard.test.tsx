@@ -171,5 +171,5 @@ it("bounds a stalled save and retains the selection for retry", async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(12_100); });
   expect(screen.getByRole("alert")).toHaveTextContent("Conservamos tus cambios");
   expect(screen.getByRole("checkbox", { name: /Agenda de SPA/ })).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "Guardar", exact: true })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Guardar" })).toBeEnabled();
 });
