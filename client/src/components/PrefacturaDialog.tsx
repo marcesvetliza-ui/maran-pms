@@ -1846,6 +1846,15 @@ export function PrefacturaDialog({
     doSubmit();
   }
 
+  // Keep the original sale condition visible during recovery. Recipient
+  // defaults for a separate residual checkout remain independent.
+  useEffect(() => {
+    if (!open || !localOperationId) return;
+    const request = submission.current!.pending(reservationId)?.invoiceRequest;
+    if (!request) return;
+    setSaleCondition(request.reservationSettlementMethod === "cuenta_corriente" || request.cashFormaPago === "cuenta_corriente" ? "cuenta_corriente" : "contado");
+  }, [open, reservationId, localOperationId]);
+
   async function doSubmit(acknowledgeCollection = false) {
     const scope = viewScope.current.version;
     const isCurrentView = () => viewScope.current.version === scope && viewScope.current.open;

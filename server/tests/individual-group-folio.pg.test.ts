@@ -28,6 +28,7 @@ suite('individual group room from its own prefactura',()=>{
   for(const group of groups){
    const ids=(await pool.query('SELECT reservation_id FROM group_reservation_links WHERE group_id=$1',[group])).rows.map((r:any)=>r.reservation_id);
    await pool.query("DELETE FROM cash_movements WHERE payment_id IN(SELECT id FROM payments WHERE reservation_id=ANY($1::text[])) OR payment_id IN(SELECT id FROM group_payments WHERE group_id=$2)",[ids,group]);
+   await pool.query('DELETE FROM account_movements WHERE reservation_id=ANY($1::text[])',[ids]);
    await pool.query('DELETE FROM payments WHERE reservation_id=ANY($1::text[])',[ids]);
    await pool.query('DELETE FROM charges WHERE reservation_id=ANY($1::text[])',[ids]);
    await pool.query('DELETE FROM billing_operations WHERE owner_id=ANY($1::text[])',[ids]);
@@ -36,11 +37,43 @@ suite('individual group room from its own prefactura',()=>{
    await pool.query('DELETE FROM folios WHERE entity_id=ANY($1::text[])',[ids]);
    await pool.query('DELETE FROM group_reservation_links WHERE group_id=$1',[group]);
    await pool.query('DELETE FROM reservation_changelog WHERE reservation_id=ANY($1::text[])',[ids]);
+   await pool.query('DELETE FROM companies WHERE id=$1',[group+'company']);
    await pool.query('DELETE FROM reservations WHERE id=ANY($1::text[])',[ids]);await pool.query('DELETE FROM groups WHERE id=$1',[group]);
    await pool.query('DELETE FROM housekeeping_tasks WHERE room_id=ANY($1::text[])',[ids.map((id:string)=>id+'room')]);
    await pool.query('DELETE FROM rooms WHERE id=ANY($1::text[])',[ids.map((id:string)=>id+'room')]);
    await pool.query('DELETE FROM room_types WHERE id=ANY($1::text[])',[ids.map((id:string)=>id+'type')]);
   }await pool.query('DELETE FROM cash_shifts WHERE id=$1',[shift]);await pool?.end();
+ });
+ it.each(['accommodation','all','none'])('invoices an individual group room to CC from its original intent without a group payment or cash collection (%s)',async config=>{
+  const f=await fixture(),id=f.ids[0],company=f.group+'company';
+  await pool.query('UPDATE groups SET master_folio_config=$2 WHERE id=$1',[f.group,config]);
+  await pool.query("INSERT INTO companies(id,razon_social,cuil_cuit,condicion_iva) VALUES($1,'Synthetic Company CC','30712345678','responsable_inscripto')",[company]);
+  await pool.query("UPDATE reservations SET check_in_date='2026-12-03',check_out_date='2026-12-06',nights=3,total_room_amount=498000,base_rate_per_night=166000,final_rate_per_night=166000 WHERE id=$1",[id]);
+  const sources={'accommodation:2026-12-03':166000,'accommodation:2026-12-04':166000,'accommodation:2026-12-05':166000};
+  const original={...f.invoice,tipoComprobante:'FA',cliente:{razonSocial:'Synthetic Company CC',cuit:'30712345678',condicionIva:'Responsable Inscripto'},
+   items:[{descripcion:'Alojamiento',cantidad:1,precioUnitario:498000,subtotalNeto:498000/1.21,subtotal:498000,alicuotaIva:'21'}],
+   reservationBillingAction:'collect_and_invoice',reservationSettlementMethod:'cuenta_corriente',ccEntityType:'company',ccEntityId:company,
+   cashFormaPago:'cuenta_corriente',cashFormaPagoDetalle:[{method:'cuenta_corriente',amount:498000}],puntoVentaOverride:5,
+   sourceChargeIds:Object.keys(sources),sourceChargeAmounts:sources,prefacturaRecovery:{version:2,payments:[],checkoutRequested:false}};
+  const before=JSON.stringify(original);
+  const issued=await request('/api/billing/invoices',original);expect(issued.status,JSON.stringify(issued.body)).toBe(201);
+  const responses=await Promise.all([request('/api/billing/invoices',original),request('/api/billing/invoices',original)]);
+  for(const r of responses){expect(r.status,JSON.stringify(r.body)).toBe(201);expect(r.body.id).toBe(issued.body.id);}
+  expect(JSON.stringify(original)).toBe(before);
+  expect((await pool.query('SELECT id,source_charge_amounts,payment_id FROM sales_invoices WHERE reserva_id=$1',[id])).rows).toHaveLength(1);
+  const payments=(await pool.query('SELECT id,amount,method FROM payments WHERE reservation_id=$1',[id])).rows;
+  expect(payments).toHaveLength(1);expect(payments[0]).toMatchObject({amount:'498000.00',method:'cuenta_corriente'});
+  expect((await pool.query('SELECT type,amount,entity_type,entity_id,payment_id FROM account_movements WHERE reservation_id=$1',[id])).rows).toEqual([{type:'cargo',amount:'498000.00',entity_type:'company',entity_id:company,payment_id:payments[0].id}]);
+  const movements=(await pool.query('SELECT movement_type,payment_method FROM cash_movements WHERE payment_id=$1',[payments[0].id])).rows;
+  expect(movements).toHaveLength(1);expect(movements[0]).toMatchObject({movement_type:'informational',payment_method:'current_account'});
+  expect((await pool.query('SELECT id FROM group_payments WHERE group_id=$1',[f.group])).rows).toHaveLength(0);
+  expect((await pool.query('SELECT id FROM payments WHERE reservation_id=$1',[f.ids[1]])).rows).toHaveLength(0);
+  expect((await pool.query('SELECT status FROM reservations WHERE id=$1',[id])).rows[0].status).toBe('confirmed');
+  const snapshot=await(await import('../billing/groupInvoiceScope')).getGroupInvoiceSnapshot(f.group);
+  expect(snapshot.sources.find(s=>s.id===`reservation:${id}:accommodation`)).toMatchObject({invoiced:498000,available:0});
+  expect(snapshot.financial.operationalBalance).toBe(121);
+  const duplicate=await request('/api/billing/invoices',{...original,creditOperationId:randomUUID()});expect(duplicate.status).toBe(409);
+  expect((await pool.query('SELECT id FROM account_movements WHERE reservation_id=$1',[id])).rows).toHaveLength(1);
  });
  it.each(['accommodation', 'all', 'none'])('checks out one room of an existing group with %s coverage, preserving all debt and fiscal sources', async config => {
   const f = await fixture();

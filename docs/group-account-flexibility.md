@@ -92,3 +92,18 @@ Al editar tarifas nocturnas de una habitación con vínculo grupal real, la
 observación es opcional. Se siguen guardando usuario, revisión, noches, valores
 anteriores y nuevos. Los cambios de estadía y paquete, las reservas individuales,
 los permisos y los controles de cobertura fiscal conservan sus reglas.
+
+## Factura de una habitación grupal a Cuenta Corriente
+
+Desde la prefactura de la habitación se puede facturar a Cuenta Corriente de la
+entidad elegida sin pasar por Grupos ni confirmar un cobro nuevo. Se reutiliza
+la liquidación CC de reservas: una factura, un pago de traslado y un cargo en
+la cuenta de la entidad, con registro informativo en Caja, sin ingreso de dinero.
+No se crea un recibo grupal ni se distribuye deuda a otras habitaciones.
+
+El folio comparte la cobertura fiscal y el bloqueo de emisión del grupo. Antes
+de autorizar se verifica el saldo trasladable; al guardar se vuelve a comprobar
+bajo el bloqueo existente del grupo. Reintentos y recuperación conservan la
+misma operación, receptor, condiciones, fuentes, punto de venta y configuración
+fiscal. Una prefactura pendiente muestra su condición original de venta, sin
+sustituir la entidad elegida para una eventual deuda residual independiente.
