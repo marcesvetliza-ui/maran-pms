@@ -277,6 +277,14 @@ app.use((req, res, next) => {
       setChannexPrepared();
     } catch (error:any) { logger.warn('[channex] Integración inactiva: '+(error?.message||'No se pudo preparar su configuración.')); }
 
+    try {
+      const { onlinePaymentsAvailable } = await import("./onlinePayments/routes");
+      if (onlinePaymentsAvailable()) {
+        await (await import("./onlinePayments/schema")).ensureOnlinePaymentsSchema();
+        httpServer.once("close", (await import("./onlinePayments/service")).startOnlinePaymentWorker());
+      }
+    } catch { logger.warn("[online-payments] No se pudo preparar el entorno de pruebas. La operatoria habitual sigue disponible."); }
+
     const { warnIfDatabaseIdentityMissing } = await import("./database-identity");
     await mig("database-identity check", warnIfDatabaseIdentityMissing);
 

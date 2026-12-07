@@ -1,4 +1,5 @@
 import { registerPersonalDashboard } from "./personalDashboard";
+import { registerOnlinePaymentWebhook, registerOnlinePayments } from "./onlinePayments/routes";
 import { COMMERCIAL } from '@shared/commercialFollowup';
 import { visibleHospitalityGiftAudit } from "./hospitalityGiftsAccess";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
@@ -396,6 +397,7 @@ export async function registerRoutes(
   });
 
   registerChannexInboundWebhook(app,pool);
+  registerOnlinePaymentWebhook(app);
   app.use(['/api/ota-channels','/api/ota-reservations'],(req,res,next)=>requireChannex(req.method==='GET'?'read':'config')(req,res,next));
   registerAuthBootstrapRoute(app);
   // Registrado antes del gate: /2fa/verify-login necesita ser alcanzable con
@@ -529,6 +531,7 @@ export async function registerRoutes(
 
   // Dashboard
   registerPersonalDashboard(app);
+  registerOnlinePayments(app);
   registerDashboardOnlineAssignments(app,pool);
   app.get("/api/dashboard/stats", async (req, res) => {
     try {

@@ -211,6 +211,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  "api:online-payments:manage": ["admin", "manager", "reception", "jefe_recepcion", "comercial"],
   ...Object.fromEntries(Object.entries(NEWS_DEFAULTS).filter(([key])=>key!==NEWS.view)),
   "api:support:view-all": ["admin"],
   "api:support:review": ["admin"],
@@ -387,6 +388,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  "api:online-payments:manage": { label: "Gestionar enlaces de pago de prueba", section: "API — Facturación" },
   [COMMERCIAL.view]: {label:"Consultar agenda e historial comercial",section:"Hospitalidad"},
   [COMMERCIAL.create]: {label:"Registrar consultas e intereses comerciales",section:"Hospitalidad"},
   [COMMERCIAL.manage]: {label:"Gestionar seguimiento, contactos y resultados comerciales",section:"Hospitalidad"},
