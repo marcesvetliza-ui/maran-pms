@@ -62,8 +62,8 @@ export const packageOccupancyPricesInput = z
     return result;
   });
 export const packageRoomPriceInput = z.object({
-  id: z.string().min(1).optional(),
-  roomTypeId: z.string().min(1),
+  id: z.string().min(1, "revisá el identificador de la tarifa").optional(),
+  roomTypeId: z.string().min(1, "seleccioná el tipo de habitación"),
   price: amount(),
   extraAmount: amount(true).optional(),
   occupancyPrices: packageOccupancyPricesInput.optional(),

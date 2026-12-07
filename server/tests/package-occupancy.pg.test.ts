@@ -118,12 +118,38 @@ describe.skipIf(!enabled)(
         ),
       ).toBe(true);
     });
+    it("crea servicios sin descripción adicional usando su tipo y conserva cantidades y tarifas", async () => {
+      const data = {
+        ...body(),
+        items: [
+          { itemType: "breakfast", description: "", quantity: 2 },
+          { itemType: "dinner", description: "   ", quantity: 3 },
+          { itemType: "other", description: "Cuchillo de regalo", quantity: 1 },
+        ],
+      };
+      const response = await call("/api/packages", "POST", data);
+      expect(response.status).toBe(201);
+      const saved = await response.json();
+      expect(saved.items.map((i: any) => [i.itemType, i.description, i.quantity])).toEqual([
+        ["breakfast", "Desayuno", 2], ["dinner", "Cena", 3], ["other", "Cuchillo de regalo", 1],
+      ]);
+      expect(saved.roomPrices[0].occupancyPrices).toEqual({ "1": "1200.00", "2": "2100.00", "3": "2800.01" });
+    });
+    it("identifica el servicio inválido en español sin crear un paquete parcial", async () => {
+      const before = (await db.pool.query("SELECT count(*) FROM packages")).rows;
+      const response = await call("/api/packages", "POST", {
+        ...body(), items: [{ itemType: "dinner", description: "Cena", quantity: 0 }],
+      });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe("Servicio incluido 1: ingresá una cantidad entera mayor a cero");
+      expect((await db.pool.query("SELECT count(*) FROM packages")).rows).toEqual(before);
+    });
     it("edita sin cambiar identificadores de servicios ni revalorizar reservas guardadas", async () => {
       const before = (await db.pool.query("SELECT * FROM reservations")).rows;
       const data = {
         ...body(),
         name: "Escapada editada",
-        items: current.items.map((i: any) => ({ ...i, quantity: 3 })),
+        items: current.items.map((i: any) => ({ ...i, description: "", quantity: 3 })),
         roomPrices: current.roomPrices.map((r: any) => ({
           ...r,
           occupancyPrices: { "1": "1250.00", "2": "2200.00", "3": "2900.00" },
@@ -135,6 +161,7 @@ describe.skipIf(!enabled)(
       expect(saved.roomPrices[0].id).toBe(current.roomPrices[0].id);
       expect(saved.items[0].id).toBe(current.items[0].id);
       expect(saved.items[0].quantity).toBe(3);
+      expect(saved.items[0].description).toBe("Cena");
       expect(saved.items[0].unitValue).toBe("15.00");
       expect((await db.pool.query("SELECT * FROM reservations")).rows).toEqual(
         before,

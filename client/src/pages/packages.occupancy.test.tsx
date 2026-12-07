@@ -69,6 +69,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+it("crea un paquete con un servicio sin descripción y conserva los precios por ocupación", async () => {
+  const writes: any[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: any, init: any) => {
+    if (init?.method === "POST") {
+      writes.push(JSON.parse(init.body));
+      return Response.json({ id: "new-package" });
+    }
+    return Response.json(types);
+  }));
+  const user = userEvent.setup();
+  mount(null);
+  await user.type(screen.getByTestId("input-package-name"), "Escapada de prueba");
+  await user.type(screen.getByTestId("input-package-price"), "214000");
+  await user.click(screen.getByTestId("button-add-package-item"));
+  await user.click(screen.getByTestId("button-add-package-item"));
+  await user.type(screen.getByTestId("input-item-description-1"), "Obsequio especial");
+  await user.click(screen.getByTestId("button-add-room-price"));
+  await user.click(screen.getByTestId("select-room-price-type-0"));
+  await user.click(await screen.findByRole("option", { name: "Premium" }));
+  await user.type(await screen.findByLabelText("Premium · 1 persona"), "214000");
+  await user.type(screen.getByLabelText("Premium · 2 personas"), "254000");
+  await user.type(screen.getByLabelText("Premium · 3 personas"), "268000");
+  await user.click(screen.getByTestId("button-save-package"));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].items).toEqual([
+    { itemType: "breakfast", description: "Desayuno", quantity: 1, unitValue: null },
+    { itemType: "breakfast", description: "Obsequio especial", quantity: 1, unitValue: null },
+  ]);
+  expect(writes[0].roomPrices[0].occupancyPrices).toEqual({ "1": "214000.00", "2": "254000.00", "3": "268000.00" });
+});
 it("edita ocupaciones en un único guardado y conserva el total general y los IDs anteriores", async () => {
   const writes: any[] = [];
   vi.stubGlobal(

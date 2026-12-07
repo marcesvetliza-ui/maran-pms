@@ -8,6 +8,7 @@ import {
   normalizePackageMoney,
 } from "@shared/packagePricing";
 import { packagePartsInput, savePackageParts } from "../packageCatalog";
+import { packageValidationMessage } from "@shared/packageServices";
 
 function normalizeDecimal(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
@@ -30,7 +31,7 @@ function catalogError(res: any, error: any, message: string) {
     .json({
       error:
         error instanceof z.ZodError
-          ? error.issues[0]?.message || "Revisá los precios ingresados"
+          ? packageValidationMessage(error)
           : error?.statusCode
             ? error.message
             : message,
