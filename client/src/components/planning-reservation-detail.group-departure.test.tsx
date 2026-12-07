@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 
 vi.mock("@/App", () => ({
-  useAuth: () => ({ user: { id: "reception-test", role: "reception" } }),
+  useAuth: () => ({ user: { id: "reception-test", role: "reception" }, hasPermission: () => false }),
 }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/lib/utils", async (original) => ({

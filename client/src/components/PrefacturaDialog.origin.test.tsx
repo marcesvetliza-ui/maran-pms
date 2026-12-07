@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
-vi.mock("@/App", () => ({ useAuth: () => ({ user: { role: "reception" } }) }));
+vi.mock("@/App", () => ({ useAuth: () => ({ user: { role: "reception" }, hasPermission: () => false }) }));
 vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast: vi.fn(), toasts: [], dismiss: vi.fn() }),
 }));
