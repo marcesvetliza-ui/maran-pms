@@ -3,12 +3,15 @@ on:
   push:
     branches: [feature/xenia-support-approval-foundation]
   workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   revision:
+    if: github.ref_name != 'lab/xenia-openai-connection-20261207'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -21,3 +24,23 @@ jobs:
 
       - name: Verificar código y disponibilidad de Xenia
         run: node scripts/wait-for-revision.js https://demo.maranpms.com.ar "$GITHUB_SHA"
+
+  openai-connection:
+    name: Conexión OpenAI de Xenia — sin inferencia
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'lab/xenia-openai-connection-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: xenia-asistente-lab
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Verificar comprobador con proveedor simulado
+        run: node --test script/check-xenia-openai-connection.test.mjs
+      - name: Consultar metadatos sin generar respuestas
+        env:
+          XENIA_LAB_OPENAI_API_KEY: ${{ secrets.XENIA_LAB_OPENAI_API_KEY }}
+        run: node script/check-xenia-openai-connection.mjs --github-summary
