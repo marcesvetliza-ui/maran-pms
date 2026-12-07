@@ -2,6 +2,8 @@ import { InclusionTemplateEditor } from "@/components/inclusion-rules-editor";
 import { useState, useEffect } from "react";
 import { fmtMoney } from "@/lib/utils";
 import { packageRoomPriceInput, packageOccupancyPricesInput } from "@shared/packagePricing";
+import { packageServiceInput, packageServiceLabels, packageValidationMessage } from "@shared/packageServices";
+import { z } from "zod";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Package,
@@ -82,16 +84,7 @@ function PackageStatusBadge({ status }: { status: PackageStatus }) {
   return <Badge variant={c.variant}>{c.label}</Badge>;
 }
 
-const itemTypeLabels: Record<PackageItemType, string> = {
-  accommodation: "Alojamiento",
-  breakfast: "Desayuno",
-  dinner: "Cena",
-  spa: "SPA",
-  restaurant: "Restaurante",
-  event: "Evento",
-  transfer: "Traslado",
-  other: "Otro",
-};
+const itemTypeLabels = packageServiceLabels;
 
 export function PackageFormDialog({
   pkg,
@@ -154,7 +147,7 @@ export function PackageFormDialog({
         validUntil: validUntil || null,
         status,
         terms,
-        items: items.map(({id,...item}) => isEditing ? {id,...item} : item),
+        items: serviceRowsForSave(),
         roomPrices: priceRowsForSave(),
       });
       const newPkg = await res.json();
@@ -184,7 +177,7 @@ export function PackageFormDialog({
         validUntil: validUntil || null,
         status,
         terms,
-        items: items.map(({id,...item}) => isEditing ? {id,...item} : item),
+        items: serviceRowsForSave(),
         roomPrices: priceRowsForSave(),
       });
 
@@ -200,6 +193,9 @@ export function PackageFormDialog({
     },
   });
 
+  const serviceRowsForSave = () => z.object({ items: z.array(packageServiceInput) }).parse({
+    items: items.map(({id,...item}) => isEditing && id ? {id,...item} : item),
+  }).items;
   const priceRowsForSave = () => roomPrices.map(rp => packageRoomPriceInput.parse({
     ...(isEditing && rp.id ? {id:rp.id} : {}),roomTypeId:rp.roomTypeId,
     price:Number(basePrice||0)+Number(rp.extraAmount||0),extraAmount:rp.extraAmount||"0",
@@ -214,6 +210,11 @@ export function PackageFormDialog({
     const invalidRoomPrice = roomPrices.some(rp => !rp.roomTypeId);
     if (invalidRoomPrice) {
       toast({ title: "Seleccioná el tipo de habitación en cada fila", variant: "destructive" });
+      return;
+    }
+    try { serviceRowsForSave(); } catch (error) {
+      const description = error instanceof z.ZodError ? packageValidationMessage(error) : "Revisá los datos del servicio";
+      toast({ title: "Revisá los servicios incluidos", description, variant: "destructive" });
       return;
     }
     try { priceRowsForSave(); } catch {
@@ -361,6 +362,7 @@ export function PackageFormDialog({
                 Agregar
               </Button>
             </div>
+            <p className="text-xs text-muted-foreground mb-3">La descripción es opcional: si la dejás vacía, se usa el tipo de servicio elegido.</p>
             
             {items.length > 0 ? (
               <div className="space-y-2">
@@ -379,7 +381,7 @@ export function PackageFormDialog({
                     <Input
                       value={item.description}
                       onChange={(e) => updateItem(idx, "description", e.target.value)}
-                      placeholder="Descripción del servicio"
+                      placeholder="Descripción adicional (opcional)"
                       className="flex-1"
                       data-testid={`input-item-description-${idx}`}
                     />

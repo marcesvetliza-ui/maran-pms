@@ -1,47 +1,12 @@
 import { z } from "zod";
-import {
-  packageRoomPriceInput,
-  normalizePackageMoney,
-} from "@shared/packagePricing";
+import { packageRoomPriceInput } from "@shared/packagePricing";
+import { packageServiceInput } from "@shared/packageServices";
 import { storage } from "./db-storage";
 
 export const packagePartsInput = z
   .object({
     roomPrices: z.array(packageRoomPriceInput).optional(),
-    items: z
-      .array(
-        z.object({
-          id: z.string().min(1).optional(),
-          itemType: z.enum([
-            "accommodation",
-            "breakfast",
-            "dinner",
-            "spa",
-            "restaurant",
-            "event",
-            "transfer",
-            "other",
-          ]),
-          description: z.string().trim().min(1),
-          quantity: z.number().int().positive(),
-          unitValue: z
-            .union([z.string(), z.number(), z.null()])
-            .optional()
-            .transform((v, ctx) => {
-              if (v === undefined || v === null || v === "") return null;
-              const value = normalizePackageMoney(v);
-              if (value === null) {
-                ctx.addIssue({
-                  code: "custom",
-                  message: "Revisá el valor del servicio",
-                });
-                return z.NEVER;
-              }
-              return value;
-            }),
-        }),
-      )
-      .optional(),
+    items: z.array(packageServiceInput).optional(),
   })
   .superRefine((v, ctx) => {
     if (
