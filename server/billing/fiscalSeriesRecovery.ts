@@ -5,11 +5,33 @@ import { operationOwner, operationSnapshot, payloadHash, type BillingOperation, 
 import { resolveFiscalRecipientDocument } from "./fiscalDocument";
 import type { FECAEResult } from "./wsfevClient";
 import { normalizeToSpanishPaymentMethod } from "../payment-method";
+import { attachGroupInvoiceCompositionSources, getPersistedGroupInvoiceCompositionSources } from "./groupInvoiceScope";
 
 type Database = Omit<typeof db, "$client">;
 type Lookup = (invoice: any, expected: { total: number; fecha: string; docTipo: number; docNro: string }) => Promise<FECAEResult | null>;
 export type SeriesRecovery = { outcome: "retired" | "authorized" | "review"; invoiceId: number; reason?: string };
 const saleTypes = new Set(["FA", "FB", "FC", "FM", "FMB", "FT"]);
+
+/** The group route adds PDF composition AFTER freezing the fiscal request.
+ * Reproduce that single server-owned extension; never discard fiscal fields
+ * or accept sources outside the immutable allocation. */
+function matchingFiscalItems(invoice: any, request: any) {
+  if (payloadHash(request.items ?? null) === payloadHash(invoice.items ?? null)) return true;
+  if (!invoice.group_id || request.groupId !== invoice.group_id || invoice.reserva_id || invoice.spa_account_id || invoice.restaurant_order_id ||
+      !Array.isArray(request.items) || !request.items.length || !Array.isArray(invoice.items) ||
+      Object.hasOwn(request.items[0], "groupCompositionSources")) return false;
+  const metadata = invoice.items[0]?.groupCompositionSources;
+  const selected = request.sourceChargeIds;
+  if (!Array.isArray(metadata) || !metadata.length || !Array.isArray(selected) ||
+      selected.length !== metadata.length || new Set(selected).size !== selected.length ||
+      new Set(metadata.map((s: any) => s?.id)).size !== metadata.length ||
+      metadata.some((s: any) => !s || !selected.includes(s.id))) return false;
+  const sources = getPersistedGroupInvoiceCompositionSources(invoice.items);
+  if (sources.length !== metadata.length || metadata.some((s: any, i: number) =>
+    Object.keys(s).some(key => !Object.hasOwn(sources[i], key)) ||
+    payloadHash(s) !== payloadHash(Object.fromEntries(Object.keys(s).map(key => [key, (sources[i] as any)[key]]))))) return false;
+  return payloadHash(attachGroupInvoiceCompositionSources(request.items, metadata)) === payloadHash(invoice.items);
+}
 
 /** A number match is never ownership proof. Only a complete immutable journal
  * belonging to this exact invoice/environment/issuer can be recovered. */
@@ -56,7 +78,8 @@ function provenDraft(invoice: any, operation: BillingOperation | undefined, iden
     request.items.every((item: any) => Number.isFinite(Number(item.subtotal))) &&
     Number.isFinite(Number(invoice.monto_total)) &&
     request.items.reduce((sum: number, item: any) => sum + Math.round(Number(item.subtotal) * 100), 0) === Math.round(Number(invoice.monto_total) * 100) &&
-    payloadHash(request.items) === payloadHash(invoice.items) &&
+    matchingFiscalItems(invoice, request) &&
+    (!invoice.group_id || payloadHash(request.groupPaymentIntent ?? null) === payloadHash(invoice.group_payment_intent ?? null)) &&
     String(method || "") === String(invoice.cash_forma_pago || "") &&
     payloadHash(detail ?? null) === payloadHash(invoice.cash_forma_pago_detalle ?? null) &&
     payloadHash(sourceIds ?? null) === payloadHash(invoice.source_charge_ids ?? null) &&
@@ -90,9 +113,22 @@ async function unpostedRegisteredAdvance(tx: Pick<Database, "execute">, invoice:
   return true;
 }
 
+/** A rejected group's immutable collection plan is not an actual collection.
+ * Only the exact journal-owned plan may be archived, after ARCA reports no
+ * voucher and the locked economic-link checks below find no postings. */
+function unpostedGroupIntent(invoice: any, operation: BillingOperation) {
+  const intent = invoice.group_payment_intent;
+  return invoice.group_id && !invoice.reserva_id && !invoice.payment_id && !invoice.spa_account_id && !invoice.restaurant_order_id &&
+    operation.owner_type === "group" && operation.owner_id === invoice.group_id && operation.request_snapshot.groupId === invoice.group_id &&
+    operation.stage === "rejected" && operation.error_code === "ARCA_AUTHORIZATION_REJECTED" && invoice.reconciliation_status === "pendiente" &&
+    intent && typeof intent === "object" && !Array.isArray(intent) && intent.body && typeof intent.body === "object" && !Array.isArray(intent.body) &&
+    [`/api/groups/${invoice.group_id}/payment`, `/api/groups/${invoice.group_id}/master-payment`].includes(intent.endpoint) &&
+    payloadHash(intent) === payloadHash(operation.request_snapshot.groupPaymentIntent ?? null);
+}
+
 async function hasLinks(tx: Pick<Database, "execute">, invoice: any, operation: BillingOperation) {
   if (Number(invoice.monto_acreditado || 0) !== 0 || invoice.payment_id && !await unpostedRegisteredAdvance(tx, invoice, operation) || invoice.group_payment_id ||
-    invoice.group_payment_intent || invoice.center_settlement_status && invoice.center_settlement_status !== "pending" ||
+    invoice.group_payment_intent && !unpostedGroupIntent(invoice, operation) || invoice.center_settlement_status && invoice.center_settlement_status !== "pending" ||
     invoice.credit_reapplication_intent?.status === "completed" || invoice.credit_reapplication_intent?.settlement?.status === "completed") return true;
   if (invoice.folio_id) {
     // A reservation invoice normally points at its room account before ARCA

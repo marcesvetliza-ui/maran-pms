@@ -1,0 +1,11 @@
+# Recuperación de numeración retenida por un borrador grupal
+
+La ruta grupal conserva primero la solicitud fiscal inmutable y después agrega `groupCompositionSources` a la primera línea para imprimir la composición por habitación/concepto. El recuperador comparaba todos los atributos del ítem como si fueran fiscales. Un borrador grupal rechazado con ese detalle no superaba la prueba de identidad y retenía la numeración para otras reservas de la misma serie.
+
+La comparación reproduce únicamente esa extensión del servidor usando los helpers existentes. Exige el mismo grupo, ausencia de otros propietarios, una fuente única por cada concepto seleccionado y metadata con la forma canónica. Conserva la comparación exacta de descripción fiscal, cantidad, precios, IVA, total, receptor, método, distribución de importes, ambiente y emisor. Los datos históricos de presentación se conservan, sin recalcular números de habitación actuales.
+
+El plan de cobro grupal debe coincidir exactamente con el journal inmutable. Sólo un plan de una operación expresamente rechazada y aún pendiente de conciliación puede tratarse como intención sin contabilizar. Continúan las comprobaciones de vínculos económicos y los bloqueos del grupo; un pago real, un documento enlazado, un resultado incierto o un intento distinto impiden el archivo.
+
+El flujo existente consulta ARCA antes de archivar. Si encuentra el CAE, recupera el documento original y no lo atribuye a la otra reserva. Si ARCA confirma ausencia y el rechazo carece de movimientos, conserva el borrador completo —incluido su plan de cobro— en el journal y la auditoría, y libera el lugar local para reintentar. No adelanta el contador manualmente ni registra cobros, deuda, salidas o nuevas autorizaciones por cuenta del operador.
+
+Las pruebas de PostgreSQL reproducen el enriquecimiento real de la ruta, un rechazo con intención de transferencia aún no registrada, la reanudación del mismo intento bloqueado de otra reserva y un CAE recuperable. Comprueban conservación del hash original, archivo auditable, idempotencia, ausencia de nuevos movimientos monetarios, rechazo de alteraciones de importes/IVA/cantidades/descripción/fuentes/intención, pagos ya vinculados, resultados inciertos y concurrencia de cobros sobre el grupo.
