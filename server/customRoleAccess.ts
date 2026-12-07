@@ -11,6 +11,7 @@ const modules: Array<{
   write?: string[];
   fine?: boolean;
 }> = [
+  { view: "sidebar:/billing", prefixes: ["/api/online-payments"], write: ["api:online-payments:manage"] },
   { view: NEWS.view, prefixes: ["/api/internal-news"], fine: true },
   { view: "sidebar:/rrhh", prefixes: ["/api/hr"], fine: true },
   {

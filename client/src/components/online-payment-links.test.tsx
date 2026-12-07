@@ -1,0 +1,60 @@
+import { cleanup, render, screen, waitFor, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const auth=vi.hoisted(()=>({allowed:true}));
+vi.mock("@/App",()=>({useAuth:()=>({user:{id:"online-user"},hasPermission:()=>auth.allowed})}));
+import { OnlinePaymentLinks } from "./online-payment-links";
+import { OnlinePaymentsSettings } from "./configuration/online-payments-settings";
+let client:QueryClient;
+afterEach(()=>{cleanup();client?.clear();sessionStorage.clear();vi.unstubAllGlobals();});
+beforeEach(()=>{auth.allowed=true;});
+function mount(node:any){client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);}
+const link=(body:any)=>({...body,status:"ready",checkoutUrl:"https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=test",createdAt:new Date().toISOString(),message:null,receipts:[]});
+it("does not query or expose the action without permission",()=>{
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);auth.allowed=false;
+ mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
+ expect(screen.queryByText(/Enlace de pago/)).not.toBeInTheDocument();expect(fetch).not.toHaveBeenCalled();
+});
+it("creates a fixed amount and expiration without recording a payment from the browser",async()=>{
+ const writes:any[]=[],links:any[]=[];vi.stubGlobal("fetch",vi.fn(async(url:string,init:any)=>{
+  if(init?.method==="POST"){const body=JSON.parse(init.body);writes.push({url,body});links.push(link(body));return Response.json(links[0]);}return Response.json(links);
+ }));
+ mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
+ const user=userEvent.setup();await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Generar enlace de prueba"}));
+ await screen.findByRole("button",{name:"Copiar enlace"});expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({url:"/api/online-payments/links",body:{reservationId:"res-1",amount:"100.00"}});
+ expect(writes[0].body.id).toMatch(/^[0-9a-f-]{36}$/);expect(sessionStorage.length).toBe(0);
+});
+it("preserves an uncertain request across closing and resends exactly the same identity",async()=>{
+ const writes:any[]=[],links:any[]=[];let first=true;
+ vi.stubGlobal("fetch",vi.fn(async(_url:string,init:any)=>{
+  if(init?.method==="POST"){const body=JSON.parse(init.body);writes.push(body);if(first){first=false;throw Error("Respuesta perdida");}links.push(link(body));return Response.json(links[0]);}return Response.json(links);
+ }));
+ mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
+ const user=userEvent.setup();await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Generar enlace de prueba"}));
+ await screen.findByRole("alert");expect(screen.getByLabelText("Importe de la seña (ARS)")).toBeDisabled();
+ await user.keyboard('{Escape}');await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Consultar mismo intento"}));
+ await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[1]).toEqual(writes[0]);await screen.findByRole("button",{name:"Copiar enlace"});
+});
+it("keeps the form editable when the server proves no link was created",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async(_url:string,init:any)=>init?.method==="POST"?Response.json({error:"Configurá Mercado Pago",notCreated:true},{status:409}):Response.json([])));
+ mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
+ const user=userEvent.setup();await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Generar enlace de prueba"}));
+ await screen.findByRole("alert");expect(screen.getByLabelText("Importe de la seña (ARS)")).toBeEnabled();expect(screen.getByLabelText("Importe de la seña (ARS)")).toHaveValue(100);expect(sessionStorage.length).toBe(0);
+});
+it("shows an approved but unposted payment without offering to charge it again",async()=>{
+ const record={...link({id:"one",reservationId:"res-1",amount:"100.00",expiresAt:new Date().toISOString()}),status:"approved",message:"Pago aprobado; registro pendiente. No vuelvas a cobrar.",receipts:[]};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json([record])));
+ mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
+ await userEvent.click(screen.getByRole("button",{name:/Enlace de pago/}));expect(await screen.findByText("Pago aprobado")).toBeVisible();expect(screen.queryByRole("button",{name:"Copiar enlace"})).not.toBeInTheDocument();
+});
+it("loads and saves masked settings without storing credentials in session storage",async()=>{
+ const writes:any[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(_url:string,init:any)=>{
+  if(init?.method==="PUT")writes.push(JSON.parse(init.body));return Response.json({mode:"test",configured:writes.length>0,collectorId:writes.length?"12345":null,webhookUrl:"https://demo.maranpms.com.ar/api/public/online-payments/mercadopago"});
+ }));
+ mount(<OnlinePaymentsSettings/>);const user=userEvent.setup();
+ await screen.findByLabelText("URL de notificaciones");await user.type(screen.getByLabelText("Access Token de prueba"),"TEST-synthetic-private-token");await user.type(screen.getByLabelText("Clave de firma de Webhooks"),"synthetic-signing-secret");
+ await user.click(screen.getByRole("button",{name:"Verificar y guardar credenciales de prueba"}));await screen.findByText(/Cuenta de pruebas verificada/);
+ expect(writes).toHaveLength(1);expect(screen.getByLabelText("Access Token de prueba")).toHaveValue("");expect(screen.getByLabelText("Clave de firma de Webhooks")).toHaveValue("");expect(sessionStorage.length).toBe(0);
+});

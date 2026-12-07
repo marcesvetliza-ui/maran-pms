@@ -1,4 +1,5 @@
 import { CommercialEntry } from '@/components/commercial-entry';
+import { OnlinePaymentLinks } from '@/components/online-payment-links';
 import { ReservationInternalNews } from "@/components/internal-news";
 import { OtaRoomDetailsSummary } from "@/components/ota-room-details";
 import type { ChargeType } from "@shared/schema";
@@ -4149,6 +4150,7 @@ export function ReservationDetailDialog({
               <div className="wf-panel-heading compact">
                 <div><p className="wf-section-kicker">COBROS</p><h3>{isGroupReservation ? "Pagos aplicados" : "Pagos registrados"}</h3></div>
                 <div className="wf-heading-end"><span className="wf-paid-tag">${fmtMoney(totalPayments)} recibidos</span>
+                {!isGroupReservation && !isLocked && <OnlinePaymentLinks key={reservation.id} reservationId={String(reservation.id)} suggestedAmount={balance} onRecorded={()=>{void refetchPayments();}}/>}
                 {!isLocked && (
                 <Button size="sm" variant="outline" onClick={() => {
                   if(isGroupReservation){setShowFacturarMode('billing');setShowFacturar(true);return;}

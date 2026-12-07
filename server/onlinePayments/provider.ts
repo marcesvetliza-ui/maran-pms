@@ -1,0 +1,76 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+
+export class OnlinePaymentError extends Error {
+  constructor(message: string, readonly status = 409) { super(message); }
+}
+export function credentialKey(): Buffer {
+  const secret = process.env.ONLINE_PAYMENTS_ENCRYPTION_KEY || process.env.SESSION_SECRET;
+  if (!secret || secret.length < 32) throw new OnlinePaymentError("Falta preparar el almacenamiento seguro de las credenciales.", 503);
+  return createHash("sha256").update("xenia:mercadopago:test:v1\0").update(secret).digest();
+}
+export function encryptPaymentSecret(value: string, context: string) {
+  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", credentialKey(), iv);
+  cipher.setAAD(Buffer.from(context));
+  const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), ciphertext.toString("base64")].join(".");
+}
+export function decryptPaymentSecret(value: string, context: string) {
+  try {
+    const [version, iv, tag, text, extra] = value.split(".");
+    if (version !== "v1" || extra || !iv || !tag || !text) throw Error();
+    const cipher = createDecipheriv("aes-256-gcm", credentialKey(), Buffer.from(iv, "base64"));
+    cipher.setAAD(Buffer.from(context)); cipher.setAuthTag(Buffer.from(tag, "base64"));
+    return Buffer.concat([cipher.update(Buffer.from(text, "base64")), cipher.final()]).toString("utf8");
+  } catch { throw new OnlinePaymentError("No se pudieron abrir las credenciales guardadas. Revisá la configuración segura.", 503); }
+}
+
+/** Contract checked against Mercado Pago's official Node SDK 3.7.0,
+ * docs/webhooks.md and dist/utils/webhook/index.js. Payments use numeric IDs. */
+export function verifyPaymentSignature(signature: unknown, requestId: unknown, dataId: unknown, secret: string, now = Date.now()) {
+  if (typeof signature !== "string" || typeof requestId !== "string" || typeof dataId !== "string" ||
+    !/^\d{1,30}$/.test(dataId) || !/^[\w-]{1,160}$/.test(requestId)) return false;
+  const parts = signature.split(",").map(p => p.trim().split("="));
+  const times = parts.filter(([key]) => key === "ts"), hashes = parts.filter(([key]) => key === "v1");
+  if (times.length !== 1 || hashes.length !== 1 || !/^\d{10}$/.test(times[0][1] || "") || !/^[a-f0-9]{64}$/i.test(hashes[0][1] || "")) return false;
+  const ts = times[0][1];
+  if (Math.abs(now - Number(ts) * 1000) > 300000) return false;
+  const expected = createHmac("sha256", secret).update(`id:${dataId};request-id:${requestId};ts:${ts};`).digest();
+  return timingSafeEqual(expected, Buffer.from(hashes[0][1], "hex"));
+}
+export function paymentCents(value: unknown): number | null {
+  const raw = String(value ?? "");
+  if (!/^\d{1,8}(?:\.\d{1,2})?$/.test(raw)) return null;
+  const [whole, fraction = ""] = raw.split(".");
+  const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(result) && result > 0 ? result : null;
+}
+export const amountString = (cents: number) => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+export class MercadoPagoTestClient {
+  constructor(private token: string, private transport: typeof fetch = fetch) {}
+  async call(path: string, method = "GET", body?: unknown, requestId?: string): Promise<any> {
+    // No customer-controlled host, redirects or SDK write retries.
+    if (!/^\/(?:users\/me|checkout\/preferences(?:[/?][\w?=&.%+-]+)?|v1\/payments(?:[/?][\w?=&.%+-]+)?|merchant_orders\/\d+)$/.test(path)) throw new OnlinePaymentError("Consulta del proveedor inválida.");
+    try {
+      const response = await this.transport("https://api.mercadopago.com" + path, {
+        method, redirect: "error", signal: AbortSignal.timeout(8000),
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json", ...(requestId ? { "X-Idempotency-Key": requestId } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!response.ok) throw new OnlinePaymentError(
+        response.status === 401 || response.status === 403 ? "Mercado Pago rechazó las credenciales. Revisá la cuenta de pruebas." : "Mercado Pago no pudo completar la consulta. Consultá nuevamente el mismo intento.",
+        response.status >= 400 && response.status < 500 && response.status !== 429 ? 422 : 503,
+      );
+      return await response.json();
+    } catch (error) {
+      if (error instanceof OnlinePaymentError) throw error;
+      throw new OnlinePaymentError("No se confirmó la respuesta de Mercado Pago. Consultá el resultado del mismo intento.", 503);
+    }
+  }
+  async testAccount() {
+    const user = await this.call("/users/me");
+    if (!Number.isSafeInteger(user.id) || user.id <= 0 || user.site_id !== "MLA" ||
+      !(this.token.startsWith("TEST-") || Array.isArray(user.tags) && user.tags.includes("test_user")))
+      throw new OnlinePaymentError("Usá credenciales de prueba o una cuenta vendedora de prueba de Argentina. No se habilitan cobros reales.", 422);
+    return String(user.id);
+  }
+}
