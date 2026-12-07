@@ -1060,16 +1060,16 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
     boardAreas.push(config.data.areas[0]);
   const boardPanel = (view === "today" && config.data && (
         <section
-          className="min-w-0 overflow-hidden rounded-[20px] border border-stone-200 bg-[#f6f4ef] shadow-sm dark:border-slate-700 dark:bg-slate-900/60"
+          className="min-w-0 overflow-hidden rounded-[20px] border border-amber-200 bg-amber-50/70 shadow-sm lg:col-start-2 lg:row-start-1 dark:border-amber-900/60 dark:bg-amber-950/15"
           aria-label="Pizarra del equipo"
         >
-          <div className="flex flex-wrap items-center justify-between gap-4 bg-[#17324d] px-5 py-5 text-white sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-200 bg-amber-100/80 px-5 py-5 text-amber-950 sm:px-6 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
             <div className="flex items-center gap-3.5">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-amber-200">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-300/70 bg-white/70 text-amber-700 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
                 <Pin aria-hidden="true" className="h-6 w-6 -rotate-12" />
               </span>
               <div>
-                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-blue-200">
+                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">
                   Indicaciones a mano
                 </p>
                 <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
@@ -1077,10 +1077,10 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
                 </h3>
               </div>
             </div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-blue-100">
+            <span className="inline-flex items-center gap-2 rounded-full border border-amber-300/70 bg-white/60 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-emerald-300"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
               />
               Hoy · {formatDisplayDate(config.data.today)}
             </span>
@@ -1103,12 +1103,7 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
                 Consultando pizarras…
               </p>
             ) : (
-              <div
-                className={
-                  "grid gap-4 " +
-                  (boardAreas.length > 1 ? "xl:grid-cols-2" : "")
-                }
-              >
+              <div className="grid min-w-0 gap-4">
                 {boardAreas.map((a) => (
                   <Board
                     key={a}
@@ -1124,8 +1119,8 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
       ));
   return (
     <div className="min-w-0 space-y-6 pb-4" data-testid="internal-news">
-      {(!embedded || config.data?.canOperate) && <header className="flex flex-wrap items-start justify-between gap-4">
-        {!embedded && <div className="flex min-w-0 items-center gap-3">
+      {!embedded && <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
           <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-blue-700 sm:flex dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300">
             <MessageSquare aria-hidden="true" className="h-6 w-6" />
           </div>
@@ -1137,19 +1132,8 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
               Información y pendientes para tus áreas.
             </p>
           </div>
-        </div>}
-        {config.data?.canOperate && (
-          <Button
-            onClick={() => setModal("new")}
-            disabled={!config.data.areas.length}
-            className="min-h-11 gap-2 rounded-xl px-4 shadow-sm"
-          >
-            <Plus aria-hidden="true" className="h-4 w-4" />
-            {paused ? "Retomar novedad sin confirmar" : "Nueva novedad"}
-          </Button>
-        )}
+        </div>
       </header>}
-      {embedded && boardPanel}
       {paused && !modal && (
         <p
           role="status"
@@ -1167,6 +1151,34 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
           puede asignarlas en Permisos.
         </p>
       )}
+      <div className={"grid min-w-0 items-start gap-6 " + (boardPanel ? "lg:grid-cols-2" : "")}>
+      {boardPanel}
+      <section
+        aria-label="Novedades del equipo"
+        className="min-w-0 overflow-hidden rounded-[20px] border border-sky-200 bg-sky-50/60 shadow-sm lg:col-start-1 lg:row-start-1 dark:border-sky-900/60 dark:bg-sky-950/15"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200 bg-sky-100/70 px-5 py-5 text-sky-950 sm:px-6 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-100">
+          <div className="flex items-center gap-3">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-sky-200 bg-white/70 text-sky-700 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300">
+            <MessageSquare aria-hidden="true" className="h-6 w-6" />
+          </span>
+          <div>
+            <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-sky-700 dark:text-sky-300">Avisos y tareas por fecha</p>
+            <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">Novedades</h3>
+          </div>
+          </div>
+        {config.data?.canOperate && (
+          <Button
+            onClick={() => setModal("new")}
+            disabled={!config.data.areas.length}
+            className="min-h-11 gap-2 rounded-xl px-4 shadow-sm"
+          >
+            <Plus aria-hidden="true" className="h-4 w-4" />
+            {paused ? "Retomar novedad sin confirmar" : "Nueva novedad"}
+          </Button>
+        )}
+        </div>
+        <div className="min-w-0 space-y-5 p-3 sm:p-5">
       <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4 dark:border-slate-800 dark:bg-slate-950">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div
@@ -1225,7 +1237,7 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
             Actualizar
           </Button>
         </div>
-        <div className="grid min-w-0 gap-3 pt-3 min-[380px]:grid-cols-2 lg:grid-cols-[minmax(160px,0.8fr)_minmax(160px,1fr)_minmax(220px,1.6fr)]">
+        <div className="grid min-w-0 gap-3 pt-3 min-[380px]:grid-cols-2">
           <Field label="Fecha">
             <input
               className={input}
@@ -1254,7 +1266,7 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
               ))}
             </select>
           </Field>
-          <div className="min-w-0 min-[380px]:col-span-2 lg:col-span-1">
+          <div className="min-w-0 min-[380px]:col-span-2">
             <Field label="Buscar novedades">
               <span className="relative block">
                 <Search
@@ -1276,7 +1288,6 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
           </div>
         </div>
       </div>
-      {!embedded && boardPanel}
       <ErrorMessage error={feed.error} />
       {feed.isPending ? (
         <p role="status">Consultando novedades…</p>
@@ -1385,6 +1396,9 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
             {legacy && <LegacyHandoverHistory />}
           </>
         )}
+        </div>
+      </section>
+      </div>
       <Dialog
         open={!!modal}
         onOpenChange={(open) => {
