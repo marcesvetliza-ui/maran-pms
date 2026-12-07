@@ -1,3 +1,4 @@
+import { attachGroupInvoiceCompositionSources } from "../billing/groupInvoiceScope";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +16,7 @@ const originalFetch = global.fetch;
 const authorization = { cae: "71234567890123", caeFechaVto: new Date("2026-11-23T15:00:00Z") };
 let emit: typeof import("../billing/invoiceService").emitirFactura;
 
-async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'restaurant' | 'spa' | 'group' = false, registeredAdvance = false) {
+async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'restaurant' | 'spa' | 'group' = false, registeredAdvance = false, composition = false, derivedIntent = false) {
   mocks.point = 10000 + Math.floor(Math.random() * 70000);
   const point = mocks.point, oldOperation = randomUUID(), newOperation = randomUUID(), reservationId = randomUUID();
   const folioId = reservation === true ? randomUUID() : null;
@@ -37,16 +38,25 @@ async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'r
     delete request.prefacturaRecovery;
     Object.assign(request,{paymentId,cashFormaPago:'transferencia',cashFormaPagoDetalle:[{method:'transferencia',amount:146400}]});
   }
+  const compositionSources = ["401", "407", "807"].map(roomNumber => ({ id: `reservation:${randomUUID()}:accommodation`, kind: "accommodation" as const, concept: "Alojamiento", destination: `Habitación ${roomNumber}`, reservationCode: `SYN-${roomNumber}`, roomNumber }));
+  if (composition || derivedIntent) {
+    delete request.cashFormaPago; delete request.cashFormaPagoDetalle;
+    request.sourceChargeIds = compositionSources.map(s => s.id);
+    request.sourceChargeAmounts = Object.fromEntries(compositionSources.map(s => [s.id, 48800]));
+    if (reservation === 'group') request.groupPaymentIntent = { endpoint: `/api/groups/${reservationId}/master-payment`, body: { paymentRows: [{ method: "transfer", amount: "146400.00" }], receiptType: "factura_b", settlementBreakdown: { documentTotal: 146400, newCollection: 146400, appliedAdvances: 0 } } };
+  }
+  if (derivedIntent) delete request.groupPaymentIntent.body.settlementBreakdown;
   // The reservation route resolves folioId on the server, after freezing the
   // browser request. Reproduce that normal path, including the stored folio.
-  const data = { ...request, ...(folioId ? { folioId } : {}), ...(paymentId ? { sourceChargeIds:[`payment:${paymentId}`],sourceChargeAmounts:{[`payment:${paymentId}`]:146400} } : {}), ...(!reservation ? { centerSettlementArea: "recepcion" } : {}), operationId: oldOperation, requestSnapshot: request } as any;
+  const data = { ...request, ...(derivedIntent ? { groupPaymentIntent: { ...request.groupPaymentIntent, body: { ...request.groupPaymentIntent.body, settlementBreakdown: { documentTotal: 146400, newCollection: 146400, appliedAdvances: 0 } } } } : {}), ...(composition ? { items: attachGroupInvoiceCompositionSources(request.items, compositionSources) } : {}), ...(folioId ? { folioId } : {}), ...(paymentId ? { sourceChargeIds:[`payment:${paymentId}`],sourceChargeAmounts:{[`payment:${paymentId}`]:146400} } : {}), ...(!reservation ? { centerSettlementArea: "recepcion" } : {}), operationId: oldOperation, requestSnapshot: request } as any;
   mocks.authorize.mockRejectedValueOnce(Object.assign(new Error("ARCA 10015: receptor no registrado"), { code: "ARCA_AUTHORIZATION_REJECTED", statusCode: 400 }));
   try {
     await expect(emit(data)).rejects.toMatchObject({ code: "ARCA_AUTHORIZATION_REJECTED" });
     const invoice = (await pool!.query("SELECT * FROM sales_invoices WHERE punto_venta=$1", [point])).rows[0];
-    const { restaurantOrderId, spaAccountId, groupId, paymentId: originalPayment, ...nextBase } = request as any;
+    const { restaurantOrderId, spaAccountId, groupId, groupPaymentIntent, paymentId: originalPayment, ...nextBase } = request as any;
     const nextRequest = { ...nextBase, reservaId: randomUUID(), cliente: { ...request.cliente, razonSocial: "Otra reserva sintética" },
       prefacturaRecovery: { version: 2, payments: [], checkoutRequested: false } };
+    if (composition || derivedIntent) { delete nextRequest.sourceChargeIds; delete nextRequest.sourceChargeAmounts; }
     const next = { ...nextRequest, operationId: newOperation, requestSnapshot: nextRequest } as any;
     await run({ point, invoice, oldOperation, newOperation, next, data, reservationId, folioId, paymentId });
   } finally {
@@ -76,6 +86,87 @@ suite("Recuperación segura de la serie después de un borrador retenido", () =>
     global.fetch = vi.fn(async (_url, init) => new Response(lastAuthorizedForRequest(mocks.last, init), { status: 200 })) as any;
   });
   afterAll(async () => { global.fetch = originalFetch; await pool?.end(); });
+
+  it('releases a rejected group draft with server-added composition and an unposted collection intent', async () => fixture(async f => {
+    const originalJournal = (await pool!.query("SELECT payload_hash,request_snapshot FROM billing_operations WHERE operation_id=$1", [f.oldOperation])).rows[0];
+    const before = (await pool!.query("SELECT (SELECT count(*) FROM payments)::int AS payments,(SELECT count(*) FROM group_payments)::int AS groups,(SELECT count(*) FROM cash_movements)::int AS cash,(SELECT count(*) FROM account_movements)::int AS accounts")).rows[0];
+    mocks.consult.mockRejectedValueOnce(new Error('synthetic verification delay'));
+    await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+    expect((await pool!.query("SELECT stage,invoice_id FROM billing_operations WHERE operation_id=$1", [f.newOperation])).rows[0]).toEqual({ stage: 'blocked', invoice_id: null });
+    const result = await emit(f.next);
+    expect(result.numero).toBe(254); expect(result.id).not.toBe(f.invoice.id);
+    expect(mocks.consult).toHaveBeenCalledTimes(2);
+    const archived = (await pool!.query("SELECT * FROM billing_operations WHERE operation_id=$1", [f.oldOperation])).rows[0];
+    expect(archived).toMatchObject({ stage: 'corrected', invoice_id: null, payload_hash: originalJournal.payload_hash });
+    expect(archived.request_snapshot.discardedDraft.items).toEqual(f.invoice.items);
+    expect(archived.request_snapshot.discardedDraft.group_payment_intent).toEqual(f.invoice.group_payment_intent);
+    const after = (await pool!.query("SELECT (SELECT count(*) FROM payments)::int AS payments,(SELECT count(*) FROM group_payments)::int AS groups,(SELECT count(*) FROM cash_movements)::int AS cash,(SELECT count(*) FROM account_movements)::int AS accounts")).rows[0];
+    expect(after).toEqual(before);
+    expect((await emit(f.next)).id).toBe(result.id); expect(mocks.authorize).toHaveBeenCalledTimes(2);
+  }, 'group', false, true));
+
+  it.each(['amount', 'tax', 'quantity', 'description', 'source', 'duplicate-source', 'unknown-metadata', 'intent'])('preserves a changed group draft: %s', async kind => fixture(async f => {
+    const items = structuredClone(f.invoice.items);
+    if (kind === 'amount') items[0].subtotal += 1;
+    if (kind === 'tax') items[0].alicuotaIva = '10.5';
+    if (kind === 'quantity') items[0].cantidad += 1;
+    if (kind === 'description') items[0].descripcion += ' cambiado';
+    if (kind === 'source') items[0].groupCompositionSources[0].id = 'another-source';
+    if (kind === 'duplicate-source') items[0].groupCompositionSources.push(items[0].groupCompositionSources[0]);
+    if (kind === 'unknown-metadata') items[0].groupCompositionSources[0].amount = 1;
+    await pool!.query("UPDATE sales_invoices SET items=$1 WHERE id=$2", [JSON.stringify(items), f.invoice.id]);
+    if (kind === 'intent') await pool!.query("UPDATE sales_invoices SET group_payment_intent=jsonb_set(group_payment_intent,'{body,paymentRows,0,amount}','\"1.00\"'::jsonb) WHERE id=$1", [f.invoice.id]);
+    await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+    expect((await pool!.query("SELECT estado,cae FROM sales_invoices WHERE id=$1", [f.invoice.id])).rows[0]).toEqual({ estado: 'autorizacion_pendiente', cae: null });
+    expect(mocks.authorize).toHaveBeenCalledTimes(1);
+  }, 'group', false, true));
+
+  it('recovers an authorized group draft once and assigns the next number to the other room', async () => fixture(async f => {
+    mocks.consult.mockImplementationOnce(async () => { mocks.last = 254; return authorization; });
+    const result = await emit(f.next);
+    expect(result.numero).toBe(255);
+    const recovered = (await pool!.query("SELECT estado,cae,items,group_payment_intent FROM sales_invoices WHERE id=$1", [f.invoice.id])).rows[0];
+    expect(recovered).toEqual({ estado: 'emitida', cae: authorization.cae, items: f.invoice.items, group_payment_intent: f.invoice.group_payment_intent });
+    expect((await emit(f.next)).id).toBe(result.id); expect(mocks.authorize).toHaveBeenCalledTimes(2);
+  }, 'group', false, true));
+
+  it('never retires a group draft that already has an actual payment link', async () => fixture(async f => {
+    const id = randomUUID();
+    try {
+      await pool!.query("INSERT INTO group_payments(id,group_id,amount,method,date,invoice_id) VALUES($1,$2,146400,'transfer',CURRENT_DATE,$3)", [id, f.reservationId, f.invoice.id]);
+      await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+      expect((await pool!.query("SELECT * FROM sales_invoices WHERE id=$1", [f.invoice.id])).rows[0]).toEqual(f.invoice);
+      expect(mocks.authorize).toHaveBeenCalledTimes(1);
+    } finally { await pool!.query("DELETE FROM group_payments WHERE id=$1", [id]); }
+  }, 'group', false, true));
+
+  it('keeps an uncertain group collection protected and does not wait on another group payment', async () => fixture(async f => {
+    await pool!.query("UPDATE billing_operations SET stage='uncertain',error_code='ARCA_RESULT_UNCERTAIN' WHERE operation_id=$1", [f.oldOperation]);
+    await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+    await pool!.query("UPDATE billing_operations SET stage='rejected',error_code='ARCA_AUTHORIZATION_REJECTED' WHERE operation_id=$1", [f.oldOperation]);
+    const c = await pool!.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SELECT id FROM groups WHERE id=$1 FOR UPDATE", [f.reservationId]);
+      await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+      expect(mocks.authorize).toHaveBeenCalledTimes(1);
+    } finally { await c.query("ROLLBACK"); c.release(); }
+    expect((await emit(f.next)).numero).toBe(254);
+  }, 'group', false, true));
+
+  it('preserves existing authorized recovery for exact fiscal items with a server-derived legacy intent', async () => fixture(async f => {
+    // Existing exact-item proofs must not gain a new intent-equality blocker.
+    // A rejected derived intent still remains protected by the economic checks.
+    await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+    mocks.consult.mockImplementationOnce(async () => { mocks.last = 254; return authorization; });
+    expect((await emit(f.next)).numero).toBe(255);
+    expect((await pool!.query("SELECT cae,group_payment_intent FROM sales_invoices WHERE id=$1", [f.invoice.id])).rows[0]).toEqual({ cae: authorization.cae, group_payment_intent: f.invoice.group_payment_intent });
+    expect(mocks.authorize).toHaveBeenCalledTimes(2);
+  }, 'group', false, false, true));
+
+  it('does not reinterpret group composition metadata as a room invoice proof', async () => fixture(async f => {
+    await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+    expect(mocks.consult).not.toHaveBeenCalled();
+  }, true, false, true));
 
   it('another room can invoice after a rejected registered advance, retaining its receipt and immutable request', async () => fixture(async f => {
     const {operationSnapshot,payloadHash}=await import('../billing/operationJournal');
