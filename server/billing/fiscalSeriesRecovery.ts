@@ -17,7 +17,7 @@ const saleTypes = new Set(["FA", "FB", "FC", "FM", "FMB", "FT"]);
  * or accept sources outside the immutable allocation. */
 function matchingFiscalItems(invoice: any, request: any) {
   if (payloadHash(request.items ?? null) === payloadHash(invoice.items ?? null)) return true;
-  if (!invoice.group_id || request.groupId !== invoice.group_id || invoice.reserva_id || invoice.spa_account_id || invoice.restaurant_order_id ||
+  if (!invoice.group_id || request.groupId !== invoice.group_id || payloadHash(request.groupPaymentIntent ?? null) !== payloadHash(invoice.group_payment_intent ?? null) || invoice.reserva_id || invoice.spa_account_id || invoice.restaurant_order_id ||
       !Array.isArray(request.items) || !request.items.length || !Array.isArray(invoice.items) ||
       Object.hasOwn(request.items[0], "groupCompositionSources")) return false;
   const metadata = invoice.items[0]?.groupCompositionSources;
@@ -79,7 +79,6 @@ function provenDraft(invoice: any, operation: BillingOperation | undefined, iden
     Number.isFinite(Number(invoice.monto_total)) &&
     request.items.reduce((sum: number, item: any) => sum + Math.round(Number(item.subtotal) * 100), 0) === Math.round(Number(invoice.monto_total) * 100) &&
     matchingFiscalItems(invoice, request) &&
-    (!invoice.group_id || payloadHash(request.groupPaymentIntent ?? null) === payloadHash(invoice.group_payment_intent ?? null)) &&
     String(method || "") === String(invoice.cash_forma_pago || "") &&
     payloadHash(detail ?? null) === payloadHash(invoice.cash_forma_pago_detalle ?? null) &&
     payloadHash(sourceIds ?? null) === payloadHash(invoice.source_charge_ids ?? null) &&

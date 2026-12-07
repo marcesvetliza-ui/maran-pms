@@ -16,7 +16,7 @@ const originalFetch = global.fetch;
 const authorization = { cae: "71234567890123", caeFechaVto: new Date("2026-11-23T15:00:00Z") };
 let emit: typeof import("../billing/invoiceService").emitirFactura;
 
-async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'restaurant' | 'spa' | 'group' = false, registeredAdvance = false, composition = false) {
+async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'restaurant' | 'spa' | 'group' = false, registeredAdvance = false, composition = false, derivedIntent = false) {
   mocks.point = 10000 + Math.floor(Math.random() * 70000);
   const point = mocks.point, oldOperation = randomUUID(), newOperation = randomUUID(), reservationId = randomUUID();
   const folioId = reservation === true ? randomUUID() : null;
@@ -39,15 +39,16 @@ async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'r
     Object.assign(request,{paymentId,cashFormaPago:'transferencia',cashFormaPagoDetalle:[{method:'transferencia',amount:146400}]});
   }
   const compositionSources = ["401", "407", "807"].map(roomNumber => ({ id: `reservation:${randomUUID()}:accommodation`, kind: "accommodation" as const, concept: "Alojamiento", destination: `Habitación ${roomNumber}`, reservationCode: `SYN-${roomNumber}`, roomNumber }));
-  if (composition) {
+  if (composition || derivedIntent) {
     delete request.cashFormaPago; delete request.cashFormaPagoDetalle;
     request.sourceChargeIds = compositionSources.map(s => s.id);
     request.sourceChargeAmounts = Object.fromEntries(compositionSources.map(s => [s.id, 48800]));
     if (reservation === 'group') request.groupPaymentIntent = { endpoint: `/api/groups/${reservationId}/master-payment`, body: { paymentRows: [{ method: "transfer", amount: "146400.00" }], receiptType: "factura_b", settlementBreakdown: { documentTotal: 146400, newCollection: 146400, appliedAdvances: 0 } } };
   }
+  if (derivedIntent) delete request.groupPaymentIntent.body.settlementBreakdown;
   // The reservation route resolves folioId on the server, after freezing the
   // browser request. Reproduce that normal path, including the stored folio.
-  const data = { ...request, ...(composition ? { items: attachGroupInvoiceCompositionSources(request.items, compositionSources) } : {}), ...(folioId ? { folioId } : {}), ...(paymentId ? { sourceChargeIds:[`payment:${paymentId}`],sourceChargeAmounts:{[`payment:${paymentId}`]:146400} } : {}), ...(!reservation ? { centerSettlementArea: "recepcion" } : {}), operationId: oldOperation, requestSnapshot: request } as any;
+  const data = { ...request, ...(derivedIntent ? { groupPaymentIntent: { ...request.groupPaymentIntent, body: { ...request.groupPaymentIntent.body, settlementBreakdown: { documentTotal: 146400, newCollection: 146400, appliedAdvances: 0 } } } } : {}), ...(composition ? { items: attachGroupInvoiceCompositionSources(request.items, compositionSources) } : {}), ...(folioId ? { folioId } : {}), ...(paymentId ? { sourceChargeIds:[`payment:${paymentId}`],sourceChargeAmounts:{[`payment:${paymentId}`]:146400} } : {}), ...(!reservation ? { centerSettlementArea: "recepcion" } : {}), operationId: oldOperation, requestSnapshot: request } as any;
   mocks.authorize.mockRejectedValueOnce(Object.assign(new Error("ARCA 10015: receptor no registrado"), { code: "ARCA_AUTHORIZATION_REJECTED", statusCode: 400 }));
   try {
     await expect(emit(data)).rejects.toMatchObject({ code: "ARCA_AUTHORIZATION_REJECTED" });
@@ -55,7 +56,7 @@ async function fixture(run: (f: any) => Promise<void>, reservation: boolean | 'r
     const { restaurantOrderId, spaAccountId, groupId, groupPaymentIntent, paymentId: originalPayment, ...nextBase } = request as any;
     const nextRequest = { ...nextBase, reservaId: randomUUID(), cliente: { ...request.cliente, razonSocial: "Otra reserva sintética" },
       prefacturaRecovery: { version: 2, payments: [], checkoutRequested: false } };
-    if (composition) { delete nextRequest.sourceChargeIds; delete nextRequest.sourceChargeAmounts; }
+    if (composition || derivedIntent) { delete nextRequest.sourceChargeIds; delete nextRequest.sourceChargeAmounts; }
     const next = { ...nextRequest, operationId: newOperation, requestSnapshot: nextRequest } as any;
     await run({ point, invoice, oldOperation, newOperation, next, data, reservationId, folioId, paymentId });
   } finally {
@@ -151,6 +152,16 @@ suite("Recuperación segura de la serie después de un borrador retenido", () =>
     } finally { await c.query("ROLLBACK"); c.release(); }
     expect((await emit(f.next)).numero).toBe(254);
   }, 'group', false, true));
+
+  it('preserves existing authorized recovery for exact fiscal items with a server-derived legacy intent', async () => fixture(async f => {
+    // Existing exact-item proofs must not gain a new intent-equality blocker.
+    // A rejected derived intent still remains protected by the economic checks.
+    await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
+    mocks.consult.mockImplementationOnce(async () => { mocks.last = 254; return authorization; });
+    expect((await emit(f.next)).numero).toBe(255);
+    expect((await pool!.query("SELECT cae,group_payment_intent FROM sales_invoices WHERE id=$1", [f.invoice.id])).rows[0]).toEqual({ cae: authorization.cae, group_payment_intent: f.invoice.group_payment_intent });
+    expect(mocks.authorize).toHaveBeenCalledTimes(2);
+  }, 'group', false, false, true));
 
   it('does not reinterpret group composition metadata as a room invoice proof', async () => fixture(async f => {
     await expect(emit(f.next)).rejects.toMatchObject({ code: 'BILLING_NUMBER_CONFLICT' });
