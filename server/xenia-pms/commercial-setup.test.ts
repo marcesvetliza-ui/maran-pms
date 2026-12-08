@@ -21,7 +21,7 @@ const tenants: Array<{organization: any; property: any; installation: any; admin
 const revision = 'a'.repeat(40);
 async function database(name: string) {
   assert.match(name, /^xenia_[a-z_]+$/);
-  await control.store.central.query(`CREATE DATABASE ${name} WITH STRATEGY FILE_COPY`);
+  await control.store.central.query(`CREATE DATABASE ${name}`);
   const url = new URL(JSON.parse(fixture.env.XENIA_PROPERTY_DATABASES).extra); url.pathname = '/' + name; return url.toString();
 }
 const environment = (config: XeniaPmsConfig): NodeJS.ProcessEnv => ({XENIA_PMS_MODE: config.mode, DATABASE_URL: config.databaseUrl,

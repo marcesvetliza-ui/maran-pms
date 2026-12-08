@@ -14,7 +14,7 @@ No se cargan habitaciones, tarifas, huéspedes, reservas, usuarios, conceptos ni
 
 ## Garantías y compatibilidad
 
-- La base fija propiedad, cliente de instalación, instancia física y modo. La preparación rechaza identidades cruzadas y cambios QA ↔ comercial por variables. Al actualizar expresamente una base QA anterior se agrega su modo QA sin cambiar su instancia ni sus registros.
+- La base fija propiedad, cliente de instalación, identidad de instancia y modo. La preparación rechaza identidades cruzadas y cambios QA ↔ comercial por variables. Al actualizar expresamente una base QA anterior se agrega su modo QA sin cambiar su instancia ni sus registros.
 - La migración central versión 2 es aditiva y mantiene intacta la versión 1. Fija el modo de cada conexión y evita que dos instalaciones declaren la misma instancia de base, incluso ante confirmaciones concurrentes. Un conflicto se rechaza; no se repara borrando o reasignando datos.
 - El canal de preparación comercial exige modo y revisión en las llamadas autenticadas del PMS. La revisión debe coincidir con la última confirmación de preparación. Un servidor antiguo que omite ese protocolo no obtiene acceso a una instalación comercial. Los clientes QA existentes conservan su protocolo.
 - El SSO conserva PKCE, códigos de un uso, sesiones por origen, comprobación central en cada petición y revocación. El cliente administra sólo sus establecimientos; el modo de preparación restringe el acceso a su administrador y a la administración general de Xenia.
