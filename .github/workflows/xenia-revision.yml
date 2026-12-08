@@ -1,7 +1,7 @@
 name: Verificar revisión publicada en Xenia
 on:
   push:
-    branches: [feature/xenia-support-approval-foundation]
+    branches: [feature/xenia-support-approval-foundation, lab/xenia-openai-first-response-20261208]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   revision:
-    if: github.ref_name != 'lab/xenia-openai-connection-20261207'
+    if: github.ref_name != 'lab/xenia-openai-connection-20261207' && github.ref_name != 'lab/xenia-openai-first-response-20261208'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -44,3 +44,18 @@ jobs:
         env:
           XENIA_LAB_OPENAI_API_KEY: ${{ secrets.XENIA_LAB_OPENAI_API_KEY }}
         run: node script/check-xenia-openai-connection.mjs --github-summary
+
+  openai-public-docs:
+    name: Tarifas públicas OpenAI — sin inferencia
+    if: github.event_name == 'push' && github.ref_name == 'lab/xenia-openai-first-response-20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Leer tarifas públicas vigentes sin usar la clave
+        run: node script/read-xenia-openai-docs.mjs
