@@ -27,16 +27,16 @@ export const chatPrices = {
   cachedInput: 0.175,
   output: 14,
 };
-export function pricedUsage(input: number, output: number, cached = 0) {
+export function pricedUsage(input: number, output: number, cached = 0, prices = chatPrices) {
   if (
     [input, output, cached].some((n) => !Number.isSafeInteger(n) || n < 0) ||
     cached > input
   )
     throw Error("Consumo inválido");
   return Math.ceil(
-    (input - cached) * chatPrices.input +
-      cached * chatPrices.cachedInput +
-      output * chatPrices.output,
+    (input - cached) * prices.input +
+      cached * prices.cachedInput +
+      output * prices.output,
   );
 }
 type Queryable = Pick<pg.PoolClient, "query">;
@@ -46,6 +46,8 @@ export class ChatStore {
     readonly pool: pg.Pool,
     readonly investigationLimit = 10,
     readonly responseLimit = 20,
+    readonly prices = chatPrices,
+    readonly dailyCapMicros?: number,
   ) {}
   async initialize() {
     await this.transaction(async (db) => {
@@ -61,7 +63,13 @@ export class ChatStore {
       CREATE INDEX IF NOT EXISTS support_runs_daily_kind ON support_runs(kind,created_at);
       ALTER TABLE support_runs ADD COLUMN IF NOT EXISTS payload_digest text;
       CREATE INDEX IF NOT EXISTS support_provider_calls_unsettled ON support_provider_calls(status,created_at);
+      ALTER TABLE support_provider_calls ADD COLUMN IF NOT EXISTS pricing jsonb;
     `);
+      if (this.dailyCapMicros !== undefined) {
+        if (!Number.isSafeInteger(this.dailyCapMicros) || this.dailyCapMicros < 100000 || this.dailyCapMicros > 1000000)
+          throw Error('Límite de despliegue inválido');
+        await db.query('UPDATE support_chat_settings SET daily_micros=least(daily_micros,$1) WHERE id=true', [this.dailyCapMicros]);
+      }
     });
   }
   async transaction<T>(work: (client: pg.PoolClient) => Promise<T>) {
@@ -96,12 +104,12 @@ export class ChatStore {
   async usage(owner: string, db: Queryable = this.pool): Promise<SupportUsage> {
     const { day, start, end } = hotelDay();
     const row = await db.query(
-      `SELECT s.daily_micros,coalesce(d.spent_micros,0) AS spent,coalesce(d.reserved_micros,0) AS reserved,
+      `SELECT least(s.daily_micros,$5::bigint) AS daily_micros,coalesce(d.spent_micros,0) AS spent,coalesce(d.reserved_micros,0) AS reserved,
       EXISTS(SELECT 1 FROM support_provider_calls WHERE status='unknown' OR (status='reserved' AND created_at<now()-interval '6 minutes')) AS uncertain,
       (SELECT count(*) FROM support_runs WHERE owner=$1 AND kind IN ('chat','analyze') AND created_at >=$2 AND created_at<$3)::int AS responses,
       (SELECT count(*) FROM support_runs WHERE kind IN ('research','analyze') AND created_at >=$2 AND created_at<$3)::int AS investigations
       FROM support_chat_settings s LEFT JOIN support_usage_days d ON d.day=$4 WHERE s.id=true`,
-      [owner, start, end, day],
+      [owner, start, end, day, this.dailyCapMicros ?? 10000000],
     );
     const v = row.rows[0],
       daily = Number(v.daily_micros),
@@ -127,6 +135,7 @@ export class ChatStore {
       investigationsLimit: this.investigationLimit,
       paused: !!reason,
       reason,
+      ...((this.prices as typeof chatPrices & { conservative?: boolean }).conservative ? { consumptionIsEstimate: true, maximumDailyUsd: (this.dailyCapMicros || 1000000) / MICRO_USD } : {}),
     };
   }
   async budgetNotice(
@@ -196,7 +205,7 @@ export class ChatStore {
         "configuration",
         "No se pudo acotar el consumo de la respuesta.",
       );
-    const amount = pricedUsage(Math.ceil(inputTokens * 1.1) + 1024, maxOutput);
+    const amount = pricedUsage(Math.ceil(inputTokens * 1.1) + 1024, maxOutput, 0, this.prices);
     const result = await this.transaction(async (db) => {
       const usage = await this.usage(owner, db);
       if (
@@ -217,8 +226,8 @@ export class ChatStore {
         [day, amount],
       );
       await db.query(
-        "INSERT INTO support_provider_calls(id,day,case_id,owner,reserved_micros) VALUES($1,$2,$3,$4,$5)",
-        [id, day, caseId, owner, amount],
+        "INSERT INTO support_provider_calls(id,day,case_id,owner,reserved_micros,pricing) VALUES($1,$2,$3,$4,$5,$6)",
+        [id, day, caseId, owner, amount, this.prices],
       );
       return id;
     });
@@ -236,7 +245,6 @@ export class ChatStore {
     cached: number,
     providerId: string,
   ) {
-    const actual = pricedUsage(input, output, cached);
     await this.transaction(async (db) => {
       const row = await db.query(
         "SELECT * FROM support_provider_calls WHERE id=$1 AND status='reserved' FOR UPDATE",
@@ -244,6 +252,7 @@ export class ChatStore {
       );
       if (!row.rows[0]) throw Error("Reserva de consumo inválida");
       const call = row.rows[0];
+      const actual = pricedUsage(input, output, cached, call.pricing || chatPrices);
       await db.query(
         "UPDATE support_provider_calls SET status='settled',actual_micros=$2,provider_id=$3 WHERE id=$1",
         [id, actual, providerId],

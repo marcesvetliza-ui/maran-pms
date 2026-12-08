@@ -69,6 +69,7 @@ describe("PMS support gateway", () => {
     vi.stubEnv("SUPPORT_CONVERSATIONAL_ENABLED", "true");
     vi.stubEnv("SUPPORT_SERVICE_URL", "http://assistant.invalid");
     vi.stubEnv("SUPPORT_SHARED_SECRET", "synthetic-gateway-secret");
+    vi.stubEnv("SUPPORT_INSTALLATION_ID", "xenia-demo");
     vi.stubEnv("RAILWAY_GIT_COMMIT_SHA", "a".repeat(40));
     initAppEnv({ APP_ENV: "pilot", NODE_ENV: "production" });
     vi.spyOn(global, "fetch").mockImplementation(async (input, options) => {
@@ -90,6 +91,7 @@ describe("PMS support gateway", () => {
       "x-test-role": "support-user",
       "Content-Type": "application/json",
       "X-Support-User": "forged",
+      "X-Support-Installation": "other-hotel",
       "X-Support-Reviewer": "true",
     };
     try {
@@ -108,6 +110,7 @@ describe("PMS support gateway", () => {
       ).toBe(200);
       expect(calls[0].headers).toMatchObject({
         "X-Support-User": "user-one",
+        "X-Support-Installation": "xenia-demo",
         "X-Support-Reviewer": "false",
         "X-Support-View-All": "false",
       });

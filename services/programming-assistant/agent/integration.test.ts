@@ -1,0 +1,245 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { randomUUID } from 'node:crypto';
+import { createService } from '../service';
+import { ChatStore } from '../chat-store';
+import { officialRuntime } from './runtime';
+import { PersistentAgentBudget } from './budget';
+import { agentConfiguration } from './bootstrap';
+import { fixtureProvider } from '../../../experiments/xenia-agent-sdk/src/fixture-provider';
+
+const source = process.env.XENIA_AGENT_SOURCE_ROOT;
+const database = process.env.XENIA_AGENT_TEST_DATABASE_URL;
+if (!source || !database) throw Error('Usar exclusivamente el ejecutor de PostgreSQL sintético propio.');
+const version = '6563a3d93dede3594a4cc9c68d9a32eb6c90213f', secret = 'synthetic-demo-shared-secret-'.repeat(3);
+let admin: pg.Pool;
+before(() => { admin = new pg.Pool({ connectionString: database }); });
+after(async () => { await admin.end(); });
+const prices = { model: 'gpt-6.2-sol', input: 5, cachedInput: 5, output: 10, conservative: true };
+
+async function setup() {
+  const schema = 'demo_sdk_' + randomUUID().replaceAll('-', '');
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const url = new URL(database!); url.searchParams.set('options', `-c search_path=${schema}`);
+  const pool = new pg.Pool({ connectionString: url.toString() });
+  const provider = fixtureProvider(); let clarificationInjected = false;
+  const wire: typeof fetch = async (input, init) => {
+    const body = JSON.parse(String(init?.body));
+    const response = await provider.fetch(input, init);
+    const data = await response.json();
+    if (!String(input).endsWith('/responses')) return Response.json(data);
+    data.model = 'gpt-6.2-sol';
+    for (const item of data.output || []) for (const content of item.content || []) {
+      if (content.type !== 'output_text') continue;
+      let answer = JSON.parse(content.text);
+      if (body.text?.format?.schema?.properties?.reasonCode) {
+        answer = { approved: false, reasonCode: 'already_provided', explanation: 'El usuario ya indicó que hay lugares vacíos.' };
+      } else if (body.text?.format?.schema?.properties?.checks) {
+        const last = body.input.filter((x: any) => x.role === 'user').at(-1);
+        const value = typeof last.content === 'string' ? last.content : last.content.map((x: any) => x.text || '').join('');
+        const review = JSON.parse(value);
+        const quote = review.evidence[0].content.split('\n')[0].slice(0, 200);
+        answer.checks = ['cause','repair','tests'].map((topic, i) => ({ topic, field: i === 0 ? 'cause' : 'proposal', supported: true,
+          reason: 'Contrato sintético: se conserva el alcance de la lectura.', counterexample: 'La lectura no demuestra ejecución ni estado de un incidente real.', evidenceIndex: 0, codeQuote: quote }));
+      } else if (answer.kind) {
+        answer.recommendedAction = answer.kind === 'diagnosis' && JSON.stringify(body.input).includes('PROPUESTA') ? 'code_change' : answer.kind === 'diagnosis' ? 'verification' : null;
+        answer.proposedTests = answer.recommendedAction === 'code_change' ? ['Comprobar el comportamiento del contrato con un caso sintético.'] : [];
+        if (answer.kind === 'diagnosis' && !clarificationInjected && JSON.stringify(body.input).includes('PREGUNTA_REPETIDA')) {
+          clarificationInjected = true;
+          answer = { ...answer, kind: 'clarification', text: '¿Hay lugares libres en el plano?', certainty: null, cause: null, nextStep: null, evidence: [], recommendedAction: null };
+        }
+      }
+      content.text = JSON.stringify(answer); data.output_text = content.text;
+    }
+    return Response.json(data);
+  };
+  const makeRuntime = async () => {
+    const budget = new PersistentAgentBudget(pool, 'xenia-demo', 'fixture'); await budget.initialize();
+    return officialRuntime({ installationId: 'xenia-demo', propertyName: 'Hotel ficticio', budget,
+      fetch: wire, apiKey: 'synthetic-only-key', mode: 'fixture', maxOutput: 2500 });
+  };
+  const config = { databaseUrl: url.toString(), secret, version, sourceRoot: source!, apiKey: 'synthetic-only-key',
+    model: 'gpt-6.2-sol', engine: 'codex' as const, codexTransport: 'responses' as const,
+    codexPaidEnabled: true, conversational: true, dailyLimit: 10, proposalReview: true };
+  let service = await createService({ ...config, chatRuntime: await makeRuntime() });
+  let server = service.app.listen(0, '127.0.0.1');
+  await new Promise<void>(r => server.once('listening', r));
+  const request = async (path: string, body?: unknown, owner = 'alice', installation = 'xenia-demo') => {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as any).port}${path}`, {
+      method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + secret,
+        'Content-Type': 'application/json', 'X-Support-User': owner, 'X-Support-Installation': installation,
+        'X-Support-Mode': 'codex', 'X-Support-Version': version, 'X-Support-Reviewer': 'true', 'X-Support-View-All': owner === 'alice' ? 'true' : 'false' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, data: await response.json().catch(() => null) };
+  };
+  const closeServer = async () => { await new Promise<void>(r => server.close(() => r())); await service.stop(); };
+  return { pool, provider, request, get service() { return service; },
+    async restart() { await closeServer(); service = await createService({ ...config, chatRuntime: await makeRuntime() }); server = service.app.listen(0, '127.0.0.1'); await new Promise<void>(r => server.once('listening', r)); },
+    async close() { await closeServer(); await pool.end(); await admin.query(`DROP SCHEMA ${schema} CASCADE`); } };
+}
+
+test('activation requires an explicit pilot configuration and a server installation identity', () => {
+  const env = { APP_ENV: 'pilot', SUPPORT_AGENT_ENABLED: 'true', SUPPORT_CONVERSATIONAL_ENABLED: 'true', SUPPORT_INVESTIGATOR: 'codex', SUPPORT_CODEX_TRANSPORT: 'responses', SUPPORT_INSTALLATION_ID: 'xenia-demo' };
+  assert.equal(agentConfiguration({}), null);
+  assert.equal(agentConfiguration(env)?.model, 'gpt-6.2-sol');
+  assert.throws(() => agentConfiguration({ ...env, APP_ENV: 'production' }));
+  assert.throws(() => agentConfiguration({ ...env, SUPPORT_INSTALLATION_ID: '' }));
+});
+
+test('the real SDK uses the existing chat API and preserves history and billing after restart', async () => {
+  const f = await setup(); try {
+    const body = { requestId: randomUUID(), text: 'ACLARACION: necesito ayuda', images: [] };
+    const created = await f.request('/chat', body); assert.equal(created.status, 201);
+    await f.service.tick();
+    let saved = (await f.request('/cases')).data[0]; assert.equal(saved.messages.at(-1).kind, 'clarification');
+    const spent = (await f.request('/usage')).data;
+    assert.equal(spent.dailyUsd, 1); assert.equal(spent.investigationsLimit, 2); assert.equal(spent.responsesLimit, 20);
+    assert.equal(spent.consumptionIsEstimate, true); assert.ok(spent.spentUsd > 0);
+    await f.restart(); assert.equal((await f.request('/usage')).data.spentUsd, spent.spentUsd);
+    await f.request('/chat', body); await f.service.tick(); assert.equal(f.provider.generations.length, 1);
+    await f.request(`/cases/${saved.id}/chat`, { requestId: randomUUID(), text: 'El mensaje era mesa no disponible', images: [] });
+    await f.service.tick(); saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.messages.length, 4); assert.match(saved.messages.at(-1).text, /Conservé/);
+    assert.match(JSON.stringify(f.provider.generations[1].input), /ACLARACION/);
+    assert.equal(saved.chatRuntime.requestedModel, 'gpt-6.2-sol');
+    assert.equal((await f.request('/usage', undefined, 'alice', 'other-hotel')).status, 403);
+    assert.equal((await f.request(`/cases/${saved.id}`, undefined, 'bob')).status, 404);
+    assert.deepEqual((await f.request('/cases', undefined, 'bob')).data, []);
+  } finally { await f.close(); }
+});
+
+test('a reviewer cannot raise the configured one-dollar deployment cap', async () => {
+  const f = await setup(); try {
+    assert.equal((await f.request('/budget', { requestId: randomUUID(), dailyUsd: 2, reason: 'Intento fuera del límite' })).status, 400);
+    await f.pool.query('UPDATE support_chat_settings SET daily_micros=10000000');
+    assert.equal((await f.request('/usage')).data.dailyUsd, 1);
+    assert.equal((await f.request('/budget', { requestId: randomUUID(), dailyUsd: 0.5, reason: 'Reducir el presupuesto del piloto' })).status, 200);
+    await f.restart(); assert.equal((await f.request('/usage')).data.dailyUsd, 0.5);
+  } finally { await f.close(); }
+});
+
+test('an existing conversation keeps previous assistant messages when first entering the new runtime', async () => {
+  const f = await setup(); try {
+    const created = await f.request('/chat', { requestId: randomUUID(), text: 'Tenemos tres huéspedes en el caso ficticio.', images: [] });
+    const ticket = created.data;
+    ticket.status = 'needs_info'; delete ticket.queuedTask;
+    ticket.messages.push({ id: randomUUID(), author: 'assistant', kind: 'reply', text: 'Antecedente ficticio: elegimos la habitación 201.', createdAt: new Date().toISOString() });
+    await f.pool.query('UPDATE support_cases SET data=$2 WHERE id=$1', [ticket.id, ticket]);
+    const follow = await f.request(`/cases/${ticket.id}/chat`, { requestId: randomUUID(), text: 'Sigamos con esa habitación.', images: [] });
+    assert.equal(follow.status, 200, JSON.stringify(follow)); await f.service.tick();
+    assert.ok(f.provider.generations.length > 0, JSON.stringify((await f.request('/cases')).data));
+    assert.match(JSON.stringify(f.provider.generations[0].input), /elegimos la habitación 201/);
+    assert.match(JSON.stringify(f.provider.generations[0].input), /no un hecho comprobado/);
+    assert.equal((await f.request('/cases')).data[0].messages.length, 4);
+  } finally { await f.close(); }
+});
+
+test('concurrent daily reservations cannot exceed the cap and unknown usage survives restart', async () => {
+  const f = await setup(); try {
+    const store = new ChatStore(f.pool, 2, 20, prices, 1000000); await store.initialize();
+    const created = await f.request('/chat', { requestId: randomUUID(), text: 'Consulta ficticia', images: [] });
+    const calls = await Promise.allSettled(Array.from({length:20}, () => store.reserve(created.data.id, 'alice', 10000, 4200)));
+    const good = calls.filter(x => x.status === 'fulfilled') as PromiseFulfilledResult<string>[];
+    assert.equal(good.length, 9); assert.ok((await store.usage('alice')).reservedUsd <= 1);
+    await store.uncertain(good[0].value); await f.restart();
+    const usage = (await f.request('/usage')).data; assert.equal(usage.reason, 'unreconciled'); assert.ok(usage.reservedUsd > 0);
+    const before = f.provider.generations.length;
+    await f.request('/chat', { requestId: randomUUID(), text: 'Otra consulta guardada', images: [] }); await f.service.tick();
+    assert.equal(f.provider.generations.length, before);
+  } finally { await f.close(); }
+});
+
+test('per-attempt reservation is persistent, atomic, and bound to one installation', async () => {
+  const f = await setup(); try {
+    const b = new PersistentAgentBudget(f.pool, 'xenia-demo', 'fixture'); await b.initialize();
+    const cid = randomUUID(), attempt = randomUUID();
+    const results = await Promise.allSettled([b.reserve('xenia-demo','B',cid,attempt,50000,2000,1000), b.reserve('xenia-demo','B',cid,attempt,50000,2000,1000)]);
+    assert.equal(results.filter(x => x.status === 'fulfilled').length, 1);
+    const restarted = new PersistentAgentBudget(f.pool, 'xenia-demo', 'fixture'); await restarted.initialize();
+    await assert.rejects(restarted.reserve('xenia-demo','B',cid,attempt,50000,2000,1000));
+    await assert.rejects(new PersistentAgentBudget(f.pool, 'other-hotel', 'fixture').initialize());
+    await assert.rejects(new PersistentAgentBudget(f.pool, 'xenia-demo', 'live').initialize());
+  } finally { await f.close(); }
+});
+
+test('response and research quotas are enforced by the API independently of the browser', async () => {
+  const f = await setup(); try {
+    const ids = Array.from({length:20}, () => randomUUID());
+    await f.pool.query("INSERT INTO support_runs(id,owner,request_id,kind) SELECT x,'bob',x,'chat' FROM unnest($1::uuid[]) x", [ids]);
+    await f.request('/chat', { requestId: randomUUID(), text: 'Consulta que queda guardada por cupo', images: [] }, 'bob');
+    await f.service.tick(); assert.equal(f.provider.generations.length, 0);
+    assert.equal((await f.request('/usage', undefined, 'bob')).data.reason, 'responses');
+    for (let i=0;i<3;i++) {
+      await f.request('/chat', { requestId: randomUUID(), text: `LEER_CODIGO: comprobación ${i}`, images: [] }); await f.service.tick();
+    }
+    assert.equal((await f.request('/usage')).data.investigationsUsed, 2);
+    const cases = (await f.request('/cases')).data.filter((x: any) => x.createdBy === 'alice');
+    assert.equal(cases.filter((x: any) => x.report?.validationStatus === 'complete').length, 2);
+    assert.equal(cases.filter((x: any) => x.status === 'failed').length, 1);
+  } finally { await f.close(); }
+});
+
+test('native source reading consumes one research slot and requires independent review', async () => {
+  const f = await setup(); try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO: revisá el contrato', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.messages.at(-1).kind, 'diagnosis'); assert.equal(saved.report.validationStatus, 'complete');
+    assert.equal(saved.chatRuntime.reviews, 1); assert.equal(saved.chatRuntime.tools, 1);
+    assert.equal((await f.request('/usage')).data.investigationsUsed, 1);
+    assert.equal(saved.report.recommendedAction, 'verification'); assert.equal(saved.changeCandidate, undefined);
+  } finally { await f.close(); }
+});
+
+test('a post-reading question about an already supplied fact is reviewed and rejected', async () => {
+  const f = await setup(); try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO PREGUNTA_REPETIDA: en el plano hay lugares vacíos', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.messages.at(-1).kind, 'diagnosis'); assert.doesNotMatch(saved.messages.at(-1).text, /¿Hay lugares libres/);
+    assert.equal(saved.chatRuntime.reviews, 2);
+  } finally { await f.close(); }
+});
+
+test('a reviewed code recommendation preserves the existing approval and invalidation workflow', async () => {
+  const f = await setup(); try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO PROPUESTA: preparar una recomendación ficticia', images: [] }); await f.service.tick();
+    let saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.changeCandidate.status, 'awaiting_review');
+    const c = saved.changeCandidate;
+    const approved = await f.request(`/cases/${saved.id}/decision`, { requestId: randomUUID(), candidateId: c.id, reportId: saved.reportId, digest: c.digest, decision: 'approve', comment: 'Preparar para revisar; caso sintético.' });
+    assert.equal(approved.status, 200); assert.equal(approved.data.changeCandidate.status, 'approved_for_preparation');
+    await f.request(`/cases/${saved.id}/chat`, { requestId: randomUUID(), text: 'Nueva observación para revisar el alcance', images: [] });
+    saved = (await f.request('/cases')).data[0]; assert.equal(saved.changeCandidate.status, 'invalidated');
+  } finally { await f.close(); }
+});
+
+test('known incomplete usage is charged to the ledgers without retry or publishing partial output', async () => {
+  const f = await setup(); try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LIMITE_SALIDA', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.status, 'failed'); assert.equal(f.provider.generations.length, 1);
+    assert.ok((await f.request('/usage')).data.spentUsd > 0);
+    assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM support_provider_calls WHERE status='settled'")).rows[0].n, 1);
+  } finally { await f.close(); }
+});
+
+test('unknown provider usage retains reservations and pauses even after restart', async () => {
+  const f = await setup(); try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'USO_INCIERTO', images: [] }); await f.service.tick();
+    await f.restart(); const usage = (await f.request('/usage')).data;
+    assert.equal(usage.reason, 'unreconciled'); assert.ok(usage.reservedUsd > 0);
+    assert.equal(f.provider.generations.length, 1);
+  } finally { await f.close(); }
+});
+
+test('screenshots stay in the case and source tools reject unauthorized paths', async () => {
+  const f = await setup(); try {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8m0AAAAASUVORK5CYII=';
+    await f.request('/chat', { requestId: randomUUID(), text: '¿Qué indica esta captura ficticia?', images: [{ name: 'prueba.png', dataUrl: png }] }); await f.service.tick();
+    assert.match(JSON.stringify(f.provider.generations[0].input), /input_image/);
+    await f.request('/chat', { requestId: randomUUID(), text: 'ARCHIVO_NO_AUTORIZADO', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data.find((x: any) => x.actual?.includes('ARCHIVO_NO_AUTORIZADO') || x.title?.includes('ARCHIVO_NO_AUTORIZADO'));
+    assert.equal(saved.status, 'failed');
+  } finally { await f.close(); }
+});

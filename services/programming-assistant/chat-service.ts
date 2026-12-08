@@ -25,6 +25,7 @@ import { converse } from "./chat-conversation";
 import { CodeSource } from "./source";
 import { investigateWithCodex } from "./codex-investigator";
 import { responsesTransport } from "./responses-transport";
+import type {SupportChatRuntime} from './chat-runtime';
 import { diagnosisFailure, investigationMetrics, auditFailureReason, auditSchemaFailureDetails } from "./errors";
 import {
   invalidateChange,
@@ -45,6 +46,7 @@ export type ChatConfig = {
   notification?: NotificationConfig;
   provider?: MeteredProvider;
   sendNotification?: typeof fetch;
+  runtime?: SupportChatRuntime;
 };
 const reconcileSchema = z
   .object({
@@ -65,7 +67,7 @@ export async function registerSupportChat(
   pool: pg.Pool,
   config: ChatConfig,
 ) {
-  const store = new ChatStore(pool, config.investigationLimit);
+  const store = new ChatStore(pool, Math.min(config.investigationLimit, config.runtime?.investigationLimit ?? config.investigationLimit), 20, config.runtime?.pricing, config.runtime?.dailyCapMicros);
   await store.initialize();
   const deliver = chatNotifications(
     store,
@@ -89,6 +91,7 @@ export async function registerSupportChat(
       res.json({
         ...(await store.usage(res.locals.owner)),
         chatEnabled: true,
+        ...(config.runtime ? { runtimeModel: config.runtime.model, runtimeLabel: config.runtime.label } : {}),
         notificationConfigured: reviewer(req)
           ? !!config.notification
           : undefined,
@@ -162,6 +165,8 @@ export async function registerSupportChat(
         });
       const { requestId, dailyUsd, reason } = parsed.data,
         amount = Math.round(dailyUsd * MICRO_USD);
+      if (store.dailyCapMicros !== undefined && amount > store.dailyCapMicros)
+        return res.status(400).json({error: `El límite de esta instalación permite hasta US$${(store.dailyCapMicros / MICRO_USD).toFixed(2)} por día.`});
       await store.transaction(async (db) => {
         const prior = await db.query(
           "SELECT * FROM support_budget_changes WHERE request_id=$1",
@@ -337,6 +342,7 @@ export async function registerSupportChat(
           report: null,
           messages: [],
           conversational: true,
+          ...(config.runtime ? {chatRuntime: {id: config.runtime.id, label: config.runtime.label}} : {}),
         };
         await db.query(
           "INSERT INTO support_cases(id,owner,request_id,data) VALUES($1,$2,$3,$4)",
@@ -394,7 +400,7 @@ export async function registerSupportChat(
         config.apiKey &&
         config.engine === "codex" &&
         config.transport === "responses" &&
-        config.model === chatPrices.model &&
+        config.model === (config.runtime?.model || chatPrices.model) &&
         req.get("X-Support-Mode") === "codex" &&
         req.get("X-Support-Version") === config.version;
       const message =
@@ -413,6 +419,7 @@ export async function registerSupportChat(
         ticket.queuedRequestedModel = config.model;
         ticket.queuedInvestigatorMode = "codex";
         ticket.queuedCodexTransport = "responses";
+        ticket.queuedChatRuntime = config.runtime?.id || 'legacy';
       }
       await db.query(
         "INSERT INTO support_runs(id,owner,request_id,case_id,kind,payload_digest) VALUES($1,$2,$3,$4,$5,$6)",
@@ -478,19 +485,13 @@ export async function registerSupportChat(
           ticket.version !== config.version ||
           ticket.queuedRequestedModel !== config.model ||
           config.engine !== "codex" ||
-          config.transport !== "responses"
+          config.transport !== "responses" ||
+          (ticket.queuedChatRuntime || 'legacy') !== (config.runtime?.id || 'legacy')
         )
           throw new SupportPaused(
             "configuration",
             "La configuración del asistente cambió. Tu consulta quedó guardada.",
           );
-        const client = meteredResponses(
-          store,
-          config.provider || chatProvider(config.apiKey),
-          ticket.id,
-          ticket.createdBy,
-          config.model,
-        );
         const imageIds =
           ticket.messages
             ?.flatMap((m) => m.images || [])
@@ -502,6 +503,28 @@ export async function registerSupportChat(
               [ticket.id, imageIds],
             )
           : { rows: [] };
+        let answer: string;
+        let provenance: Pick<SupportMessage, "kind" | "reportId" | "revision" | "certainty" | "validationStatus"> = {kind: 'reply'};
+        if (config.runtime) {
+          const result = await config.runtime.run({ticket, images: rows.rows.map(r => r.data_url), store, pool,
+            source: new CodeSource(config.sourceRoot, config.version)});
+          answer = result.text;
+          ticket.status = 'needs_info';
+          if (result.clarification) provenance = {kind: 'clarification'};
+          if (result.report) {
+            ticket.report = result.report;ticket.reportStale = false;ticket.reportId = randomUUID();
+            ticket.status = diagnosisState(result.report);
+            provenance = {kind: 'diagnosis',reportId: ticket.reportId,revision: config.version,
+              certainty: result.report.certainty,validationStatus: result.report.validationStatus};
+            delete ticket.clarification;
+            if (config.proposalReview && result.report.validationStatus === 'complete' &&
+                result.report.certainty === 'sustentado_en_codigo' && permitsCodeProposal(result.report)) {
+              ticket.changeCandidate = prepareReviewedProposal(ticket);
+              appendWorkflowEvent(ticket, 'prepared', 'investigator', 'Propuesta lista para revisar. La aprobación permite preparar un cambio; no publica código.');
+            }
+          }
+        } else {
+        const client = meteredResponses(store, config.provider || chatProvider(config.apiKey), ticket.id, ticket.createdBy, config.model);
         const response = await converse(
           ticket,
           rows.rows.map((r) => r.data_url),
@@ -509,8 +532,7 @@ export async function registerSupportChat(
           config.model,
         );
         ticket.visualContext = response.observations || ticket.visualContext;
-        let answer = response.reply;
-        let provenance: Pick<SupportMessage, "kind" | "reportId" | "revision" | "certainty" | "validationStatus"> = { kind: "reply" };
+        answer = response.reply;
         if (response.action === "investigate") {
           if (!(await store.admitResearch(ticket.id, ticket.createdBy))) {
             provenance = { kind: "status" };
@@ -601,6 +623,7 @@ export async function registerSupportChat(
             }
           }
         } else ticket.status = "needs_info";
+        }
         ticket.messages = [
           ...(ticket.messages || []),
           {

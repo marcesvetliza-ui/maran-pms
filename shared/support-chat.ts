@@ -40,6 +40,8 @@ export type SupportUsage = {
   investigationsLimit: number;
   paused: boolean;
   reason: string | null;
+  consumptionIsEstimate?: boolean;
+  maximumDailyUsd?: number;
 };
 export type SupportAlert = {
   id: string;

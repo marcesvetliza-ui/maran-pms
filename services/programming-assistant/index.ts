@@ -1,6 +1,7 @@
 import { supportInvestigatorMode } from "../../shared/support-investigator-mode";
 import { createService } from "./service";
 import {dailyInvestigationLimit} from "./budget";
+import {agentConfiguration, agentFactory} from './agent/bootstrap';
 
 if (process.env.APP_ENV !== "pilot")
   throw new Error("El primer asistente solo puede arrancar con APP_ENV=pilot.");
@@ -22,6 +23,7 @@ if (notification && Object.values(notification).some((v) => !v)) {
   }else throw new Error("Completar configuración del correo o mantener SUPPORT_NOTIFY_ENABLED=false.");
 }
 const mode=supportInvestigatorMode(process.env);
+const agentSettings=agentConfiguration(process.env);
 const codexTransport=process.env.SUPPORT_CODEX_TRANSPORT||'responses';
 if(mode==='codex'&&codexTransport!=='responses'&&codexTransport!=='sdk')throw Error('SUPPORT_CODEX_TRANSPORT debe ser responses o sdk');
 const service = await createService({
@@ -33,12 +35,13 @@ const service = await createService({
     "",
   sourceRoot: process.env.ASSISTANT_SOURCE_ROOT || process.cwd(),
   apiKey: process.env.OPENAI_API_KEY,
-  model: mode === "codex" ? process.env.SUPPORT_CODEX_MODEL || "" : process.env.OPENAI_MODEL || "gpt-4.1-mini",
+  model: agentSettings?.model || (mode === "codex" ? process.env.SUPPORT_CODEX_MODEL || "" : process.env.OPENAI_MODEL || "gpt-4.1-mini"),
   engine: mode === "codex" ? "codex" : "legacy",
   codexPaidEnabled: process.env.SUPPORT_CODEX_PAID_ENABLED === "true",
   codexTransport:codexTransport as 'responses'|'sdk',
   proposalReview:process.env.SUPPORT_PROPOSAL_REVIEW_ENABLED==='true',
   conversational:process.env.SUPPORT_CONVERSATIONAL_ENABLED==='true',
+  ...(agentSettings ? { chatRuntimeFactory: agentFactory(agentSettings, process.env.OPENAI_API_KEY || '') } : {}),
   dailyLimit: dailyInvestigationLimit(process.env.ASSISTANT_DAILY_LIMIT),
   workflowSimulation: mode === "simulation",
   notification,

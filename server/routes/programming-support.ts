@@ -131,6 +131,7 @@ export function registerProgrammingSupport(app: Express) {
               Authorization: `Bearer ${process.env.SUPPORT_SHARED_SECRET}`,
               "Content-Type": "application/json",
               "X-Support-User": String((req.user as Express.User).id),
+              "X-Support-Installation": process.env.SUPPORT_INSTALLATION_ID || "",
               "X-Support-Mode": investigatorMode,
               "X-Support-Version":
                 process.env.RAILWAY_GIT_COMMIT_SHA ||
@@ -227,6 +228,7 @@ export function registerProgrammingSupport(app: Express) {
           Authorization: `Bearer ${process.env.SUPPORT_SHARED_SECRET}`,
           "Content-Type": "application/json",
           "X-Support-User": String((req.user as Express.User).id),
+          "X-Support-Installation": process.env.SUPPORT_INSTALLATION_ID || "",
           "X-Support-Mode": investigatorMode,
           "X-Support-View-All": viewAll ? "true" : "false",
           "X-Support-Reviewer": canReview ? "true" : "false",
