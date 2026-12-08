@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   revision:
@@ -59,3 +59,46 @@ jobs:
           node-version: "22"
       - name: Leer tarifas públicas vigentes sin usar la clave
         run: node script/read-xenia-openai-docs.mjs
+      - name: Probar controles con proveedor simulado
+        run: node --test script/check-xenia-openai-connection.test.mjs script/xenia-first-response-lab.test.mjs
+      - name: Comprobar admisión con tarifa oficial vigente sin generar respuestas
+        run: node script/xenia-first-response-lab.mjs --pricing
+
+  openai-first-response:
+    name: Primera respuesta de Xenia — una llamada, reserva US$0,05
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'lab/xenia-openai-first-response-20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: xenia-asistente-lab
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Verificar límites, reserva persistente y fallos con proveedor simulado
+        run: node --test script/check-xenia-openai-connection.test.mjs script/xenia-first-response-lab.test.mjs
+      - name: Validar la preparación y tarifa antes de reservar
+        env:
+          XENIA_LAB_OPENAI_API_KEY: ${{ secrets.XENIA_LAB_OPENAI_API_KEY }}
+        run: node script/xenia-first-response-lab.mjs --prepare
+      - name: Reservar el único intento de forma persistente en GitHub
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node script/xenia-first-response-lab.mjs --reserve
+      - name: Generar una respuesta ficticia sin reintentos
+        env:
+          XENIA_LAB_OPENAI_API_KEY: ${{ secrets.XENIA_LAB_OPENAI_API_KEY }}
+        run: node script/xenia-first-response-lab.mjs --generate
+      - name: Guardar registro de preparación, reserva y consumo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xenia-primera-respuesta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .xenia-first-response/*.json
+          include-hidden-files: true
+          retention-days: 30
+          if-no-files-found: warn

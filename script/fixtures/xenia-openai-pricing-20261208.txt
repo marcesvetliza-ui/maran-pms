@@ -1,0 +1,62 @@
+Fuente: https://developers.openai.com/api/docs/pricing
+Leído: 2026-12-08T14:20:21.154Z
+SHA-256 del HTML original: da8457ae18e5e92d070fd1b87c8222798a068291756c40b3a4fe884080384a0e
+
+Flagship models
+ Speed
+ Context length 
+ Short Long 
+ Prices per 1M tokens. 
+ Standard Batch Flex (beta)* Fast Ultrafast 
+ Standard
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6.2-astra $8.00 $40.00 $0.40 $10.00 $20.00 
+ gpt-6.2-sol $2.00 $10.00 $0.10 $2.50 $5.00 
+ gpt-6-astra $10.00 $50.00 $1.00 $12.50 $25.00 
+ gpt-6.1-sol $2.00 $10.00 $0.10 $2.50 $5.00 
+ All models 
+ Batch
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6.2-astra $4.00 $20.00 $0.20 $5.00 $10.00 
+ gpt-6.2-sol $1.00 $5.00 $0.05 $1.25 $2.50 
+ gpt-6-astra $5.00 $25.00 $0.50 $6.25 $12.50 
+ gpt-6.1-sol $1.00 $5.00 $0.05 $1.25 $2.50 
+ All models 
+ Flex
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6-astra $5.00 $25.00 $0.50 $6.25 $12.50 
+ gpt-6.1-sol $1.00 $5.00 $0.05 $1.25 $2.50 
+ gpt-6.1-terra $0.50 $2.50 $0.025 $0.625 $1.25 
+ gpt-6-luna $0.05 $0.25 $0.005 $0.0625 $0.125 
+ All models 
+ * Flex remains available on the models listed here as we wind down the beta. We won’t be adding Flex to new models. We’ll publish the retirement date in the Flex processing guide once confirmed.
+ Fast
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6.2-astra $16.00 $80.00 $0.80 $20.00 $40.00 
+ gpt-6.2-sol $4.00 $20.00 $0.20 $5.00 $10.00 
+ gpt-6-astra $20.00 $100.00 $2.00 $25.00 $50.00 
+ gpt-6.1-sol $4.00 $20.00 $0.20 $5.00 $10.00 
+ All models 
+ Ultrafast
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6-astra $60.00 $300.00 $6.00 $75.00 $150.00 
+ gpt-6.1-sol $12.00 $60.00 $0.60 $15.00 $30.00 
+ For GPT-6.2 Astra and GPT-6.2 Sol, Ultrafast costs 3 times the Standard rate through February 28, 2027, and 6 times the Standard rate starting March 1, 2027 (Pacific time).
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6.2-astra $24.00 $120.00 $1.20 $30.00 $60.00 
+ gpt-6.2-sol $6.00 $30.00 $0.30 $7.50 $15.00 
+ GPT-6.2 list rates
+ Prompt caching
+ Model Input Output Cached input 30m write 12h write 
+ gpt-6.2-astra $48.00 $240.00 $2.40 $60.00 $120.00 
+ gpt-6.2-sol $12.00 $60.00 $0.60 $15.00 $30.00 
+ For GPT‑6.2 Astra, GPT‑6.2 Sol, GPT‑6.1 Terra, and GPT‑6 Luna, model token rates for eligible background requests are 30% below Standard for the 2‑hour completion window and 40% below Standard for the 8‑hour completion window.
+ Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. FedRAMP endpoints are also charged a 10% uplift. Priority processing was renamed Fast mode on July 30, 2026.
+ Requests processed with Private Inference incur a 40% uplift on the model’s standard token rates. For access, contact your OpenAI account team.
+ 
