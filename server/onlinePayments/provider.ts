@@ -84,6 +84,18 @@ export class MercadoPagoTestClient {
       throw new OnlinePaymentError("Checkout Pro necesita credenciales APP_USR de prueba y una cuenta receptora identificada como de prueba. El token TEST de la cuenta habitual corresponde a otro modo de integración. Se conservan las credenciales y los enlaces anteriores para consultar sus pagos.", 422);
     return account.collectorId;
   }
+  async paymentIsTest(liveMode: unknown, expectedCollector: string) {
+    if (liveMode === false) return true; // Legacy static TEST credentials.
+    if (liveMode !== true) return false; // Missing/unknown evidence is not a test.
+    // APP_USR test users operate on the production API. A true transport
+    // flag is acceptable only after a fresh, authenticated test_user check
+    // with that exact preference's original credential and collector.
+    try { return await this.testAccount() === expectedCollector; }
+    catch (error) {
+      if (error instanceof OnlinePaymentError && error.status === 422) return false;
+      throw error; // Provider outages must remain retryable, never inferred.
+    }
+  }
 }
 
 /** Checkout Pro's current provider guide specifies init_point, including

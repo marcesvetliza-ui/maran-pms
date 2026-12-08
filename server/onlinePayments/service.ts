@@ -5,9 +5,11 @@ import { storage } from "../db-storage";
 import { withReservationFinancialLocks } from "../nightlyPricingGuard";
 import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { onlineLinkInput, type OnlineLink } from "@shared/onlinePayments";
+import { getAppEnv } from "../app-env";
 import { amountString, decryptPaymentSecret, encryptPaymentSecret, MercadoPagoTestClient, OnlinePaymentError, paymentCents, verifiedCheckoutUrl } from "./provider";
 
 export const paymentPublicOrigin = "https://demo.maranpms.com.ar";
+const legacyPaymentModeReview = "Se recibió un pago que no pertenece al entorno de pruebas. Requiere revisión.";
 export const paymentWebhookUrl = (id: string) => `${paymentPublicOrigin}/api/public/online-payments/mercadopago/${id}?source_news=webhooks`;
 const query = async (text: string, values: any[] = []) => (await pool.query(text, values)).rows;
 const active = () => query("SELECT * FROM online_payment_configs WHERE enabled").then(r => r[0]);
@@ -202,12 +204,13 @@ export async function postApprovedReceipt(collector: string, paymentId: string) 
   }
 }
 export async function processProviderPayment(configId: string, id: string) {
+  if (!["pilot", "test"].includes(getAppEnv())) throw new OnlinePaymentError("Los pagos de prueba no están habilitados en este entorno.");
   const config = await accountConfig(configId), api = client(config), p = await api.call(`/v1/payments/${id}`);
   if (providerId(p.id) !== id || typeof p.external_reference !== "string") throw new OnlinePaymentError("Mercado Pago devolvió un pago con otra identidad.");
   const link = (await query("SELECT * FROM online_payment_links WHERE id::text=$1 AND config_id=$2", [p.external_reference, config.id]))[0];
   if (!link) return; // This account can also receive payments outside the PMS.
   let reason: string | null = null;
-  if (p.live_mode !== false) reason = "Se recibió un pago que no pertenece al entorno de pruebas. Requiere revisión.";
+  if (config.environment !== "test" || !await api.paymentIsTest(p.live_mode, config.collector_id)) reason = legacyPaymentModeReview;
   if (String(p.collector_id) !== config.collector_id || p.currency_id !== "ARS" || paymentCents(p.transaction_amount) !== Number(link.amount_cents)) reason = "El importe, la moneda o la cuenta receptora no coincide con el enlace. Requiere revisión.";
   const orderId = providerId(p.order?.id);
   if (!orderId) reason = "No se pudo vincular el pago con la orden del enlace. Requiere revisión.";
@@ -232,9 +235,14 @@ export async function processProviderPayment(configId: string, id: string) {
   const saved = await query(`INSERT INTO online_payment_receipts(collector_id,provider_payment_id,link_id,provider_status,amount_cents,currency,approved_at,posting_status,review_reason)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
     ON CONFLICT(collector_id,provider_payment_id) DO UPDATE SET provider_status=EXCLUDED.provider_status,amount_cents=EXCLUDED.amount_cents,
-      currency=EXCLUDED.currency,approved_at=COALESCE(EXCLUDED.approved_at,online_payment_receipts.approved_at),posting_status=CASE WHEN EXCLUDED.posting_status='review' THEN 'review' ELSE online_payment_receipts.posting_status END,
-      review_reason=CASE WHEN EXCLUDED.posting_status='review' THEN EXCLUDED.review_reason ELSE online_payment_receipts.review_reason END,updated_at=now()
-    WHERE online_payment_receipts.link_id=EXCLUDED.link_id RETURNING link_id`, [config.collector_id, id, link.id, status, paymentCents(p.transaction_amount), typeof p.currency_id === "string" ? p.currency_id.slice(0,8) : null, approvedAt, reason ? "review" : "pending", reason]);
+      currency=EXCLUDED.currency,approved_at=COALESCE(EXCLUDED.approved_at,online_payment_receipts.approved_at),posting_status=CASE
+        WHEN EXCLUDED.posting_status='review' THEN 'review'
+        WHEN online_payment_receipts.posting_status='review' AND online_payment_receipts.payment_id IS NULL AND online_payment_receipts.review_reason=$10 THEN 'pending'
+        ELSE online_payment_receipts.posting_status END,
+      review_reason=CASE WHEN EXCLUDED.posting_status='review' THEN EXCLUDED.review_reason
+        WHEN online_payment_receipts.posting_status='review' AND online_payment_receipts.payment_id IS NULL AND online_payment_receipts.review_reason=$10 THEN NULL
+        ELSE online_payment_receipts.review_reason END,updated_at=now()
+    WHERE online_payment_receipts.link_id=EXCLUDED.link_id RETURNING link_id`, [config.collector_id, id, link.id, status, paymentCents(p.transaction_amount), typeof p.currency_id === "string" ? p.currency_id.slice(0,8) : null, approvedAt, reason ? "review" : "pending", reason, legacyPaymentModeReview]);
   if (!saved.length) {
     await query("UPDATE online_payment_receipts SET posting_status='review',review_reason='El mismo pago aparece asociado a otro enlace. Revisar su identidad antes de registrar dinero.' WHERE collector_id=$1 AND provider_payment_id=$2", [config.collector_id,id]);
     return;
@@ -280,6 +288,14 @@ export async function consumePaymentNotification() {
   }
   return true;
 }
+export async function requeuePendingPaymentReceipts() {
+  // Recheck only unposted approvals and the former mode-only rejection. Other
+  // reviews (identity, amount, refunds, duplicates, etc.) stay untouched.
+  const pending = await query(`SELECT l.config_id,e.provider_payment_id FROM online_payment_receipts e JOIN online_payment_links l ON l.id=e.link_id
+    WHERE e.provider_status='approved' AND e.payment_id IS NULL AND (e.posting_status='pending'
+      OR (e.posting_status='review' AND e.review_reason=$1)) ORDER BY e.updated_at LIMIT 5`, [legacyPaymentModeReview]);
+  for (const row of pending) await queuePaymentNotification(row.config_id,row.provider_payment_id);
+}
 export function startOnlinePaymentWorker() {
   let busy = false;
   const timer = setInterval(async () => {
@@ -287,9 +303,7 @@ export function startOnlinePaymentWorker() {
     try {
       // A closed shift or another temporary local failure must not lose an
       // approved payment. Refetch the provider before retrying the posting.
-      const pending = await query(`SELECT l.config_id,e.provider_payment_id FROM online_payment_receipts e JOIN online_payment_links l ON l.id=e.link_id
-        WHERE e.provider_status='approved' AND e.posting_status='pending' AND e.payment_id IS NULL ORDER BY e.updated_at LIMIT 5`);
-      for (const row of pending) await queuePaymentNotification(row.config_id,row.provider_payment_id);
+      await requeuePendingPaymentReceipts();
       for (let n=0;n<5;n++) if (!await consumePaymentNotification()) break;
     } catch { /* Readiness or provider failures leave durable jobs for the next pass. */ }
     finally { busy = false; }

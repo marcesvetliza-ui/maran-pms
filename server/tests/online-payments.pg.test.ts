@@ -17,19 +17,19 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
  const ids:string[]=[],configs:string[]=[];
  const actor="mp-test-"+randomUUID(),shift="mp-shift-"+randomUUID(),signatureSecret="synthetic-webhook-secret-never-live";
  const preferences=new Map<string,any>(),payments=new Map<string,any>(),orders=new Map<string,any>();
- let createCalls=0,lost=false,testUser=true,loseVerification=false;
+ let createCalls=0,lost=false,testUser=true,loseVerification=false,accountUnavailable=false,accountId=12345;
  const request=(path:string,method="GET",body?:unknown,headers:Record<string,string>={})=>fetch(endpoint+path,{method,headers:{"Content-Type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body)});
  const count=async()=>Number((await pool.query("SELECT count(*) FROM payments WHERE reservation_id=ANY($1::varchar[])",[ids])).rows[0].count);
- async function fixture(){
+ async function fixture(amount="123.45"){
   const id=randomUUID();ids.push(id);
   await pool.query(`INSERT INTO reservations(id,reservation_code,guest_id,room_type_id,room_id,check_in_date,check_out_date,status,created_at)
    VALUES($1,$2,$3,$4,$5,CURRENT_DATE,CURRENT_DATE+2,'confirmed',now())`,[id,"MPTEST-"+id,"guest-"+id,"type-"+id,"room-"+id]);
-  const input={id:randomUUID(),reservationId:id,amount:"123.45",expiresAt:new Date(Date.now()+3600000).toISOString()};
+  const input={id:randomUUID(),reservationId:id,amount,expiresAt:new Date(Date.now()+3600000).toISOString()};
   return {input,link:await service.createPaymentLink(input,actor)};
  }
  function payment(link:any,status="approved",changes:any={}){
   const id=String(++counter),order=String(++counter),pref=preferences.get(link.id);
-  const value={id:Number(id),status,collector_id:12345,live_mode:false,currency_id:"ARS",transaction_amount:123.45,
+  const value={id:Number(id),status,collector_id:12345,live_mode:false,currency_id:"ARS",transaction_amount:Number(link.amount),
    transaction_amount_refunded:0,external_reference:link.id,date_approved:status==="approved"?new Date().toISOString():null,order:{id:Number(order)},...changes};
   payments.set(id,value);orders.set(order,{preference_id:pref.id,external_reference:link.id,collector:{id:12345},payments:[{id:Number(id)}]});return id;
  }
@@ -37,7 +37,10 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   initAppEnv({APP_ENV:"test",NODE_ENV:"test"});vi.stubEnv("ONLINE_PAYMENTS_ENCRYPTION_KEY","synthetic-master-".repeat(5));
   await ensureOnlinePaymentsSchema();
   vi.spyOn(MercadoPagoTestClient.prototype,"call").mockImplementation(async function(path,method="GET",body?:any){
-   if(path==="/users/me")return {id:12345,site_id:"MLA",tags:testUser?["test_user"]:[]};
+   if(path==="/users/me"){
+    if(accountUnavailable)throw new OnlinePaymentError("Cuenta temporalmente no disponible",503);
+    return {id:accountId,site_id:"MLA",tags:testUser?["test_user"]:[]};
+   }
    if(path==="/checkout/preferences"&&method==="POST"){
     createCalls++;const p={...body,id:"test-pref-"+body.external_reference,collector_id:12345,init_point:"https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=test-pref-"+body.external_reference,sandbox_init_point:"https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=test-pref-"+body.external_reference};preferences.set(body.external_reference,p);
     if(lost){lost=false;throw new OnlinePaymentError("Respuesta perdida",503);}if(loseVerification){loseVerification=false;testUser=false;}return p;
@@ -58,7 +61,7 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   registerOnlinePaymentWebhook(app);registerOnlinePayments(app);
   server=await new Promise<any>(resolve=>{const s=app.listen(0,"127.0.0.1",()=>resolve(s));});endpoint="http://127.0.0.1:"+server.address().port;
  });
- afterEach(()=>{role="admin";});
+ afterEach(()=>{role="admin";testUser=true;accountUnavailable=false;accountId=12345;});
  afterAll(async()=>{
   await new Promise<void>(resolve=>server?.close(()=>resolve()));
   const pids=(await pool.query("SELECT id FROM payments WHERE reservation_id=ANY($1::varchar[])",[ids])).rows.map(p=>p.id);
@@ -146,7 +149,44 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   expect((await pool.query("SELECT amount FROM folio_movements WHERE source_type='payment' AND source_id=$1",[receipt.payment_id])).rows).toEqual([{amount:"123.45"}]);
   expect((await pool.query("SELECT status FROM reservations WHERE id=$1",[f.input.reservationId])).rows[0].status).toBe("confirmed");
  });
- it.each([{live_mode:true},{currency_id:"USD"},{transaction_amount:1},{collector_id:999}])("preserves mismatched evidence without crediting it: %j",async changes=>{
+ it("recovers the same approved test-user payment from the old mode-only review, once, including repeated notifications",async()=>{
+  const f=await fixture("50"),pid=payment(f.link,"approved",{live_mode:true}),before=await count(),beforeCreate=createCalls;
+  testUser=false;await service.processProviderPayment(configId,pid);testUser=true;
+  expect((await service.readPaymentLinks(f.input.reservationId))[0]).toMatchObject({status:"review",message:"Se recibió un pago que no pertenece al entorno de pruebas. Requiere revisión."});
+  expect(await count()).toBe(before);
+  // The deployed worker recovers this exact former rejection via GET; no
+  // new preference, second payment, or manual receipt is needed.
+  await service.requeuePendingPaymentReceipts();
+  await Promise.all([service.consumePaymentNotification(),service.refreshPaymentLink(f.link.id)]);
+  await service.queuePaymentNotification(configId,pid);await service.consumePaymentNotification();
+  expect(await count()).toBe(before+1);expect(createCalls).toBe(beforeCreate);
+  const receipt=(await pool.query("SELECT * FROM online_payment_receipts WHERE collector_id='12345' AND provider_payment_id=$1",[pid])).rows[0];
+  expect(receipt).toMatchObject({link_id:f.link.id,provider_status:"approved",posting_status:"posted",review_reason:null});
+  expect((await pool.query("SELECT amount FROM payments WHERE id=$1",[receipt.payment_id])).rows).toEqual([{amount:"50.00"}]);
+  expect((await pool.query("SELECT amount FROM cash_movements WHERE payment_id=$1",[receipt.payment_id])).rows).toEqual([{amount:"50.00"}]);
+  expect((await pool.query("SELECT amount FROM folio_movements WHERE source_type='payment' AND source_id=$1",[receipt.payment_id])).rows).toEqual([{amount:"50.00"}]);
+  expect((await service.readPaymentLinks(f.input.reservationId))[0].status).toBe("posted");
+ });
+ it("keeps a mode-only review retryable if account verification is unavailable and rejects a different or habitual collector",async()=>{
+  const f=await fixture(),pid=payment(f.link,"approved",{live_mode:true}),before=await count();
+  testUser=false;await service.processProviderPayment(configId,pid);testUser=true;
+  accountUnavailable=true;await expect(service.processProviderPayment(configId,pid)).rejects.toMatchObject({status:503});accountUnavailable=false;
+  accountId=999;await service.processProviderPayment(configId,pid);accountId=12345;
+  expect(await count()).toBe(before);expect((await service.readPaymentLinks(f.input.reservationId))[0].status).toBe("review");
+  await service.processProviderPayment(configId,pid);expect(await count()).toBe(before+1);
+ });
+ it("does not clear an unrelated financial review or a new mismatch just because the test collector is verified",async()=>{
+  const f=await fixture(),pid=payment(f.link,"approved",{live_mode:true,transaction_amount:1}),before=await count();
+  await service.processProviderPayment(configId,pid);payments.get(pid).transaction_amount=123.45;
+  await service.processProviderPayment(configId,pid);
+  expect(await count()).toBe(before);expect((await service.readPaymentLinks(f.input.reservationId))[0]).toMatchObject({status:"review",message:expect.stringContaining("importe")});
+  const old=await fixture(),other=payment(old.link,"approved",{live_mode:true});testUser=false;
+  await service.processProviderPayment(configId,other);testUser=true;payments.get(other).currency_id="USD";
+  await service.processProviderPayment(configId,other);await service.requeuePendingPaymentReceipts();
+  expect(await count()).toBe(before);
+  expect((await pool.query("SELECT provider_payment_id FROM online_payment_notifications WHERE provider_payment_id=ANY($1::text[])",[[pid,other]])).rows).toEqual([]);
+ });
+ it.each([{live_mode:undefined},{live_mode:null},{live_mode:"true"},{currency_id:"USD"},{transaction_amount:1},{collector_id:999}])("preserves mismatched evidence without crediting it: %j",async changes=>{
   const f=await fixture(),pid=payment(f.link,"approved",changes),before=await count();await service.processProviderPayment(configId,pid);
   expect(await count()).toBe(before);expect((await pool.query("SELECT posting_status FROM online_payment_receipts WHERE provider_payment_id=$1",[pid])).rows[0].posting_status).toBe("review");
  });
@@ -202,5 +242,11 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   role="spa";expect((await request('/api/online-payments/settings')).status).toBe(403);expect((await request('/api/online-payments/links?reservationId=any')).status).toBe(403);
   expect((await request('/api/online-payments/settings/inspect','POST')).status).toBe(403);
   initAppEnv({APP_ENV:"production",NODE_ENV:"production"});expect((await request('/api/online-payments/settings')).status).toBe(404);initAppEnv({APP_ENV:"test",NODE_ENV:"test"});
+ });
+ it("does not process an existing payment from the real-data production environment",async()=>{
+  const f=await fixture(),pid=payment(f.link,"approved",{live_mode:true}),before=await count();
+  initAppEnv({APP_ENV:"production",NODE_ENV:"production"});
+  try{await expect(service.processProviderPayment(configId,pid)).rejects.toThrow("no están habilitados");expect(await count()).toBe(before);}
+  finally{initAppEnv({APP_ENV:"test",NODE_ENV:"test"});}
  });
 });
