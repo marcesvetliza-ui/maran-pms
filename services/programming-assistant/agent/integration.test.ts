@@ -225,6 +225,10 @@ test('a reviewed code recommendation preserves the existing approval and invalid
     await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO PROPUESTA: preparar una recomendación ficticia', images: [] }); await f.service.tick();
     let saved = (await f.request('/cases')).data[0];
     assert.equal(saved.changeCandidate.status, 'awaiting_review');
+    assert.equal(saved.humanReviewReason, 'code_change');
+    const alerts = (await f.request('/alerts')).data;
+    assert.equal(alerts.length, 1); assert.equal(alerts[0].kind, 'owner_review');
+    assert.match(alerts[0].text, /Pruebas propuestas \(sin ejecutar\)/);
     const c = saved.changeCandidate;
     const approved = await f.request(`/cases/${saved.id}/decision`, { requestId: randomUUID(), candidateId: c.id, reportId: saved.reportId, digest: c.digest, decision: 'approve', comment: 'Preparar para revisar; caso sintético.' });
     assert.equal(approved.status, 200); assert.equal(approved.data.changeCandidate.status, 'approved_for_preparation');
@@ -362,6 +366,11 @@ test('a technical code-change proposal stays available for approval without beco
     assert.match(saved.messages.at(-1).text, /1\. En Restaurant/);
     assert.doesNotMatch(saved.messages.at(-1).text, /areaId|positionX/);
     assert.equal(f.provider.generations.length, 3); assert.equal(saved.chatRuntime.reviews, 1);
+    const approved = await f.request(`/cases/${saved.id}/decision`, {requestId: randomUUID(), candidateId: saved.changeCandidate.id,
+      digest: saved.changeCandidate.digest, reportId: saved.reportId, decision: 'approve', comment: 'Revisar y preparar por una persona.'});
+    assert.equal(approved.status, 200); assert.equal(approved.data.changeCandidate.status, 'approved_for_preparation');
+    await f.service.tick(); assert.equal(f.provider.generations.length, 3);
+    assert.equal(approved.data.messages.length, saved.messages.length);
   } finally { await f.close(); }
 });
 
@@ -394,6 +403,8 @@ test('the independent reviewer receives and can reject vague operator steps sepa
     assert.equal(saved.report.validationStatus, 'complete'); assert.equal(saved.report.proposal, technical);
     assert.match(saved.messages.at(-1).text, /1\. En Restaurant/); assert.doesNotMatch(saved.messages.at(-1).text, /Revisá lo que corresponda/);
     assert.equal(saved.chatRuntime.reviews, 2); assert.equal(f.provider.generations.length, 5);
+    assert.equal(saved.humanReviewReason, 'technical_follow_up');
+    assert.equal((await f.request('/alerts')).data[0].kind, 'owner_review');
     const reviews = f.provider.generations.filter((r: any) => r.text?.format?.schema?.properties?.checks);
     const first = reviews[0].input.filter((x: any) => x.role === 'user').at(-1);
     const payload = JSON.parse(typeof first.content === 'string' ? first.content : first.content.map((x: any) => x.text || '').join(''));

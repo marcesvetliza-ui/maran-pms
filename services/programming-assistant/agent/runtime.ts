@@ -144,7 +144,7 @@ export function officialRuntime(options: RuntimeOptions): SupportChatRuntime {
     id,
     installationId: options.installationId,
     model: modelName,
-    ...(modelName === MODEL ? { pricing: { model: MODEL, input: 5, cachedInput: 5, output: 10, conservative: true }, dailyCapMicros: 1_000_000, investigationLimit: 2 } : {}),
+    ...(modelName === MODEL ? { ownerReview: true, pricing: { model: MODEL, input: 5, cachedInput: 5, output: 10, conservative: true }, dailyCapMicros: 1_000_000, investigationLimit: 2 } : {}),
     label,
     async run({ ticket, images, store, pool, source }) {
       const started = Date.now(),
@@ -513,7 +513,8 @@ ${causalInvestigationInstruction}`,
           if (review.approved && !issues.length) {
             report.validationStatus = "complete";
             await saveHistory();
-            return { text: answer.text + "\n\n" + (modelName === MODEL ? answer.nextStep || 'El caso queda disponible para revisión de Soporte.' : report.proposal), report };
+            return { text: answer.text + "\n\n" + (modelName === MODEL ? answer.nextStep || 'El caso queda disponible para revisión de Soporte.' : report.proposal), report,
+              ...(modelName === MODEL ? { requiresHumanReview: !!liveFields?.technicalFollowUp?.trim() } : {}) };
           }
           if (repair)
             throw new SupportPaused(

@@ -63,7 +63,7 @@ Las verificaciones locales con un modelo simulado no sustituyen esta prueba con 
 
 ## Correo opcional, después de probar el panel
 
-Elegir una dirección destino y un remitente verificado de Resend. Cargar solo en el asistente `RESEND_API_KEY`, `SUPPORT_NOTIFY_FROM`, `SUPPORT_NOTIFY_EMAIL` y luego `SUPPORT_NOTIFY_ENABLED=true`. El aviso contiene un enlace a la demo, sin detalles del caso. Verificar entrega con una consulta de prueba. No activar hasta que Marcelo haya elegido el destinatario y solicitado los avisos.
+Para la demo con el agente nativo, seguir [Soporte de Xenia y revisión humana](asistente-revision-humana.md): remitente verificado, destino elegido, resumen opcional, bandeja persistente y aviso de prueba sin llamar al modelo. La configuración de la primera versión descrita arriba se conserva como referencia histórica.
 
 ## Verificación de desarrollo
 

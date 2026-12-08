@@ -143,6 +143,8 @@ export type SupportTicket = {
   report: SupportDiagnosis | null;
   reportId?: string;
   reportStale?:boolean;
+  /** Stamped by the service after a reviewed handoff or an execution failure. */
+  humanReviewReason?: 'technical_follow_up' | 'code_change' | 'assistant_failed';
   changeCandidate?: SupportChangeCandidate;
   workflowEvents?: SupportWorkflowEvent[];
   feedback?: Array<{requestId:string;reportId:string;outcome:"resolved"|"unresolved";createdAt:string}>;
