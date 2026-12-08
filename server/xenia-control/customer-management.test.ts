@@ -137,7 +137,7 @@ test("central migration reruns preserve accounts, memberships and audit without 
   await control.store.initializeCentral();
   assert.deepEqual((await control.store.central.query("SELECT id,username,password_hash,platform_admin FROM xenia_control.principals ORDER BY id")).rows, before);
   assert.deepEqual((await control.store.central.query("SELECT * FROM xenia_control.memberships ORDER BY principal_id,property_id")).rows, roles);
-  assert.equal((await control.store.central.query("SELECT count(*) FROM xenia_control.customer_schema_migrations")).rows[0].count, "1");
+  assert.deepEqual((await control.store.central.query("SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version")).rows.map(row=>row.version), [1,2]);
 });
 
 test("revoking a customer administrator blocks open central sessions and PMS access; replay cannot reappoint it", async () => {

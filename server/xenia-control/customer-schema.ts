@@ -33,6 +33,15 @@ const migration = `
   ALTER TABLE xenia_control.pms_installations ADD COLUMN database_binding_id uuid;
 `;
 export const CUSTOMER_SCHEMA_DIGEST = createHash("sha256").update(migration).digest("hex");
+const preparationMigration = `
+  ALTER TABLE xenia_control.pms_installations ADD COLUMN mode text NOT NULL DEFAULT 'qa'
+    CHECK(mode IN ('qa','commercial_setup'));
+  ALTER TABLE xenia_control.pms_installations ADD CONSTRAINT commercial_preparation_template
+    CHECK(mode='qa' OR template='custom');
+  CREATE UNIQUE INDEX pms_database_instance_unique ON xenia_control.pms_installations(database_binding_id)
+    WHERE database_binding_id IS NOT NULL;
+`;
+export const PREPARATION_SCHEMA_DIGEST = createHash('sha256').update(preparationMigration).digest('hex');
 type Connection = Pick<pg.PoolClient, "query">;
 
 export async function prepareCustomerSchema(connection: Connection) {
@@ -41,13 +50,22 @@ export async function prepareCustomerSchema(connection: Connection) {
   const row = (await connection.query("SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=1")).rows[0];
   if (row) {
     if (row.digest !== CUSTOMER_SCHEMA_DIGEST) throw Error("El esquema de clientes requiere una migración explícita nueva.");
-    return;
+  } else {
+    await connection.query(migration);
+    await connection.query("INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(1,$1)", [CUSTOMER_SCHEMA_DIGEST]);
   }
-  await connection.query(migration);
-  await connection.query("INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(1,$1)", [CUSTOMER_SCHEMA_DIGEST]);
+  const preparation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=2')).rows[0];
+  if (preparation) {
+    if (preparation.digest !== PREPARATION_SCHEMA_DIGEST) throw Error('La preparación comercial requiere una migración explícita nueva.');
+  } else {
+    await connection.query(preparationMigration);
+    await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(2,$1)', [PREPARATION_SCHEMA_DIGEST]);
+  }
 }
 
 export async function assertCustomerSchema(connection: Connection) {
   const row = (await connection.query("SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=1")).rows[0];
   if (row?.digest !== CUSTOMER_SCHEMA_DIGEST) throw Error("Ejecutá la preparación explícita de Xenia-Control para esta versión de clientes.");
+  const preparation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=2')).rows[0];
+  if (preparation?.digest !== PREPARATION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para esta versión comercial.');
 }

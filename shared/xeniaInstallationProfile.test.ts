@@ -13,7 +13,7 @@ test("a reusable draft needs no customer and cannot authorize production", () =>
   assert.equal(review.status, "configuration_incomplete");
   assert.equal(review.readyForProduction, false);
   assert.ok(review.configurationMissing.length > 0);
-  assert.ok(review.productionRequirements.some(item => item.includes("sólo admite QA")));
+  assert.ok(review.productionRequirements.some(item => item.includes("sin operar estadías ni Caja")));
   base.requestedModules.push("lodging");
   assert.deepEqual(createBaseInstallationProfile().requestedModules, []);
 });

@@ -1,5 +1,7 @@
 # Preparar la base de un futuro cliente de Xenia
 
+La siguiente etapa disponible es la [preparación comercial de un PMS independiente](PREPARACION_COMERCIAL.md): habitaciones y tarifas en una base limpia. El borrador continúa siendo planificación y no habilita operaciones ni acredita preparación productiva.
+
 Primera entrega, preparada sobre `8a1fa0a925f47c5f94a840faf431a8e7361e09f6` en la rama aislada `feat/xenia-configurable-base-20261205`. Describe el código preparado; no acredita publicación ni habilitación comercial.
 
 ## Qué se prepara

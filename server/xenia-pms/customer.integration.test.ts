@@ -23,11 +23,11 @@ import { exerciseNativeCustomerConfiguration } from "./customer-configuration.ac
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
-test("an independent customer operates a clean generic compiled PMS while legacy hotels remain isolated", { timeout: 180000 }, async (t) => {
+for (const mode of ['qa','commercial_setup'] as const) test(`an independent customer uses a clean compiled PMS in ${mode} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
   const fixture = createDisposableXeniaPostgres(), servers: Server[] = [];
   let control: Awaited<ReturnType<typeof createControlApp>> | undefined, browser: Browser | undefined, child: ChildProcess | undefined;
   let output = "";
-  const captureDir = process.env.XENIA_SCREENSHOT_DIR ? process.env.XENIA_SCREENSHOT_DIR + "/independent-customer" : undefined;
+  const captureDir = process.env.XENIA_SCREENSHOT_DIR ? process.env.XENIA_SCREENSHOT_DIR + "/independent-customer-" + mode : undefined;
   t.signal.addEventListener("abort", () => { void browser?.close(); }, { once: true });
   try {
     const key = fixture.base + "/key.pem", cert = fixture.base + "/cert.pem";
@@ -61,21 +61,30 @@ test("an independent customer operates a clean generic compiled PMS while legacy
     const created = await createdResponse; assert.equal(created.status(), 201); const hotel = await created.json();
     await expect(globalPage.locator("#property-pending")).toBeVisible(); await globalPage.locator("#admin-tab").click();
     await expect(globalPage.locator("#pms-template")).toHaveValue("custom");
+    await globalPage.locator('#pms-mode').selectOption(mode);
     await globalPage.locator("#pms-origin").fill(origin); await globalPage.locator("#pms-form .primary").click();
     await expect(globalPage.locator("#pms-credentials")).toBeVisible();
     const sheet = await globalPage.locator("#pms-connection-sheet").inputValue();
     const values = Object.fromEntries(sheet.split("\n").map(line => { const i = line.indexOf("="); const value = line.slice(i + 1); return [line.slice(0, i), value.startsWith('"') ? JSON.parse(value) : value]; }));
     assert.equal(values.XENIA_PMS_TEMPLATE, "custom"); assert.equal(values.XENIA_PMS_PROPERTY_NAME, "Hotel Costa Norte");
+    assert.equal(values.XENIA_PMS_MODE, mode);
+    assert.equal(values.XENIA_PMS_OPERATIONS_ENABLED, String(mode === 'qa'));
     await globalPage.locator("#pms-hide-credentials").click();
     const operationalUrl = JSON.parse(fixture.env.XENIA_PROPERTY_DATABASES).extra;
     const env: NodeJS.ProcessEnv = { ...values, PATH: process.env.PATH, PORT: String(backendPort), DATABASE_URL: operationalUrl,
-      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: "true" };
+      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode === 'qa') };
     await setupXeniaPms(readXeniaPmsConfig(env)!, exportXeniaPmsSchema());
     const pool = new pg.Pool({ connectionString: operationalUrl });
     try {
       for (const table of ["rooms", "guests", "reservations", "rate_plans", "system_users"])
         assert.equal((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count, "0");
       assert.equal((await pool.query("SELECT value FROM system_settings WHERE key='hotel_name'")).rows[0].value, "Hotel Costa Norte");
+      if (mode === 'commercial_setup') {
+        for (const table of ['cash_register_configs','charge_types','charges','payments'])
+          assert.equal((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count, '0');
+        assert.equal((await pool.query("SELECT value FROM system_settings WHERE key='hotel_email'")).rows[0].value, '');
+        assert.equal((await pool.query("SELECT mode FROM xenia_pms.installation")).rows[0].mode, mode);
+      }
     } finally { await pool.end(); }
     child = spawn(process.execPath, ["dist/index.cjs"], { env, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout!.on("data", d => { output = (output + d).slice(-12000); }); child.stderr!.on("data", d => { output = (output + d).slice(-12000); });
@@ -89,6 +98,7 @@ test("an independent customer operates a clean generic compiled PMS while legacy
     await expect.poll(async () => (await control!.store.catalogProperty(platform, hotel.id)).status, { timeout: 20000 }).toBe("active");
     const health = await (await fetch(`http://127.0.0.1:${backendPort}/healthz`)).json();
     assert.equal(health.template, "custom"); assert.equal(health.propertyName, "Hotel Costa Norte");
+    assert.equal(health.mode, mode); assert.equal(health.readyForProduction, false);
     assert.equal(health.revision, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim());
     const installationRow = (await control.store.central.query("SELECT verified_revision,database_binding_id FROM xenia_control.pms_installations WHERE property_id=$1", [hotel.id])).rows[0];
     assert.equal(installationRow.verified_revision, health.revision); assert.ok(installationRow.database_binding_id);
@@ -97,35 +107,53 @@ test("an independent customer operates a clean generic compiled PMS while legacy
     const page = await context.newPage(); page.setDefaultTimeout(12000);
     await page.goto(config.origin); await page.locator("#username").fill("admin.costa.integration"); await page.locator("#password").fill(password); await page.locator("#login-form .primary").click();
     await expect(page.locator("#property-selector option")).toHaveCount(1); await expect(page.locator("#admin-tab")).toBeHidden();
-    await page.locator("#open-pms").click(); await expect(page).toHaveURL(origin + "/planning");
+    if (mode === 'commercial_setup') await expect(page.locator('#open-pms')).toHaveText('Configurar establecimiento');
+    await page.locator("#open-pms").click(); await expect(page).toHaveURL(origin + (mode === 'qa' ? '/planning' : '/rooms'));
     await expect(page.locator("body")).toContainText("Hotel Costa Norte");
     const request = context.request, headers = { Origin: origin };
     const create = async (path: string, data: unknown) => { const r = await request.post(origin + path, { headers, data, timeout: 12000 }); assert.equal(r.status(), 201, await r.text()); return r.json(); };
     const { type, rooms: configuredRooms, rate } = await exerciseNativeCustomerConfiguration(page, origin, captureDir);
     const room = configuredRooms[0];
-    const guest = await create("/api/guests", { firstName: "Viaje", lastName: "Costa Prueba", nationality: "Argentina", active: true });
-    await exerciseQaOperations(page, { origin, databaseUrl: operationalUrl, template: "custom", fixtureIds: { guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id } }, captureDir);
+    if (mode === 'qa') {
+      const guest = await create("/api/guests", { firstName: "Viaje", lastName: "Costa Prueba", nationality: "Argentina", active: true });
+      await exerciseQaOperations(page, { origin, databaseUrl: operationalUrl, template: "custom", fixtureIds: { guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id } }, captureDir);
+    } else {
+      await page.goto(origin + '/rooms');
+      await expect(page.getByTestId('xenia-pms-context')).toContainText('Preparación comercial');
+      await expect(page.getByTestId('xenia-pms-context')).not.toContainText('datos ficticios');
+      await expect(page.getByTestId('button-charge-types')).toHaveCount(0);
+      await expect(page.getByTestId('tab-ocupadas')).toHaveCount(0);
+      for (const path of ['/api/guests','/api/reservations','/api/charges','/api/payments','/api/cash/shifts/open','/api/programming-support/chat'])
+        assert.equal((await request.post(origin + path, {headers, data: {}})).status(), 403);
+      assert.equal((await request.post(origin + '/api/rooms', {headers, data: {roomNumber:'NO-OPERAR',roomTypeId:type.id,status:'occupied'}})).status(), 403);
+      const check = new pg.Pool({connectionString: operationalUrl});
+      try { for (const table of ['guests','reservations','charges','payments','cash_register_configs','charge_types'])
+        assert.equal((await check.query(`SELECT count(*) FROM ${table}`)).rows[0].count, '0');
+      } finally { await check.end(); }
+    }
     const centralSession = await (await request.get(config.origin + "/api/session")).json();
     const centralHeaders = { Origin: config.origin, "X-CSRF-Token": centralSession.csrfToken };
     const staffResponse = await request.post(config.origin + `/api/organizations/${customer.id}/users`, { headers: centralHeaders, data: { requestId: randomUUID(), username: "consulta.costa.integration", name: "Consulta Costa", password, role: "viewer", propertyIds: [hotel.id] } });
     assert.equal(staffResponse.status(), 201); await staffResponse.json();
     const viewerContext = await browser.newContext({ ignoreHTTPSErrors: true }); const viewerPage = await viewerContext.newPage(); viewerPage.setDefaultTimeout(12000);
     await viewerPage.goto(config.origin); await viewerPage.locator("#username").fill("consulta.costa.integration"); await viewerPage.locator("#password").fill(password); await viewerPage.locator("#login-form .primary").click();
+    if (mode === 'qa') {
     await viewerPage.locator("#open-pms").click(); await expect(viewerPage).toHaveURL(origin + "/planning");
     await viewerPage.goto(origin + "/rooms");
     await expect(viewerPage.getByTestId("button-new-room-type")).toHaveCount(0);
     await expect(viewerPage.getByTestId("button-new-room")).toHaveCount(0);
     assert.equal((await viewerContext.request.post(origin + "/api/room-types", { headers, data: { code: "FORBIDDEN", name: "Tipo no permitido" } })).status(), 403);
     for (const path of ["/api/charges", "/api/payments", "/api/cash/shifts/open"]) assert.equal((await viewerContext.request.post(origin + path, { headers, data: {} })).status(), 403);
+    } else await expect(viewerPage.locator('#open-pms')).toBeHidden();
     assert.equal((await request.get(config.origin + `/api/properties/${originals[0].id}/reservations`)).status(), 404);
     for (let i = 0; i < originals.length; i++) assert.deepEqual(await control.store.reservations(platform, originals[i].id), originalReservations[i]);
     await control.customers.revokeAdministrator(platform, customer.id, customerAdmin.id);
     assert.equal((await request.get(origin + "/api/reservations")).status(), 401);
-    assert.equal((await viewerContext.request.get(origin + "/api/reservations")).status(), 200);
+    assert.equal((await viewerContext.request.get(origin + "/api/reservations")).status(), mode === 'qa' ? 200 : 401);
     if (captureDir) { mkdirSync(captureDir, { recursive: true }); writeFileSync(captureDir + "/acceptance.json", JSON.stringify({
       status: "passed", environment: "synthetic PostgreSQL and compiled PMS over local HTTPS", revision: health.revision,
       customerId: customer.id, propertyId: hotel.id, template: "custom", readinessAuthenticated: true,
-      cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, guestAndReservationFixturesCreatedByAuthorizedAPI: true, fullNativeStayAndCashFlow: true,
+      mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, guestAndReservationFixturesCreatedByAuthorizedAPI: mode === 'qa', fullNativeStayAndCashFlow: mode === 'qa', commercialOperationsRefused: mode === 'commercial_setup',
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
     }, null, 2)); }

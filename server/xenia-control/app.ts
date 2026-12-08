@@ -16,6 +16,7 @@ import { ControlStore, ControlError, type Principal } from "./store";
 import { PmsBroker } from "./pms";
 import { CustomerManagement } from "./customer-management";
 import { assertCustomerSchema } from "./customer-schema";
+import {BUILD_REVISION} from '../buildRevision';
 import { XENIA_MODULE_IDS, XENIA_MODULE_LABELS } from "../../shared/xeniaModules";
 import { createBaseInstallationProfile, reviewInstallationProfile } from "../../shared/xeniaInstallationProfile";
 
@@ -149,13 +150,19 @@ export async function createControlApp(config: ControlConfig) {
       if (req.get("Origin") && req.get("Origin") !== installation.origin)
         throw new ControlError(403, "Origen del PMS inválido.");
       res.locals.pmsClientId = installation.clientId;
+      if (installation.mode === 'commercial_setup') {
+        const revision = req.get('X-Xenia-PMS-Revision');
+        if (req.get('X-Xenia-PMS-Mode') !== installation.mode || !/^[a-f0-9]{40}$/.test(revision || '') ||
+            (req.path === '/api/pms/ready' ? revision !== req.body?.revision : revision !== installation.verifiedRevision))
+          throw new ControlError(403, 'La revisión o el modo del PMS no corresponde a esta preparación comercial.');
+      }
       res.locals.pmsCredentialVersion = installation.credentialVersion;
       next();
     })().catch(next);
   };
   app.post("/api/pms/ready", pmsLimit, pmsClient, route(async (req, res) => {
     const input = z.object({ databaseId: uuid, propertyId: uuid, revision: z.string().regex(/^[a-f0-9]{40}$/),
-      template: z.literal("custom"), mode: z.literal("qa"), operationsEnabled: z.boolean() }).strict().parse(req.body);
+      template: z.literal("custom"), mode: z.enum(['qa','commercial_setup']), operationsEnabled: z.boolean() }).strict().parse(req.body);
     res.json(await pms.ready(res.locals.pmsClientId, res.locals.pmsCredentialVersion, input));
   }));
   const opaqueToken = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
@@ -204,7 +211,7 @@ export async function createControlApp(config: ControlConfig) {
   app.get("/healthz", (_req, res) => {
     void store.central
       .query("SELECT 1")
-      .then(() => res.json({ status: "ok" }))
+      .then(() => res.json({ status: "ok", ...(/^[a-f0-9]{40}$/.test(BUILD_REVISION) ? {revision:BUILD_REVISION} : {}) }))
       .catch(() => res.status(503).json({ status: "unavailable" }));
   });
   const PgSession = connectPgSimple(session);
@@ -471,6 +478,7 @@ export async function createControlApp(config: ControlConfig) {
         .object({
           origin: z.string().max(250),
           template: z.enum(["aurora", "brisa", "custom"]).optional(),
+          mode: z.enum(['qa','commercial_setup']).default('qa'),
         })
         .strict()
         .parse(req.body);
@@ -482,6 +490,7 @@ export async function createControlApp(config: ControlConfig) {
             uuid.parse(req.params.propertyId),
             input.origin,
             input.template,
+            input.mode,
           ),
         );
     }),

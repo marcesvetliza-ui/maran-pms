@@ -202,7 +202,7 @@ app.use((req, res, next) => {
     await loadRolePermissionsCache();
     startupReady=true;
     announceXeniaPmsReady(pool, xeniaPms);
-    log(`PMS de Xenia listo con ${xeniaPms.operationsEnabled ? "Estadías y Caja" : "Alojamiento"} y datos ficticios; integraciones externas desactivadas.`,"xenia-pms");
+    log(xeniaPms.mode === 'commercial_setup' ? 'PMS de Xenia en preparación comercial: habitaciones y tarifas, sin operaciones ni datos ficticios.' : `PMS de Xenia listo con ${xeniaPms.operationsEnabled ? "Estadías y Caja" : "Alojamiento"} y datos ficticios; integraciones externas desactivadas.`,"xenia-pms");
     return;
   }
 

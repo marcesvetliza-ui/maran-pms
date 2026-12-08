@@ -1,5 +1,8 @@
 import { ACCOMMODATION_PERMISSION } from "./accommodationPermission";
 
+export type XeniaPmsMode = 'qa' | 'commercial_setup';
+export const XENIA_COMMERCIAL_SETUP_RESOURCES = ['sidebar:/rooms', 'sidebar:/rate-plans', 'api:rooms:write', 'api:rates:write'];
+
 export type XeniaPmsRole = "owner" | "customer_admin" | "manager" | "reception" | "viewer";
 export type XeniaPmsIdentity = {
   principalId: string;
