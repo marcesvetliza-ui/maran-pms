@@ -22,6 +22,8 @@ export type LateCheckoutPlan = {
  * charges are never resurrected by extending that agreement. */
 export async function planLateCheckoutExtension(existing: Record<string, any>, patch: Record<string, any>): Promise<LateCheckoutPlan | null> {
   if (patch.lateCheckOut !== undefined && typeof patch.lateCheckOut !== "boolean") throw fail("Indicá si la reserva tiene late check-out.");
+  // Operational flags/hours (including group notices) never initialize money.
+  if (patch.lateCheckOutCharge === undefined) return null;
   const enabled = patch.lateCheckOut ?? existing.lateCheckOut;
   const previous = existing.lateCheckOut ? lateCheckoutCents(existing.lateCheckOutCharge) : 0;
   const requested = patch.lateCheckOutCharge !== undefined ? lateCheckoutCents(patch.lateCheckOutCharge) : previous;
