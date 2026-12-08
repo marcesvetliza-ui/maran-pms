@@ -42,7 +42,7 @@ export async function withReservationFinancialLock<T>(id: string, action: () => 
 }
 const nightlyFields = ["baseRatePerNight", "finalRatePerNight", "totalRoomAmount", "discountType", "discountValue", "nights", "checkInDate", "checkOutDate", "voucherId", "voucherAppliedAmount"];
 const financialFields = [...nightlyFields, "earlyCheckInCharge", "lateCheckOutCharge"];
-export const mayChangePricing = (patch: Record<string, any>) => financialFields.some(key => patch[key] !== undefined);
+export const mayChangePricing = (patch: Record<string, any>) => [...financialFields,"lateCheckOut","lateCheckOutTime"].some(key => patch[key] !== undefined);
 const parseMap = (value: any): Record<string, any> | null => {
   try { const parsed = typeof value === "string" ? JSON.parse(value) : value; return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null; }
   catch { return null; }
@@ -106,7 +106,7 @@ export async function initializeNightlyPricing(data: Record<string, any>) {
   data.totalRoomAmount = amountString(nightlyTotal(lines));
   data.finalRatePerNight = amountString(Math.round(nightlyTotal(lines) / lines.length));
 }
-export async function guardPricingUpdate(existing: Record<string, any>, patch: Record<string, any>) {
+export async function guardPricingUpdate(existing: Record<string, any>, patch: Record<string, any>, lateCheckoutHandled = false) {
   const writer = nightlyWriter.getStore();
   const revision = writer?.revision;
   if (revision === undefined) {
@@ -129,6 +129,9 @@ export async function guardPricingUpdate(existing: Record<string, any>, patch: R
     const after = patch.nightlyPricing;
     if (existing.pricingScheme === 'nightly_v1' && (!Array.isArray(before) || !Array.isArray(after) || before.length!==after.length || before.some((n:any,i:number)=>n.date!==after[i].date || (!writer.dates!.includes(n.date) && JSON.stringify(n)!==JSON.stringify(after[i]))))) pricingError('Sólo se puede cambiar la noche seleccionada.',409);
   }
+  // Only the storage writer can grant this after preparing an append-only
+  // late fee in the same transaction. Lodging/early changes retain their guard.
+  if (!writer && lateCheckoutHandled && changed.every(key => key === "lateCheckOutCharge")) return;
   const fiscal=await accommodationFiscalStatus(existing.id,Number.isFinite(Number(existing.totalRoomAmount))?Math.round(Number(existing.totalRoomAmount)*100):0,writer?.dates);
   if(writer?.extension){
     if(existing.pricingScheme!=='nightly_v1' || !isStayExtension(existing as any,patch as any) ||
