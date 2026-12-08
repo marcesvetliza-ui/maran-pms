@@ -22,6 +22,14 @@ export async function paymentSettings() {
   return { mode: "test", configured: !!config, collectorId: config?.collector_id ?? null,
     webhookUrl: paymentPublicOrigin + "/api/public/online-payments/mercadopago", createdAt: config?.created_at ?? null };
 }
+export async function inspectPaymentAccount() {
+  const config = await active();
+  if (!config) throw new OnlinePaymentError("Todavía no hay credenciales guardadas para revisar.", 409);
+  const account = await client(config).inspectTestAccount();
+  if (account.collectorId !== config.collector_id)
+    throw new OnlinePaymentError("Las credenciales guardadas responden por otra cuenta receptora. Se conservan los enlaces y sus cobros para revisar.");
+  return { ...account, checkedAt: new Date().toISOString() };
+}
 export async function configurePayments(token: string, secret: string, actor: string) {
   const id = randomUUID();
   const encryptedToken = encryptPaymentSecret(token, `${id}:token`), encryptedSignature = encryptPaymentSecret(secret, `${id}:signature`);

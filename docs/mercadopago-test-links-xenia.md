@@ -12,6 +12,12 @@ Primera etapa para reservas individuales, en ARS y con cuentas/medios de prueba.
 
 La prueba real del proveedor queda pendiente hasta configurar credenciales, firma y comprador de prueba. Las pruebas automatizadas utilizan transportes simulados y PostgreSQL local; no son pagos de Mercado Pago ni demuestran aceptación del checkout o entrega de webhooks reales. El comportamiento real de las credenciales y notificaciones debe verificarse antes de ampliar a producción, grupos, presupuestos o motor.
 
+### Revisión de la cuenta guardada
+
+Administración → Pagos online → **Revisar cuenta guardada** consulta únicamente `/users/me` con la credencial cifrada actual. Muestra ID receptor, Argentina, presencia de `test_user` y si se usa token TEST o credencial de una cuenta de prueba. No devuelve correo, perfil completo, token ni firma. Sólo Admin puede consultarlo y las rutas siguen deshabilitadas en producción. La respuesta debe coincidir con el receptor guardado; una discrepancia no modifica credenciales ni enlaces.
+
+Un token TEST de una cuenta habitual se distingue de una cuenta identificada por el proveedor como de prueba. La comprobación de identidad no garantiza aceptación del checkout y no cambia el contrato financiero. No se sustituyen automáticamente credenciales, `sandbox_init_point`, preferencias existentes ni el requisito `live_mode=false` basándose en ese diagnóstico. El comprador de prueba debe ser distinto del receptor. El estado de un enlace creado sin un pago informado se muestra como **Enlace listo · Sin pago informado**, separado de un pago pendiente/en proceso.
+
 ## Integración e identidad
 
 `online_payment_links` conserva la intención y la preferencia, y `online_payment_receipts` evidencia del proveedor y el ID del pago existente. No constituyen una segunda cuenta: sólo el escritor actual `createReservationPaymentWithLedger` registra el anticipo en `payments`, Caja y folio. Usa el importe bruto confirmado, sin descontar comisiones ni emitir ARCA. Importe, moneda, receptor, referencia externa y orden/preferencia deben coincidir. Sólo `live_mode=false` y estado `approved` pueden iniciar ese registro.

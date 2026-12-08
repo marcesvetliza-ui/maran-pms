@@ -154,7 +154,12 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
  });
  it("does not expose credentials, requires permissions, and disables the entire entry point on Maran production",async()=>{
   const settings=await(await request('/api/online-payments/settings')).json();expect(JSON.stringify(settings)).not.toContain('TEST-synthetic');
+  const beforeCreate=createCalls,beforePayments=await count();
+  const inspection=await request('/api/online-payments/settings/inspect','POST');expect(inspection.status).toBe(200);
+  expect(await inspection.json()).toMatchObject({collectorId:'12345',siteId:'MLA',testUser:true,credentialKind:'test'});
+  expect(createCalls).toBe(beforeCreate);expect(await count()).toBe(beforePayments);
   role="spa";expect((await request('/api/online-payments/settings')).status).toBe(403);expect((await request('/api/online-payments/links?reservationId=any')).status).toBe(403);
+  expect((await request('/api/online-payments/settings/inspect','POST')).status).toBe(403);
   initAppEnv({APP_ENV:"production",NODE_ENV:"production"});expect((await request('/api/online-payments/settings')).status).toBe(404);initAppEnv({APP_ENV:"test",NODE_ENV:"test"});
  });
 });

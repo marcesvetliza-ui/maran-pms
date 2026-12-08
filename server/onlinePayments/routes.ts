@@ -5,7 +5,7 @@ import { getAppEnv } from "../app-env";
 import { requireAuth, requirePermission, requireRole } from "../auth";
 import { audit } from "../audit";
 import { ONLINE_PAYMENT_PERMISSION } from "@shared/onlinePayments";
-import { configurePayments, createPaymentLink, paymentSettings, queuePaymentNotification, readPaymentLinks, refreshPaymentLink, webhookConfig } from "./service";
+import { configurePayments, createPaymentLink, inspectPaymentAccount, paymentSettings, queuePaymentNotification, readPaymentLinks, refreshPaymentLink, webhookConfig } from "./service";
 import { OnlinePaymentError, verifyPaymentSignature } from "./provider";
 export const onlinePaymentsAvailable = () => ["pilot", "test"].includes(getAppEnv());
 const enabled = (_req: Request, res: Response, next: () => void) => onlinePaymentsAvailable() ? next() : res.sendStatus(404);
@@ -41,6 +41,11 @@ export function registerOnlinePayments(app: Express) {
   app.use(base, enabled, requireAuth, (_req,res,next) => { res.set("Cache-Control","private, no-store");next(); });
   app.get(base+"/settings", requireRole(["admin"]), async (_req,res) => {
     try { res.json(await paymentSettings()); } catch(error) { failure(res,error); }
+  });
+  app.post(base+"/settings/inspect", requireRole(["admin"]), async (_req,res) => {
+    // Read-only provider query using the stored credential. No preference,
+    // payment, settings update, or posting is performed by this diagnostic.
+    try { res.json(await inspectPaymentAccount()); } catch(error) { failure(res,error); }
   });
   app.put(base+"/settings", requireRole(["admin"]), async (req,res) => {
     try {
