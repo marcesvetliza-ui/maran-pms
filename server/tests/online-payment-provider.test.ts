@@ -66,4 +66,25 @@ describe("Mercado Pago test boundary",()=>{
   const transport=vi.fn().mockResolvedValue(Response.json({id:123,site_id:"MLB",tags:["test_user"]}));
   await expect(new MercadoPagoTestClient("TEST-synthetic",transport).inspectTestAccount()).rejects.toThrow("Argentina");
  });
+ it("accepts production-API test payments only for the original authenticated APP_USR test collector",async()=>{
+  const transport=vi.fn().mockImplementation(async()=>Response.json({id:123,site_id:"MLA",tags:["test_user"]}));
+  const client=new MercadoPagoTestClient("APP_USR-synthetic-test-seller",transport);
+  expect(await client.paymentIsTest(true,"123")).toBe(true);
+  expect(await client.paymentIsTest(true,"999")).toBe(false);
+  expect(await new MercadoPagoTestClient("TEST-synthetic",transport).paymentIsTest(true,"123")).toBe(false);
+  transport.mockImplementation(async()=>Response.json({id:123,site_id:"MLA",tags:[]}));
+  expect(await client.paymentIsTest(true,"123")).toBe(false);
+  expect(transport.mock.calls.every(c=>c[0]==="https://api.mercadopago.com/users/me"&&c[1].method==="GET")).toBe(true);
+ });
+ it.each([undefined,null,"true",1])("does not infer the payment mode from missing or malformed evidence: %s",async mode=>{
+  const transport=vi.fn();
+  expect(await new MercadoPagoTestClient("APP_USR-synthetic",transport).paymentIsTest(mode,"123")).toBe(false);
+  expect(transport).not.toHaveBeenCalled();
+ });
+ it("retains the explicit sandbox contract and retries an unavailable account verification",async()=>{
+  const transport=vi.fn().mockRejectedValue(new Error("provider unavailable"));
+  const client=new MercadoPagoTestClient("APP_USR-synthetic-test",transport);
+  expect(await client.paymentIsTest(false,"123")).toBe(true);expect(transport).not.toHaveBeenCalled();
+  await expect(client.paymentIsTest(true,"123")).rejects.toMatchObject({status:503});
+ });
 });
