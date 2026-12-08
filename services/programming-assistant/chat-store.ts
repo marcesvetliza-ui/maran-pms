@@ -59,6 +59,8 @@ export class ChatStore {
       CREATE TABLE IF NOT EXISTS support_budget_changes(request_id uuid PRIMARY KEY,actor text NOT NULL,daily_micros bigint NOT NULL,reason text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE IF NOT EXISTS support_usage_reconciliations(request_id uuid PRIMARY KEY,call_id uuid NOT NULL REFERENCES support_provider_calls(id),actor text NOT NULL,actual_micros bigint NOT NULL,evidence text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE IF NOT EXISTS support_alerts(id uuid PRIMARY KEY,event_key text UNIQUE NOT NULL,kind text NOT NULL,title text NOT NULL,body text NOT NULL,case_id uuid REFERENCES support_cases(id),candidate_id uuid,delivery text NOT NULL DEFAULT 'pending',attempts integer NOT NULL DEFAULT 0,next_attempt_at timestamptz NOT NULL DEFAULT now(),lease_until timestamptz,created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE IF NOT EXISTS support_notification_target(id boolean PRIMARY KEY DEFAULT true CHECK(id),target_hash text NOT NULL,active_from timestamptz NOT NULL DEFAULT clock_timestamp());
+      ALTER TABLE support_alerts ADD COLUMN IF NOT EXISTS mail_payload jsonb;
       CREATE TABLE IF NOT EXISTS support_chat_images(id uuid PRIMARY KEY,case_id uuid NOT NULL REFERENCES support_cases(id),owner text NOT NULL,name text NOT NULL,data_url text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
       CREATE INDEX IF NOT EXISTS support_runs_daily_kind ON support_runs(kind,created_at);
       ALTER TABLE support_runs ADD COLUMN IF NOT EXISTS payload_digest text;

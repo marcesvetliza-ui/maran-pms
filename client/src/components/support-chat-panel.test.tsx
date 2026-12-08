@@ -253,6 +253,7 @@ it("opens an email deep link and keeps another user’s conversation read-only",
 });
 it("shows delivery failures and lets an administrator test the configured notification channel", async () => {
   state.usage.notificationConfigured = true;
+  state.usage.notificationRecipient = 'owner@example.test';
   state.alerts = [
     {
       id: "alert-one",
@@ -278,6 +279,7 @@ it("shows delivery failures and lets an administrator test the configured notifi
     />,
   );
   expect(screen.getByText(/falló el envío/)).toBeInTheDocument();
+  expect(screen.getByText('Destino de los avisos: owner@example.test.')).toBeInTheDocument();
   await user.click(
     screen.getByRole("button", { name: "Enviar aviso de prueba" }),
   );
@@ -287,6 +289,20 @@ it("shows delivery failures and lets an administrator test the configured notifi
   expect(
     screen.getByText("Administrar el presupuesto diario"),
   ).toBeInTheDocument();
+});
+it('shows the owner handoff and retained inbox alerts without claiming an email was delivered', async () => {
+  const current = {...ticket(), humanReviewReason: 'technical_follow_up'};
+  state.usage.notificationConfigured = false;
+  state.alerts = [{id: 'review-one', kind: 'owner_review', title: 'Caso pendiente de revisión', text: 'Causa sin confirmar.', caseId: current.id,
+    createdAt: current.createdAt, delivery: 'retained', attempts: 0}];
+  const user = userEvent.setup();
+  render(<SupportChatPanel config={{...config, canViewAll: true, canReview: true}} ready cases={[current]} casesError={false}/>);
+  await user.click(screen.getByRole('button', {name: /Problema de una reserva/}));
+  expect(screen.getByText(/Este caso requiere revisión de Xenia/)).toBeInTheDocument();
+  expect(screen.getByText(/anterior a la activación del correo/)).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Enviar aviso de prueba'})).toBeDisabled();
+  expect(screen.queryByText(/aceptado por el proveedor/)).not.toBeInTheDocument();
+  expect(state.request).not.toHaveBeenCalled();
 });
 it("prevents another send while a response is being prepared and shows the new controls only to reviewers", () => {
   const current = { ...ticket(), status: "investigating" };

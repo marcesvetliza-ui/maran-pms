@@ -19,7 +19,8 @@ import {
   meteredResponses,
   type MeteredProvider,
 } from "./metered-responses";
-import { chatNotifications } from "./chat-notifications";
+import { chatNotifications, prepareOwnerNotificationTarget } from "./chat-notifications";
+import { recordOwnerReview } from './owner-review';
 import type { NotificationConfig } from "./notify";
 import { converse } from "./chat-conversation";
 import { CodeSource } from "./source";
@@ -69,10 +70,13 @@ export async function registerSupportChat(
 ) {
   const store = new ChatStore(pool, Math.min(config.investigationLimit, config.runtime?.investigationLimit ?? config.investigationLimit), 20, config.runtime?.pricing, config.runtime?.dailyCapMicros);
   await store.initialize();
+  const ownerReview = !!config.runtime?.ownerReview;
+  const notificationTarget = ownerReview ? await prepareOwnerNotificationTarget(store, config.notification) : undefined;
   const deliver = chatNotifications(
     store,
     config.notification,
     config.sendNotification,
+    notificationTarget,
   );
   const safe =
     (handler: (req: Request, res: Response) => Promise<unknown>) =>
@@ -95,6 +99,8 @@ export async function registerSupportChat(
         notificationConfigured: reviewer(req)
           ? !!config.notification
           : undefined,
+        notificationRecipient: reviewer(req) ? config.notification?.to : undefined,
+        ownerReviewEnabled: ownerReview,
       }),
     ),
   );
@@ -460,9 +466,12 @@ export async function registerSupportChat(
         );
         if (stale.rowCount)
           await store.budgetNotice(db, "paused", "unreconciled");
-        await db.query(
-          `UPDATE support_cases SET data=(data-'queuedTask')||'{"status":"failed","lastError":"La respuesta se interrumpió. Tu consulta quedó guardada; podés continuar en el chat."}'::jsonb WHERE data->>'queuedTask'='chat' AND data->>'status'='investigating' AND (data->>'updatedAt')::timestamptz<now()-interval '7 minutes'`,
+        const interrupted = await db.query(
+          `UPDATE support_cases SET data=(data-'queuedTask')||$1::jsonb WHERE data->>'queuedTask'='chat' AND data->>'status'='investigating' AND (data->>'updatedAt')::timestamptz<now()-interval '7 minutes' RETURNING data`,
+          [JSON.stringify({status: 'failed', lastError: 'La respuesta se interrumpió. Tu consulta quedó guardada; podés continuar en el chat.', ...(ownerReview ? {humanReviewReason: 'assistant_failed'} : {})})],
         );
+        if (ownerReview) for (const row of interrupted.rows)
+          await recordOwnerReview(db, row.data, config.runtime!.installationId);
         const row = await db.query(
           "SELECT data FROM support_cases WHERE data->>'queuedTask'='chat' AND data->>'status'='queued' ORDER BY data->>'updatedAt' FOR UPDATE SKIP LOCKED LIMIT 1",
         );
@@ -479,6 +488,7 @@ export async function registerSupportChat(
       if (!ticket) return;
       let technicalStartedAt: number | undefined;
       try {
+        if (ownerReview) delete ticket.humanReviewReason;
         if (
           !config.apiKey ||
           !config.paidEnabled ||
@@ -522,7 +532,11 @@ export async function registerSupportChat(
               ticket.changeCandidate = prepareReviewedProposal(ticket);
               appendWorkflowEvent(ticket, 'prepared', 'investigator', 'Propuesta lista para revisar. La aprobación permite preparar un cambio; no publica código.');
             }
+            if (ownerReview && result.report.validationStatus === 'complete' && result.requiresHumanReview)
+              ticket.humanReviewReason = ticket.changeCandidate?.status === 'awaiting_review' ? 'code_change' : 'technical_follow_up';
           }
+          if (ownerReview && ticket.changeCandidate?.status === 'awaiting_review') ticket.humanReviewReason = 'code_change';
+          if (ticket.humanReviewReason) answer += '\n\nEl caso quedó en la bandeja de revisión de Xenia. Cualquier cambio lo evalúa y realiza la persona responsable; el asistente no lo aplica.';
         } else {
         const client = meteredResponses(store, config.provider || chatProvider(config.apiKey), ticket.id, ticket.createdBy, config.model);
         const response = await converse(
@@ -653,6 +667,7 @@ export async function registerSupportChat(
           ticket.rejectedReviews = safeRejectedReviews((error as { rejectedReviews?: unknown })?.rejectedReviews);
         }
         ticket.status = "failed";
+        if (ownerReview) ticket.humanReviewReason = 'assistant_failed';
         ticket.lastError =
           error instanceof SupportPaused
             ? error.message
@@ -665,8 +680,12 @@ export async function registerSupportChat(
           "UPDATE support_cases SET data=$2 WHERE id=$1 AND data->>'status'='investigating' AND data->>'queuedRunId'=$3",
           [ticket.id, ticket, ticket.queuedRunId],
         );
+        if (saved.rowCount && ownerReview) {
+          await recordOwnerReview(db, ticket, config.runtime!.installationId);
+        }
         if (
           saved.rowCount &&
+          !ownerReview &&
           ticket.changeCandidate?.status === "awaiting_review"
         ) {
           const summary =
@@ -684,7 +703,7 @@ export async function registerSupportChat(
             ticket.changeCandidate.id,
           );
         }
-        if (saved.rowCount && ticket.status === "failed")
+        if (saved.rowCount && !ownerReview && ticket.status === "failed")
           await store.alert(
             db,
             `help/${ticket.id}/${ticket.queuedRunId}`,

@@ -12,7 +12,9 @@ export interface SupportChatRuntime {
   readonly pricing?: { model: string; input: number; cachedInput: number; output: number; conservative?: boolean };
   readonly dailyCapMicros?: number;
   readonly investigationLimit?: number;
+  /** Owner receives a review request; this never grants mutation tools. */
+  readonly ownerReview?: boolean;
   run(input: {ticket: SupportTicket; images: string[]; store: ChatStore; pool: pg.Pool; source: CodeSource}): Promise<{
-    text: string; clarification?: boolean; report?: SupportDiagnosis;
+    text: string; clarification?: boolean; report?: SupportDiagnosis; requiresHumanReview?: boolean;
   }>;
 }

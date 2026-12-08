@@ -44,6 +44,7 @@ try {
     "server/tests/support-conversational.pg.test.ts",
     "server/tests/support-chat-execution.pg.test.ts",
     "server/tests/support-proposal-chat.pg.test.ts",
+    "server/tests/support-owner-review.pg.test.ts",
     "server/tests/support-approval-foundation.pg.test.ts",
     "server/tests/programming-assistant-service.pg.test.ts",
     "server/tests/programming-assistant-clarification.pg.test.ts",

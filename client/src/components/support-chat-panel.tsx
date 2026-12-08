@@ -127,7 +127,7 @@ export function SupportChatPanel({
   const admin = !!config.canReview && !!config.canViewAll;
   const usageKey = ["/api/programming-support/usage", config.userId];
   const { data: usage, isError: usageError } = useQuery<
-    SupportUsage & { notificationConfigured?: boolean }
+    SupportUsage & { notificationConfigured?: boolean; notificationRecipient?: string; ownerReviewEnabled?: boolean }
   >({
     queryKey: usageKey,
     queryFn: async () => {
@@ -615,6 +615,12 @@ export function SupportChatPanel({
               </p>
             </form>
           )}
+          {ticket?.humanReviewReason && ticket.status !== 'closed' &&
+            (ticket.humanReviewReason !== 'code_change' || ticket.changeCandidate?.status === 'awaiting_review') && (
+            <p role="status" className="mt-4 rounded-lg border p-3 text-sm">
+              Este caso requiere revisión de Xenia. El asistente puede guiarte; cualquier cambio del sistema lo evalúa y realiza la persona responsable.
+            </p>
+          )}
           {ticket && owns && !working && ticket.status !== "closed" && (
             <Button
               className="mt-4"
@@ -640,6 +646,9 @@ export function SupportChatPanel({
               Enviar aviso de prueba
             </Button>
           </div>
+          {usage?.notificationConfigured && usage.notificationRecipient && (
+            <p className="text-sm text-muted-foreground">Destino de los avisos: {usage.notificationRecipient}.</p>
+          )}
           {usage?.notificationConfigured === false && (
             <p
               role="status"
@@ -668,7 +677,8 @@ export function SupportChatPanel({
                       sent: "aceptado por el proveedor",
                       failed: "falló el envío",
                       disabled: "sin configurar",
-                      obsolete: "propuesta desactualizada",
+                      obsolete: "ya no requiere este aviso",
+                      retained: "conservado en la bandeja; anterior a la activación del correo",
                     } as const
                   )[alert.delivery]
                 }

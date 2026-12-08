@@ -50,7 +50,7 @@ export type SupportAlert = {
   text: string;
   caseId: string | null;
   createdAt: string;
-  delivery: "pending" | "sent" | "failed" | "disabled" | "obsolete";
+  delivery: "pending" | "sent" | "failed" | "disabled" | "obsolete" | "retained";
   attempts: number;
 };
 export const supportBudgetChangeSchema = z

@@ -62,6 +62,8 @@ Las respuestas de ayuda pueden usar manuales y contexto; el código se consulta 
 
 Una recomendación `code_change` sólo prepara una propuesta con causa sustentada, evidencia, pruebas propuestas y revisión completa. El circuito existente permite aprobar su preparación, rechazar o pedir ajustes; una observación nueva invalida la aprobación anterior. El agente sólo dispone de herramientas de lectura. No ejecuta cobros, facturas, cambios de permisos, ediciones ni despliegues.
 
+El circuito de [revisión humana y avisos](asistente-revision-humana.md) conserva también las verificaciones técnicas pendientes y los fallos en la bandeja de administración. Los seguimientos de un mismo caso actualizan su aviso sin generar correos repetidos. La entrega real por correo requiere configurar y comprobar un remitente verificado y el destinatario elegido.
+
 ## Historial y cambio de versión
 
 Las conversaciones existentes siguen visibles. Al entrar por primera vez al motor nuevo se conservan mensajes previos de usuario y asistente, marcando las conclusiones antiguas como antecedentes. Los turnos propios del SDK y su registro de lecturas se guardan por instalación, caso y dueño. Si cambia la revisión o el perfil al retomar una sesión nativa, se conserva el caso y se pide abrir uno nuevo para investigar el código actual.
