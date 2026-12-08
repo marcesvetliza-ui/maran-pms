@@ -13,7 +13,7 @@ export type OnlineLink = {
   createdAt: string; receipts: Array<{ id: string; status: string; posting: string; paymentId: string | null; message: string | null }>;
 };
 export const onlineStatusLabels: Record<string, string> = {
-  creating: "Preparando enlace", uncertain: "Consultar resultado", ready: "Pendiente de pago",
+  creating: "Preparando enlace", uncertain: "Consultar resultado", ready: "Enlace listo · Sin pago informado",
   failed: "No se pudo crear", expired: "Vencido", pending: "Pago pendiente", in_process: "Pago en proceso",
   rejected: "Pago rechazado", cancelled: "Pago cancelado", approved: "Pago aprobado", authorized: "Autorizado, pendiente de acreditación",
   refunded: "Pago devuelto", charged_back: "Contracargo", review: "Requiere revisión", posted: "Anticipo registrado",

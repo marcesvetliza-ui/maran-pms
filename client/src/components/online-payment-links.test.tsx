@@ -55,6 +55,21 @@ it("loads and saves masked settings without storing credentials in session stora
  }));
  mount(<OnlinePaymentsSettings/>);const user=userEvent.setup();
  await screen.findByLabelText("URL de notificaciones");await user.type(screen.getByLabelText("Access Token de prueba"),"TEST-synthetic-private-token");await user.type(screen.getByLabelText("Clave de firma de Webhooks"),"synthetic-signing-secret");
- await user.click(screen.getByRole("button",{name:"Verificar y guardar credenciales de prueba"}));await screen.findByText(/Cuenta de pruebas verificada/);
+ await user.click(screen.getByRole("button",{name:"Verificar y guardar credenciales de prueba"}));await screen.findByText(/Credenciales de prueba guardadas/);
  expect(writes).toHaveLength(1);expect(screen.getByLabelText("Access Token de prueba")).toHaveValue("");expect(screen.getByLabelText("Clave de firma de Webhooks")).toHaveValue("");expect(sessionStorage.length).toBe(0);
+});
+it("inspects the saved account without resending secrets or creating a payment link",async()=>{
+ const calls:any[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:any)=>{
+  calls.push({url,method:init?.method??"GET",body:init?.body});
+  if(url.endsWith("/inspect"))return Response.json({collectorId:"12345",siteId:"MLA",testUser:false,credentialKind:"test",checkedAt:new Date().toISOString()});
+  return Response.json({mode:"test",configured:true,collectorId:"12345",webhookUrl:"https://demo.maranpms.com.ar/api/public/online-payments/mercadopago"});
+ }));
+ mount(<OnlinePaymentsSettings/>);
+ await userEvent.click(await screen.findByRole("button",{name:"Revisar cuenta guardada"}));
+ expect(await screen.findByText("Cuenta habitual (sin identificación test_user)")).toBeVisible();
+ expect(screen.getByText(/Esto no confirma que el checkout/)).toBeVisible();
+ expect(calls.filter(c=>c.method!=="GET")).toEqual([{url:"/api/online-payments/settings/inspect",method:"POST",body:undefined}]);
+ expect(screen.getByLabelText("Access Token de prueba")).toHaveValue("");
+ expect(sessionStorage.length).toBe(0);
 });

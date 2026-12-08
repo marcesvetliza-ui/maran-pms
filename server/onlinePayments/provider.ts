@@ -66,11 +66,19 @@ export class MercadoPagoTestClient {
       throw new OnlinePaymentError("No se confirmó la respuesta de Mercado Pago. Consultá el resultado del mismo intento.", 503);
     }
   }
-  async testAccount() {
+  async inspectTestAccount() {
     const user = await this.call("/users/me");
+    const testUser = Array.isArray(user.tags) && user.tags.includes("test_user");
+    const testCredential = this.token.startsWith("TEST-");
     if (!Number.isSafeInteger(user.id) || user.id <= 0 || user.site_id !== "MLA" ||
-      !(this.token.startsWith("TEST-") || Array.isArray(user.tags) && user.tags.includes("test_user")))
+      !(testCredential || testUser))
       throw new OnlinePaymentError("Usá credenciales de prueba o una cuenta vendedora de prueba de Argentina. No se habilitan cobros reales.", 422);
-    return String(user.id);
+    // Return only a bounded account classification, never the token, user
+    // profile, email, or the unfiltered provider response.
+    return { collectorId: String(user.id), siteId: "MLA" as const, testUser,
+      credentialKind: testCredential ? "test" as const : "test_account" as const };
+  }
+  async testAccount() {
+    return (await this.inspectTestAccount()).collectorId;
   }
 }

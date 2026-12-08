@@ -36,4 +36,19 @@ describe("Mercado Pago test boundary",()=>{
   transport.mockResolvedValue(Response.json({id:123,site_id:"MLA",tags:["test_user"]}));
   await expect(new MercadoPagoTestClient("APP_USR-test-seller",transport).testAccount()).resolves.toBe("123");
  });
+ it.each([
+  ["TEST-synthetic-private",[],false,"test"],
+  ["APP_USR-synthetic-private",["test_user"],true,"test_account"],
+ ])("classifies saved credentials without disclosing the provider profile: %s",async(token,tags,testUser,credentialKind)=>{
+  const transport=vi.fn().mockResolvedValue(Response.json({id:123,site_id:"MLA",tags,email:"private@example.invalid",access_token:token}));
+  const result=await new MercadoPagoTestClient(token as string,transport).inspectTestAccount();
+  expect(result).toEqual({collectorId:"123",siteId:"MLA",testUser,credentialKind});
+  expect(JSON.stringify(result)).not.toContain("private");
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(transport.mock.calls[0][1].method).toBe("GET");
+ });
+ it("does not present a non-Argentine account as valid",async()=>{
+  const transport=vi.fn().mockResolvedValue(Response.json({id:123,site_id:"MLB",tags:["test_user"]}));
+  await expect(new MercadoPagoTestClient("TEST-synthetic",transport).inspectTestAccount()).rejects.toThrow("Argentina");
+ });
 });
