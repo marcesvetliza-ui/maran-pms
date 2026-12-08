@@ -145,14 +145,14 @@
           </div>
           <div id="modules" class="module-tags"></div>
           <section id="pms-workspace" class="card" hidden>
-            <span class="eyebrow">PMS DE PRUEBAS · ALOJAMIENTO</span>
+            <span class="eyebrow" id="pms-scope-title">PMS DE PRUEBAS · ALOJAMIENTO</span>
             <h2 id="pms-title"></h2>
-            <p>
+            <p id="pms-scope-description">
               Planning, habitaciones, huéspedes y reservas en una instalación
               independiente. Usá datos ficticios.
             </p>
             <a id="open-pms" class="primary" href="#">Abrir PMS</a>
-            <p class="muted">
+            <p class="muted" id="pms-scope-note">
               Estas reservas se guardan en el PMS. La demostración del panel
               conserva sus propias reservas.
             </p>
@@ -263,12 +263,12 @@
             </div>
           </section>
           <section id="pms-configuration" class="card" hidden>
-            <span class="eyebrow">CONEXIÓN DEL PMS DE PRUEBAS</span>
+            <span class="eyebrow">CONEXIÓN DEL PMS</span>
             <h2 id="pms-configuration-title"></h2>
             <p id="pms-unavailable" hidden></p>
             <form id="pms-form">
               <div class="field">
-                <label for="pms-template">Plantilla de pruebas</label>
+                <label for="pms-template">Tipo de instalación</label>
                 <select id="pms-template" name="template" required>
                   <option value="">Elegí el tipo de PMS</option>
                   <option value="custom">PMS independiente</option>
@@ -276,9 +276,16 @@
                   <option value="brisa">Brisa</option>
                 </select>
                 <small
-                  >Datos ficticios para preparar el PMS de este
-                  establecimiento.</small
+                  >PMS independiente o una plantilla de demostración.</small
                 >
+              </div>
+              <div class="field">
+                <label for="pms-mode">Etapa de la instalación</label>
+                <select id="pms-mode" name="mode">
+                  <option value="qa">Pruebas con datos ficticios</option>
+                  <option value="commercial_setup">Preparación comercial</option>
+                </select>
+                <small id="pms-mode-description">La preparación comercial permite configurar habitaciones y tarifas, sin operaciones ni datos de prueba. Requiere un PMS independiente nuevo.</small>
               </div>
               <div class="field">
                 <label for="pms-origin">Dirección del PMS</label>

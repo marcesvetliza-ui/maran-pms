@@ -33,6 +33,7 @@
     "xenia:pms:test": "node --import tsx --test server/xenia-pms/core.test.ts server/xenia-pms/integration.test.ts",
     "xenia:customers:test": "node --import tsx --test server/xenia-control/customer-management.test.ts server/xenia-control/onboarding.test.ts",
     "xenia:customers:browser": "node --import tsx --test server/xenia-control/customer-browser.test.ts",
+    "xenia:pms:commercial:test": "node --import tsx --test server/xenia-pms/commercial-setup.test.ts",
     "xenia:pms:customer:test": "node --import tsx --test server/xenia-pms/customer.integration.test.ts",
     "xenia:profiles:test": "node --import tsx --test shared/xeniaInstallationProfile.test.ts server/xenia-control/installation-profile.test.ts",
     "xenia:profiles:browser": "node --import tsx --test server/xenia-control/installation-profile-browser.test.ts"

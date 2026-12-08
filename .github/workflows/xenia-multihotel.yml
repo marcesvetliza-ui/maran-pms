@@ -53,7 +53,7 @@ jobs:
           npm run xenia:test:browser
           npm run xenia:profiles:browser
       - name: Compilar la imagen independiente del panel
-        run: docker build -f Dockerfile.xenia-control -t xenia-control:review .
+        run: docker build --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" -f Dockerfile.xenia-control -t xenia-control:review .
       - name: Conservar las capturas de revisión
         if: always()
         uses: actions/upload-artifact@v4

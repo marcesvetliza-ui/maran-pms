@@ -3,6 +3,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import type { XeniaPmsConfig } from "./config";
+import { pmsInstallationMode } from './config';
 import { assertXeniaPmsBinding } from "./binding";
 import {
   xeniaPmsLocalRole,
@@ -66,6 +67,8 @@ async function controlRequest(
       signal: AbortSignal.timeout(5000),
       headers: {
         "Content-Type": "application/json",
+        'X-Xenia-PMS-Mode': pmsInstallationMode(config),
+        'X-Xenia-PMS-Revision': BUILD_REVISION,
         Authorization:
           "Basic " +
           Buffer.from(config.clientId + ":" + config.clientSecret).toString(
@@ -204,12 +207,16 @@ const writePath =
   /^(?:\/api\/guests(?:\/[^/]+)?|\/api\/reservations(?:\/[^/]+(?:\/(?:cancel|restore))?)?|\/api\/rooms(?:\/[^/]+)?|\/api\/room-types(?:\/[^/]+)?|\/api\/rate-plans(?:\/[^/]+)?)$/;
 const nightlyWritePath =
   /^\/api\/reservations\/[^/]+\/nightly-pricing\/(?:preview|apply)$/;
+const preparationWritePath = /^\/api\/(?:rooms|room-types|rate-plans)(?:\/[^/]+)?$/;
 
 export function registerXeniaPmsRuntime(
   app: Express,
   pool: pg.Pool,
   config: XeniaPmsConfig,
 ) {
+  const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
+  if (preparationOnly && (config.template !== 'custom' || config.operationsEnabled))
+    throw Error('La preparación comercial requiere custom sin operaciones.');
   const flowCookie = "xenia-pms-flow-" + config.clientId;
   const cookieOptions = {
     httpOnly: true,
@@ -236,7 +243,8 @@ export function registerXeniaPmsRuntime(
       .then(() =>
         res.json({
           status: "ok",
-          mode: "qa",
+          mode: pmsInstallationMode(config),
+          readyForProduction: false,
           revision: BUILD_REVISION,
           propertyId: config.propertyId,
           clientId: config.clientId,
@@ -249,7 +257,8 @@ export function registerXeniaPmsRuntime(
   });
   app.get("/api/xenia/installation", (_req, res) =>
     res.set("Cache-Control", "no-store").json({
-      mode: "qa",
+      mode: pmsInstallationMode(config),
+      readyForProduction: false,
       propertyId: config.propertyId,
       name: config.propertyName,
       controlOrigin: config.controlOrigin,
@@ -339,7 +348,7 @@ export function registerXeniaPmsRuntime(
         )
         .type("html")
         .send(
-          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Ingresando al PMS</title></head><body><p>Ingresando al establecimiento…</p><script nonce="${nonce}">sessionStorage.setItem("maranTabActive","1");try{const c=new BroadcastChannel("maran-auth");c.postMessage({type:"login"});c.close()}catch{}location.replace("/planning");</script></body></html>`,
+          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Ingresando al PMS</title></head><body><p>Ingresando al establecimiento…</p><script nonce="${nonce}">sessionStorage.setItem("maranTabActive","1");try{const c=new BroadcastChannel("maran-auth");c.postMessage({type:"login"});c.close()}catch{}location.replace("${preparationOnly ? '/rooms' : '/planning'}");</script></body></html>`,
         );
     })().catch((error) => reject(error, res));
   });
@@ -403,6 +412,8 @@ export function registerXeniaPmsRuntime(
         }),
       );
       verifyIdentity(config, checked.identity);
+      if (preparationOnly && !['owner','customer_admin'].includes(checked.identity.role))
+        throw new PmsAccessError(403, 'La preparación del establecimiento requiere su administrador de cliente o la administración de Xenia.');
       if (
         checked.identity.principalId !== current.identity.principalId ||
         checked.identity.role !== current.identity.role ||
@@ -427,6 +438,10 @@ export function registerXeniaPmsRuntime(
             403,
             "Tu acceso a este establecimiento es de consulta.",
           );
+        if (preparationOnly && !preparationWritePath.test(req.path))
+          throw new PmsAccessError(403, 'El establecimiento está en preparación comercial. Por ahora podés configurar habitaciones y tarifas; las operaciones todavía no están habilitadas.');
+        if (preparationOnly && /^\/api\/rooms(?:\/[^/]+)?$/.test(req.path) && req.body?.status !== undefined && req.body.status !== 'available')
+          throw new PmsAccessError(403, 'En esta etapa las habitaciones se configuran libres; los cambios de estado operativo todavía no están habilitados.');
         if (
           !["POST", "PATCH", "DELETE"].includes(req.method) ||
           !(
@@ -475,7 +490,7 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
-        template: "custom", mode: "qa", operationsEnabled: config.operationsEnabled });
+        template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled });
     } catch {
       console.warn("[xenia-pms] Falta confirmar la preparación con Xenia; se reintentará sin modificar datos operativos.");
       setTimeout(() => { void attempt(); }, 15000).unref();

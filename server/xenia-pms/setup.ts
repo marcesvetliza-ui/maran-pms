@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
-import { readXeniaPmsConfig, type XeniaPmsConfig } from "./config";
+import { readXeniaPmsConfig, pmsInstallationMode, type XeniaPmsConfig } from "./config";
 import {
   XENIA_QA_READ_RESOURCES,
   XENIA_QA_WRITE_RESOURCES,
   XENIA_QA_OPERATIONS_RESOURCES,
   XENIA_QA_OPERATE_STAY,
+  XENIA_COMMERCIAL_SETUP_RESOURCES,
 } from "../../shared/xeniaPms";
 import { assertXeniaPmsBinding } from "./binding";
 import { ACCOMMODATION_PERMISSION } from "../../shared/accommodationPermission";
@@ -54,6 +55,9 @@ export const schemaDigest = (schema: string) =>
   createHash("sha256").update(schema).digest("hex");
 
 export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
+  const mode = pmsInstallationMode(config);
+  if (mode === 'commercial_setup' && (config.template !== 'custom' || config.operationsEnabled))
+    throw Error('La preparación comercial requiere custom sin operaciones.');
   if (
     !schema.startsWith("CREATE ") ||
     !schema.includes('CREATE TABLE "reservations"')
@@ -82,6 +86,8 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
         throw new Error(
           "La versión del esquema cambió; prepará una migración explícita antes de actualizar esta base.",
         );
+      // Explicit, additive preparation of old QA databases; their mode remains QA.
+      await connection.query("ALTER TABLE xenia_pms.installation ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'qa' CHECK(mode IN ('qa','commercial_setup'))");
       await seedAccommodationPermission(connection);
       if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
       await seedQaOperations(connection, config);
@@ -97,19 +103,20 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       );
     await connection.query(schema);
     await connection.query(`CREATE SCHEMA xenia_pms;
-      CREATE TABLE xenia_pms.installation(singleton boolean PRIMARY KEY CHECK(singleton),property_id uuid NOT NULL,client_id uuid NOT NULL,template text NOT NULL,schema_digest text NOT NULL,database_instance_id uuid NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE xenia_pms.installation(singleton boolean PRIMARY KEY CHECK(singleton),property_id uuid NOT NULL,client_id uuid NOT NULL,template text NOT NULL,schema_digest text NOT NULL,database_instance_id uuid NOT NULL,mode text NOT NULL CHECK(mode IN ('qa','commercial_setup')),created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE xenia_pms.principal_links(principal_id uuid PRIMARY KEY,user_id varchar UNIQUE NOT NULL REFERENCES public.system_users(id));
       CREATE TABLE xenia_pms.login_requests(state_hash text PRIMARY KEY,flow_hash text NOT NULL,verifier text NOT NULL,expires_at timestamptz NOT NULL);
       CREATE TABLE public.sessions(sid varchar PRIMARY KEY,sess json NOT NULL,expire timestamp(6) NOT NULL);
       CREATE INDEX sessions_expire_idx ON public.sessions(expire);`);
     await connection.query(
-      "INSERT INTO xenia_pms.installation(singleton,property_id,client_id,template,schema_digest,database_instance_id) VALUES(true,$1,$2,$3,$4,$5)",
+      "INSERT INTO xenia_pms.installation(singleton,property_id,client_id,template,schema_digest,database_instance_id,mode) VALUES(true,$1,$2,$3,$4,$5,$6)",
       [
         config.propertyId,
         config.clientId,
         config.template,
         schemaDigest(schema),
         randomUUID(),
+        mode,
       ],
     );
     if (config.template !== "custom") {
@@ -147,17 +154,18 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
     }
     for (const [key, value] of Object.entries({
       hotel_name: config.propertyName,
-      hotel_email: "pruebas@xenia.invalid",
+      hotel_email: mode === 'qa' ? "pruebas@xenia.invalid" : '',
       hotel_phone: "",
-      hotel_address: "Instalación ficticia",
-      xenia_qa_mode: "true",
+      hotel_address: mode === 'qa' ? "Instalación ficticia" : '',
+      xenia_qa_mode: mode === 'qa' ? "true" : 'false',
+      xenia_installation_mode: mode,
     }))
       await connection.query(
-        "INSERT INTO system_settings(id,key,value,category,updated_at,updated_by) VALUES($1,$2,$3,'general',now(),'xenia-qa-setup')",
-        ["xenia-qa-" + key, key, value],
+        "INSERT INTO system_settings(id,key,value,category,updated_at,updated_by) VALUES($1,$2,$3,'general',now(),$4)",
+        ["xenia-" + mode + '-' + key, key, value, 'xenia-' + mode + '-setup'],
       );
     for (const role of ["admin", "manager", "reception", "xenia_viewer"])
-      for (const resource of role === "xenia_viewer"
+      for (const resource of mode === 'commercial_setup' ? (role === 'admin' ? XENIA_COMMERCIAL_SETUP_RESOURCES : []) : role === "xenia_viewer"
         ? XENIA_QA_READ_RESOURCES
         : XENIA_QA_WRITE_RESOURCES)
         await connection.query(
@@ -168,8 +176,8 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
     if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
     await seedQaOperations(connection, config);
     await connection.query(
-      "INSERT INTO bed_types(id,code,name,is_active,display_order) VALUES('xenia-qa-bed','matrimonial',$1,true,1)",
-      [config.template === "custom" ? "Matrimonial" : "Matrimonial de prueba"],
+      "INSERT INTO bed_types(id,code,name,is_active,display_order) VALUES($1,'matrimonial',$2,true,1)",
+      [mode === 'qa' ? 'xenia-qa-bed' : 'xenia-standard-bed', config.template === "custom" ? "Matrimonial" : "Matrimonial de prueba"],
     );
     await connection.query("COMMIT");
     return { alreadyInitialized: false };
@@ -189,13 +197,13 @@ if (
   const config = readXeniaPmsConfig();
   if (!config)
     throw new Error(
-      "Esta preparación requiere XENIA_PMS_MODE=qa y la ficha completa de su instalación.",
+      "Esta preparación requiere XENIA_PMS_MODE y la ficha completa de su instalación.",
     );
   const schema = await readFile(resolve("dist/xenia-pms/schema.sql"), "utf8");
   const result = await setupXeniaPms(config, schema);
   console.log(
     result.alreadyInitialized
-      ? "PMS de pruebas ya preparado; se conservaron sus cuentas y datos."
-      : "PMS de pruebas preparado con datos ficticios y una base exclusiva.",
+      ? "PMS ya preparado; se conservaron su modo, sus cuentas y datos."
+      : pmsInstallationMode(config) === 'commercial_setup' ? 'Preparación comercial creada en una base exclusiva, sin operaciones ni datos de prueba.' : "PMS de pruebas preparado con datos ficticios y una base exclusiva.",
   );
 }

@@ -86,7 +86,7 @@ import { useAuth } from "@/App";
 import type { RoomWithType, RoomType, InsertRoom, RoomStatus, BedConfig, ChargeType } from "@shared/schema";
 import { useBedCatalog } from "@/hooks/use-bed-catalog";
 import { RoomTypeFormDialog } from "@/components/room-type-form-dialog";
-import { isXeniaPmsQa } from "@/components/xenia-pms-context";
+import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
 
 // Roles que pueden crear/editar habitaciones y gestionar cargos
 // Etapa 3 del ABM de usuarios: mismo array de roles de antes, ahora vía
@@ -172,6 +172,7 @@ function RoomDropdownMenu({
   onToggleActive,
   canManage,
   canCorrectStatus,
+  configurationOnly = false,
 }: {
   room: RoomWithType;
   onEdit: () => void;
@@ -180,6 +181,7 @@ function RoomDropdownMenu({
   onToggleActive: () => void;
   canManage: boolean;
   canCorrectStatus: boolean;
+  configurationOnly?: boolean;
 }) {
   return (
     <DropdownMenu>
@@ -196,7 +198,7 @@ function RoomDropdownMenu({
           </DropdownMenuItem>
         )}
         {canManage && <DropdownMenuSeparator />}
-        {room.isActive !== false && canCorrectStatus && (
+        {!configurationOnly && room.isActive !== false && canCorrectStatus && (
           <>
             <DropdownMenuItem onClick={() => onStatus("available")}>
               <CheckCircle className="mr-2 h-4 w-4 text-green-600" />
@@ -225,7 +227,7 @@ function RoomDropdownMenu({
 
           </>
         )}
-        {room.isActive !== false && (
+        {!configurationOnly && room.isActive !== false && (
           <DropdownMenuItem onClick={onMaintenance}>
             <Wrench className="mr-2 h-4 w-4 text-orange-500" />
             Reportar a Mantenimiento
@@ -265,6 +267,7 @@ function RoomFormDialog({
 }) {
   const { toast } = useToast();
   const isEditing = !!room;
+  const {data: installation} = useXeniaInstallation();
   const bedCatalog = useBedCatalog();
   const bedOptions = bedCatalog.options([room?.bedConfig || "", ...(room?.allowedBedConfigs || [])]);
 
@@ -443,7 +446,7 @@ function RoomFormDialog({
               <Label htmlFor="status">Estado</Label>
               <Select
                 value={formData.status}
-                disabled={isEditing}
+                disabled={isEditing || installation?.mode === 'commercial_setup'}
                 onValueChange={(value) => setFormData({ ...formData, status: value as RoomStatus })}
               >
                 <SelectTrigger data-testid="select-status">
@@ -901,10 +904,12 @@ function OcupadasView() {
 }
 
 export default function RoomsPage() {
+  const {data: installation} = useXeniaInstallation();
+  const preparationOnly = installation?.mode === 'commercial_setup';
   const { toast } = useToast();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("api:rooms:write");
-  const [activeTab, setActiveTab] = useState<"inventario" | "ocupadas">(() => {
+  const [selectedTab, setActiveTab] = useState<"inventario" | "ocupadas">(() => {
     // Leer ?tab=ocupadas desde la URL para que el sidebar "Hab. Ocupadas" abra directo en ese tab
     try {
       const params = new URLSearchParams(window.location.search);
@@ -913,6 +918,7 @@ export default function RoomsPage() {
       return "inventario";
     }
   });
+  const activeTab = preparationOnly ? 'inventario' : selectedTab;
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -1167,7 +1173,7 @@ export default function RoomsPage() {
               <DoorOpen className="mr-1.5 h-3.5 w-3.5" />
               Inventario
             </Button>
-            <Button
+            {!preparationOnly && <Button
               variant={activeTab === "ocupadas" ? "default" : "ghost"}
               size="sm"
               className="h-7 px-3 text-xs"
@@ -1176,7 +1182,7 @@ export default function RoomsPage() {
             >
               <BedDouble className="mr-1.5 h-3.5 w-3.5" />
               Ocupadas
-            </Button>
+            </Button>}
           </div>
           {canManage && activeTab === "inventario" && (
             <>
@@ -1184,10 +1190,10 @@ export default function RoomsPage() {
                 <Plus className="mr-2 h-4 w-4" />
                 Nuevo tipo de habitación
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setChargesSheetOpen(true)} data-testid="button-charge-types">
+              {!preparationOnly && <Button variant="outline" size="sm" onClick={() => setChargesSheetOpen(true)} data-testid="button-charge-types">
                 <ReceiptText className="mr-2 h-4 w-4" />
                 Cargos en habitaciones
-              </Button>
+              </Button>}
               <Button size="sm" onClick={handleNewRoom} data-testid="button-new-room">
                 <Plus className="mr-2 h-4 w-4" />
                 Nueva Habitación
@@ -1370,6 +1376,7 @@ export default function RoomsPage() {
                                   onMaintenance={() => { setMaintenanceTarget(room); setMaintenanceDescription(""); }}
                                   onToggleActive={() => toggleRoomActiveMutation.mutate({ id: room.id, isActive: room.isActive === false })}
                                   canManage={canManage}
+                                  configurationOnly={preparationOnly}
                                   canCorrectStatus={hasPermission("sidebar:/housekeeping") && hasPermission("api:housekeeping:supervisor-view")}
                                 />
                               </div>
@@ -1485,6 +1492,7 @@ export default function RoomsPage() {
                         onMaintenance={() => { setMaintenanceTarget(room); setMaintenanceDescription(""); }}
                         onToggleActive={() => toggleRoomActiveMutation.mutate({ id: room.id, isActive: room.isActive === false })}
                         canManage={canManage}
+                        configurationOnly={preparationOnly}
                                   canCorrectStatus={hasPermission("sidebar:/housekeeping") && hasPermission("api:housekeeping:supervisor-view")}
                       />
                     </TableCell>

@@ -337,6 +337,11 @@ async function selectProperty(property) {
   if (pms && property.status === "active") {
     $("#pms-title").textContent = property.name;
     $("#open-pms").href = new URL("/xenia/start", pms.origin).href;
+    const preparation = pms.mode === 'commercial_setup';
+    $("#pms-scope-title").textContent = preparation ? 'PREPARACIÓN COMERCIAL · ALOJAMIENTO' : 'PMS DE PRUEBAS · ALOJAMIENTO';
+    $("#pms-scope-description").textContent = preparation ? 'Configurá las habitaciones y tarifas del establecimiento en su instalación independiente.' : 'Planning, habitaciones, huéspedes y reservas en una instalación independiente. Usá datos ficticios.';
+    $("#pms-scope-note").textContent = preparation ? 'Reservas, estadías, Caja e integraciones pendientes de habilitación. Esta preparación todavía no permite operar el hotel.' : 'Estas reservas se guardan en el PMS. La demostración del panel conserva sus propias reservas.';
+    $("#open-pms").textContent = preparation ? 'Configurar establecimiento' : 'Abrir PMS';
   }
   $("#pms-configuration").hidden = !state.user?.platformAdmin || !property;
   $("#pms-configuration-title").textContent = property
@@ -362,9 +367,8 @@ async function selectProperty(property) {
         ? "aurora"
         : "");
   $("#pms-template").value = template;
-  $("#pms-origin").placeholder = template === "custom" ? "https://hotel-nuevo.qa.xeniapms.com" : template
-    ? `https://${template}.qa.xeniapms.com`
-    : "https://brisa.qa.xeniapms.com";
+  renderPmsMode(template, pms?.mode || 'qa');
+  $("#pms-mode").disabled = !!pms;
   dirty = false;
   $("#reservation-form").reset();
   $("#reservation-list").replaceChildren();
@@ -818,12 +822,18 @@ function clearPmsCredentials() {
   $("#pms-credentials").hidden = true;
 }
 $("#pms-hide-credentials").addEventListener("click", clearPmsCredentials);
+function renderPmsMode(template, mode) {
+  const independent = template === 'custom';
+  $("#pms-mode").value = independent ? mode : 'qa';
+  $("#pms-mode option[value='commercial_setup']").disabled = !independent;
+  $("#pms-origin").placeholder = independent ? mode === 'commercial_setup' ? 'https://hotel-nuevo.xeniapms.com' : 'https://hotel-nuevo.qa.xeniapms.com' : template ? `https://${template}.qa.xeniapms.com` : 'https://brisa.qa.xeniapms.com';
+}
 $("#pms-template").addEventListener("change", (event) => {
   const template = event.currentTarget.value;
-  $("#pms-origin").placeholder = template === "custom" ? "https://hotel-nuevo.qa.xeniapms.com" : template
-    ? `https://${template}.qa.xeniapms.com`
-    : "https://brisa.qa.xeniapms.com";
+  clearPmsCredentials();
+  renderPmsMode(template, $("#pms-mode").value);
 });
+$("#pms-mode").addEventListener('change', event => { clearPmsCredentials(); renderPmsMode($("#pms-template").value, event.currentTarget.value); });
 $("#pms-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const property = state.selected;
@@ -843,13 +853,13 @@ $("#pms-form").addEventListener("submit", (event) => {
   void submit(event.currentTarget, async (data) => {
     const result = await api(`/admin/properties/${property.id}/pms`, {
       method: "POST",
-      body: { origin: data.get("origin"), template: data.get("template") },
+      body: { origin: data.get("origin"), template: data.get("template"), mode: $("#pms-mode").value },
     });
     await refreshProperties(property.id);
     if (state.selected?.id !== property.id || !state.user?.platformAdmin)
       return;
     $("#pms-connection-sheet").value = [
-      "XENIA_PMS_MODE=qa",
+      "XENIA_PMS_MODE=" + (result.mode || 'qa'),
       "NODE_ENV=production",
       "PORT=5000",
       "RAILWAY_DOCKERFILE_PATH=Dockerfile.xenia-pms",
@@ -859,7 +869,7 @@ $("#pms-form").addEventListener("submit", (event) => {
         ).join(""),
       "XENIA_PMS_TEMPLATE=" + result.template,
       ...(result.template === "custom" ? ["XENIA_PMS_PROPERTY_NAME=" + JSON.stringify(result.propertyName)] : []),
-      "XENIA_PMS_OPERATIONS_ENABLED=true",
+      "XENIA_PMS_OPERATIONS_ENABLED=" + (result.mode === 'commercial_setup' ? 'false' : 'true'),
       "XENIA_CONTROL_ORIGIN=" + window.location.origin,
       "XENIA_PMS_ORIGIN=" + result.origin,
       "XENIA_PMS_PROPERTY_ID=" + result.propertyId,

@@ -1,4 +1,6 @@
+import type { XeniaPmsMode } from '../../shared/xeniaPms';
 export type XeniaPmsConfig = {
+  mode?: XeniaPmsMode;
   databaseUrl: string;
   sessionSecret: string;
   origin: string;
@@ -11,6 +13,7 @@ export type XeniaPmsConfig = {
   production: boolean;
   operationsEnabled: boolean;
 };
+export const pmsInstallationMode = (config: XeniaPmsConfig): XeniaPmsMode => config.mode ?? 'qa';
 
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -41,8 +44,9 @@ export function readXeniaPmsConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): XeniaPmsConfig | undefined {
   if (env.XENIA_PMS_MODE === undefined) return undefined;
-  if (env.XENIA_PMS_MODE !== "qa")
-    throw new Error("XENIA_PMS_MODE: esta entrega sólo admite qa.");
+  if (env.XENIA_PMS_MODE !== "qa" && env.XENIA_PMS_MODE !== 'commercial_setup')
+    throw new Error("XENIA_PMS_MODE: admite qa o commercial_setup; la operación comercial todavía no está habilitada.");
+  const mode = env.XENIA_PMS_MODE;
   const invalid: string[] = [];
   if (env.XENIA_PMS_OPERATIONS_ENABLED !== undefined &&
       !["true", "false"].includes(env.XENIA_PMS_OPERATIONS_ENABLED))
@@ -86,6 +90,10 @@ export function readXeniaPmsConfig(
       "XENIA_PMS_CLIENT_ID: requiere el identificador de instalación.",
     );
   const template = env.XENIA_PMS_TEMPLATE;
+  if (mode === 'commercial_setup' && template !== 'custom')
+    invalid.push('La preparación comercial requiere una instalación independiente custom.');
+  if (mode === 'commercial_setup' && env.XENIA_PMS_OPERATIONS_ENABLED === 'true')
+    invalid.push('La preparación comercial sólo permite configurar habitaciones y tarifas; las operaciones requieren otra entrega validada.');
   if (template !== "aurora" && template !== "brisa" && template !== "custom")
     invalid.push("XENIA_PMS_TEMPLATE: elegí aurora, brisa o custom.");
   const propertyName = env.XENIA_PMS_PROPERTY_NAME?.trim();
@@ -129,6 +137,7 @@ export function readXeniaPmsConfig(
       "Configuración del PMS de pruebas incompleta. " + invalid.join(" "),
     );
   return {
+    mode,
     databaseUrl,
     sessionSecret,
     origin,

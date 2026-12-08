@@ -9,6 +9,7 @@ on:
         fix/xenia-pms-reservation-edit-20261119,
         feat/xenia-pms-operations-qa-20261123,
         feat/xenia-independent-customer-qa-20261123,
+        release/xenia-control,
       ]
     paths:
       - "server/xenia-control/**"
@@ -58,6 +59,7 @@ jobs:
           npm run xenia:customers:test
           npm run xenia:profiles:test
           npm run xenia:pms:test
+          npm run xenia:pms:commercial:test
           npm run xenia:pms:customer:test
           npx vitest run client/src/lib/xenia-qa-operation.test.ts client/src/components/xenia-qa-checkout.test.tsx
           npx vitest run client/src/components/room-type-form-dialog.test.tsx client/src/pages/rooms.test.tsx
@@ -67,8 +69,8 @@ jobs:
           npm run xenia:profiles:browser
       - name: Compilar las imágenes independientes
         run: |
-          docker build -f Dockerfile.xenia-control -t xenia-control:review .
-          docker build -f Dockerfile.xenia-pms -t xenia-pms:review .
+          docker build --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" -f Dockerfile.xenia-control -t xenia-control:review .
+          docker build --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" -f Dockerfile.xenia-pms -t xenia-pms:review .
       - name: Conservar evidencia de pruebas
         if: always()
         uses: actions/upload-artifact@v4
