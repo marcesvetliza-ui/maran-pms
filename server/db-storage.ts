@@ -5,6 +5,7 @@ import { voidReservationPaymentWithLedger } from "./reservationPaymentVoid";
 import { restaurantTablePlacement } from '@shared/restaurant-layout';
 import { lodgingOccupancy } from '@shared/lodgingOccupancy';
 import { guardGroupGuestReplacement, lockGroupAssignmentFinancialWriter } from './groupGuestReplacement';
+import { planLateCheckoutExtension, recordLateCheckoutExtension } from './lateCheckoutExtension';
 import {hospitalityNotificationVisibility,applyHospitalityNotificationStatus,requestHospitalityNotificationRefresh,closeHospitalityBellItem,lockHospitalityNotifications} from './hospitalityNotifications';
 import { normalizeToSpanishPaymentMethod } from "./payment-method";
 import { GROUP_CREDIT_ADVANCE_PERMISSION, parseGroupCreditAdvanceConfirmation, supportsGroupCreditAdvance, groupCreditAdvanceSummary } from "@shared/groupCreditAdvance";
@@ -1341,6 +1342,7 @@ export class DatabaseStorage implements IStorage {
 
   private async updateReservationPricingLocked(id: string, reservation: Partial<InsertReservation>): Promise<Reservation | undefined> {
     return this.withInventoryMutationLock(() => withDatabaseTransaction(async () => {
+      if (["lateCheckOut","lateCheckOutTime","lateCheckOutCharge"].some(key => (reservation as any)[key] !== undefined)) await lockGroupAssignmentFinancialWriter(id);
       await db.execute(sql`SELECT id FROM reservations WHERE id=${id} FOR UPDATE`);
       const existing = await this.getReservation(id);
       if (!existing) return undefined;
@@ -1351,7 +1353,8 @@ export class DatabaseStorage implements IStorage {
       }
       await guardGroupGuestReplacement(existing, reservation.guestId);
       delete (reservation as any).roomHistory;
-      await guardPricingUpdate(existing, reservation);
+      const latePlan = await planLateCheckoutExtension(existing, reservation);
+      await guardPricingUpdate(existing, reservation, !!latePlan);
       if(existing.roomHistory?.length && reservation.checkInDate && reservation.checkInDate!==existing.checkInDate)
         throw Object.assign(new Error("La estadía tiene cambios de habitación. No se puede alterar su ingreso histórico."),{statusCode:409});
       if(existing.roomHistory?.length && reservation.checkOutDate && reservation.checkOutDate<=existing.roomHistory.at(-1)!.to)
@@ -1427,7 +1430,12 @@ export class DatabaseStorage implements IStorage {
           });
         }
       }
-      return this.updateReservationUnlocked(id, safeReservation);
+      const updated = await this.updateReservationUnlocked(id, safeReservation);
+      if (updated && latePlan) await recordLateCheckoutExtension(latePlan, getArgentinaToday(), {
+        createCharge: charge => this.createCharge(charge),
+        addFolioCharge: (amount, description, sourceType, sourceId, actor) => this.addFolioCharge("reservation", id, amount, description, sourceType, sourceId, actor),
+      });
+      return updated;
     }));
   }
 

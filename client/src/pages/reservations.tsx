@@ -2066,7 +2066,7 @@ export function ReservationFormDialog({
                       />
                     </div>
                     <div>
-                      <Label htmlFor="lateCheckOutCharge" className="text-xs">Cargo (vacío = cortesía)</Label>
+                      <Label htmlFor="lateCheckOutCharge" className="text-xs">Importe total del late (vacío = cortesía)</Label>
                       <Input
                         id="lateCheckOutCharge"
                         type="number"
@@ -2077,6 +2077,7 @@ export function ReservationFormDialog({
                         onChange={(e) => setFormData({ ...formData, lateCheckOutCharge: e.target.value })}
                         data-testid="input-late-checkout-charge"
                       />
+                      <p className="text-xs text-muted-foreground">Al ampliar el late, se agrega solo la diferencia con los cargos anteriores.</p>
                     </div>
                   </div>
                 )}

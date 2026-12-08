@@ -718,15 +718,7 @@ export function registerReservationsRoutes(app: Express) {
           category: "otros",
         });
       }
-      if (req.body.lateCheckOut && req.body.lateCheckOutCharge && parseFloat(req.body.lateCheckOutCharge) > 0 && !existing.lateCheckOut) {
-        await storage.createCharge({
-          reservationId: reservation.id,
-          description: `Late Check-out ${req.body.lateCheckOutTime || ""}`.trim(),
-          amount: req.body.lateCheckOutCharge,
-          date: today,
-          category: "otros",
-        });
-      }
+      // Late additions/extensions are recorded atomically by updateReservation.
 
       await audit(req, "update", "reservations",
         `Reserva ${existing.reservationCode} modificada`,
@@ -946,9 +938,12 @@ export function registerReservationsRoutes(app: Express) {
           );
         }
         const recordedSupplements = earlyCharge > 0 || lateCharge > 0
-          ? (await db.execute(sql`SELECT DISTINCT source_type FROM folio_movements
-              WHERE source_type IN ('early_checkin','late_checkout')
-                AND source_id IN (SELECT id FROM charges WHERE reservation_id=${req.params.id})`)).rows.map((r: any) => r.source_type)
+          ? (await db.execute(sql`SELECT DISTINCT CASE WHEN fm.source_type IN ('late_checkout','late_checkout_extension')
+                OR (fm.source_type='charge' AND c.description ~ '^Late Check-out( [0-9]{2}:[0-9]{2}( hs)?)?$')
+              THEN 'late_checkout' ELSE fm.source_type END AS source_type
+              FROM folio_movements fm JOIN charges c ON fm.source_id=c.id
+              WHERE c.reservation_id=${req.params.id} AND (fm.source_type IN ('early_checkin','late_checkout','late_checkout_extension')
+                OR (fm.source_type='charge' AND c.description ~ '^Late Check-out( [0-9]{2}:[0-9]{2}( hs)?)?$'))`)).rows.map((r: any) => r.source_type)
           : [];
         if (earlyCharge > 0 && !recordedSupplements.includes("early_checkin")) {
           await storage.addFolioCharge(

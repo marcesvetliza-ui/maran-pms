@@ -172,7 +172,7 @@ async function inspectManualSource(
   reservationId: string,
   charge: ChargeRow,
   operation: "edit" | "void" = "edit",
-): Promise<{ eligible: boolean; reason?: string; movementId?: string; movementSnapshot?: Record<string, unknown>; supplement?: "early_checkin" | "late_checkout"; legacySupplement?: boolean }> {
+): Promise<{ eligible: boolean; reason?: string; movementId?: string; movementSnapshot?: Record<string, unknown>; supplement?: "early_checkin" | "late_checkout"; legacySupplement?: boolean; lateExtension?: boolean }> {
   const hospitality=await hospitalityChargeFacts(client,charge.id);
   if ((!MANUAL_CHARGE_CATEGORIES.has(charge.category) && !hospitality) || (operation === "edit" && (charge.is_recurring || charge.unit_amount != null) && !hospitality)) {
     return { eligible: false, reason: "El origen del cargo no corresponde a un extra manual editable." };
@@ -186,7 +186,7 @@ async function inspectManualSource(
             fm.source_type, fm.source_id, f.entity_type, f.entity_id
        FROM folio_movements fm
        JOIN folios f ON f.id = fm.folio_id
-      WHERE fm.source_type IN ('charge','early_checkin','late_checkout') AND fm.source_id = $1 AND fm.type = 'charge'
+      WHERE fm.source_type IN ('charge','early_checkin','late_checkout','late_checkout_extension') AND fm.source_id = $1 AND fm.type = 'charge'
       FOR UPDATE OF fm`,
     [charge.id],
   );
@@ -238,7 +238,7 @@ async function inspectManualSource(
 
   const linkedMovementHistory = await client.query(
     `SELECT 1 FROM folio_movements
-      WHERE (source_id = $1 AND NOT (source_type IN ('charge','early_checkin','late_checkout') AND id = $2))
+      WHERE (source_id = $1 AND NOT (source_type IN ('charge','early_checkin','late_checkout','late_checkout_extension') AND id = $2))
          OR voided_movement_id = $3
       LIMIT 1`,
     [charge.id, movement.id, movement.id],
@@ -257,7 +257,7 @@ async function inspectManualSource(
   return {
     eligible: true,
     movementId: movement.id,
-    supplement, legacySupplement,
+    supplement, legacySupplement, lateExtension: movement.source_type === 'late_checkout_extension',
     movementSnapshot: {
       id: movement.id,
       folioId: movement.folio_id,
@@ -457,7 +457,7 @@ async function mutateManualCharge(
         const movementUpdate = await client.query(
           `UPDATE folio_movements
               SET description = $1, amount = $2
-            WHERE id = $3 AND type = 'charge' AND source_type IN ('charge','early_checkin','late_checkout') AND source_id = $4
+            WHERE id = $3 AND type = 'charge' AND source_type IN ('charge','early_checkin','late_checkout','late_checkout_extension') AND source_id = $4
           RETURNING folio_id`,
           [nextDescription, money(nextAmount!), proof.movementId, chargeId],
         );
@@ -467,7 +467,12 @@ async function mutateManualCharge(
         await recalculateFolio(client, movementUpdate.rows[0].folio_id);
         const updatedMovement = await client.query("SELECT * FROM folio_movements WHERE id = $1", [proof.movementId]);
         afterMovement = updatedMovement.rows[0];
-        if (proof.supplement) {
+        if (proof.supplement === 'late_checkout' || proof.lateExtension) {
+          // A late may now consist of its original fee and later additions.
+          // Editing one unbilled component changes the agreement by its delta.
+          await client.query(`UPDATE reservations SET late_check_out_charge=GREATEST(COALESCE(late_check_out_charge,0),$2::numeric)+$1::numeric WHERE id=$3`,
+            [money(nextAmount! - cents(charge.amount)!),charge.amount,reservationId]);
+        } else if (proof.supplement) {
           const column = proof.supplement === 'early_checkin' ? 'early_check_in_charge' : 'late_check_out_charge';
           await client.query(`UPDATE reservations SET ${column}=$1 WHERE id=$2`,[money(nextAmount!),reservationId]);
         }
@@ -488,7 +493,7 @@ async function mutateManualCharge(
         }
         const folio = await client.query(
           `SELECT folio_id FROM folio_movements
-            WHERE id = $1 AND type = 'charge' AND source_type IN ('charge','early_checkin','late_checkout') AND source_id = $2`,
+            WHERE id = $1 AND type = 'charge' AND source_type IN ('charge','early_checkin','late_checkout','late_checkout_extension') AND source_id = $2`,
           [proof.movementId, chargeId],
         );
         if (folio.rows.length !== 1) {
@@ -658,7 +663,7 @@ export function registerManualChargeActionRoutes(app: Express) {
 
 export async function manualChargeHasSourceLedger(chargeId: string): Promise<boolean> {
   const result = await pool.query(
-    "SELECT 1 FROM folio_movements WHERE source_type IN ('charge','early_checkin','late_checkout') AND source_id = $1 LIMIT 1",
+    "SELECT 1 FROM folio_movements WHERE source_type IN ('charge','early_checkin','late_checkout','late_checkout_extension') AND source_id = $1 LIMIT 1",
     [chargeId],
   );
   return Number(result.rowCount) > 0;
