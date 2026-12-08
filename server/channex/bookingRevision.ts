@@ -53,7 +53,8 @@ const roomSchema = z.object({
   days: z.record(day, money), occupancy: z.object({ adults: z.number().int().min(1).max(20), children: z.number().int().min(0).max(20).default(0), infants: z.number().int().min(0).max(20).default(0) }),
 });
 /** Channex can send nightly net rates and an explicit room total including VAT.
- * Reconcile only declared VAT; never guess a percentage or discard a difference. */
+ * The tax's inclusion flag describes the room total, not necessarily `days`.
+ * Reconcile only declared VAT to an exact cent; never infer a tax percentage. */
 function roomPrices(room: z.infer<typeof roomSchema>, dates: string[]) {
   const sourceNetCents = dates.reduce((sum, date) => sum + room.days[date], 0);
   const totalCents = room.amount ?? sourceNetCents;
@@ -61,8 +62,16 @@ function roomPrices(room: z.infer<typeof roomSchema>, dates: string[]) {
   const prices = dates.map(date => ({ date, rateCents: room.days[date], discountCents: 0 }));
   if (sourceVatCents === 0) return { nights: prices, totalCents, sourceNetCents, sourceVatCents };
   const taxes = z.array(z.object({ is_inclusive: z.boolean(), type: z.string(), total_price: money })).safeParse(room.taxes);
-  if (sourceVatCents < 0 || !taxes.success || taxes.data.some(t => !t.is_inclusive && t.type !== 'Value Added Tax (VAT)')
-      || taxes.data.filter(t => !t.is_inclusive).reduce((sum, tax) => sum + tax.total_price, 0) !== sourceVatCents) {
+  if (sourceVatCents < 0 || !taxes.success || taxes.data.some(t => !t.is_inclusive && t.type !== 'Value Added Tax (VAT)')) {
+    return review('ROOM_TAX_TOTAL_REQUIRES_REVIEW');
+  }
+  const exclusiveVatCents = taxes.data.filter(t => !t.is_inclusive).reduce((sum, tax) => sum + tax.total_price, 0);
+  const declaredVatCents = taxes.data.reduce((sum, tax) => sum + tax.total_price, 0);
+  // Keep the existing gross-nightly + exclusive-VAT case. Booking also sends
+  // net nightly rates with VAT included in `amount`; accept that shape only
+  // when every declared tax is VAT and the complete VAT explains the gap.
+  if (sourceVatCents !== exclusiveVatCents &&
+      !(taxes.data.every(t => t.type === 'Value Added Tax (VAT)') && sourceVatCents === declaredVatCents)) {
     return review('ROOM_TAX_TOTAL_REQUIRES_REVIEW');
   }
   const weight = BigInt(sourceNetCents || dates.length);
