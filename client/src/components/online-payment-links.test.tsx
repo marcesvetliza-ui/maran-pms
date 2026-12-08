@@ -22,7 +22,11 @@ it("creates a fixed amount and expiration without recording a payment from the b
  }));
  mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
  const user=userEvent.setup();await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Generar enlace de prueba"}));
- await screen.findByRole("button",{name:"Copiar enlace"});expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({url:"/api/online-payments/links",body:{reservationId:"res-1",amount:"100.00"}});
+ await user.click(await screen.findByRole("button",{name:"Copiar mensaje"}));
+ const shared=await navigator.clipboard.readText();expect(shared).toContain("Maran Suites & Towers te envía el siguiente enlace de pago:");expect(shared).toContain(links[0].checkoutUrl);expect(shared).toContain("[PRUEBA]");
+ expect(await screen.findByRole("button",{name:"Mensaje copiado"})).toBeVisible();
+ expect(screen.getByLabelText("Mensaje listo para compartir")).toHaveAttribute("readonly");
+ expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({url:"/api/online-payments/links",body:{reservationId:"res-1",amount:"100.00"}});
  expect(writes[0].body.id).toMatch(/^[0-9a-f-]{36}$/);expect(sessionStorage.length).toBe(0);
 });
 it("preserves an uncertain request across closing and resends exactly the same identity",async()=>{
@@ -34,7 +38,7 @@ it("preserves an uncertain request across closing and resends exactly the same i
  const user=userEvent.setup();await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Generar enlace de prueba"}));
  await screen.findByRole("alert");expect(screen.getByLabelText("Importe de la seña (ARS)")).toBeDisabled();
  await user.keyboard('{Escape}');await user.click(screen.getByRole("button",{name:/Enlace de pago/}));await user.click(await screen.findByRole("button",{name:"Consultar mismo intento"}));
- await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[1]).toEqual(writes[0]);await screen.findByRole("button",{name:"Copiar enlace"});
+ await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[1]).toEqual(writes[0]);await screen.findByRole("button",{name:"Copiar mensaje"});
 });
 it("keeps the form editable when the server proves no link was created",async()=>{
  vi.stubGlobal("fetch",vi.fn(async(_url:string,init:any)=>init?.method==="POST"?Response.json({error:"Configurá Mercado Pago",notCreated:true},{status:409}):Response.json([])));
@@ -46,7 +50,7 @@ it("shows an approved but unposted payment without offering to charge it again",
  const record={...link({id:"one",reservationId:"res-1",amount:"100.00",expiresAt:new Date().toISOString()}),status:"approved",message:"Pago aprobado; registro pendiente. No vuelvas a cobrar.",receipts:[]};
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json([record])));
  mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
- await userEvent.click(screen.getByRole("button",{name:/Enlace de pago/}));expect(await screen.findByText("Pago aprobado")).toBeVisible();expect(screen.queryByRole("button",{name:"Copiar enlace"})).not.toBeInTheDocument();
+ await userEvent.click(screen.getByRole("button",{name:/Enlace de pago/}));expect(await screen.findByText("Pago aprobado")).toBeVisible();expect(screen.queryByRole("button",{name:"Copiar mensaje"})).not.toBeInTheDocument();expect(screen.queryByLabelText("Mensaje listo para compartir")).not.toBeInTheDocument();
 });
 it("loads and saves masked settings without storing credentials in session storage",async()=>{
  const writes:any[]=[];

@@ -4,6 +4,7 @@ import { Copy, Link2, RefreshCw, ExternalLink } from "lucide-react";
 import { useAuth } from "@/App";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { Label } from "./ui/label";
 import { Badge } from "./ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
@@ -12,6 +13,7 @@ import { formatDisplayDateTime } from "@shared/date-display";
 import { ONLINE_PAYMENT_PERMISSION, onlineLinkInput, onlineStatusLabels, type OnlineLink, type OnlineLinkInput } from "@shared/onlinePayments";
 
 const localInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+const paymentShareMessage = (url: string) => `[PRUEBA] Maran Suites & Towers te envía el siguiente enlace de pago:\n\n${url}\n\nUsá únicamente cuentas y medios de pago de prueba de Mercado Pago.`;
 export function OnlinePaymentLinks({ reservationId, suggestedAmount, onRecorded }: { reservationId: string; suggestedAmount: number; onRecorded: () => void }) {
   const {user,hasPermission}=useAuth();
   const [open,setOpen]=useState(false),[amount,setAmount]=useState(suggestedAmount>0?suggestedAmount.toFixed(2):""),
@@ -74,9 +76,13 @@ export function OnlinePaymentLinks({ reservationId, suggestedAmount, onRecorded 
           <div className="flex flex-wrap items-center justify-between gap-2"><strong>${Number(link.amount).toLocaleString("es-AR",{minimumFractionDigits:2})}</strong><Badge variant={link.status==="review"?"destructive":"secondary"}>{onlineStatusLabels[link.status]??"Consultar estado"}</Badge></div>
           <p className="text-xs text-muted-foreground">Vence: {formatDisplayDateTime(link.expiresAt)}</p>
           {link.message&&<p role="status" className="text-sm">{link.message}</p>}
+          {link.checkoutUrl&&["ready","rejected","cancelled"].includes(link.status)&&<div className="space-y-2">
+            <Label htmlFor={`mp-share-${link.id}`}>Mensaje listo para compartir</Label>
+            <Textarea id={`mp-share-${link.id}`} readOnly rows={6} className="bg-muted/30" value={paymentShareMessage(link.checkoutUrl)} onFocus={event=>event.currentTarget.select()}/>
+          </div>}
           <div className="flex flex-wrap gap-2">
             {link.checkoutUrl&&["ready","rejected","cancelled"].includes(link.status)&&<>
-              <Button variant="outline" size="sm" onClick={async()=>{try{await navigator.clipboard.writeText(link.checkoutUrl!);setCopied(link.id);}catch{setError("No se pudo copiar. Abrí el enlace y copialo desde el navegador.");}}}><Copy className="mr-1 h-4 w-4"/>{copied===link.id?"Enlace copiado":"Copiar enlace"}</Button>
+              <Button variant="outline" size="sm" onClick={async()=>{try{await navigator.clipboard.writeText(paymentShareMessage(link.checkoutUrl!));setCopied(link.id);setError("");}catch{setError("No se pudo copiar automáticamente. Seleccioná el mensaje y copialo manualmente.");}}}><Copy className="mr-1 h-4 w-4"/>{copied===link.id?"Mensaje copiado":"Copiar mensaje"}</Button>
               <Button asChild variant="outline" size="sm"><a href={link.checkoutUrl} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-1 h-4 w-4"/>Abrir prueba</a></Button>
             </>}
             <Button variant="outline" size="sm" disabled={refresh.isPending||create.isPending} onClick={()=>refresh.mutate(link.id)}><RefreshCw className="mr-1 h-4 w-4"/>Consultar pago</Button>
