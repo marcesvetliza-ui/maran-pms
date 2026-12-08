@@ -83,6 +83,38 @@ describe.skipIf(!enabled)('manual OTA inbox assignment with category warning and
   expect(await response.json()).toEqual({code:'ROOM_TAX_TOTAL_REQUIRES_REVIEW',error:'El total de la habitación no coincide con las tarifas y el IVA informado por el canal. Revisá el desglose antes de asignar.'});
   expect(await state(f)).toHaveLength(0);
  });
+ it('retries and assigns Booking net nights with included VAT once, keeping the exact source and original total',async()=>{
+  const f=await fixture(),raw:any=payload(f),end=addDays(arrival,2);
+  raw.attributes.departure_date=end;raw.attributes.amount='224.38';
+  Object.assign(raw.attributes.rooms[0],{amount:'224.38',days:{[arrival]:'92.72',[addDays(arrival,1)]:'92.72'},
+   taxes:[{type:'Value Added Tax (VAT)',is_inclusive:true,total_price:'38.94'}]});
+  await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);
+  await service.persistInboundRevision(pool,f.id,raw);
+  const original=(await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0];
+  // Reproduce a revision put in review by the previous parser, without
+  // modifying its immutable source or creating another channel revision.
+  await pool.query("UPDATE channex_inbound_revisions SET status='review',review_code='ROOM_TAX_TOTAL_REQUIRES_REVIEW' WHERE connection_id=$1",[f.id]);
+  identity=actor;
+  const retry=await fetch(`${base}/api/channex/connections/${f.id}/inbound/retry`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({revisionId:f.rev})});
+  expect(retry.status).toBe(200);
+  await service.applyInboundRevision(f.id,f.rev);
+  expect((await pool.query('SELECT review_code FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0].review_code).toBe('MANUAL_ASSIGNMENT_REQUIRED');
+  expect(await state(f)).toHaveLength(0);
+  const response=await fetch(`${base}/api/channex/connections/${f.id}/inbound/assignment/${f.rev}`);
+  expect(response.status).toBe(200);
+  const preview=await response.json() as InboundAssignmentOptions;
+  expect(preview).toMatchObject({amount:'224.38',settlementTotal:'336570.00',rooms:[{sourceNetAmount:'185.44',sourceVatAmount:'38.94'}]});
+  const {actor:_actor,canOverrideScope:_scope,...body}=request(preview,`${f.type}-0`);
+  expect(await post(f,body)).toMatchObject({status:200,body:{applied:true,replayed:false}});
+  expect(await post(f,body)).toMatchObject({status:200,body:{applied:true,replayed:true}});
+  const rows=await state(f);expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({room_id:`${f.type}-0`,check_out_date:end,total_room_amount:'336570.00',
+   nightly_pricing:[{rateCents:16828500},{rateCents:16828500}]});
+  expect((await pool.query('SELECT source_total,source_currency,settlement_total FROM channex_inbound_settlements WHERE connection_id=$1',[f.id])).rows).toEqual([{source_total:'224.38',source_currency:'USD',settlement_total:'336570.00'}]);
+  expect((await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0]).toEqual(original);
+  expect((await pool.query('SELECT id FROM payments WHERE reservation_id=$1',[rows[0].id])).rows).toHaveLength(0);
+  expect((await pool.query('SELECT id FROM sales_invoices WHERE reserva_id=$1',[rows[0].id])).rows).toHaveLength(0);
+ });
  it('requires advance category and scope confirmations, then preserves channel price, conversion and immutable source',async()=>{
   const f=await fixture();const before=(await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0];
   const options=await manual.getInboundAssignmentOptions(f.id,f.rev,true),body=request(options,`${f.other}-0`);
