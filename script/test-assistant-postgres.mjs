@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
+import pg from 'pg';
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -13,7 +14,7 @@ try {
   }).trim());
 } catch {}
 for (const version of [18, 17, 16, 15, 14]) candidates.push(`/usr/lib/postgresql/${version}/bin`);
-const bin = candidates.find(value => value && ["initdb", "pg_ctl", "createdb"].every(name => existsSync(path.join(value, name))));
+const bin = candidates.find(value => value && ["initdb", "pg_ctl"].every(name => existsSync(path.join(value, name))));
 if (!bin) throw Error("Instalá PostgreSQL local o indicá sus binarios con ASSISTANT_TEST_PG_BIN. No se usa DATABASE_URL.");
 const base = mkdtempSync(path.join(tmpdir(), "assistant-pilot-test-"));
 const data = path.join(base, "data"), socket = path.join(base, "socket");
@@ -27,7 +28,8 @@ try {
   run("pg_ctl", ["-D", data, "-l", path.join(base, "postgres.log"), "-o",
     `-k ${socket} -p 55487 -c listen_addresses='' -c unix_socket_permissions=0700`, "-w", "start"]);
   started = true;
-  run("createdb", ["-h", socket, "-p", "55487", "-U", userInfo().username, "assistant_pilot_test"]);
+  const client = new pg.Client({ host: socket, port: 55487, user: userInfo().username, database: 'postgres' });
+  try { await client.connect(); await client.query('CREATE DATABASE assistant_pilot_test'); } finally { await client.end(); }
   const testEnv = { ...process.env };
   for (const key of Object.keys(testEnv)) {
     if (/^(OPENAI_|AI_INTEGRATIONS_|AFIP_|ARCA_|CHANNEX_|RESEND_|STRIPE_|SUPPORT_|XENIA_)/.test(key) || /RAILWAY.*TOKEN/.test(key)) delete testEnv[key];

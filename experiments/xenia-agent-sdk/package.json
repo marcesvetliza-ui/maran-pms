@@ -1,0 +1,29 @@
+{
+  "name": "xenia-agent-sdk-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test dist/prototype.test.mjs",
+    "start": "node dist/server.mjs"
+  },
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "dependencies": {
+    "@openai/agents": "0.23.1",
+    "openai": "7.71.0",
+    "zod": "4.3.6",
+    "express": "4.21.2",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "typescript": "5.6.3",
+    "@types/express": "4.17.21",
+    "@types/node": "22.19.0",
+    "@types/pg": "8.15.5"
+  }
+}

@@ -178,6 +178,10 @@ export function SupportChatPanel({
     });
   }, [ticket?.id, ticket?.messages?.length, ticket?.workflowEvents?.length, ticket?.feedback?.length, ticket?.status]);
   const working = ticket && ["queued", "investigating"].includes(ticket.status);
+  useEffect(() => {
+    if (ticket && !working)
+      void cache.invalidateQueries({queryKey: ["/api/programming-support/usage"]});
+  }, [ticket?.id, ticket?.updatedAt, ticket?.status, working, cache]);
   const refresh = async () => {
     await Promise.all([
       cache.invalidateQueries({ queryKey: ["/api/programming-support/cases"] }),
@@ -263,11 +267,12 @@ export function SupportChatPanel({
               <span>Disponible: {money(usage.remainingUsd)}</span>
             </div>
             <p className="mt-1 text-muted-foreground">
-              Consumido: {money(usage.spentUsd)}
+              {usage.consumptionIsEstimate ? "Consumo estimado: " : "Consumido: "}{money(usage.spentUsd)}
               {usage.reservedUsd > 0
                 ? ` · En respuestas en curso: ${money(usage.reservedUsd)}`
                 : ""}
             </p>
+            {usage.consumptionIsEstimate && <p className="text-xs text-muted-foreground">El control de gasto usa una estimación conservadora. El cargo definitivo se consulta en OpenAI.</p>}
             <p className="mt-1">
               Tus respuestas solicitadas: {usage.responsesUsed}/
               {usage.responsesLimit} · Investigaciones del hotel:{" "}
@@ -379,6 +384,7 @@ export function SupportChatPanel({
           <h2 className="mb-4 font-semibold">
             {ticket?.title || "¿En qué te podemos ayudar?"}
           </h2>
+          {ticket?.chatRuntime && <p className="mb-3 text-sm text-muted-foreground" role="status">{ticket.chatRuntime.label}</p>}
           {selected && !ticket && (
             <p role="status" className="mb-4 text-sm">
               Cargando el caso, o no está disponible para tu usuario.
@@ -480,6 +486,20 @@ export function SupportChatPanel({
               <SupportExecutionDetails ticket={ticket} />
               <SupportRejectedReviews ticket={ticket} />
             </section>
+          )}
+          {ticket?.chatRuntime?.finishedAt && (
+            <details className="my-4 rounded border p-3 text-sm">
+              <summary className="cursor-pointer">Detalle del agente de prueba</summary>
+              <p className="mt-2">{ticket.chatRuntime.label}</p>
+              <p>Modelo solicitado: {ticket.chatRuntime.requestedModel}. Modelo informado: {ticket.chatRuntime.reportedModels?.join(", ") || "sin informar"}.</p>
+              <p>Solicitudes al modelo: {ticket.chatRuntime.turns} · Herramientas: {ticket.chatRuntime.tools} · Revisiones: {ticket.chatRuntime.reviews}.</p>
+              <p>Tokens registrados: entrada {ticket.chatRuntime.inputTokens} · caché {ticket.chatRuntime.cachedTokens} · salida {ticket.chatRuntime.outputTokens}.</p>
+              <p>Duración: {((ticket.chatRuntime.elapsedMs || 0) / 1000).toLocaleString("es-AR", {maximumFractionDigits: 1})} s · Revisión del código: {ticket.version}.</p>
+              {ticket.chatRuntime.errorCode && <p>Código: {ticket.chatRuntime.errorCode}.</p>}
+              {ticket.chatRuntime.usageIncomplete && <p>Consumo pendiente de confirmar; las reservas se conservan y bloquean nuevas llamadas.</p>}
+              {ticket.chatRuntime.mode === "fixture" && <p>Consumo y modelo informados por un proveedor simulado. No representan llamadas ni gasto real en OpenAI.</p>}
+              <p className="mt-2 text-xs text-muted-foreground">Lectura del registro existente; no inicia otra investigación.</p>
+            </details>
           )}
           {ticket && (
             <div className="my-4">
@@ -680,7 +700,7 @@ export function SupportChatPanel({
                 <Input
                   type="number"
                   min="0.1"
-                  max="10"
+                  max={usage?.maximumDailyUsd ?? 10}
                   step="0.01"
                   value={dailyUsd}
                   onChange={(e) => setDailyUsd(e.target.value)}

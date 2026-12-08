@@ -153,6 +153,14 @@ export type SupportTicket = {
   conversational?: boolean;
   queuedTask?: 'chat';
   queuedRunId?: string;
+  queuedChatRuntime?: string;
+  chatRuntime?: {
+    id: string; label: string; mode?: 'fixture'|'live'; errorCode?: string;
+    turns?: number; tools?: number; reviews?: number;
+    inputTokens?: number; outputTokens?: number; cachedTokens?: number;
+    requestedModel?: string; reportedModels?: string[];
+    finishedAt?: string; elapsedMs?: number; usageIncomplete?: boolean;
+  };
   visualContext?: string;
   investigator?: {engine:'codex';requestedModel:string;effectiveModel:string|null;providerTurns:number;inputTokens:number;cachedInputTokens:number;outputTokens:number};
   execution?: SupportExecution;

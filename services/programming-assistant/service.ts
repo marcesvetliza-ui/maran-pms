@@ -21,6 +21,7 @@ import {
 import { CodeSource } from "./source";
 import { diagnose } from "./diagnose";
 import { notifyReady, type NotificationConfig } from "./notify";
+import type {SupportChatRuntime} from './chat-runtime';
 import {registerSupportChat} from './chat-service';
 import type {MeteredProvider} from './metered-responses';
 
@@ -51,6 +52,8 @@ export async function createService(
     conversational?:boolean;
     chatProvider?:MeteredProvider;
     chatSendNotification?:typeof fetch;
+    chatRuntime?:SupportChatRuntime;
+    chatRuntimeFactory?:(pool:pg.Pool)=>Promise<SupportChatRuntime>;
   },
   investigator = diagnose,
 ) {
@@ -73,6 +76,10 @@ export async function createService(
   // This is a dedicated assistant database. No PMS imports, migrations or data tools.
   await pool.query(`CREATE TABLE IF NOT EXISTS support_cases(id uuid PRIMARY KEY, owner text NOT NULL, request_id uuid NOT NULL, data jsonb NOT NULL, UNIQUE(owner,request_id));
     CREATE TABLE IF NOT EXISTS support_runs(id uuid PRIMARY KEY, owner text NOT NULL, request_id uuid NOT NULL, case_id uuid REFERENCES support_cases(id), kind text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner,request_id));`);
+  try {
+    if (config.chatRuntime && config.chatRuntimeFactory) throw Error('Se configuraron dos motores de chat.');
+    if (config.chatRuntimeFactory) config.chatRuntime = await config.chatRuntimeFactory(pool);
+  } catch (error) { await pool.end(); throw error; }
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: config.conversational?"1mb":"32kb" }));
@@ -86,6 +93,7 @@ export async function createService(
         engine: config.workflowSimulation ? "simulation" : config.engine || "legacy",
         workflowSimulation: !!config.workflowSimulation,
         conversational:!!config.conversational,
+        ...(config.chatRuntime ? { chatRuntime: { id: config.chatRuntime.id, model: config.chatRuntime.model, label: config.chatRuntime.label, dailyCapUsd: (config.chatRuntime.dailyCapMicros || 1000000) / 1000000, investigationsLimit: config.chatRuntime.investigationLimit } } : {}),
         version: config.version,
       });
     } catch {
@@ -101,9 +109,11 @@ export async function createService(
     )
       return res.status(400).json({ error: "Usuario inválido" });
     res.locals.owner = req.headers["x-support-user"];
+    if (config.chatRuntime && req.get('X-Support-Installation') !== config.chatRuntime.installationId)
+      return res.status(403).json({error: 'Instalación no autorizada para este soporte.'});
     next();
   });
-  const chat=config.conversational?await registerSupportChat(app,pool,{version:config.version,sourceRoot:config.sourceRoot,apiKey:config.apiKey,model:config.model,paidEnabled:!!config.codexPaidEnabled&&!config.workflowSimulation,engine:config.engine,transport:config.codexTransport,investigationLimit:dailyLimit,proposalReview:config.proposalReview,notification:config.notification,provider:config.chatProvider,sendNotification:config.chatSendNotification}):undefined;
+  const chat=config.conversational?await registerSupportChat(app,pool,{version:config.version,sourceRoot:config.sourceRoot,apiKey:config.apiKey,model:config.model,paidEnabled:!!config.codexPaidEnabled&&!config.workflowSimulation,engine:config.engine,transport:config.codexTransport,investigationLimit:dailyLimit,proposalReview:config.proposalReview,notification:config.notification,provider:config.chatProvider,sendNotification:config.chatSendNotification,runtime:config.chatRuntime}):undefined;
   app.get("/cases", async (_req, res) => {
     try {
       const rows = await pool.query(

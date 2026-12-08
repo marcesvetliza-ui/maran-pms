@@ -26,7 +26,7 @@ on:
 jobs:
   pilot:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       TZ: UTC
       NPM_CONFIG_UPDATE_NOTIFIER: "false"
@@ -38,18 +38,38 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm ci --prefix services/programming-assistant --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant/agent --ignore-scripts --no-audit --no-fund
       - name: Preparar PostgreSQL sintético local
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql
       - run: npm run check
       - run: npx tsc --noEmit --pretty false -p services/programming-assistant/tsconfig.json
+      - run: npx tsc --noEmit --pretty false -p services/programming-assistant/agent/tsconfig.json
       - run: npm run test:assistant
       - run: npx vitest run --config vitest.server.config.ts server/tests/support-change-workflow.test.ts server/tests/support-responses-transport.test.ts server/tests/codex-investigator.test.ts server/tests/programming-support-gateway.test.ts
       - run: npx vitest run client/src/pages/programming-support.test.tsx client/src/components/support-change-review.test.tsx client/src/components/support-chat-panel.test.tsx client/src/components/support-execution-details.test.tsx
       - run: npm run test:assistant:postgres
+      - name: Probar SDK oficial, límites persistentes y continuidad con proveedor simulado
+        run: |
+          git fetch --no-tags origin 6563a3d93dede3594a4cc9c68d9a32eb6c90213f
+          git worktree add --detach --no-checkout /tmp/xenia-sdk-reference 6563a3d93dede3594a4cc9c68d9a32eb6c90213f
+          git -C /tmp/xenia-sdk-reference sparse-checkout set --no-cone '/*' '!/attached_assets/'
+          git -C /tmp/xenia-sdk-reference read-tree -mu HEAD
+          node script/build-support-sdk-test.mjs
+          XENIA_AGENT_SOURCE_ROOT=/tmp/xenia-sdk-reference node experiments/xenia-agent-sdk/run-isolated.mjs demo
       - run: npm run build
-      - run: npx esbuild services/programming-assistant/index.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/xenia-assistant.mjs
+      - run: node services/programming-assistant/build.mjs
+      - name: Verificar imagen del servicio con el SDK incluido
+        run: docker build -f services/programming-assistant/Dockerfile -t xenia-assistant-sdk-check .
+      - name: Comprobar carga del servicio sin red ni credenciales
+        run: |
+          set +e
+          docker run --rm --network none xenia-assistant-sdk-check > /tmp/xenia-sdk-boot.log 2>&1
+          boot_status=$?
+          set -e
+          test "$boot_status" -ne 0
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; const log=readFileSync("/tmp/xenia-sdk-boot.log","utf8"); if(!log.includes("Configurar una base propia en ASSISTANT_DATABASE_URL.")) { console.error(log); process.exit(1); } console.log("El servicio carga con el SDK y exige su base propia; no hubo red ni credenciales.");'
       - name: Compilar los ejecutores aislados de evaluación
         run: |
           npx esbuild services/programming-assistant/evaluation-models-entry.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/support-evaluation/evaluation.mjs

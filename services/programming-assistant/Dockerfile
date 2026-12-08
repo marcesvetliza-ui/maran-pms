@@ -3,8 +3,9 @@ WORKDIR /app
 COPY services/programming-assistant/package.json services/programming-assistant/package-lock.json ./
 RUN npm ci
 COPY services/programming-assistant ./services/programming-assistant
+RUN npm ci --prefix services/programming-assistant/agent --ignore-scripts
 COPY shared ./shared
-RUN npx esbuild services/programming-assistant/index.ts --bundle --platform=node --format=esm --packages=external --outfile=assistant.mjs
+RUN node services/programming-assistant/build.mjs
 RUN npm prune --omit=dev
 
 FROM node:22-bookworm-slim
