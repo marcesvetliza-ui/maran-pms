@@ -6,7 +6,7 @@ import { storage } from "../db-storage";
 import { initAppEnv, resetAppEnvForTests } from "../app-env";
 import { setRolePermissionsCacheForTests } from "../permissions";
 import { ONLINE_PAYMENT_PERMISSION } from "@shared/onlinePayments";
-import { MercadoPagoTestClient, OnlinePaymentError } from "../onlinePayments/provider";
+import { encryptPaymentSecret, MercadoPagoTestClient, OnlinePaymentError } from "../onlinePayments/provider";
 import { ensureOnlinePaymentsSchema } from "../onlinePayments/schema";
 import * as service from "../onlinePayments/service";
 import { registerOnlinePaymentWebhook, registerOnlinePayments } from "../onlinePayments/routes";
@@ -17,7 +17,7 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
  const ids:string[]=[],configs:string[]=[];
  const actor="mp-test-"+randomUUID(),shift="mp-shift-"+randomUUID(),signatureSecret="synthetic-webhook-secret-never-live";
  const preferences=new Map<string,any>(),payments=new Map<string,any>(),orders=new Map<string,any>();
- let createCalls=0,lost=false;
+ let createCalls=0,lost=false,testUser=true,loseVerification=false;
  const request=(path:string,method="GET",body?:unknown,headers:Record<string,string>={})=>fetch(endpoint+path,{method,headers:{"Content-Type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body)});
  const count=async()=>Number((await pool.query("SELECT count(*) FROM payments WHERE reservation_id=ANY($1::varchar[])",[ids])).rows[0].count);
  async function fixture(){
@@ -37,10 +37,10 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   initAppEnv({APP_ENV:"test",NODE_ENV:"test"});vi.stubEnv("ONLINE_PAYMENTS_ENCRYPTION_KEY","synthetic-master-".repeat(5));
   await ensureOnlinePaymentsSchema();
   vi.spyOn(MercadoPagoTestClient.prototype,"call").mockImplementation(async function(path,method="GET",body?:any){
-   if(path==="/users/me")return {id:12345,site_id:"MLA",tags:["test_user"]};
+   if(path==="/users/me")return {id:12345,site_id:"MLA",tags:testUser?["test_user"]:[]};
    if(path==="/checkout/preferences"&&method==="POST"){
-    createCalls++;const p={...body,id:"test-pref-"+body.external_reference,collector_id:12345,sandbox_init_point:"https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=test-pref-"+body.external_reference};preferences.set(body.external_reference,p);
-    if(lost){lost=false;throw new OnlinePaymentError("Respuesta perdida",503);}return p;
+    createCalls++;const p={...body,id:"test-pref-"+body.external_reference,collector_id:12345,init_point:"https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=test-pref-"+body.external_reference,sandbox_init_point:"https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=test-pref-"+body.external_reference};preferences.set(body.external_reference,p);
+    if(lost){lost=false;throw new OnlinePaymentError("Respuesta perdida",503);}if(loseVerification){loseVerification=false;testUser=false;}return p;
    }
    const q=new URL("https://local"+path);
    if(q.pathname==="/checkout/preferences/search"){const p=preferences.get(q.searchParams.get("external_reference")!);return {elements:p?[{id:p.id}]:[],total:p?1:0};}
@@ -50,7 +50,7 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
    if(q.pathname.startsWith("/merchant_orders/"))return orders.get(q.pathname.split("/").pop()!);
    throw Error("Unexpected provider path "+path);
   });
-  await service.configurePayments("TEST-synthetic-credentials-only",signatureSecret,actor);
+  await service.configurePayments("APP_USR-synthetic-credentials-only",signatureSecret,actor);
   configId=(await pool.query("SELECT id FROM online_payment_configs WHERE enabled")).rows[0].id;configs.push(configId);
   await pool.query("INSERT INTO cash_shifts(id,area,shift_number,opened_at,status)VALUES($1,'reception',987654,now(),'open')",[shift]);
   setRolePermissionsCacheForTests([{role:"admin",resourceKey:ONLINE_PAYMENT_PERMISSION}]);
@@ -77,12 +77,53 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
  it("creates one preference for repeated clicks and conserves the immutable amount",async()=>{
   const f=await fixture(),before=createCalls;
   const [a,b]=await Promise.all([service.createPaymentLink(f.input,actor),service.createPaymentLink(f.input,actor)]);
-  expect(a.id).toBe(b.id);expect(createCalls).toBe(before);expect(a.checkoutUrl).toContain("sandbox.mercadopago.com.ar");
+  expect(a.id).toBe(b.id);expect(createCalls).toBe(before);expect(a.checkoutUrl).toContain("https://www.mercadopago.com.ar/");
   await expect(service.createPaymentLink({...f.input,amount:"999"},actor)).rejects.toThrow("otros datos");
+ });
+ it("repairs a legacy URL by reading the same preference without creating another or posting money",async()=>{
+  const f=await fixture(),pref=preferences.get(f.link.id),beforeCreate=createCalls,beforePayments=await count();
+  await pool.query("UPDATE online_payment_links SET checkout_url=$2 WHERE id=$1",[f.link.id,pref.sandbox_init_point]);
+  expect((await service.readPaymentLinks(f.input.reservationId))[0].checkoutUrl).toBeNull();
+  const refreshed=await service.refreshPaymentLink(f.link.id);
+  expect(refreshed.checkoutUrl).toBe(pref.init_point);expect(createCalls).toBe(beforeCreate);expect(await count()).toBe(beforePayments);
+  expect((await pool.query("SELECT preference_id FROM online_payment_links WHERE id=$1",[f.link.id])).rows[0].preference_id).toBe(pref.id);
+ });
+ it("keeps old TEST-account payment lookup available but refuses to create another preference with it",async()=>{
+  const f=await fixture(),pref=preferences.get(f.link.id),beforeCreate=createCalls,beforePayments=await count();
+  const original=(await pool.query("SELECT token_encrypted FROM online_payment_configs WHERE id=$1",[configId])).rows[0].token_encrypted;
+  try {
+   await pool.query("UPDATE online_payment_links SET checkout_url=$2 WHERE id=$1",[f.link.id,pref.sandbox_init_point]);
+   await pool.query("UPDATE online_payment_configs SET token_encrypted=$2 WHERE id=$1",[configId,encryptPaymentSecret("TEST-legacy-synthetic",`${configId}:token`)]);testUser=false;
+   const refreshed=await service.refreshPaymentLink(f.link.id);expect(refreshed.checkoutUrl).toBeNull();expect(refreshed.message).toContain("Checkout Pro");
+   await expect(service.configurePayments("TEST-invalid-for-checkout-pro",signatureSecret,actor)).rejects.toThrow("Checkout Pro");
+   expect((await pool.query("SELECT id FROM online_payment_configs WHERE enabled")).rows[0].id).toBe(configId);
+   await expect(service.createPaymentLink({...f.input,id:randomUUID()},actor)).rejects.toMatchObject({notCreated:true});
+   expect(createCalls).toBe(beforeCreate);expect(await count()).toBe(beforePayments);
+  } finally {testUser=true;await pool.query("UPDATE online_payment_configs SET token_encrypted=$2 WHERE id=$1",[configId,original]);}
  });
  it("recovers an uncertain creation without a second POST to the provider",async()=>{
   lost=true;const before=createCalls,f=await fixture();expect(f.link.status).toBe("uncertain");
   const recovered=await service.createPaymentLink(f.input,actor);expect(recovered.status).toBe("ready");expect(createCalls-before).toBe(1);
+ });
+ it("recovers an unpaid uncertain attempt through payment lookup using GET of the same preference",async()=>{
+  lost=true;const before=createCalls,f=await fixture();expect(f.link.status).toBe("uncertain");
+  const recovered=await service.refreshPaymentLink(f.link.id);expect(recovered.status).toBe("ready");expect(recovered.checkoutUrl).toBe(preferences.get(f.link.id).init_point);expect(createCalls-before).toBe(1);
+ });
+ it("recovers an already approved old TEST-account payment without reopening checkout or posting it twice",async()=>{
+  const f=await fixture(),pid=payment(f.link),beforeCreate=createCalls,beforePayments=await count();
+  const original=(await pool.query("SELECT token_encrypted FROM online_payment_configs WHERE id=$1",[configId])).rows[0].token_encrypted;
+  try {
+   await pool.query("UPDATE online_payment_links SET preference_id=NULL,checkout_url=NULL,status='uncertain' WHERE id=$1",[f.link.id]);
+   await pool.query("UPDATE online_payment_configs SET token_encrypted=$2 WHERE id=$1",[configId,encryptPaymentSecret("TEST-legacy-synthetic",`${configId}:token`)]);testUser=false;
+   const recovered=await service.refreshPaymentLink(f.link.id);expect(recovered.status).toBe("posted");expect(recovered.checkoutUrl).toBeNull();
+   await service.refreshPaymentLink(f.link.id);expect(await count()).toBe(beforePayments+1);expect(createCalls).toBe(beforeCreate);
+   expect((await pool.query("SELECT provider_payment_id FROM online_payment_receipts WHERE link_id=$1",[f.link.id])).rows[0].provider_payment_id).toBe(pid);
+  } finally {testUser=true;await pool.query("UPDATE online_payment_configs SET token_encrypted=$2 WHERE id=$1",[configId,original]);}
+ });
+ it("does not treat a failed account recheck after creation as proof that no preference was created",async()=>{
+  const before=createCalls;loseVerification=true;let f;
+  try {f=await fixture();expect(f.link.status).toBe("uncertain");} finally {testUser=true;loseVerification=false;}
+  const recovered=await service.createPaymentLink(f!.input,actor);expect(recovered.status).toBe("ready");expect(createCalls-before).toBe(1);
  });
  it("claims a new concurrent request once and can recover a lost preference from its paid order",async()=>{
   const f=await fixture(),input={...f.input,id:randomUUID()},before=createCalls;
@@ -153,10 +194,10 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   await service.consumePaymentNotification();expect(await count()).toBe(before);
  });
  it("does not expose credentials, requires permissions, and disables the entire entry point on Maran production",async()=>{
-  const settings=await(await request('/api/online-payments/settings')).json();expect(JSON.stringify(settings)).not.toContain('TEST-synthetic');
+  const settings=await(await request('/api/online-payments/settings')).json();expect(JSON.stringify(settings)).not.toContain('APP_USR-synthetic');
   const beforeCreate=createCalls,beforePayments=await count();
   const inspection=await request('/api/online-payments/settings/inspect','POST');expect(inspection.status).toBe(200);
-  expect(await inspection.json()).toMatchObject({collectorId:'12345',siteId:'MLA',testUser:true,credentialKind:'test'});
+  expect(await inspection.json()).toMatchObject({collectorId:'12345',siteId:'MLA',testUser:true,credentialKind:'test_account'});
   expect(createCalls).toBe(beforeCreate);expect(await count()).toBe(beforePayments);
   role="spa";expect((await request('/api/online-payments/settings')).status).toBe(403);expect((await request('/api/online-payments/links?reservationId=any')).status).toBe(403);
   expect((await request('/api/online-payments/settings/inspect','POST')).status).toBe(403);

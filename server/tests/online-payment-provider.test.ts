@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decryptPaymentSecret, encryptPaymentSecret, MercadoPagoTestClient, paymentCents, verifyPaymentSignature } from "../onlinePayments/provider";
+import { decryptPaymentSecret, encryptPaymentSecret, MercadoPagoTestClient, paymentCents, verifiedCheckoutUrl, verifyPaymentSignature } from "../onlinePayments/provider";
 afterEach(()=>vi.unstubAllEnvs());
 describe("Mercado Pago test boundary",()=>{
  it("authenticates signatures and rejects tampering, duplicated query/header values and replayed timestamps",()=>{
@@ -31,11 +31,26 @@ describe("Mercado Pago test boundary",()=>{
   await expect(client.call("https://evil.invalid")).rejects.toThrow();expect(transport).toHaveBeenCalledTimes(1);
  });
  it("rejects live seller credentials and accepts explicitly identified test sellers",async()=>{
-  const transport=vi.fn().mockResolvedValue(Response.json({id:123,site_id:"MLA",tags:[]}));
+  const transport=vi.fn().mockImplementation(async()=>Response.json({id:123,site_id:"MLA",tags:[]}));
   await expect(new MercadoPagoTestClient("APP_USR-live",transport).testAccount()).rejects.toThrow("prueba");
-  transport.mockResolvedValue(Response.json({id:123,site_id:"MLA",tags:["test_user"]}));
+  await expect(new MercadoPagoTestClient("TEST-static",transport).testAccount()).rejects.toThrow("Checkout Pro");
+  transport.mockImplementation(async()=>Response.json({id:123,site_id:"MLA",tags:["test_user"]}));
+  await expect(new MercadoPagoTestClient("TEST-static",transport).testAccount()).rejects.toThrow("Checkout Pro");
   await expect(new MercadoPagoTestClient("APP_USR-test-seller",transport).testAccount()).resolves.toBe("123");
  });
+ it("uses only the exact init_point identity and strips unrelated query parameters",()=>{
+  expect(verifiedCheckoutUrl("https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=123-pref&other=value","123-pref"))
+   .toBe("https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=123-pref");
+ });
+ it.each([
+  "https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=123-pref",
+  "https://www.mercadopago.com.ar.evil.invalid/checkout/v1/redirect?pref_id=123-pref",
+  "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=other",
+  "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=123-pref&pref_id=other",
+  "http://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=123-pref",
+  "https://user@www.mercadopago.com.ar/checkout/v1/redirect?pref_id=123-pref",
+  "https://www.mercadopago.com.ar/other?pref_id=123-pref",
+ ])("rejects an unverified checkout destination %s",url=>expect(()=>verifiedCheckoutUrl(url,"123-pref")).toThrow());
  it.each([
   ["TEST-synthetic-private",[],false,"test"],
   ["APP_USR-synthetic-private",["test_user"],true,"test_account"],

@@ -10,7 +10,7 @@ let client:QueryClient;
 afterEach(()=>{cleanup();client?.clear();sessionStorage.clear();vi.unstubAllGlobals();});
 beforeEach(()=>{auth.allowed=true;});
 function mount(node:any){client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);}
-const link=(body:any)=>({...body,status:"ready",checkoutUrl:"https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=test",createdAt:new Date().toISOString(),message:null,receipts:[]});
+const link=(body:any)=>({...body,status:"ready",checkoutUrl:"https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=test",createdAt:new Date().toISOString(),message:null,receipts:[]});
 it("does not query or expose the action without permission",()=>{
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);auth.allowed=false;
  mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={vi.fn()}/>);
@@ -54,7 +54,7 @@ it("loads and saves masked settings without storing credentials in session stora
   if(init?.method==="PUT")writes.push(JSON.parse(init.body));return Response.json({mode:"test",configured:writes.length>0,collectorId:writes.length?"12345":null,webhookUrl:"https://demo.maranpms.com.ar/api/public/online-payments/mercadopago"});
  }));
  mount(<OnlinePaymentsSettings/>);const user=userEvent.setup();
- await screen.findByLabelText("URL de notificaciones");await user.type(screen.getByLabelText("Access Token de prueba"),"TEST-synthetic-private-token");await user.type(screen.getByLabelText("Clave de firma de Webhooks"),"synthetic-signing-secret");
+ await screen.findByLabelText("URL de notificaciones");await user.type(screen.getByLabelText("Access Token de prueba"),"APP_USR-synthetic-private-token");await user.type(screen.getByLabelText("Clave de firma de Webhooks"),"synthetic-signing-secret");
  await user.click(screen.getByRole("button",{name:"Verificar y guardar credenciales de prueba"}));await screen.findByText(/Credenciales de prueba guardadas/);
  expect(writes).toHaveLength(1);expect(screen.getByLabelText("Access Token de prueba")).toHaveValue("");expect(screen.getByLabelText("Clave de firma de Webhooks")).toHaveValue("");expect(sessionStorage.length).toBe(0);
 });

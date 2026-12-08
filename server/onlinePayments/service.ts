@@ -5,7 +5,7 @@ import { storage } from "../db-storage";
 import { withReservationFinancialLocks } from "../nightlyPricingGuard";
 import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { onlineLinkInput, type OnlineLink } from "@shared/onlinePayments";
-import { amountString, decryptPaymentSecret, encryptPaymentSecret, MercadoPagoTestClient, OnlinePaymentError, paymentCents } from "./provider";
+import { amountString, decryptPaymentSecret, encryptPaymentSecret, MercadoPagoTestClient, OnlinePaymentError, paymentCents, verifiedCheckoutUrl } from "./provider";
 
 export const paymentPublicOrigin = "https://demo.maranpms.com.ar";
 export const paymentWebhookUrl = (id: string) => `${paymentPublicOrigin}/api/public/online-payments/mercadopago/${id}?source_news=webhooks`;
@@ -72,35 +72,54 @@ export async function readPaymentLinks(reservationId: string): Promise<OnlineLin
     const pending = events.find(e => ["pending", "in_process", "authorized"].includes(e.provider_status));
     const status = review ? "review" : posted ? "posted" : approved ? "approved" : pending?.provider_status
       || (row.status === "ready" && new Date(row.expires_at).getTime() < Date.now() ? "expired" : events[0]?.provider_status || row.status);
+    let checkoutUrl: string | null = null;
+    try { checkoutUrl = verifiedCheckoutUrl(row.checkout_url, row.preference_id); } catch { /* Legacy sandbox URLs stay stored, but must not be reopened. */ }
     return { id: row.id, reservationId: row.reservation_id, amount: amountString(Number(row.amount_cents)), expiresAt: row.expires_at,
-      status, checkoutUrl: row.checkout_url, createdAt: row.created_at,
+      status, checkoutUrl, createdAt: row.created_at,
       message: review?.review_reason || (review?.local_status === "anulado" ? "El pago fue anulado en el PMS. Revisá la operación antes de volver a cobrar." : null)
-        || (approved && !posted ? "Mercado Pago aprobó el pago. Su registro en el PMS está pendiente; no vuelvas a cobrar." : row.last_error),
+        || (approved && !posted ? "Mercado Pago aprobó el pago. Su registro en el PMS está pendiente; no vuelvas a cobrar." : row.last_error)
+        || (row.checkout_url && !checkoutUrl ? "El enlace anterior necesita revisión del modo de prueba de Checkout Pro. Consultá su pago antes de crear otro." : null),
       receipts: events.map(e => ({ id: e.provider_payment_id, status: e.provider_status, posting: e.posting_status, paymentId: e.payment_id, message: e.review_reason })) };
   });
 }
-async function savePreference(link: any, config: any, p: any) {
-  let url: URL;
-  try { url = new URL(p.sandbox_init_point); } catch { throw new OnlinePaymentError("Mercado Pago no devolvió un enlace de prueba verificable."); }
-  if (String(p.collector_id) !== config.collector_id || p.external_reference !== link.id ||
-    typeof p.id !== "string" || !/^[\w-]{1,180}$/.test(p.id) || url.protocol !== "https:" ||
-    url.hostname !== "sandbox.mercadopago.com.ar" || url.port || url.username || url.password ||
-    url.pathname !== "/checkout/v1/redirect" || url.searchParams.get("pref_id") !== p.id || p.expires !== true ||
+function validatePreferenceIdentity(link: any, config: any, p: any) {
+  if (typeof p?.id !== "string" || !/^[\w-]{1,180}$/.test(p.id) ||
+    String(p.collector_id) !== config.collector_id || p.external_reference !== link.id || p.expires !== true ||
     new Date(p.expiration_date_to).getTime() !== new Date(link.expires_at).getTime() ||
     !Array.isArray(p.items) || p.items.length !== 1 || p.items[0].id !== link.id || p.items[0].currency_id !== "ARS" ||
     p.items[0].quantity !== 1 || paymentCents(p.items[0].unit_price) !== Number(link.amount_cents))
     throw new OnlinePaymentError("La respuesta de Mercado Pago no coincide con el enlace solicitado. Se conserva el intento para revisar.");
-  const safe = new URL("https://sandbox.mercadopago.com.ar/checkout/v1/redirect"); safe.searchParams.set("pref_id", p.id);
-  await query("UPDATE online_payment_links SET preference_id=$2,checkout_url=$3,status='ready',last_error=NULL WHERE id=$1 AND (preference_id IS NULL OR preference_id=$2)", [link.id, p.id, safe.toString()]);
 }
-async function recoverPreference(link: any, config: any) {
+async function savePreferenceIdentity(link: any, config: any, p: any) {
+  validatePreferenceIdentity(link, config, p);
+  const rows = await query("UPDATE online_payment_links SET preference_id=$2 WHERE id=$1 AND (preference_id IS NULL OR preference_id=$2) RETURNING id", [link.id, p.id]);
+  if (!rows.length) throw new OnlinePaymentError("El enlace ya tiene otra preferencia vinculada. Se conserva para revisar.");
+}
+async function savePreference(link: any, config: any, p: any) {
+  validatePreferenceIdentity(link, config, p);
+  let collector: string;
+  try { collector = await client(config).testAccount(); }
+  catch (error) {
+    // A preference response already exists: failure of this follow-up GET
+    // cannot prove that the preceding POST did not create the preference.
+    if (error instanceof OnlinePaymentError && error.status === 422) throw new OnlinePaymentError(error.message, 409);
+    throw error;
+  }
+  const checkoutUrl = verifiedCheckoutUrl(p.init_point, p.id);
+  if (collector !== config.collector_id) throw new OnlinePaymentError("La cuenta receptora no coincide con la configuración guardada.");
+  await query("UPDATE online_payment_links SET preference_id=$2,checkout_url=$3,status='ready',last_error=NULL WHERE id=$1 AND (preference_id IS NULL OR preference_id=$2)", [link.id, p.id, checkoutUrl]);
+}
+async function recoverPreference(link: any, config: any, evidenceOnly = false) {
   if (link.preference_id || link.status === "failed") return;
   const api = client(config), found = await api.call(`/checkout/preferences/search?external_reference=${link.id}&limit=20`);
   if (!Array.isArray(found.elements) || found.total !== found.elements.length || found.elements.length !== 1)
     throw new OnlinePaymentError("El proveedor todavía no confirmó un único enlace. Consultá nuevamente este mismo intento.");
   const id = found.elements[0]?.id;
   if (typeof id !== "string" || !/^[\w-]{1,180}$/.test(id)) throw new OnlinePaymentError("El proveedor no devolvió una referencia válida.");
-  await savePreference(link, config, await api.call(`/checkout/preferences/${id}`));
+  const preference = await api.call(`/checkout/preferences/${id}`);
+  if (evidenceOnly) await savePreferenceIdentity(link, config, preference);
+  else await savePreference(link, config, preference);
+  link.preference_id = id;
 }
 export async function createPaymentLink(raw: unknown, actor: string) {
   const input = onlineLinkInput.parse(raw), cents = paymentCents(input.amount)!;
@@ -119,6 +138,10 @@ export async function createPaymentLink(raw: unknown, actor: string) {
   try { reservation = await reservationForLink(input.reservationId); } catch(error) { if(error instanceof OnlinePaymentError) throw notCreated(error);throw error; }
   const config = await active();
   if (!config) throw notCreated(new OnlinePaymentError("Primero configurá la cuenta de pruebas de Mercado Pago desde Administración."));
+  try {
+    if (await client(config).testAccount() !== config.collector_id)
+      throw new OnlinePaymentError("La cuenta receptora no coincide con la configuración guardada.");
+  } catch (error) { if (error instanceof OnlinePaymentError) throw notCreated(error); throw error; }
   const rows = await query(`INSERT INTO online_payment_links(id,config_id,reservation_id,amount_cents,expires_at,request_hash,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING *`, [input.id, config.id, input.reservationId, cents, expires, hash, actor]);
   if (!rows.length) return createPaymentLink(input, actor);
@@ -192,7 +215,9 @@ export async function processProviderPayment(configId: string, id: string) {
     const order = await api.call(`/merchant_orders/${orderId}`);
     if (!link.preference_id && order.external_reference === link.id && String(order.collector?.id) === config.collector_id &&
       typeof order.preference_id === "string" && /^[\w-]{1,180}$/.test(order.preference_id)) {
-      await savePreference(link, config, await api.call(`/checkout/preferences/${order.preference_id}`));
+      // Financial evidence for an old attempt must remain recoverable even
+      // when its original credential no longer enables a new checkout URL.
+      await savePreferenceIdentity(link, config, await api.call(`/checkout/preferences/${order.preference_id}`));
       link.preference_id = order.preference_id;
     }
     if (order.preference_id !== link.preference_id || order.external_reference !== link.id || String(order.collector?.id) !== config.collector_id ||
@@ -218,13 +243,22 @@ export async function processProviderPayment(configId: string, id: string) {
 }
 export async function refreshPaymentLink(id: string) {
   const link = await linkRow(id), config = await accountConfig(link.config_id), api = client(config);
-  await recoverPreference(link, config);
+  await recoverPreference(link, config, true);
   const result = await api.call(`/v1/payments/search?external_reference=${id}&limit=20&sort=date_created&criteria=desc`);
   if (!Array.isArray(result.results) || !Number.isSafeInteger(result.paging?.total) || result.paging.total > 20 || result.paging.total !== result.results.length)
     throw new OnlinePaymentError("La consulta tiene más pagos de los que podemos verificar en esta vista. Requiere revisión.");
   for (const payment of result.results) {
     const pid = providerId(payment.id); if (!pid) throw new OnlinePaymentError("El proveedor devolvió una referencia inválida.");
     await processProviderPayment(config.id, pid);
+  }
+  // Reuse the same preference through GET. Never replace its host by hand or
+  // create a new preference to repair a legacy sandbox URL. Payment lookup
+  // above remains available even when the old account cannot use Checkout Pro.
+  if (result.results.length === 0 && link.preference_id && (!link.checkout_url || link.checkout_url.startsWith("https://sandbox.mercadopago.com.ar/"))) {
+    try { await savePreference(link, config, await api.call(`/checkout/preferences/${link.preference_id}`)); }
+    catch (error) {
+      await query("UPDATE online_payment_links SET last_error=$2 WHERE id=$1", [link.id, error instanceof OnlinePaymentError ? error.message : "No se confirmó el enlace de Checkout Pro. Se conserva la preferencia anterior para consultar su pago."]);
+    }
   }
   return (await readPaymentLinks(link.reservation_id)).find(l => l.id === link.id)!;
 }

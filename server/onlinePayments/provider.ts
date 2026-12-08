@@ -79,6 +79,23 @@ export class MercadoPagoTestClient {
       credentialKind: testCredential ? "test" as const : "test_account" as const };
   }
   async testAccount() {
-    return (await this.inspectTestAccount()).collectorId;
+    const account = await this.inspectTestAccount();
+    if (!account.testUser || !this.token.startsWith("APP_USR-"))
+      throw new OnlinePaymentError("Checkout Pro necesita credenciales APP_USR de prueba y una cuenta receptora identificada como de prueba. El token TEST de la cuenta habitual corresponde a otro modo de integración. Se conservan las credenciales y los enlaces anteriores para consultar sus pagos.", 422);
+    return account.collectorId;
   }
+}
+
+/** Checkout Pro's current provider guide specifies init_point, including
+ * tests. Callers must verify the receiving test account before exposing it. */
+export function verifiedCheckoutUrl(value: unknown, preferenceId: unknown) {
+  let url: URL;
+  try { url = new URL(String(value)); } catch { throw new OnlinePaymentError("Mercado Pago no devolvió un enlace verificable de Checkout Pro."); }
+  if (typeof preferenceId !== "string" || !/^[\w-]{1,180}$/.test(preferenceId) ||
+    url.protocol !== "https:" || url.hostname !== "www.mercadopago.com.ar" || url.port || url.username || url.password ||
+    url.pathname !== "/checkout/v1/redirect" || url.searchParams.getAll("pref_id").length !== 1 || url.searchParams.get("pref_id") !== preferenceId)
+    throw new OnlinePaymentError("El enlace de Checkout Pro no coincide con la preferencia verificada.");
+  const safe = new URL("https://www.mercadopago.com.ar/checkout/v1/redirect");
+  safe.searchParams.set("pref_id", preferenceId);
+  return safe.toString();
 }
