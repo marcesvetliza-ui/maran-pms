@@ -71,7 +71,7 @@ export function reviewInstallationProfile(input: unknown) {
   if (!profile.installation.productRevision) missing.push("Seleccionar la revisión de producto para esta instalación.");
   if (!profile.requestedModules.length) missing.push("Seleccionar los módulos previstos; el PMS requiere Alojamiento.");
   const productionRequirements = [
-    "Completar y validar el perfil operativo comercial; la preparación comercial inicial permite configurar habitaciones y tarifas sin operar estadías ni Caja.",
+    "Completar y validar el perfil operativo comercial; la preparación comercial permite configurar habitaciones, tarifas, Caja de recepción y conceptos sin operar estadías ni Caja.",
     "Verificar la identidad y los permisos contra el panel; este borrador no los comprueba.",
     "Aprobar la versión, sus migraciones y el procedimiento de actualización y reversión.",
     "Resolver la continuidad ante una caída del panel central.",

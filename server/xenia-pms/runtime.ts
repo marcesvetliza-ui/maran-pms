@@ -7,12 +7,15 @@ import { pmsInstallationMode } from './config';
 import { assertXeniaPmsBinding } from "./binding";
 import {
   xeniaPmsLocalRole,
+  XENIA_PREPARATION_CONFIGURE,
   type XeniaPmsIdentity,
 } from "../../shared/xeniaPms";
 import { BUILD_REVISION } from "../buildRevision";
 import { qaOperationReadPath, qaOperationWritePath, validateQaOperation } from "./operations";
 import type {} from "./request-context";
 import { assertQaOperationsSchema } from "./operations-schema";
+import { hasPermission } from '../permissions';
+import { commercialCatalogReadPath, commercialCatalogWritePath, validateCommercialCatalog, registerReceptionPreparation } from './preparation';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -438,14 +441,25 @@ export function registerXeniaPmsRuntime(
             403,
             "Tu acceso a este establecimiento es de consulta.",
           );
-        if (preparationOnly && !preparationWritePath.test(req.path))
-          throw new PmsAccessError(403, 'El establecimiento está en preparación comercial. Por ahora podés configurar habitaciones y tarifas; las operaciones todavía no están habilitadas.');
+        const catalogWrite = preparationOnly && commercialCatalogWritePath(req.method, req.path);
+        if (preparationOnly && !preparationWritePath.test(req.path) && !catalogWrite)
+          throw new PmsAccessError(403, 'El establecimiento está en preparación comercial. Podés configurar habitaciones, tarifas, Caja de recepción y conceptos; las operaciones todavía no están habilitadas.');
+        if (catalogWrite) {
+          if (!hasPermission(req.user.role, XENIA_PREPARATION_CONFIGURE))
+            throw new PmsAccessError(403, 'Tu perfil no permite preparar la recepción.');
+          try { validateCommercialCatalog(req); }
+          catch (error) {
+            if (error instanceof z.ZodError) throw new PmsAccessError(400, 'Revisá el nombre, importe y opciones de la configuración. No se aplicó el cambio.');
+            throw error;
+          }
+        }
         if (preparationOnly && /^\/api\/rooms(?:\/[^/]+)?$/.test(req.path) && req.body?.status !== undefined && req.body.status !== 'available')
           throw new PmsAccessError(403, 'En esta etapa las habitaciones se configuran libres; los cambios de estado operativo todavía no están habilitados.');
         if (
           !["POST", "PATCH", "DELETE"].includes(req.method) ||
           !(
             writePath.test(req.path) ||
+            catalogWrite ||
             (req.method === "POST" && nightlyWritePath.test(req.path)) ||
             (config.operationsEnabled && qaOperationWritePath(req.method, req.path))
           )
@@ -469,7 +483,7 @@ export function registerXeniaPmsRuntime(
       } else if (
         !readPaths.some(
           (path) => req.path === path || req.path.startsWith(path + "/"),
-        ) && !(config.operationsEnabled && qaOperationReadPath(req.path))
+        ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(preparationOnly && commercialCatalogReadPath(req.path))
       )
         throw new PmsAccessError(
           403,
@@ -478,6 +492,7 @@ export function registerXeniaPmsRuntime(
       next();
     })().catch((error) => reject(error, res));
   });
+  if (preparationOnly) registerReceptionPreparation(app, pool);
 }
 
 /** A newly prepared custom PMS confirms its own identity after startup. This

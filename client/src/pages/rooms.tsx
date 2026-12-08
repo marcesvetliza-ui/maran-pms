@@ -87,6 +87,7 @@ import type { RoomWithType, RoomType, InsertRoom, RoomStatus, BedConfig, ChargeT
 import { useBedCatalog } from "@/hooks/use-bed-catalog";
 import { RoomTypeFormDialog } from "@/components/room-type-form-dialog";
 import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
+import { XENIA_PREPARATION_CONFIGURE } from '@shared/xeniaPms';
 
 // Roles que pueden crear/editar habitaciones y gestionar cargos
 // Etapa 3 del ABM de usuarios: mismo array de roles de antes, ahora vía
@@ -909,6 +910,7 @@ export default function RoomsPage() {
   const { toast } = useToast();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("api:rooms:write");
+  const canConfigureConcepts = !preparationOnly || hasPermission(XENIA_PREPARATION_CONFIGURE);
   const [selectedTab, setActiveTab] = useState<"inventario" | "ocupadas">(() => {
     // Leer ?tab=ocupadas desde la URL para que el sidebar "Hab. Ocupadas" abra directo en ese tab
     try {
@@ -931,6 +933,10 @@ export default function RoomsPage() {
 
   // ── Charge Types panel ──────────────────────────────────────────────────────
   const [chargesSheetOpen, setChargesSheetOpen] = useState(false);
+  useEffect(() => {
+    if (preparationOnly && canConfigureConcepts && new URLSearchParams(window.location.search).get('setup') === 'consumos')
+      setChargesSheetOpen(true);
+  }, [preparationOnly, canConfigureConcepts]);
   const [editingCT, setEditingCT] = useState<ChargeType | null>(null);
   const [ctLabel, setCtLabel] = useState("");
   const [ctDescription, setCtDescription] = useState("");
@@ -1190,9 +1196,9 @@ export default function RoomsPage() {
                 <Plus className="mr-2 h-4 w-4" />
                 Nuevo tipo de habitación
               </Button>
-              {!preparationOnly && <Button variant="outline" size="sm" onClick={() => setChargesSheetOpen(true)} data-testid="button-charge-types">
+              {canConfigureConcepts && <Button variant="outline" size="sm" onClick={() => setChargesSheetOpen(true)} data-testid="button-charge-types">
                 <ReceiptText className="mr-2 h-4 w-4" />
-                Cargos en habitaciones
+                {preparationOnly ? 'Conceptos de consumo' : 'Cargos en habitaciones'}
               </Button>}
               <Button size="sm" onClick={handleNewRoom} data-testid="button-new-room">
                 <Plus className="mr-2 h-4 w-4" />
@@ -1581,12 +1587,12 @@ export default function RoomsPage() {
       </Dialog>
 
       {/* ── Dialog: Cargos en Habitaciones ────────────────────────────────── */}
-      <Dialog open={chargesSheetOpen} onOpenChange={v => { setChargesSheetOpen(v); if (!v) setCtFormOpen(false); }}>
+      <Dialog open={chargesSheetOpen && canConfigureConcepts} onOpenChange={v => { setChargesSheetOpen(v); if (!v) setCtFormOpen(false); }}>
         <DialogContent className="max-w-lg flex flex-col max-h-[85vh]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ReceiptText className="h-5 w-5 text-primary" />
-              Cargos en habitaciones
+              {preparationOnly ? 'Conceptos de consumo' : 'Cargos en habitaciones'}
             </DialogTitle>
             <DialogDescription>
               Cargos predefinidos que aparecen al agregar consumos a una reserva.

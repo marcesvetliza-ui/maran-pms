@@ -10,6 +10,7 @@ import {
   XENIA_QA_OPERATIONS_RESOURCES,
   XENIA_QA_OPERATE_STAY,
   XENIA_COMMERCIAL_SETUP_RESOURCES,
+  XENIA_RECEPTION_PREPARATION_RESOURCES,
 } from "../../shared/xeniaPms";
 import { assertXeniaPmsBinding } from "./binding";
 import { ACCOMMODATION_PERMISSION } from "../../shared/accommodationPermission";
@@ -29,6 +30,17 @@ async function seedAccommodationPermission(connection: pg.PoolClient) {
        ON CONFLICT DO NOTHING`,
       [ACCOMMODATION_PERMISSION],
     );
+}
+
+// Add the new configuration permissions once to existing preparation databases.
+// Re-running setup never re-grants a permission revoked locally afterwards.
+async function seedReceptionPreparation(connection: pg.PoolClient, mode: string) {
+  if (mode !== 'commercial_setup') return;
+  const marker = await connection.query(`INSERT INTO resource_permission_seeds(resource_key)
+    VALUES('xenia-commercial:reception-preparation:v1') ON CONFLICT DO NOTHING RETURNING resource_key`);
+  if (!marker.rows.length) return;
+  for (const resource of XENIA_RECEPTION_PREPARATION_RESOURCES)
+    await connection.query(`INSERT INTO role_permissions(role,resource_key) VALUES('admin',$1) ON CONFLICT DO NOTHING`, [resource]);
 }
 
 async function seedQaOperations(connection: pg.PoolClient, config: XeniaPmsConfig) {
@@ -89,6 +101,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       // Explicit, additive preparation of old QA databases; their mode remains QA.
       await connection.query("ALTER TABLE xenia_pms.installation ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'qa' CHECK(mode IN ('qa','commercial_setup'))");
       await seedAccommodationPermission(connection);
+      await seedReceptionPreparation(connection, mode);
       if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
       await seedQaOperations(connection, config);
       await connection.query("COMMIT");
@@ -173,6 +186,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
           [role, resource],
         );
     await seedAccommodationPermission(connection);
+    await seedReceptionPreparation(connection, mode);
     if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
     await seedQaOperations(connection, config);
     await connection.query(

@@ -14,6 +14,9 @@ import { pkceChallenge } from '../xenia-control/pms';
 import { readXeniaPmsConfig, type XeniaPmsConfig } from './config';
 import { setupXeniaPms } from './setup';
 import { assertXeniaPmsBinding } from './binding';
+import express from 'express';
+import { registerReceptionPreparation, validateCommercialCatalog, RECEPTION_PREPARATION_PATH } from './preparation';
+import { XENIA_RECEPTION_PREPARATION_RESOURCES } from '../../shared/xeniaPms';
 
 let fixture: ReturnType<typeof createDisposableXeniaPostgres>;
 let control: Awaited<ReturnType<typeof createControlApp>>, actor: any, schema: string;
@@ -96,6 +99,45 @@ test('authenticated readiness pins mode, database and hotel and refuses a databa
   await control.pms.ready(b.clientId,b.credentialVersion,ready(second));
   assert.equal((await control.store.catalogProperty(actor,second.property.id)).status,'active');
   for(const tenant of tenants) await assert.rejects(()=>control.pms.configure(actor,tenant.property.id,tenant.config.origin,'custom','qa'),/no se cambia/);
+});
+
+test('reception configuration stays in its own database and explicit upgrades preserve values and revoked grants', async () => {
+  const pools: pg.Pool[] = [], servers: ReturnType<express.Express['listen']>[] = [];
+  try {
+    for (const [index,tenant] of tenants.entries()) {
+      const pool = new pg.Pool({connectionString:tenant.config.databaseUrl}); pools.push(pool);
+      // Simulate the previous preparation revision, then perform its explicit additive upgrade.
+      await pool.query("DELETE FROM resource_permission_seeds WHERE resource_key='xenia-commercial:reception-preparation:v1'");
+      await pool.query('DELETE FROM role_permissions WHERE resource_key=ANY($1::text[])', [XENIA_RECEPTION_PREPARATION_RESOURCES]);
+      await setupXeniaPms(tenant.config,schema);
+      assert.equal((await pool.query("SELECT count(*) FROM role_permissions WHERE role='admin' AND resource_key=ANY($1::text[])", [XENIA_RECEPTION_PREPARATION_RESOURCES])).rows[0].count,'2');
+      assert.equal((await pool.query("SELECT count(*) FROM role_permissions WHERE role<>'admin' AND resource_key=ANY($1::text[])", [XENIA_RECEPTION_PREPARATION_RESOURCES])).rows[0].count,'0');
+      // The handler is exercised here for persistence; real SSO/origin/permission checks run in the compiled browser test.
+      const app=express(); app.use(express.json());
+      app.use((req,res,next)=> { try {if(req.method==='PATCH')validateCommercialCatalog(req);next();} catch {res.status(400).end();} });
+      registerReceptionPreparation(app,pool);
+      const server=app.listen(0,'127.0.0.1');servers.push(server);await new Promise<void>(resolve=>server.once('listening',resolve));
+      const url=`http://127.0.0.1:${(server.address() as {port:number}).port}${RECEPTION_PREPARATION_PATH}`;
+      assert.equal(await (await fetch(url)).json(),null);
+      const data={areaLabel:'Recepción propia '+index,shiftsPerDay:index+1};
+      const response=await fetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      assert.equal(response.status,200);assert.deepEqual(await response.json(),data);
+      const bad=await fetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,shiftId:'no-movimientos'})});
+      assert.equal(bad.status,400);
+      await pool.query("DELETE FROM role_permissions WHERE role='admin' AND resource_key=$1",[XENIA_RECEPTION_PREPARATION_RESOURCES[1]]);
+      await setupXeniaPms(tenant.config,schema);
+      assert.equal((await pool.query("SELECT count(*) FROM role_permissions WHERE role='admin' AND resource_key=$1",[XENIA_RECEPTION_PREPARATION_RESOURCES[1]])).rows[0].count,'0');
+      assert.deepEqual(await (await fetch(url)).json(),data);
+      assert.equal((await pool.query('SELECT count(*) FROM cash_register_configs')).rows[0].count,'1');
+      for (const table of ['cash_shifts','cash_movements','charges','payments'])
+        assert.equal((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count,'0');
+    }
+    assert.equal((await pools[0].query('SELECT area_label FROM cash_register_configs')).rows[0].area_label,'Recepción propia 0');
+    assert.equal((await pools[1].query('SELECT area_label FROM cash_register_configs')).rows[0].area_label,'Recepción propia 1');
+  } finally {
+    for (const server of servers) await new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();});
+    for (const pool of pools) await pool.end();
+  }
 });
 
 test('customer administrators only enter their own preparation and revocation closes existing leases', async () => {
