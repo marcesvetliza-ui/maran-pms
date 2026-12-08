@@ -7,6 +7,7 @@ import { ChatStore } from '../chat-store';
 import { officialRuntime } from './runtime';
 import { PersistentAgentBudget } from './budget';
 import { agentConfiguration } from './bootstrap';
+import { receptionGuidanceIssues } from './reception-guidance';
 import { fixtureProvider } from '../../../experiments/xenia-agent-sdk/src/fixture-provider';
 
 const source = process.env.XENIA_AGENT_SOURCE_ROOT;
@@ -18,7 +19,7 @@ before(() => { admin = new pg.Pool({ connectionString: database }); });
 after(async () => { await admin.end(); });
 const prices = { model: 'gpt-6.2-sol', input: 5, cachedInput: 5, output: 10, conservative: true };
 
-async function setup() {
+async function setup(transform?: (answer: any, request: any) => any) {
   const schema = 'demo_sdk_' + randomUUID().replaceAll('-', '');
   await admin.query(`CREATE SCHEMA ${schema}`);
   const url = new URL(database!); url.searchParams.set('options', `-c search_path=${schema}`);
@@ -44,12 +45,14 @@ async function setup() {
           reason: 'Contrato sintético: se conserva el alcance de la lectura.', counterexample: 'La lectura no demuestra ejecución ni estado de un incidente real.', evidenceIndex: 0, codeQuote: quote }));
       } else if (answer.kind) {
         answer.recommendedAction = answer.kind === 'diagnosis' && JSON.stringify(body.input).includes('PROPUESTA') ? 'code_change' : answer.kind === 'diagnosis' ? 'verification' : null;
+        answer.technicalFollowUp = answer.recommendedAction === 'code_change' ? answer.nextStep : null;
         answer.proposedTests = answer.recommendedAction === 'code_change' ? ['Comprobar el comportamiento del contrato con un caso sintético.'] : [];
         if (answer.kind === 'diagnosis' && !clarificationInjected && JSON.stringify(body.input).includes('PREGUNTA_REPETIDA')) {
           clarificationInjected = true;
           answer = { ...answer, kind: 'clarification', text: '¿Hay lugares libres en el plano?', certainty: null, cause: null, nextStep: null, evidence: [], recommendedAction: null };
         }
       }
+      if (transform) answer = transform(answer, body);
       content.text = JSON.stringify(answer); data.output_text = content.text;
     }
     return Response.json(data);
@@ -269,6 +272,145 @@ test('an audited reconciliation resumes both daily and attempt budgets after res
     assert.equal((await f.pool.query("SELECT actual_micros::int AS actual FROM support_sdk_calls WHERE id=$1", [pending[0].id])).rows[0].actual, 10000);
     assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM support_usage_reconciliations')).rows[0].n, 1);
     assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM support_sdk_calls WHERE status='unknown'")).rows[0].n, 0);
+  } finally { await f.close(); }
+});
+
+const screenGuidance = '1. En Restaurant, revisá el nombre del sector que estás viendo.\n2. Quitá los filtros activos y buscá la mesa BIS.\n3. Si sigue sin aparecer, adjuntá una captura de esa pantalla en esta consulta.';
+
+test('operator guidance rejects internal collection while allowing ordinary visible hotel data', () => {
+  for (const text of ['Compará las coordenadas de BIS.', 'Copiá position_y del registro.', 'Mandá el area_id de la mesa.',
+    'Usá la consola del navegador.', 'Pegá el JSON de la respuesta.', 'Buscá /api/restaurant/tables.',
+    'Copiá la respuesta del servidor.', 'Revisá los logs del backend.']) {
+    assert.ok(receptionGuidanceIssues({ text }).length > 0, text);
+    assert.ok(receptionGuidanceIssues({ text: 'La causa queda pendiente.', nextStep: text }).length > 0, text);
+  }
+  for (const text of [screenGuidance, 'Buscá la reserva 4321 y la habitación 201.',
+    'Revisá el número de comprobante y el CUIT en Facturación.', 'Adjuntá una captura del mensaje de error.',
+    'En Consumo Interno, revisá el nombre de la receta.'])
+    assert.deepEqual(receptionGuidanceIssues({ text }), [], text);
+});
+
+test('a reply asking reception for internal IDs is rewritten within the same paid attempt', async () => {
+  let drafts = 0;
+  const f = await setup(answer => !answer.kind ? answer : { ...answer,
+    text: drafts++ === 0 ? 'Copiá el areaId de BIS y el UUID de la respuesta.' : screenGuidance });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'Necesito una guía para encontrar BIS en pantalla.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.messages.at(-1).text, screenGuidance);
+    assert.equal(f.provider.generations.length, 2);
+    const usage = (await f.request('/usage')).data;
+    assert.equal(usage.responsesUsed, 1); assert.equal(usage.investigationsUsed, 0); assert.ok(usage.spentUsd > 0);
+    assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM support_provider_calls WHERE status='settled'")).rows[0].n, 2);
+  } finally { await f.close(); }
+});
+
+test('a repeated technical clarification is stopped without publishing it or retrying indefinitely', async () => {
+  const f = await setup(answer => !answer.kind ? answer : { ...answer, kind: 'clarification',
+    text: '¿Podés abrir DevTools y copiar el JSON de la respuesta del servidor?' });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'ACLARACION: necesito ayuda con la pantalla.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.status, 'failed'); assert.equal(saved.chatRuntime.errorCode, 'operator_guidance');
+    assert.equal(saved.messages.filter((m: any) => m.author === 'assistant').length, 0);
+    assert.equal(f.provider.generations.length, 2);
+    assert.equal((await f.request('/usage')).data.responsesUsed, 1);
+    assert.equal((await f.request('/usage')).data.investigationsUsed, 0);
+  } finally { await f.close(); }
+});
+
+test('a technical diagnosis step is rewritten before independent review and uses one research slot', async () => {
+  let drafts = 0;
+  const f = await setup(answer => answer.kind !== 'diagnosis' ? answer : { ...answer,
+    nextStep: drafts++ === 0 ? 'Compará areaId, positionX y positionY con las coordenadas del registro actual.' : screenGuidance });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO: investigá BIS y guiame desde la pantalla.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.report.validationStatus, 'complete'); assert.equal(saved.report.proposal, screenGuidance);
+    assert.doesNotMatch(saved.messages.at(-1).text, /areaId|positionX|positionY|coordenadas/);
+    assert.equal(saved.chatRuntime.reviews, 1); assert.equal(saved.chatRuntime.tools, 1);
+    assert.equal(f.provider.generations.length, 4);
+    const usage = (await f.request('/usage')).data;
+    assert.equal(usage.responsesUsed, 1); assert.equal(usage.investigationsUsed, 1);
+  } finally { await f.close(); }
+});
+
+test('technical notes remain in the diagnosis detail while the operator gets screen steps', async () => {
+  const technical = 'Nota para Soporte: areaId, positionX y positionY pendientes de verificación.';
+  const f = await setup(answer => answer.kind !== 'diagnosis' ? answer : { ...answer,
+    certainty: 'hypothesis', cause: technical, text: 'La causa sigue sin confirmarse.', nextStep: screenGuidance });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO: revisá un caso ficticio y separá el detalle técnico.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.report.validationStatus, 'complete'); assert.equal(saved.report.certainty, 'hipotesis');
+    assert.equal(saved.report.cause, technical); assert.equal(saved.report.proposal, screenGuidance);
+    assert.doesNotMatch(saved.messages.at(-1).text, /areaId|positionX|positionY/);
+    assert.equal(f.provider.generations.length, 3); assert.equal(saved.chatRuntime.reviews, 1);
+  } finally { await f.close(); }
+});
+
+test('a technical code-change proposal stays available for approval without becoming reception instructions', async () => {
+  const technical = 'Propuesta para Soporte: revisar areaId y positionX en el contrato leído antes de preparar el cambio ficticio.';
+  const f = await setup(answer => answer.kind !== 'diagnosis' ? answer : { ...answer,
+    text: 'La recomendación queda pendiente de revisión.', nextStep: screenGuidance, technicalFollowUp: technical });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO PROPUESTA: conservar una recomendación técnica ficticia para revisión.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.report.validationStatus, 'complete'); assert.equal(saved.report.proposal, technical);
+    assert.equal(saved.changeCandidate.status, 'awaiting_review');
+    assert.ok(saved.report.proposedTests.length > 0);
+    assert.match(saved.messages.at(-1).text, /1\. En Restaurant/);
+    assert.doesNotMatch(saved.messages.at(-1).text, /areaId|positionX/);
+    assert.equal(f.provider.generations.length, 3); assert.equal(saved.chatRuntime.reviews, 1);
+  } finally { await f.close(); }
+});
+
+test('operator steps alone cannot replace the technical proposal required for code-change approval', async () => {
+  const f = await setup(answer => answer.kind !== 'diagnosis' ? answer : { ...answer,
+    text: 'La recomendación queda pendiente de revisión.', nextStep: screenGuidance, technicalFollowUp: null });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO PROPUESTA: caso ficticio sin detalle técnico del cambio.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.status, 'failed'); assert.equal(saved.chatRuntime.errorCode, 'evidence');
+    assert.equal(saved.changeCandidate, undefined);
+    assert.equal(saved.messages.filter((m: any) => m.author === 'assistant').length, 0);
+    assert.equal((await f.request('/usage')).data.investigationsUsed, 1);
+  } finally { await f.close(); }
+});
+
+test('the independent reviewer receives and can reject vague operator steps separately from technical detail', async () => {
+  const technical = 'Para Soporte: comprobar el alcance de la lectura antes de preparar un cambio.';
+  const vague = 'Revisá lo que corresponda.';
+  let drafts = 0, audits = 0;
+  const f = await setup((answer, request) => {
+    if (answer.kind === 'diagnosis') return { ...answer, technicalFollowUp: technical, nextStep: ++drafts === 1 ? vague : screenGuidance };
+    if (request.text?.format?.schema?.properties?.checks && ++audits === 1)
+      return { ...answer, approved: false, issues: ['La guía no indica qué revisar en la pantalla ni qué resultado observar.'] };
+    return answer;
+  });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO: necesito pasos claros en pantalla.', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.report.validationStatus, 'complete'); assert.equal(saved.report.proposal, technical);
+    assert.match(saved.messages.at(-1).text, /1\. En Restaurant/); assert.doesNotMatch(saved.messages.at(-1).text, /Revisá lo que corresponda/);
+    assert.equal(saved.chatRuntime.reviews, 2); assert.equal(f.provider.generations.length, 5);
+    const reviews = f.provider.generations.filter((r: any) => r.text?.format?.schema?.properties?.checks);
+    const first = reviews[0].input.filter((x: any) => x.role === 'user').at(-1);
+    const payload = JSON.parse(typeof first.content === 'string' ? first.content : first.content.map((x: any) => x.text || '').join(''));
+    assert.equal(payload.operatorGuidance.nextStep, vague); assert.equal(payload.report.proposal, technical);
+    assert.equal((await f.request('/usage')).data.responsesUsed, 1);
+    assert.equal((await f.request('/usage')).data.investigationsUsed, 1);
+  } finally { await f.close(); }
+});
+
+test('ordinary reservation and room numbers are allowed without another model call', async () => {
+  const visible = '1. En Reservas, buscá la reserva 4321.\n2. Revisá la habitación 201 y el nombre del huésped que aparecen en pantalla.';
+  const f = await setup(answer => !answer.kind ? answer : { ...answer, text: visible });
+  try {
+    await f.request('/chat', { requestId: randomUUID(), text: '¿Cómo reviso la reserva 4321 y la habitación 201?', images: [] }); await f.service.tick();
+    const saved = (await f.request('/cases')).data[0];
+    assert.equal(saved.messages.at(-1).text, visible); assert.equal(f.provider.generations.length, 1);
+    assert.equal((await f.request('/usage')).data.investigationsUsed, 0);
   } finally { await f.close(); }
 });
 
