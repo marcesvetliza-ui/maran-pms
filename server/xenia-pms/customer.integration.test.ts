@@ -20,6 +20,7 @@ import { readXeniaPmsConfig } from "./config";
 import { setupXeniaPms } from "./setup";
 import { exerciseQaOperations } from "./operations.acceptance";
 import { exerciseNativeCustomerConfiguration } from "./customer-configuration.acceptance";
+import { exerciseReceptionPreparation } from './reception-configuration.acceptance';
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
@@ -121,14 +122,21 @@ for (const mode of ['qa','commercial_setup'] as const) test(`an independent cust
       await page.goto(origin + '/rooms');
       await expect(page.getByTestId('xenia-pms-context')).toContainText('Preparación comercial');
       await expect(page.getByTestId('xenia-pms-context')).not.toContainText('datos ficticios');
-      await expect(page.getByTestId('button-charge-types')).toHaveCount(0);
+      await expect(page.getByTestId('button-charge-types')).toHaveText('Conceptos de consumo');
       await expect(page.getByTestId('tab-ocupadas')).toHaveCount(0);
+      await exerciseReceptionPreparation(page, origin, captureDir);
       for (const path of ['/api/guests','/api/reservations','/api/charges','/api/payments','/api/cash/shifts/open','/api/programming-support/chat'])
         assert.equal((await request.post(origin + path, {headers, data: {}})).status(), 403);
       assert.equal((await request.post(origin + '/api/rooms', {headers, data: {roomNumber:'NO-OPERAR',roomTypeId:type.id,status:'occupied'}})).status(), 403);
       const check = new pg.Pool({connectionString: operationalUrl});
-      try { for (const table of ['guests','reservations','charges','payments','cash_register_configs','charge_types'])
+      try { for (const table of ['guests','reservations','charges','payments','cash_shifts','cash_movements'])
         assert.equal((await check.query(`SELECT count(*) FROM ${table}`)).rows[0].count, '0');
+        assert.deepEqual((await check.query('SELECT area,area_label,shifts_per_day FROM cash_register_configs')).rows,
+          [{area:'reception',area_label:'Recepción Costa Norte',shifts_per_day:3}]);
+        assert.equal((await check.query('SELECT count(*) FROM charge_types')).rows[0].count, '1');
+        await setupXeniaPms(readXeniaPmsConfig(env)!, exportXeniaPmsSchema());
+        assert.equal((await check.query('SELECT area_label FROM cash_register_configs')).rows[0].area_label, 'Recepción Costa Norte');
+        assert.equal(Number((await check.query('SELECT default_amount FROM charge_types')).rows[0].default_amount), 1100.25);
       } finally { await check.end(); }
     }
     const centralSession = await (await request.get(config.origin + "/api/session")).json();
@@ -149,11 +157,12 @@ for (const mode of ['qa','commercial_setup'] as const) test(`an independent cust
     for (let i = 0; i < originals.length; i++) assert.deepEqual(await control.store.reservations(platform, originals[i].id), originalReservations[i]);
     await control.customers.revokeAdministrator(platform, customer.id, customerAdmin.id);
     assert.equal((await request.get(origin + "/api/reservations")).status(), 401);
+    if (mode === 'commercial_setup') assert.equal((await request.get(origin + '/api/xenia/preparation/reception-cash')).status(), 401);
     assert.equal((await viewerContext.request.get(origin + "/api/reservations")).status(), mode === 'qa' ? 200 : 401);
     if (captureDir) { mkdirSync(captureDir, { recursive: true }); writeFileSync(captureDir + "/acceptance.json", JSON.stringify({
       status: "passed", environment: "synthetic PostgreSQL and compiled PMS over local HTTPS", revision: health.revision,
       customerId: customer.id, propertyId: hotel.id, template: "custom", readinessAuthenticated: true,
-      mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, guestAndReservationFixturesCreatedByAuthorizedAPI: mode === 'qa', fullNativeStayAndCashFlow: mode === 'qa', commercialOperationsRefused: mode === 'commercial_setup',
+      mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, receptionAndConceptsConfiguredByNativeUI: mode === 'commercial_setup', guestAndReservationFixturesCreatedByAuthorizedAPI: mode === 'qa', fullNativeStayAndCashFlow: mode === 'qa', commercialOperationsRefused: mode === 'commercial_setup',
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
     }, null, 2)); }

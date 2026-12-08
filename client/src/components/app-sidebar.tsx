@@ -179,6 +179,7 @@ const menuSections = [
       { label: "Administración",     icon: Calculator, href: "/admin",         resourceKey: "sidebar:/admin" },
       { label: "Cuentas Corrientes", icon: CreditCard, href: "/admin/cuentas", resourceKey: "sidebar:/admin/cuentas" },
       { label: "Caja",               icon: Landmark,   href: "/cash-register", resourceKey: "sidebar:/cash-register" },
+      { label: "Preparar recepción", icon: Settings,   href: "/reception-setup", resourceKey: "sidebar:/reception-setup" },
       { label: "Plan de Cuentas",    icon: BookOpen,   href: "/admin/accounting-accounts", resourceKey: "sidebar:/admin/accounting-accounts" },
       { label: "Centros de Costo",   icon: Tag,        href: "/admin/cost-centers", resourceKey: "sidebar:/admin/cost-centers" },
       { label: "Revisión fiscal SPA", icon: FileWarning, href: "/admin/spa-fiscal-review", resourceKey: "sidebar:/admin/spa-fiscal-review" },
@@ -417,7 +418,8 @@ export function AppSidebar() {
   const { user, hasPermission: roleHasPermission } = useAuth();
   const {data:otaAccess}=useChannexAccess({poll:true});
   const hasPermission=(key:string)=>{
-    if (installation?.mode === 'commercial_setup' && key.startsWith('sidebar:') && !['sidebar:/rooms','sidebar:/rate-plans'].includes(key)) return false;
+    if (key === 'sidebar:/reception-setup' && installation?.mode !== 'commercial_setup') return false;
+    if (installation?.mode === 'commercial_setup' && key.startsWith('sidebar:') && !['sidebar:/rooms','sidebar:/rate-plans','sidebar:/reception-setup'].includes(key)) return false;
     return key==='sidebar:/ota-channels'?!!otaAccess?.entry:roleHasPermission(key);
   };
 

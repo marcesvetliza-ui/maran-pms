@@ -339,7 +339,7 @@ async function selectProperty(property) {
     $("#open-pms").href = new URL("/xenia/start", pms.origin).href;
     const preparation = pms.mode === 'commercial_setup';
     $("#pms-scope-title").textContent = preparation ? 'PREPARACIÓN COMERCIAL · ALOJAMIENTO' : 'PMS DE PRUEBAS · ALOJAMIENTO';
-    $("#pms-scope-description").textContent = preparation ? 'Configurá las habitaciones y tarifas del establecimiento en su instalación independiente.' : 'Planning, habitaciones, huéspedes y reservas en una instalación independiente. Usá datos ficticios.';
+    $("#pms-scope-description").textContent = preparation ? 'Configurá habitaciones, tarifas, Caja de recepción y conceptos de consumo en la instalación del establecimiento.' : 'Planning, habitaciones, huéspedes y reservas en una instalación independiente. Usá datos ficticios.';
     $("#pms-scope-note").textContent = preparation ? 'Reservas, estadías, Caja e integraciones pendientes de habilitación. Esta preparación todavía no permite operar el hotel.' : 'Estas reservas se guardan en el PMS. La demostración del panel conserva sus propias reservas.';
     $("#open-pms").textContent = preparation ? 'Configurar establecimiento' : 'Abrir PMS';
   }

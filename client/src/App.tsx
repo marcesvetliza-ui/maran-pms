@@ -56,6 +56,7 @@ const ReportsPage = lazy(() => import("@/pages/reports"));
 const RevenueManagementPage = lazy(() => import("@/pages/revenue-management"));
 const DashboardExecutivePage = lazy(() => import("@/pages/dashboard-executive"));
 const CashRegisterPage = lazy(() => import("@/pages/cash-register"));
+const ReceptionSetupPage = lazy(() => import("@/pages/reception-setup"));
 const SourceCodePage = lazy(() => import("@/pages/source-code"));
 const AdminPage = lazy(() => import("@/pages/admin"));
 const PosConfigsPage = lazy(() => import("@/pages/pos-configs"));
@@ -229,6 +230,7 @@ function Router() {
         <Route path="/operaciones" component={OperacionesPage} />
         <Route path="/planning" component={PlanningPage} />
         <Route path="/rooms" component={RoomsPage} />
+        <Route path="/reception-setup">{() => <PermissionRoute component={ReceptionSetupPage} resourceKey="sidebar:/reception-setup" />}</Route>
         <Route path="/admin/room-types/integrity">{() => <PermissionRoute component={RoomTypeIntegrityPage} resourceKey="sidebar:/admin/room-types/integrity" />}</Route>
         <Route path="/reservations" component={ReservationsPage} />
         <Route path="/new-reservation" component={NewReservationPage} />
