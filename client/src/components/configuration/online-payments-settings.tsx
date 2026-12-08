@@ -25,6 +25,7 @@ export function OnlinePaymentsSettings(){
      <p><strong>Cuenta receptora:</strong> {inspect.data.collectorId} · Argentina</p>
      <p><strong>Tipo de cuenta informado por Mercado Pago:</strong> {inspect.data.testUser?"Cuenta de prueba":"Cuenta habitual (sin identificación test_user)"}</p>
      <p><strong>Credencial:</strong> {inspect.data.credentialKind==="test"?"Token TEST":"Credencial de una cuenta identificada como de prueba"}</p>
+     {(!inspect.data.testUser||inspect.data.credentialKind!=="test_account")&&<p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">Para probar Checkout Pro, configurá las credenciales APP_USR de la cuenta vendedora de prueba. El token TEST de la cuenta habitual corresponde a otro modo de integración. Los enlaces anteriores conservan sus datos para consultar sus pagos.</p>}
      <p>La consulta de la cuenta fue correcta. Esto no confirma que el checkout o el pago hayan funcionado. El comprador debe usar una cuenta de prueba distinta de la cuenta receptora.</p>
      <p className="text-xs text-muted-foreground">Consultado: {formatDisplayDateTime(inspect.data.checkedAt)}</p>
     </div>}
@@ -32,7 +33,7 @@ export function OnlinePaymentsSettings(){
    <div><Label>URL de notificaciones</Label><Input readOnly aria-label="URL de notificaciones" value={settings.data.webhookUrl}/><p className="mt-2 text-sm text-muted-foreground">En Tus integraciones de Mercado Pago, configurá Webhooks para pagos de prueba con esta URL. Copiá la clave de firma que te muestra Mercado Pago y cargala abajo.</p></div>
   </>}
   <div className="grid gap-4 md:grid-cols-2"><div><Label htmlFor="mp-test-token">Access Token de prueba</Label><Input id="mp-test-token" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} disabled={save.isPending}/></div><div><Label htmlFor="mp-test-signature">Clave de firma de Webhooks</Label><Input id="mp-test-signature" type="password" autoComplete="off" value={secret} onChange={e=>setSecret(e.target.value)} disabled={save.isPending}/></div></div>
-  <p className="text-sm text-muted-foreground">Podés usar credenciales TEST o las de una cuenta vendedora de prueba de Argentina. Las credenciales se guardan cifradas y no vuelven a mostrarse.</p>
+  <p className="text-sm text-muted-foreground">Usá las credenciales APP_USR de la cuenta vendedora de prueba de Argentina. En Mercado Pago pueden llamarse «credenciales productivas de una cuenta de prueba»: deben pertenecer a esa cuenta de prueba. Las credenciales se guardan cifradas y no vuelven a mostrarse.</p>
   <Button className="max-w-full whitespace-normal" disabled={save.isPending||inspect.isPending||token.trim().length<20||secret.trim().length<16} onClick={()=>save.mutate()}>{save.isPending?"Verificando cuenta…":"Verificar y guardar credenciales de prueba"}</Button>
   {message&&<p role={save.isError?"alert":"status"} className="text-sm">{message}</p>}
  </CardContent></Card>;
