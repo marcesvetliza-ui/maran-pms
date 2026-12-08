@@ -29,6 +29,13 @@ export class PersistentAgentBudget implements AgentBudget {
       throw new SupportPaused('configuration', 'La reserva no corresponde a esta instalación o excede el límite.');
     const amount = (Math.ceil(input * 1.1) + 1024) * 5 + output * 10;
     return this.transaction(async db => {
+      // Both ledgers use the same provider-call ID. Only verified provider usage
+      // or an audited reviewer reconciliation can settle the canonical daily row.
+      // Follow that result atomically before deciding whether another call fits;
+      // restarts and date changes alone never release unknown reservations.
+      await db.query(`UPDATE support_sdk_calls sdk SET status='settled',actual_micros=daily.actual_micros,provider_id=coalesce(daily.provider_id,sdk.provider_id)
+        FROM support_provider_calls daily WHERE sdk.id=daily.id AND (sdk.status='unknown' OR (sdk.status='reserved' AND sdk.created_at<now()-interval '6 minutes'))
+        AND daily.status='settled' AND daily.actual_micros IS NOT NULL`);
       const unknown = (await db.query("SELECT 1 FROM support_sdk_calls WHERE status='unknown' OR (status='reserved' AND created_at<now()-interval '6 minutes') LIMIT 1")).rowCount;
       if (unknown) throw new SupportPaused('unreconciled', 'Hay consumo pendiente de verificar.');
       await db.query('INSERT INTO support_sdk_attempts(id,installation,case_id,limit_micros) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [attemptId, installation, caseId, limit]);

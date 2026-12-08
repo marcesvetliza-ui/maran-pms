@@ -20,6 +20,8 @@ Los cupos diarios se renuevan a las 00:00 de Argentina. Una reserva ocupa presup
 
 Se conserva el PostgreSQL propio del asistente. Las tablas nuevas `support_sdk_identity`, `support_sdk_attempts` y `support_sdk_calls` añaden el límite por intento y fijan instalación y modo. El límite diario compartido y los cupos siguen en `ChatStore`. Los bloqueos de PostgreSQL serializan reservas concurrentes. Una base queda vinculada a una instalación; este despliegue no comparte la base entre hoteles.
 
+Los dos presupuestos identifican cada llamada con el mismo ID. Si Administración verifica un consumo pendiente mediante la conciliación existente, el presupuesto por intento reconoce ese importe auditado antes de admitir una nueva llamada. Se conserva el gasto, el responsable y la evidencia; repetir la misma conciliación no duplica el cargo.
+
 La reserva y el consumo estimado usan hasta US$5 por millón de tokens de entrada, suficiente para la escritura de caché de 12 horas según las tarifas verificadas el 8/12/2026, y US$10 por millón de salida. El conteo incluye instrucciones, herramientas, formato estructurado e imágenes. Se usa conservadoramente el mayor entre entrada contada y entrada informada cuando faltan desgloses de caché. El cargo definitivo y la aplicación del beneficio se contrastan en OpenAI; el panel identifica el consumo como estimado. Cada llamada conserva su perfil de precios para no cambiar el cálculo histórico al actualizar el motor.
 
 Los límites de este servicio no configuran el gasto global de la organización OpenAI. El ensayo aislado de US$0,05 ya finalizado y el ensayo comparativo de US$10 son circuitos independientes; esta entrega no ejecuta el comparativo.

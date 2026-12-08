@@ -190,6 +190,7 @@ export class ChatStore {
     owner: string,
     inputTokens: number,
     maxOutput: number,
+    id: string = randomUUID(),
   ) {
     // Count endpoint includes text format, tools and images; reserve uncached input
     // with extra headroom. Output cap includes billed reasoning tokens.
@@ -219,8 +220,7 @@ export class ChatStore {
         );
         return null;
       }
-      const id = randomUUID(),
-        { day } = hotelDay();
+      const { day } = hotelDay();
       await db.query(
         "INSERT INTO support_usage_days(day,reserved_micros) VALUES($1,$2) ON CONFLICT(day) DO UPDATE SET reserved_micros=support_usage_days.reserved_micros+EXCLUDED.reserved_micros",
         [day, amount],

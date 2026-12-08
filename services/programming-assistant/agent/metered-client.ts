@@ -157,6 +157,7 @@ export function meteredClient(
           context.owner,
           count,
           context.maxOutput,
+          labId,
         );
       } catch (error) {
         await context.budget.cancel(labId);

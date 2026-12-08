@@ -181,6 +181,22 @@ test('response and research quotas are enforced by the API independently of the 
   } finally { await f.close(); }
 });
 
+test('reconciliation recovery does not take over another request that is still settling', async () => {
+  const f = await setup(); try {
+    const b = new PersistentAgentBudget(f.pool, 'xenia-demo', 'fixture'); await b.initialize();
+    const store = new ChatStore(f.pool, 2, 20, prices, 1000000); await store.initialize();
+    const created = await f.request('/chat', { requestId: randomUUID(), text: 'Caso sintético de concurrencia', images: [] });
+    const id = await b.reserve('xenia-demo','B',created.data.id,randomUUID(),500000,2000,1000);
+    await store.reserve(created.data.id, 'alice', 2000, 1000, id);
+    await store.settle(id, 2000, 500, 0, 'synthetic-provider-response');
+    const another = await b.reserve('xenia-demo','B',created.data.id,randomUUID(),500000,2000,1000);
+    assert.equal((await f.pool.query('SELECT status FROM support_sdk_calls WHERE id=$1', [id])).rows[0].status, 'reserved');
+    await b.settle(id, { input: 2000, output: 500, cached: 0 }, 'synthetic-provider-response');
+    await b.cancel(another);
+    assert.equal((await f.pool.query('SELECT status FROM support_sdk_calls WHERE id=$1', [id])).rows[0].status, 'settled');
+  } finally { await f.close(); }
+});
+
 test('native source reading consumes one research slot and requires independent review', async () => {
   const f = await setup(); try {
     await f.request('/chat', { requestId: randomUUID(), text: 'LEER_CODIGO: revisá el contrato', images: [] }); await f.service.tick();
@@ -230,6 +246,29 @@ test('unknown provider usage retains reservations and pauses even after restart'
     await f.restart(); const usage = (await f.request('/usage')).data;
     assert.equal(usage.reason, 'unreconciled'); assert.ok(usage.reservedUsd > 0);
     assert.equal(f.provider.generations.length, 1);
+  } finally { await f.close(); }
+});
+
+test('an audited reconciliation resumes both daily and attempt budgets after restart', async () => {
+  const f = await setup(); try {
+    await f.request('/chat', { requestId: randomUUID(), text: 'USO_INCIERTO', images: [] }); await f.service.tick();
+    await f.restart();
+    const pending = (await f.request('/usage/pending')).data;
+    assert.equal(pending.length, 1);
+    const sdkCall = (await f.pool.query("SELECT id,status FROM support_sdk_calls WHERE status='unknown'")).rows[0];
+    assert.equal(sdkCall.id, pending[0].id, 'Both ledgers must identify the same provider request.');
+    const reconciliation = { requestId: randomUUID(), callId: pending[0].id, actualUsd: 0.01, evidence: 'Consumo verificado en el proveedor simulado para esta prueba.' };
+    assert.equal((await f.request('/usage/reconcile', reconciliation, 'bob')).status, 403);
+    assert.equal((await f.request('/usage/reconcile', reconciliation)).status, 200);
+    assert.equal((await f.request('/usage/reconcile', reconciliation)).status, 200);
+    await f.restart();
+    assert.equal((await f.request('/usage')).data.spentUsd, 0.01);
+    await f.request('/chat', { requestId: randomUUID(), text: 'ACLARACION: consulta después de verificar consumo', images: [] }); await f.service.tick();
+    assert.equal(f.provider.generations.length, 2, JSON.stringify((await f.request('/cases')).data));
+    assert.equal((await f.pool.query("SELECT status,actual_micros::int AS actual FROM support_sdk_calls WHERE id=$1", [pending[0].id])).rows[0].status, 'settled');
+    assert.equal((await f.pool.query("SELECT actual_micros::int AS actual FROM support_sdk_calls WHERE id=$1", [pending[0].id])).rows[0].actual, 10000);
+    assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM support_usage_reconciliations')).rows[0].n, 1);
+    assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM support_sdk_calls WHERE status='unknown'")).rows[0].n, 0);
   } finally { await f.close(); }
 });
 
