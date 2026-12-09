@@ -1,9 +1,9 @@
-import { constants } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { BUILD_REVISION } from "../buildRevision";
+import {configuredRecoveryKey} from '../xenia-backup/io';
 import { readXeniaPmsConfig } from "./config";
 import { recoveryState } from "./recovery-state";
 import {
@@ -12,6 +12,7 @@ import {
   restoreRecovery,
   activateRecovery,
   cancelSourceRecovery,
+  backupOnline,freezeSourceFromBackup,
 } from "./recovery";
 
 async function main() {
@@ -33,6 +34,7 @@ async function main() {
     ![
       "status",
       "freeze-backup",
+      "backup","freeze-source",
       "register",
       "restore",
       "activate",
@@ -41,7 +43,7 @@ async function main() {
     ].includes(command || "")
   )
     throw Error(
-      "Elegí status, keygen, freeze-backup, register, restore, activate, resume o cancel-source.",
+      "Elegí status, keygen, backup, freeze-source, freeze-backup, register, restore, activate, resume o cancel-source.",
     );
   const config = readXeniaPmsConfig();
   if (!config)
@@ -63,22 +65,11 @@ async function main() {
     return cancelSourceRecovery(config, BUILD_REVISION);
   const archive = process.env.XENIA_RECOVERY_ARCHIVE,
     filesRoot = process.env.XENIA_RECOVERY_FILES_ROOT;
-  if (!archive || !filesRoot || !keyFile)
+  if (!archive || !filesRoot)
     throw Error(
       "Faltan XENIA_RECOVERY_ARCHIVE, XENIA_RECOVERY_FILES_ROOT o XENIA_RECOVERY_KEY_FILE.",
     );
-  const handle = await open(keyFile, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let key: Buffer;
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size !== 32 || (stat.mode & 0o077) !== 0)
-      throw Error(
-        "La clave debe ser un archivo privado de 32 bytes (permisos 0600).",
-      );
-    key = await handle.readFile();
-  } finally {
-    await handle.close();
-  }
+  const key=await configuredRecoveryKey();
   const options = {
     config,
     revision: BUILD_REVISION,
@@ -89,6 +80,8 @@ async function main() {
   };
   try {
     if (command === "freeze-backup") return await freezeAndBackup(options);
+    if (command === 'backup') return await backupOnline(options);
+    if (command === 'freeze-source') return await freezeSourceFromBackup(options);
     if (command === "restore") return await restoreRecovery(options);
     if (command === "activate") return await activateRecovery(options);
     return await sourceRecovery(

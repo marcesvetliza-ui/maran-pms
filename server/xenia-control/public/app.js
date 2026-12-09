@@ -16,6 +16,7 @@ const roles = {
 };
 const state = {
   user: null,
+  recoveryReviewRequired: false,
   csrf: "",
   properties: [],
   selected: null,
@@ -200,6 +201,7 @@ async function session() {
   $("#demo-badge").hidden = !result.demo;
   $("#demo-login").hidden = !result.demo;
   state.user = result.user;
+  state.recoveryReviewRequired = !!result.recoveryReviewRequired;
   if (!state.user) {
     clearAccount();
     return;
@@ -207,6 +209,9 @@ async function session() {
   await enterWorkspace();
 }
 async function enterWorkspace() {
+  $("#central-backup-status").hidden=!state.user?.platformAdmin;
+  if(state.user?.platformAdmin)void refreshCentralBackup();
+  $("#central-recovery-notice").hidden = !state.user?.platformAdmin || !state.recoveryReviewRequired;
   state.section = "operations";
   $("#login-view").hidden = true;
   $("#workspace").hidden = false;
@@ -615,6 +620,7 @@ $("#login-form").addEventListener("submit", (event) => {
     });
     accountChanged();
     state.user = result.user;
+  state.recoveryReviewRequired = !!result.recoveryReviewRequired;
     state.csrf = result.csrfToken;
     $("#login-form").reset();
     if (result.redirectTo) {
@@ -636,6 +642,7 @@ document.querySelectorAll("[data-persona]").forEach((button) =>
       });
       accountChanged();
       state.user = result.user;
+  state.recoveryReviewRequired = !!result.recoveryReviewRequired;
       state.csrf = result.csrfToken;
       if (result.redirectTo) {
         window.location.assign(result.redirectTo);
@@ -1049,3 +1056,19 @@ void session().catch((error) => {
   clearAccount();
   notice(error.message, true);
 });
+
+$("#central-recovery-reviewed").addEventListener("click",async(event)=>{
+ const button=event.currentTarget;if(button.disabled)return;button.disabled=true;
+ try{await api("/admin/recovery/reviewed",{method:"POST",body:{confirmed:true}});state.recoveryReviewRequired=false;$("#central-recovery-notice").hidden=true;notice("Revisión registrada. Los permisos se conservan como los configuraste.");}
+ catch(error){notice(error.message,true);}finally{button.disabled=false;}
+});
+
+async function refreshCentralBackup(){
+ const principalId=state.user?.id;if(!state.user?.platformAdmin)return;
+ try{const result=await api("/admin/backup-status");if(state.user?.id!==principalId||!state.user?.platformAdmin)return;
+ const labels={unverified:"Todavía no hay una copia externa verificada de esta instancia.",running:"Se está verificando una copia externa.",error:"El último intento de respaldo necesita revisión.",stale:"La última copia verificada tiene más de 18 horas.",healthy:"La copia externa está verificada.",warning:"La copia está verificada; revisá la retención del almacenamiento."};
+ const last=result.lastVerifiedAt?" Última comprobación: "+new Intl.DateTimeFormat("es-AR",{dateStyle:"short",timeStyle:"short",timeZone:"America/Argentina/Buenos_Aires"}).format(new Date(result.lastVerifiedAt))+".":"";
+ $("#central-backup-summary").textContent=(labels[result.state]||labels.unverified)+last;
+ }catch{if(state.user?.id===principalId)$("#central-backup-summary").textContent="No se pudo consultar el estado del respaldo. Reintentá la actualización.";}
+}
+$("#central-backup-refresh").addEventListener("click",()=>{void refreshCentralBackup();});

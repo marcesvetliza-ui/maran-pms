@@ -2,7 +2,7 @@
 
 Esta entrega permite ensayar respaldo y recuperación de un PMS `custom` con identidad y base exclusivas. Conserva el modo registrado: `qa`, `commercial_setup` o `commercial_validation`. **No habilita operación productiva** (`readyForProduction=false`). No requiere un cliente real para probarse.
 
-El respaldo es una tarea explícita de mantenimiento con interrupción de escrituras. Incluye PostgreSQL, su esquema, secuencias, registros de operación y auditoría, configuración recuperable sin las claves del servicio y los archivos de una carpeta declarada. Las sesiones y solicitudes de inicio de sesión se excluyen. La base central no se restaura ni se sustituye: sigue verificando permisos y revocaciones actuales.
+El respaldo incluye PostgreSQL, su esquema, secuencias, registros de operación y auditoría, configuración recuperable sin las claves del servicio y los archivos de una carpeta declarada. Las sesiones y solicitudes de inicio de sesión se excluyen. `freeze-backup` combina mantenimiento y copia; `backup` obtiene una copia online sin detener las operaciones. La base central sigue verificando permisos y revocaciones actuales.
 
 ## Qué queda protegido
 
@@ -32,6 +32,8 @@ La imagen `Dockerfile.xenia-pms` incluye los clientes PostgreSQL 17. Fuera de es
 
 `npm run xenia:pms:recovery -- status` consulta el estado local sin mostrar secretos. La habilitación no debe hacerse cambiando esa tabla o variables a mano.
 
+Para recuperar una copia online creada con `backup` o descargada del [almacenamiento externo](RESPALDOS_EXTERNOS.md), seleccionar el archivo y ejecutar `freeze-source` con la configuración del origen, durante la ventana de mantenimiento. Después continuar con `register`, restauración en destino vacío, ficha nueva y `activate`. La copia online por sí sola no autoriza un reemplazo.
+
 Para cancelar antes de rotar la ficha, usar el archivo original y `npm run xenia:pms:recovery -- resume`. Primero se invalida el punto en el panel y después se libera la base de origen. Si falló el respaldo y no llegó a generar un archivo completo, o se perdió el archivo/la clave antes de rotar la ficha, `cancel-source` cancela ese intento antes de liberar el origen. No se usa para una copia ya restaurada o habilitada. Con el panel caído el comando conserva el bloqueo.
 
 Una restauración interrumpida deja el destino bloqueado. Revisar el error y preparar otro destino nuevo; el comando no limpia el destino parcialmente restaurado. Si la confirmación remota terminó pero falló el guardado local, repetir `activate` sobre esa misma copia permite terminar el traspaso.
@@ -44,4 +46,4 @@ La versión 1 rechaza respaldos que superen 128 MiB de dump, archivos individual
 
 La migración central 4 es aditiva; no modifica los digests de las migraciones 1, 2 o 3 ni regenera claves o permisos existentes. El setup del PMS prepara su esquema de recuperación y los bloqueos sin sembrar datos de hotel ni volver a otorgar permisos revocados.
 
-Quedan para siguientes entregas el almacenamiento externo automatizado, frecuencia/retención/monitoreo de respaldos, simulacro de recuperación del **panel central** con revisión de accesos, continuidad ante su caída y el perfil productivo con su actualización y reversión. Esta prueba de recuperación del PMS no demuestra esas etapas.
+El [job de respaldos externos](RESPALDOS_EXTERNOS.md) y la [recuperación controlada del panel central](RECUPERACION_PANEL_CENTRAL.md) tienen circuitos y pruebas propios. La activación de un proveedor real, el ensayo de desastre con la base central perdida, la continuidad ante su caída y el perfil productivo con actualización/reversión siguen pendientes.

@@ -91,6 +91,18 @@ after(async () => {
   if (fixture) fixture.close();
 });
 
+test("only the global administration can inspect central backups or acknowledge recovery review", async () => {
+  assert.equal((await new Client().request('/api/admin/backup-status')).status,401);
+  for(const client of [reception,viewer]) {
+    assert.equal((await client.request('/api/admin/backup-status')).status,403);
+    assert.equal((await client.request('/api/admin/recovery/reviewed','POST',{confirmed:true})).status,403);
+  }
+  const result=await owner.request('/api/admin/backup-status');
+  assert.equal(result.status,200);
+  assert.deepEqual(result.data,{state:'unverified',lastAttemptAt:null,lastVerifiedAt:null,archiveBytes:null,failureCode:null});
+  assert.equal((await owner.request('/api/admin/recovery/reviewed','POST',{confirmed:true},{'X-CSRF-Token':'wrong'})).status,403);
+});
+
 test("configuration never falls back to the operating hotel's DATABASE_URL", () => {
   assert.throws(
     () =>

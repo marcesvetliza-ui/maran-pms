@@ -17,6 +17,7 @@ import { ACCOMMODATION_PERMISSION } from "../../shared/accommodationPermission";
 import { prepareQaOperationsSchema } from "./operations-schema";
 import { prepareValidationCashSchema } from './validation-cash';
 import { prepareRecoverySchema, recoveryState } from './recovery-state';
+import { prepareOffsiteJournal } from '../xenia-backup/journal';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
 async function seedAccommodationPermission(connection: pg.PoolClient) {
@@ -115,7 +116,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
       if (mode === 'commercial_validation') await prepareValidationCashSchema(connection);
       await seedQaOperations(connection, config);
-      await prepareRecoverySchema(connection);
+      await prepareOffsiteJournal(connection,'xenia_pms');await prepareRecoverySchema(connection);
       await connection.query("COMMIT");
       return { alreadyInitialized: true };
     }
@@ -209,7 +210,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       "INSERT INTO bed_types(id,code,name,is_active,display_order) VALUES($1,'matrimonial',$2,true,1)",
       [mode === 'qa' ? 'xenia-qa-bed' : 'xenia-standard-bed', config.template === "custom" ? "Matrimonial" : "Matrimonial de prueba"],
     );
-    await prepareRecoverySchema(connection);
+    await prepareOffsiteJournal(connection,'xenia_pms');await prepareRecoverySchema(connection);
     await connection.query("COMMIT");
     return { alreadyInitialized: false };
   } catch (error) {

@@ -27,6 +27,10 @@
     "xenia:demo": "node script/xenia-control-demo.mjs",
     "xenia:test:browser": "tsx --test server/xenia-control/browser.test.ts",
     "xenia:setup:production": "NODE_ENV=production node dist/xenia-control/setup.js",
+    "xenia:backup": "node dist/xenia-backup/offsite.js",
+    "xenia:backup:test": "node --import tsx --test server/xenia-backup/offsite.test.ts",
+    "xenia:recovery": "node dist/xenia-control/recovery.js",
+    "xenia:recovery:test": "node --import tsx --test server/xenia-control/recovery.test.ts",
     "xenia:pms:build": "node script/build-xenia-pms.mjs",
     "xenia:pms:setup": "node --import tsx server/xenia-pms/setup.ts",
     "xenia:pms:setup:production": "NODE_ENV=production node dist/xenia-pms/setup.js",
@@ -41,7 +45,7 @@
     "xenia:profiles:browser": "node --import tsx --test server/xenia-control/installation-profile-browser.test.ts"
   },
   "dependencies": {
-    "saxes": "^5.0.1",
+    "@aws-sdk/client-s3": "3.1187.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/utilities": "^3.2.2",
     "@hookform/resolvers": "^3.10.0",
@@ -125,6 +129,7 @@
     "react-icons": "^5.4.0",
     "react-resizable-panels": "^2.1.7",
     "recharts": "^2.15.2",
+    "saxes": "^5.0.1",
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",
     "tw-animate-css": "^1.2.5",

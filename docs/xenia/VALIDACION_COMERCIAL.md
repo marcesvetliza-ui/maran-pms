@@ -40,4 +40,4 @@ Estas pruebas crean sus propios clústeres PostgreSQL, identidades sintéticas y
 
 Antes de operar un cliente real todavía se deben aprobar el perfil productivo y su transición desde preparación, versiones y migraciones/reversión, restauración de datos/archivos/configuración, continuidad ante caída del panel, soporte/monitoreo y las integraciones que efectivamente se contraten. Una validación comercial aprobada es evidencia para esas etapas; no las reemplaza.
 
-La [recuperación controlada por establecimiento](RECUPERACION_CONTROLADA.md) permite ensayar un respaldo cifrado del PMS y su traspaso a una base nueva sin recuperar sesiones viejas. La recuperación del panel central y el respaldo externo automático siguen siendo etapas pendientes.
+La [recuperación controlada por establecimiento](RECUPERACION_CONTROLADA.md) permite ensayar un respaldo cifrado del PMS y su traspaso a una base nueva sin recuperar sesiones viejas. También se prepararon la [recuperación del panel central](RECUPERACION_PANEL_CENTRAL.md) y los [respaldos externos automáticos](RESPALDOS_EXTERNOS.md). La conexión a un proveedor real y el ensayo de desastre con el origen perdido siguen pendientes.
