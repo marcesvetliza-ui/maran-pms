@@ -379,6 +379,39 @@ describe.skipIf(!enabled)(
         before: { title: "Existing repair", notes: "Seal replaced" },
       });
     });
+    it("orders history numerically across a sequence digit boundary", async () => {
+      const last = (
+        await pool.query(
+          `SELECT greatest((SELECT last_value FROM maintenance_equipment_events_id_seq),coalesce(max(id),0))::text AS last FROM maintenance_equipment_events`,
+        )
+      ).rows[0].last;
+      const boundary = 10 ** String(last).length;
+      await pool.query(
+        "SELECT setval('maintenance_equipment_events_id_seq',$1,true)",
+        [boundary - 2],
+      );
+      const e = await create();
+      expect(
+        (
+          await api("PUT", `/api/maintenance/equipment/${e.id}`, {
+            name: e.name,
+            location: "Roof",
+            status: "repair",
+            version: 1,
+          })
+        ).status,
+      ).toBe(200);
+      const detail = (await api("GET", `/api/maintenance/equipment/${e.id}`))
+        .body;
+      expect(detail.events.map((event: any) => event.kind)).toEqual([
+        "edited",
+        "created",
+      ]);
+      expect(detail.events.map((event: any) => event.id)).toEqual([
+        String(boundary),
+        String(boundary - 1),
+      ]);
+    });
     it("retains retired fiches and history, allows unlink but prevents new work; can reactivate", async () => {
       const e = await create();
       await api("PUT", `/api/maintenance/equipment/${e.id}`, {

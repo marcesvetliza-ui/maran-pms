@@ -157,7 +157,7 @@ export async function equipmentDetail(id: string) {
       FROM maintenance_equipment_orders l JOIN work_orders o ON o.id=l.work_order_id WHERE l.equipment_id=${id} ORDER BY o.reported_at DESC,o.id`);
     const events =
       await db.execute(sql`SELECT id::text,kind,actor,created_at AS "createdAt",before_data AS "before",after_data AS "after"
-      FROM maintenance_equipment_events WHERE equipment_id=${id} ORDER BY id DESC`);
+      FROM maintenance_equipment_events WHERE equipment_id=${id} ORDER BY maintenance_equipment_events.id DESC`);
     return { equipment, orders: orders.rows, events: events.rows };
   });
 }
