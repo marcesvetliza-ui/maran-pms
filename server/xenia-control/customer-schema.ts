@@ -48,6 +48,18 @@ const validationMigration = `
     CHECK(mode IN ('qa','commercial_setup','commercial_validation'));
 `;
 export const VALIDATION_SCHEMA_DIGEST = createHash('sha256').update(validationMigration).digest('hex');
+const recoveryMigration = `
+  ALTER TABLE xenia_control.pms_installations ADD COLUMN active_runtime_id uuid;
+  CREATE TABLE xenia_control.pms_recovery_points (
+    point_id uuid PRIMARY KEY,
+    client_id uuid NOT NULL REFERENCES xenia_control.pms_installations(client_id),
+    database_id uuid NOT NULL, source_runtime_id uuid NOT NULL,
+    archive_digest text NOT NULL CHECK(archive_digest ~ '^[a-f0-9]{64}$'),
+    source_credential text NOT NULL, revision text NOT NULL,
+    restored_runtime_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
+    activated_at timestamptz, cancelled_at timestamptz);
+`;
+export const RECOVERY_CONTROL_DIGEST = createHash('sha256').update(recoveryMigration).digest('hex');
 type Connection = Pick<pg.PoolClient, "query">;
 
 export async function prepareCustomerSchema(connection: Connection) {
@@ -74,6 +86,13 @@ export async function prepareCustomerSchema(connection: Connection) {
     await connection.query(validationMigration);
     await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(3,$1)',[VALIDATION_SCHEMA_DIGEST]);
   }
+  const recovery = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=4')).rows[0];
+  if (recovery) {
+    if (recovery.digest !== RECOVERY_CONTROL_DIGEST) throw Error('La recuperación requiere una migración explícita nueva.');
+  } else {
+    await connection.query(recoveryMigration);
+    await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(4,$1)', [RECOVERY_CONTROL_DIGEST]);
+  }
 }
 
 export async function assertCustomerSchema(connection: Connection) {
@@ -83,4 +102,6 @@ export async function assertCustomerSchema(connection: Connection) {
   if (preparation?.digest !== PREPARATION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para esta versión comercial.');
   const validation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=3')).rows[0];
   if (validation?.digest !== VALIDATION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la validación comercial.');
+  const recovery = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=4')).rows[0];
+  if (recovery?.digest !== RECOVERY_CONTROL_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la recuperación.');
 }

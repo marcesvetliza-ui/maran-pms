@@ -147,6 +147,8 @@ export async function createControlApp(config: ControlConfig) {
       if (separator < 0 || !/^[a-zA-Z0-9_-]{43,128}$/.test(secret))
         throw new ControlError(401, "La instalación debe autenticarse.");
       const installation = await pms.authenticate(clientId, secret);
+      if (req.path !== '/api/pms/ready' && installation.activeRuntimeId && req.get('X-Xenia-PMS-Instance') !== installation.activeRuntimeId)
+        throw new ControlError(403, 'Esta copia del PMS no es la instancia activa.');
       if (req.get("Origin") && req.get("Origin") !== installation.origin)
         throw new ControlError(403, "Origen del PMS inválido.");
       res.locals.pmsClientId = installation.clientId;
@@ -162,8 +164,16 @@ export async function createControlApp(config: ControlConfig) {
   };
   app.post("/api/pms/ready", pmsLimit, pmsClient, route(async (req, res) => {
     const input = z.object({ databaseId: uuid, propertyId: uuid, revision: z.string().regex(/^[a-f0-9]{40}$/),
-      template: z.literal("custom"), mode: z.enum(['qa','commercial_setup','commercial_validation']), operationsEnabled: z.boolean() }).strict().parse(req.body);
+      template: z.literal("custom"), mode: z.enum(['qa','commercial_setup','commercial_validation']), operationsEnabled: z.boolean(),
+      runtimeId: uuid.optional(), recoveryPointId: uuid.optional(), archiveDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().parse(req.body);
+    if (input.runtimeId && req.get('X-Xenia-PMS-Instance') !== input.runtimeId) throw new ControlError(403,'La instancia no corresponde a la confirmación.');
     res.json(await pms.ready(res.locals.pmsClientId, res.locals.pmsCredentialVersion, input));
+  }));
+  app.post('/api/pms/recovery-point',pmsLimit,pmsClient,route(async(req,res)=>{
+    const input=z.object({pointId:uuid,databaseId:uuid,sourceRuntimeId:uuid,archiveDigest:z.string().regex(/^[a-f0-9]{64}$/),
+      revision:z.string().regex(/^[a-f0-9]{40}$/),cancel:z.boolean().optional()}).strict().parse(req.body);
+    if(req.get('X-Xenia-PMS-Instance')!==input.sourceRuntimeId) throw new ControlError(403,'La instancia no corresponde al respaldo.');
+    res.json(await pms.recoveryPoint(res.locals.pmsClientId,res.locals.pmsCredentialVersion,input));
   }));
   const opaqueToken = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
   app.post(

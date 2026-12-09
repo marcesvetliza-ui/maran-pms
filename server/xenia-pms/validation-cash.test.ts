@@ -131,14 +131,16 @@ test('upgrading a version-two panel adds validation without rotating old QA link
     const accounts=(await old.store.central.query('SELECT * FROM xenia_control.principals ORDER BY id')).rows;
     const binding=(await old.store.central.query('SELECT * FROM xenia_control.pms_installations')).rows;
     // Version 3 only widens this check. Reconstruct precisely the previous v2 constraint in this fixture.
-    await old.store.central.query(`DELETE FROM xenia_control.customer_schema_migrations WHERE version=3;
+    await old.store.central.query(`DELETE FROM xenia_control.customer_schema_migrations WHERE version>=3;
+      DROP TABLE xenia_control.pms_recovery_points;
+      ALTER TABLE xenia_control.pms_installations DROP COLUMN active_runtime_id;
       ALTER TABLE xenia_control.pms_installations DROP CONSTRAINT pms_installations_mode_check;
       ALTER TABLE xenia_control.pms_installations ADD CONSTRAINT pms_installations_mode_check CHECK(mode IN ('qa','commercial_setup'))`);
     await old.store.initializeCentral();
     assert.deepEqual((await old.store.central.query('SELECT * FROM xenia_control.principals ORDER BY id')).rows,accounts);
     assert.deepEqual((await old.store.central.query('SELECT * FROM xenia_control.pms_installations')).rows,binding);
     assert.equal((await old.pms.authenticate(link.clientId,link.clientSecret)).mode,'qa');
-    assert.deepEqual((await old.store.central.query('SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version')).rows.map(r=>r.version),[1,2,3]);
+    assert.deepEqual((await old.store.central.query('SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version')).rows.map(r=>r.version),[1,2,3,4]);
   } finally {if(old)await old.close();legacy.close();}
 });
 

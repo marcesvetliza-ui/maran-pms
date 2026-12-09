@@ -23,13 +23,18 @@ if (!process.argv.includes("--schema-only")) {
 await mkdir("dist/xenia-pms", { recursive: true });
 const schema = exportXeniaPmsSchema();
 await writeFile("dist/xenia-pms/schema.sql", schema);
+let revision=process.env.RAILWAY_GIT_COMMIT_SHA||process.env.BUILD_COMMIT_SHA||'';
+if(!/^[a-f0-9]{40}$/.test(revision)){
+  try{revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();}catch{revision='development';}
+}
 await build({
-  entryPoints: ["server/xenia-pms/setup.ts"],
-  outfile: "dist/xenia-pms/setup.js",
+  entryPoints: {setup:"server/xenia-pms/setup.ts",recovery:"server/xenia-pms/recovery-cli.ts"},
+  outdir: "dist/xenia-pms",
   platform: "node",
   format: "esm",
   bundle: true,
   packages: "external",
   sourcemap: true,
+  define:{__BUILD_REVISION__:JSON.stringify(revision)},
 });
 console.log("Esquema y preparación del PMS de pruebas compilados.");
