@@ -857,6 +857,7 @@ export default function MaintenancePage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/maintenance/equipment"] });
       setSelectedOrder(null);
       toast({ title: "Orden actualizada", description: "Los cambios fueron guardados" });
     },
@@ -872,6 +873,7 @@ export default function MaintenancePage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/maintenance/equipment"] });
       setSelectedOrder(null);
       toast({ title: "Orden eliminada" });
     },
@@ -1192,7 +1194,14 @@ export default function MaintenancePage() {
         </TabsList>
 
         <TabsContent value="equipment">
-          <MaintenanceEquipmentTab rooms={rooms} onOpenOrder={id => { const order = workOrders.find(o => o.id === id); if (order) setSelectedOrder(order); }} />
+          <MaintenanceEquipmentTab rooms={rooms} onOpenOrder={async id => {
+            try {
+              const order = workOrders.find(o => o.id === id) || await (await apiRequest("GET", `/api/maintenance/work-orders/${id}`)).json();
+              setSelectedOrder(order);
+            } catch {
+              toast({ title: "No se pudo abrir la orden", description: "Actualizá la lista y volvé a intentarlo.", variant: "destructive" });
+            }
+          }} />
         </TabsContent>
 
         <TabsContent value="orders" className="space-y-4">

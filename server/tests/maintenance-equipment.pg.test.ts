@@ -113,9 +113,7 @@ describe.skipIf(!enabled)(
         next();
       });
       app.use("/api", (await import("../customRoleAccess")).customRoleAccess);
-      (await import("../maintenance/equipmentRoutes")).registerEquipmentRoutes(
-        app,
-      );
+      (await import("../routes/maintenance")).registerMaintenanceRoutes(app);
       server = http.createServer(app);
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
       url = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -340,16 +338,22 @@ describe.skipIf(!enabled)(
         location: "Original hall",
       });
       expect(d.events.filter((r: any) => r.kind === "linked")).toHaveLength(1);
-      await storage.updateWorkOrder(order.id, {
-        status: "completed",
-        completedBy: "Technician",
-        completedAt: new Date(),
-        notes: "Seal replaced",
-        actualCost: "17.50",
-      });
+      state.actor.role = "maintenance";
+      const completed = await api(
+        "PATCH",
+        `/api/maintenance/work-orders/${order.id}`,
+        {
+          status: "completed",
+          completedBy: "Technician",
+          notes: "Seal replaced",
+          actualCost: "17.50",
+        },
+      );
+      expect(completed.status).toBe(200);
       d = (await api("GET", `/api/maintenance/equipment/${a.id}`)).body;
       expect(d.events[0]).toMatchObject({
         kind: "order_updated",
+        actor: "Fixture technician",
         before: { status: "pending" },
         after: {
           status: "completed",
