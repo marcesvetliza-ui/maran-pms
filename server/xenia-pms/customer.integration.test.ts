@@ -142,6 +142,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
       } finally { await check.end(); }
     } else {
       const concept=await exerciseReceptionPreparation(page,origin,captureDir);
+      assert.equal((await request.patch(origin+'/api/charge-types/'+concept.id,{headers,data:{category:'adjustment'}})).status(),400);
       await expect(page.getByTestId('xenia-pms-context')).toContainText('Validación comercial');
       await expect(page.getByTestId('xenia-pms-context')).toContainText('DATOS FICTICIOS');
       const createdStaff=await request.post(config.origin+`/api/organizations/${customer.id}/users`,{headers:centralHeaders,data:{requestId:randomUUID(),username:'recepcion.costa.validacion',name:'Recepción Costa',password,role:'reception',propertyIds:[hotel.id]}});

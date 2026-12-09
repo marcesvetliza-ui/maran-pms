@@ -1017,7 +1017,7 @@ export default function RoomsPage() {
     { value: "minibar", label: "Minibar" },
     { value: "room", label: "Habitación" },
     { value: "adjustment", label: "Ajuste" },
-  ];
+  ].filter(category=>installation?.mode!=='commercial_validation'||!['room','adjustment'].includes(category.value));
 
   const { data: rooms, isLoading } = useQuery<RoomWithType[]>({
     queryKey: ["/api/rooms"],

@@ -451,7 +451,7 @@ export function registerXeniaPmsRuntime(
         if (catalogWrite) {
           if (!hasPermission(req.user.role, XENIA_PREPARATION_CONFIGURE))
             throw new PmsAccessError(403, 'Tu perfil no permite preparar la recepción.');
-          try { validateCommercialCatalog(req); }
+          try { validateCommercialCatalog(req, validationOnly); }
           catch (error) {
             if (error instanceof z.ZodError) throw new PmsAccessError(400, 'Revisá el nombre, importe y opciones de la configuración. No se aplicó el cambio.');
             throw error;

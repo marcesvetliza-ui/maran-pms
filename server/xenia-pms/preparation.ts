@@ -31,10 +31,12 @@ export const commercialCatalogWritePath = (method: string, path: string) =>
   ['PATCH', 'DELETE'].includes(method) && /^\/api\/charge-types\/(?!all$)[^/]+$/.test(path);
 
 /** Only configuration: these inputs cannot open a shift, charge a folio or collect money. */
-export function validateCommercialCatalog(req: Request) {
+export function validateCommercialCatalog(req: Request, validation=false) {
   if (req.path === RECEPTION_PREPARATION_PATH) req.body = receptionCashInput.parse(req.body);
   else if (req.method === 'POST') req.body = chargeType.parse(req.body);
   else if (req.method === 'PATCH') req.body = patchChargeType.parse(req.body);
+  if(validation && req.path.startsWith('/api/charge-types') && req.body?.category!==undefined)
+    z.enum(['otros','restaurant','spa','minibar']).parse(req.body.category);
 }
 
 /** Registered after the isolated runtime's central-session, origin and permission checks. */
