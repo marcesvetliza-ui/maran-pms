@@ -7,7 +7,7 @@ import {InvoiceDialog} from './purchase-invoices';
 import {applyPurchaseDiscount} from '@shared/purchaseInvoiceDiscount';
 vi.mock('@/hooks/use-toast',()=>({useToast:()=>({toast:vi.fn()})}));
 let writes:any[]=[];
-beforeEach(()=>{queryClient.clear();writes=[];vi.stubGlobal('fetch',vi.fn(async(_url:any,options:any={})=>{if(options.method==='POST'||options.method==='PATCH'){writes.push(JSON.parse(options.body));return new Response(JSON.stringify({id:1}),{status:201});}return new Response(JSON.stringify([]),{status:200});}));});
+beforeEach(()=>{queryClient.clear();writes=[];vi.stubGlobal('fetch',vi.fn(async(_url:any,options:any={})=>{if(options.method==='POST'||options.method==='PATCH'){writes.push(JSON.parse(options.body));return new Response(JSON.stringify({id:1}),{status:201});}const data=String(_url).includes('/api/inventory/items')?[{id:'repeat-item',name:'Artículo repetido',unit:'unidad',ivaRate:'21'}]:String(_url).includes('/api/inventory/warehouses')?[{id:'general',name:'Depósito General',isActive:'true'}]:[];return new Response(JSON.stringify(data),{status:200});}));});
 afterEach(()=>vi.unstubAllGlobals());
 const supplier={id:1,razonSocial:'Proveedor Descuentos SA',cuit:'30-11111111-1',condicionIva:'Responsable Inscripto'};
 function mount(invoice?:any){render(<QueryClientProvider client={queryClient}><InvoiceDialog open onClose={vi.fn()} suppliers={[supplier]} accounts={[]} embedded unifiedLayout editingInvoice={invoice}/></QueryClientProvider>);}
@@ -31,4 +31,33 @@ it('envío desplegable suma el total y el pago completo sin crear un artículo',
  await user.type(screen.getByLabelText('Importe de envío'),'10');await user.selectOptions(screen.getByLabelText('IVA del envío'),'21');
  expect((await screen.findAllByText('$133,10')).length).toBeGreaterThan(0);expect(screen.getByTestId('input-monto-pagado-ahora')).toHaveValue(133.1);
  await user.click(screen.getByTestId('btn-submit-invoice'));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0]).toMatchObject({envioImporte:'10',envioAlicuota:'21',montoNeto:'100.00',formasPago:[{formaPago:'efectivo',monto:'133.10'}]});
+});
+
+it('envía dos renglones del mismo artículo con precios independientes y un solo descuento general', async () => {
+ const user=userEvent.setup();mount();
+ await user.click(screen.getByTestId('select-supplier'));
+ await user.click(await screen.findByText('Proveedor Descuentos SA'));
+ await user.type(screen.getByTestId('input-numero-comprobante'),'456');
+ for (const [index,quantity,cost] of [[0,2,100],[1,3,80]]) {
+  await user.click(screen.getByTestId('btn-add-inv-item'));
+  await user.click(await screen.findByTestId(`select-existing-item-${index}`));
+  await user.click(await screen.findByRole('option',{name:/Artículo repetido/}));
+  await user.clear(screen.getByTestId(`input-inv-qty-${index}`));
+  await user.type(screen.getByTestId(`input-inv-qty-${index}`),String(quantity));
+  await user.clear(screen.getByTestId(`input-inv-cost-${index}`));
+  await user.type(screen.getByTestId(`input-inv-cost-${index}`),String(cost));
+ }
+ await waitFor(()=>expect(screen.getByTestId('input-neto-line-0')).toHaveValue(440));
+ await user.click(screen.getByText(/^Descuento \(opcional\)/));
+ await user.type(screen.getByLabelText('Descripción del descuento'),'Bonificación general');
+ await user.selectOptions(screen.getByLabelText('Tipo de descuento'),'porcentaje');
+ await user.type(screen.getByLabelText('Porcentaje de descuento'),'10');
+ expect((await screen.findAllByText('$479,16')).length).toBeGreaterThan(0);
+ await user.click(screen.getByTestId('btn-submit-invoice'));
+ await waitFor(()=>expect(writes).toHaveLength(1));
+ expect(writes[0]).toMatchObject({montoNeto:'440.00',montoIva21:'92.40',descuentoTipo:'porcentaje',descuentoPorcentaje:'10'});
+ expect(writes[0].stockItems).toEqual([
+  expect.objectContaining({itemId:'repeat-item',quantity:'2',unitCost:'100',warehouseId:'general',vatRate:'21'}),
+  expect.objectContaining({itemId:'repeat-item',quantity:'3',unitCost:'80',warehouseId:'general',vatRate:'21'}),
+ ]);
 });

@@ -209,23 +209,16 @@ const purchaseVatSuggestion = (value: unknown) => {
   return ["2.5", "5", "10.5", "21", "27"].includes(normalized) ? normalized : "";
 };
 
-export function PurchaseInventoryPicker({ items, selectedId, open, onOpenChange, onSelect, index, excludeIds }: {
+export function PurchaseInventoryPicker({ items, selectedId, open, onOpenChange, onSelect, index }: {
   items: PurchaseInventoryOption[];
   selectedId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (id: string) => void;
   index: number;
-  // IDs ya elegidos en otro renglón de este mismo comprobante — cargar el
-  // mismo artículo dos veces tiene sentido en Ventas, pero en Compras
-  // duplica el movimiento de stock en vez de sumar cantidad en un solo
-  // renglón.
-  excludeIds?: string[];
 }) {
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const selectableItems = excludeIds?.length
-    ? items.filter(item => String(item.id) === selectedId || !excludeIds.includes(String(item.id))) : items;
   const selected = items.find(item => String(item.id) === selectedId);
   function choose(id: string) {
     onSelect(id); onOpenChange(false); setSearch("");
@@ -236,7 +229,7 @@ export function PurchaseInventoryPicker({ items, selectedId, open, onOpenChange,
     <Command label={`Buscar artículo ${index+1} por nombre o SKU`} className="rounded-md border" filter={(value, query) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(query.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()) ? 1 : 0}>
       <CommandInput ref={inputRef} aria-label={`Buscar artículo ${index+1} por nombre o SKU`} placeholder="Buscar por nombre o SKU..." value={search} onValueChange={value => { setSearch(value); onOpenChange(true); }} onFocus={() => onOpenChange(true)} onKeyDown={event => { if (event.key === "Escape") { onOpenChange(false); event.stopPropagation(); } }} />
       {open && <CommandList className="max-h-56"><CommandEmpty>No se encontraron artículos</CommandEmpty><CommandGroup>
-        {[...selectableItems].sort((a,b) => a.name.localeCompare(b.name,"es")).map(item => <CommandItem key={item.id} value={`${item.name} ${item.sku || ""}`} onMouseDown={e => e.preventDefault()} onSelect={() => choose(String(item.id))} className="items-start gap-2 py-3">
+        {[...items].sort((a,b) => a.name.localeCompare(b.name,"es")).map(item => <CommandItem key={item.id} value={`${item.name} ${item.sku || ""}`} onMouseDown={e => e.preventDefault()} onSelect={() => choose(String(item.id))} className="items-start gap-2 py-3">
           <Check className={`h-4 w-4 shrink-0 ${selectedId === String(item.id) ? "opacity-100" : "opacity-0"}`} />
           <span className="min-w-0"><span className="block font-medium break-words">{item.name}</span><span className="block text-xs text-muted-foreground">SKU: {item.sku || "Sin código"} · {item.category?.name || "Sin categoría"}</span><span className="block text-xs text-muted-foreground">Stock: {item.currentStock ?? "—"} {item.unit || ""} · Costo registrado: {item.costPrice == null ? "—" : `$${fmtMoney(item.costPrice)}`}</span></span>
         </CommandItem>)}
@@ -1379,7 +1372,7 @@ export function InvoiceDialog({
                       </div>
 
                       {/* Article selector / name */}
-                      <PurchaseInventoryPicker items={existingInvItems.filter((item:any)=>item.purchaseEnabled !== false && item.isActive !== "false" && item.itemKind !== "plato")} selectedId={row.existingItemId} open={!!existingItemOpen[i]} onOpenChange={(v) => setExistingItemOpen(p => ({ ...p, [i]: v }))} onSelect={(id) => { selectExistingInvItem(i, id); setExistingItemOpen(p => ({ ...p, [i]: false })); }} index={i} excludeIds={invItems.filter((_, j) => j !== i).map(r => r.existingItemId).filter(Boolean)} />
+                      <PurchaseInventoryPicker items={existingInvItems.filter((item:any)=>item.purchaseEnabled !== false && item.isActive !== "false" && item.itemKind !== "plato")} selectedId={row.existingItemId} open={!!existingItemOpen[i]} onOpenChange={(v) => setExistingItemOpen(p => ({ ...p, [i]: v }))} onSelect={(id) => { selectExistingInvItem(i, id); setExistingItemOpen(p => ({ ...p, [i]: false })); }} index={i} />
                       {row.existingItemId && <p className="text-xs text-muted-foreground">SKU: {(existingInvItems.find((it: any) => String(it.id) === row.existingItemId) as any)?.sku || "Sin código"}</p>}
 
                       {/* Quantity, unit, cost */}
@@ -2101,7 +2094,7 @@ export function InvoiceDialog({
                       </div>
 
                       {/* Article selector / name */}
-                      <PurchaseInventoryPicker items={existingInvItems.filter((item:any)=>item.purchaseEnabled !== false && item.isActive !== "false" && item.itemKind !== "plato")} selectedId={row.existingItemId} open={!!existingItemOpen[i]} onOpenChange={(v) => setExistingItemOpen(p => ({ ...p, [i]: v }))} onSelect={(id) => { selectExistingInvItem(i, id); setExistingItemOpen(p => ({ ...p, [i]: false })); }} index={i} excludeIds={invItems.filter((_, j) => j !== i).map(r => r.existingItemId).filter(Boolean)} />
+                      <PurchaseInventoryPicker items={existingInvItems.filter((item:any)=>item.purchaseEnabled !== false && item.isActive !== "false" && item.itemKind !== "plato")} selectedId={row.existingItemId} open={!!existingItemOpen[i]} onOpenChange={(v) => setExistingItemOpen(p => ({ ...p, [i]: v }))} onSelect={(id) => { selectExistingInvItem(i, id); setExistingItemOpen(p => ({ ...p, [i]: false })); }} index={i} />
                       {row.existingItemId && <p className="text-xs text-muted-foreground">SKU: {(existingInvItems.find((it: any) => String(it.id) === row.existingItemId) as any)?.sku || "Sin código"}</p>}
 
                       {/* Quantity, unit, cost */}
