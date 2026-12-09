@@ -41,6 +41,7 @@ import type {
   GroupRestoreChoice,
   GroupRestorePreview,
   GroupBlockDeletePreview,
+  GroupSlotReleasePreview,
 } from "@shared/groupBlockLifecycle";
 
 const fail = (message: string, code = "GROUP_BLOCK_REVIEW_REQUIRED") =>
@@ -755,5 +756,128 @@ export async function restoreGroupReservations(
       restoredCount: state.target.length,
       recoveredActiveSlots: state.preview.recoveredActiveSlots,
     };
+  });
+}
+
+/** Release one contractual slot with no reservation. Existing room accounts,
+ * allocations and fiscal documents are never edited or cancelled here. */
+async function slotReleaseState(blockId: string) {
+  const [block] = await db
+    .select()
+    .from(groupRoomBlocks)
+    .where(eq(groupRoomBlocks.id, blockId));
+  if (!block)
+    throw Object.assign(new Error("Bloque no encontrado."), {
+      statusCode: 404,
+    });
+  const group = await getGroup(block.groupId);
+  const summary = summarizeGroupBlocks(group);
+  const allocation = summary.byBlock[block.id];
+  const linked = [...allocation.reservations].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+  const blockers: string[] = [];
+  if (["cancelled", "finished"].includes(group.status))
+    blockers.push("El grupo está cerrado o cancelado.");
+  if (
+    allocation.reviewReservationIds.length ||
+    summary.unresolved.some(
+      (row) => row.reservation.roomTypeId === block.roomTypeId,
+    )
+  )
+    blockers.push(
+      "Hay reservas de esta categoría por ubicar en un bloque. Revisá su asignación antes de liberar cupos.",
+    );
+  if (linked.length >= block.quantity)
+    blockers.push(
+      "No hay cupos sin reserva en este bloque. Una reserva pendiente debe revisarse individualmente.",
+    );
+  const dates = {
+    checkIn: allocation.checkInDate,
+    checkOut: allocation.checkOutDate,
+  };
+  const preview: GroupSlotReleasePreview = {
+    fingerprint: payloadHash({
+      block,
+      group: {
+        id: group.id,
+        status: group.status,
+        checkIn: group.checkInDate,
+        checkOut: group.checkOutDate,
+      },
+      linked,
+      review: allocation.reviewReservationIds,
+    }),
+    canRelease: !blockers.length,
+    blockers,
+    groupName: group.name,
+    category:
+      group.blocks.find((row) => row.id === blockId)?.roomType?.name ||
+      "Categoría",
+    beforeQuantity: block.quantity,
+    afterQuantity: Math.max(0, block.quantity - 1),
+    linkedReservations: linked.length,
+    ...dates,
+  };
+  return { block, group, preview };
+}
+export const previewGroupSlotRelease = (id: string) =>
+  withReadOnlyDatabaseTransaction(
+    async () => (await slotReleaseState(id)).preview,
+  );
+export async function releaseReviewedGroupSlot(
+  id: string,
+  body: { fingerprint: string; reason: string; confirmed: true },
+  actor: Actor,
+) {
+  const [initial] = await db
+    .select()
+    .from(groupRoomBlocks)
+    .where(eq(groupRoomBlocks.id, id));
+  if (!initial)
+    throw Object.assign(new Error("Bloque no encontrado."), {
+      statusCode: 404,
+    });
+  return locked(initial.groupId, async () => {
+    const state = await slotReleaseState(id);
+    if (body.fingerprint !== state.preview.fingerprint)
+      throw fail(
+        "El bloque o sus reservas cambiaron. Volvé a revisar el cupo.",
+        "GROUP_BLOCK_PREVIEW_STALE",
+      );
+    if (!state.preview.canRelease) throw fail(state.preview.blockers[0]);
+    if (!body.confirmed || body.reason.trim().length < 5)
+      throw fail("Revisá el cupo e indicá el motivo de la liberación.");
+    if (state.preview.afterQuantity === 0) {
+      await db
+        .update(groupReservationLinks)
+        .set({ blockId: null })
+        .where(eq(groupReservationLinks.blockId, id));
+      await db.delete(groupRoomBlocks).where(eq(groupRoomBlocks.id, id));
+    } else
+      await db
+        .update(groupRoomBlocks)
+        .set({ quantity: state.preview.afterQuantity })
+        .where(eq(groupRoomBlocks.id, id));
+    await db
+      .insert(auditLogs)
+      .values({
+        userId: actor.id || null,
+        userName: actor.name,
+        action: "update",
+        module: "groups",
+        entityType: "group",
+        entityId: state.group.id,
+        description: "Cupo sin reserva liberado del bloque",
+        details: JSON.stringify({
+          blockId: id,
+          beforeQuantity: state.preview.beforeQuantity,
+          afterQuantity: state.preview.afterQuantity,
+          linkedReservations: state.preview.linkedReservations,
+          reason: body.reason.trim(),
+        }),
+        timestamp: new Date(),
+      });
+    return { blockId: id, quantity: state.preview.afterQuantity };
   });
 }

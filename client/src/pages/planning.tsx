@@ -1,3 +1,4 @@
+import { GroupSlotReleaseDialog } from "@/components/group-block-lifecycle-dialogs";
 import {ReubicarAction} from "@/components/reubicar-dialog";
 import { planningMoveDates } from "@/lib/planning-move";
 import { blocksPlanningMove } from "@shared/planning-room-occupancy";
@@ -319,18 +320,7 @@ export default function PlanningPage() {
     },
   });
 
-  const deleteGroupBlockMutation = useMutation({
-    mutationFn: async (blockId: string) => {
-      await apiRequest("DELETE", `/api/group-blocks/${blockId}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
-      toast({ title: "Bloque eliminado del planning" });
-    },
-    onError: () => {
-      toast({ title: "Error al eliminar bloque", variant: "destructive" });
-    },
-  });
+  const [releaseBlockId, setReleaseBlockId] = useState<string | null>(null);
 
   const updateReservationColorMutation = useMutation({
     mutationFn: async ({ reservationId, color }: { reservationId: string; color: string | null }) => {
@@ -788,6 +778,17 @@ export default function PlanningPage() {
 
   return (
     <div ref={planningRef} className={`flex flex-col gap-4 p-6 ${isFullscreen ? "fixed inset-0 z-[60] bg-background overflow-auto" : "h-full"}`}>
+      {releaseBlockId && (
+        <GroupSlotReleaseDialog
+          key={releaseBlockId}
+          blockId={releaseBlockId}
+          onClose={() => setReleaseBlockId(null)}
+          onReleased={() => {
+            setReleaseBlockId(null);
+            toast({ title: "Cupo pendiente liberado" });
+          }}
+        />
+      )}
       {/* ── HEADER ─────────────────────────────────────────────────── */}
       <div className="flex flex-col gap-3 shrink-0">
         {/* Top bar: title + navigation + collapse button — always visible */}
@@ -1336,11 +1337,11 @@ export default function PlanningPage() {
                                           </span>
                                           <button
                                             className="hidden group-hover/ghost:flex items-center justify-center w-4 h-4 rounded-full bg-destructive/80 text-white text-[9px] font-bold flex-shrink-0 hover:bg-destructive transition-colors"
-                                            title="Eliminar bloque"
+                                            title="Liberar un cupo sin reserva"
                                             data-testid={`button-delete-ghost-${ghostBlock.blockId}`}
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              deleteGroupBlockMutation.mutate(ghostBlock.blockId);
+                                              setReleaseBlockId(ghostBlock.blockId);
                                             }}
                                           >
                                             ×

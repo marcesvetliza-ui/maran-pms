@@ -554,6 +554,295 @@ suite("Reviewed group block cancellation and restoration", () => {
       ).toBe(2);
       expect((await f.preview()).body.canRestore).toBe(true);
     }));
+  it("releases one unused slot while keeping real reservations, another category and all money", async () =>
+    fixture(async (f) => {
+      await pool!.query(
+        "UPDATE reservations SET status='confirmed',guest_id=$2 WHERE id=ANY($1)",
+        [f.res, f.otherGuest],
+      );
+      await pool!.query("UPDATE group_room_blocks SET quantity=3 WHERE id=$1", [
+        f.block,
+      ]);
+      await pool!.query(
+        "INSERT INTO group_payments(group_id,amount,method,date) VALUES($1,10,'efectivo','2031-03-01')",
+        [f.group],
+      );
+      const before = await f.rows();
+      const payments = (
+        await pool!.query("SELECT * FROM group_payments WHERE group_id=$1", [
+          f.group,
+        ])
+      ).rows;
+      const preview = await request(
+        `/api/group-blocks/${f.block}/release-slot-preview`,
+      );
+      expect(preview.body).toMatchObject({
+        canRelease: true,
+        beforeQuantity: 3,
+        afterQuantity: 2,
+        linkedReservations: 2,
+      });
+      const body = {
+        fingerprint: preview.body.fingerprint,
+        reason: "Release unused capacity",
+        confirmed: true,
+      };
+      const results = await Promise.all([
+        request(`/api/group-blocks/${f.block}/release-slot`, "POST", body),
+        request(`/api/group-blocks/${f.block}/release-slot`, "POST", body),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(await f.rows()).toEqual(before);
+      expect(
+        (await f.blocks()).find((b: any) => b.id === f.block).quantity,
+      ).toBe(2);
+      expect(
+        (
+          await pool!.query("SELECT * FROM group_payments WHERE group_id=$1", [
+            f.group,
+          ])
+        ).rows,
+      ).toEqual(payments);
+      expect(
+        (
+          await pool!.query(
+            "SELECT id FROM cancelled_reservation_logs WHERE reservation_id=ANY($1)",
+            [f.res],
+          )
+        ).rowCount,
+      ).toBe(0);
+    }));
+  it("removes the last empty quota while retaining historical reservations and unrelated blocks", async () =>
+    fixture(async (f) => {
+      await pool!.query("UPDATE group_room_blocks SET quantity=1 WHERE id=$1", [
+        f.block,
+      ]);
+      const before = await f.rows();
+      const p = await request(
+        `/api/group-blocks/${f.block}/release-slot-preview`,
+      );
+      expect(p.body).toMatchObject({
+        canRelease: true,
+        afterQuantity: 0,
+        linkedReservations: 0,
+      });
+      const body = {
+        fingerprint: p.body.fingerprint,
+        reason: "Release last unused quota",
+        confirmed: true,
+      };
+      expect(
+        (
+          await request(
+            `/api/group-blocks/${f.block}/release-slot`,
+            "POST",
+            body,
+          )
+        ).status,
+      ).toBe(200);
+      expect(await f.rows()).toEqual(before);
+      expect((await f.blocks()).map((b: any) => b.id)).toEqual([f.otherBlock]);
+      expect(
+        (
+          await pool!.query(
+            "SELECT block_id FROM group_reservation_links WHERE reservation_id=ANY($1)",
+            [f.res],
+          )
+        ).rows.every((r: any) => r.block_id === null),
+      ).toBe(true);
+      expect(
+        (
+          await request(
+            `/api/group-blocks/${f.block}/release-slot`,
+            "POST",
+            body,
+          )
+        ).status,
+      ).toBe(404);
+    }));
+  it("blocks unused quota release when a same-category assignment no longer fits its block", async () =>
+    fixture(async (f) => {
+      await pool!.query(
+        "UPDATE reservations SET status='confirmed',check_out_date='2031-03-13' WHERE id=$1",
+        [f.res[0]],
+      );
+      const before = await f.rows();
+      const p = await request(
+        `/api/group-blocks/${f.block}/release-slot-preview`,
+      );
+      expect(p.body.canRelease).toBe(false);
+      expect(p.body.blockers.join(" ")).toMatch(/categoría por ubicar/);
+      expect(
+        (
+          await request(`/api/group-blocks/${f.block}/release-slot`, "POST", {
+            fingerprint: p.body.fingerprint,
+            reason: "Must preserve unclear assignment",
+            confirmed: true,
+          })
+        ).status,
+      ).toBe(409);
+      expect(await f.rows()).toEqual(before);
+    }));
+  it("does not release a pending reservation or an occupied slot", async () =>
+    fixture(async (f) => {
+      await pool!.query(
+        "UPDATE reservations SET status='confirmed' WHERE id=ANY($1)",
+        [f.res],
+      );
+      expect(
+        (await request(`/api/group-blocks/${f.block}/release-slot-preview`))
+          .body.canRelease,
+      ).toBe(false);
+      await pool!.query(
+        "UPDATE rooms SET is_virtual=true WHERE id=(SELECT room_id FROM reservations WHERE id=$1)",
+        [f.res[0]],
+      );
+      const p = await request(
+        `/api/group-blocks/${f.block}/release-slot-preview`,
+      );
+      expect(p.body.canRelease).toBe(false);
+      const before = await f.rows();
+      expect(
+        (
+          await request(`/api/group-blocks/${f.block}/release-slot`, "POST", {
+            fingerprint: p.body.fingerprint,
+            reason: "Must not cancel anyone",
+            confirmed: true,
+          })
+        ).status,
+      ).toBe(409);
+      expect(await f.rows()).toEqual(before);
+    }));
+  it("rolls back a quota change if its audit fails", async () =>
+    fixture(async (f) => {
+      await pool!.query(
+        "UPDATE reservations SET status='confirmed' WHERE id=ANY($1)",
+        [f.res],
+      );
+      await pool!.query("UPDATE group_room_blocks SET quantity=3 WHERE id=$1", [
+        f.block,
+      ]);
+      const p = await request(
+        `/api/group-blocks/${f.block}/release-slot-preview`,
+      );
+      await pool!.query(
+        "CREATE FUNCTION test_slot_audit_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.description='Cupo sin reserva liberado del bloque' THEN RAISE EXCEPTION 'Synthetic audit failure'; END IF; RETURN NEW; END $$",
+      );
+      await pool!.query(
+        "CREATE TRIGGER test_slot_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_slot_audit_failure()",
+      );
+      try {
+        expect(
+          (
+            await request(`/api/group-blocks/${f.block}/release-slot`, "POST", {
+              fingerprint: p.body.fingerprint,
+              reason: "Must rollback together",
+              confirmed: true,
+            })
+          ).status,
+        ).toBe(500);
+        expect(
+          (await f.blocks()).find((b: any) => b.id === f.block).quantity,
+        ).toBe(3);
+      } finally {
+        await pool!.query("DROP TRIGGER test_slot_audit ON audit_logs");
+        await pool!.query("DROP FUNCTION test_slot_audit_failure()");
+      }
+    }));
+  it("requires authentication, group permission and explicit confirmation for quota release", async () =>
+    fixture(async (f) => {
+      authenticated = false;
+      try {
+        expect(
+          (await request(`/api/group-blocks/${f.block}/release-slot-preview`))
+            .status,
+        ).toBe(401);
+      } finally {
+        authenticated = true;
+      }
+      role = "mozo";
+      try {
+        expect(
+          (await request(`/api/group-blocks/${f.block}/release-slot-preview`))
+            .status,
+        ).toBe(403);
+      } finally {
+        role = "admin";
+      }
+      expect(
+        (await request(`/api/group-blocks/${f.block}/release-slot`, "POST", {}))
+          .status,
+      ).toBe(400);
+    }));
+  it("releases spare capacity despite an unrelated category needing its own block", async () =>
+    fixture(async (f) => {
+      await pool!.query(
+        "UPDATE reservations SET status='confirmed' WHERE id=ANY($1)",
+        [f.res],
+      );
+      await pool!.query("UPDATE group_room_blocks SET quantity=3 WHERE id=$1", [
+        f.block,
+      ]);
+      await pool!.query(
+        "UPDATE group_reservation_links SET block_id=NULL WHERE reservation_id=ANY($1)",
+        [f.active],
+      );
+      await pool!.query("DELETE FROM group_room_blocks WHERE id=$1", [
+        f.otherBlock,
+      ]);
+      const p = await request(
+        `/api/group-blocks/${f.block}/release-slot-preview`,
+      );
+      expect(p.body.canRelease).toBe(true);
+      const before = await f.rows();
+      expect(
+        (
+          await request(`/api/group-blocks/${f.block}/release-slot`, "POST", {
+            fingerprint: p.body.fingerprint,
+            reason: "Unused slot in other category",
+            confirmed: true,
+          })
+        ).status,
+      ).toBe(200);
+      expect(await f.rows()).toEqual(before);
+    }));
+  it("planning respects each block identity when two blocks share a category", async () =>
+    fixture(async (f) => {
+      await pool!.query(
+        "UPDATE reservations SET status='confirmed' WHERE id=ANY($1)",
+        [f.res],
+      );
+      await pool!.query("UPDATE group_room_blocks SET quantity=3 WHERE id=$1", [
+        f.block,
+      ]);
+      const second = randomUUID();
+      try {
+        await pool!.query(
+          "INSERT INTO group_room_blocks(id,group_id,room_type_id,quantity) VALUES($1,$2,$3,1)",
+          [second, f.group, f.type],
+        );
+        await pool!.query(
+          "UPDATE group_reservation_links SET block_id=$1 WHERE reservation_id=ANY($2)",
+          [f.block, f.res],
+        );
+        const data = await storage.getPlanningData("2031-03-10", "2031-03-12");
+        const blocks = data.unassignedGroupBlocks!.filter(
+          (b) => b.groupId === f.group,
+        );
+        expect(blocks.find((b) => b.blockId === f.block)).toMatchObject({
+          assigned: 2,
+          quantity: 3,
+        });
+        expect(blocks.find((b) => b.blockId === second)).toMatchObject({
+          assigned: 0,
+          quantity: 1,
+        });
+      } finally {
+        await pool!.query("DELETE FROM group_room_blocks WHERE id=$1", [
+          second,
+        ]);
+      }
+    }));
   it("rejects deleting a block with a real passenger", async () =>
     fixture(async (f) => {
       await pool!.query(
