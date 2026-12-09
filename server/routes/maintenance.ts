@@ -1,3 +1,4 @@
+import { registerEquipmentRoutes } from '../maintenance/equipmentRoutes';
 import type { Express } from "express";
 import { storage } from "../db-storage";
 import { requireAuth, requirePermission } from "../auth";
@@ -5,13 +6,14 @@ import { rooms } from '@shared/schema';
 import { isCustomRole } from '@shared/user-roles';
 import { MAINTENANCE_VIEW } from '@shared/maintenanceRequests';
 import { maintenanceRequestAccess } from '../maintenance/requestAccess';
-import { db } from "../db";
+import { db, withDatabaseTransaction } from "../db";
 import { sql } from "drizzle-orm";
 import { addArgentinaOperationalDays, getArgentinaOperationalDate } from "../utils/argentinaDateTime";
 import { completedInPeriod } from "../maintenance/roomPreventiveSchema";
 import { registerRoomPreventiveRoutes } from "../maintenance/roomPreventiveRoutes";
 
 export function registerMaintenanceRoutes(app: Express) {
+  registerEquipmentRoutes(app);
   // Room lookup for reporting a repair, without access to the PMS room catalog,
   // guests, prices or reservation details.
   app.get('/api/maintenance/request-rooms', requireAuth, requirePermission(MAINTENANCE_VIEW), async (_req, res) => {
@@ -174,7 +176,10 @@ export function registerMaintenanceRoutes(app: Express) {
       if (updates.status === "completed" && !updates.completedAt) {
         updates.completedAt = new Date();
       }
-      const order = await storage.updateWorkOrder(req.params.id, updates);
+      const order = await withDatabaseTransaction(async () => {
+        await db.execute(sql`SELECT set_config('app.maintenance_actor', ${req.user!.fullName?.trim() || req.user!.username}, true)`);
+        return storage.updateWorkOrder(req.params.id, updates);
+      });
       if (!order) return res.status(404).json({ error: "Work order not found" });
       res.json(order);
     } catch (error) {

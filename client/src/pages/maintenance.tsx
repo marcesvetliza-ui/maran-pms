@@ -1,3 +1,4 @@
+import { MaintenanceEquipmentTab, WorkOrderEquipment } from '@/components/maintenance-equipment';
 import { AreaNewsAccess } from "@/components/area-news-access";
 import {useRoomStatusCorrection} from "@/components/use-room-status-correction";
 import { formatDisplayDate } from "@shared/date-display";
@@ -1171,7 +1172,8 @@ export default function MaintenancePage() {
       </div>
 
       <Tabs defaultValue="orders" className="space-y-4">
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
+          <TabsTrigger value="equipment">Equipos e instalaciones</TabsTrigger>
           <TabsTrigger value="orders" data-testid="tab-orders">Ordenes de Trabajo</TabsTrigger>
           <TabsTrigger value="rooms" data-testid="tab-rooms">
             <Wrench className="h-4 w-4 mr-1" />
@@ -1188,6 +1190,10 @@ export default function MaintenancePage() {
             Preventivo
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="equipment">
+          <MaintenanceEquipmentTab rooms={rooms} onOpenOrder={id => { const order = workOrders.find(o => o.id === id); if (order) setSelectedOrder(order); }} />
+        </TabsContent>
 
         <TabsContent value="orders" className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -1854,6 +1860,7 @@ export default function MaintenancePage() {
                   </p>
                 </div>
               </div>
+              <WorkOrderEquipment key={selectedOrder.id} orderId={selectedOrder.id} />
               {selectedOrder.description && (
                 <div>
                   <p className="text-sm text-muted-foreground">Descripcion</p>

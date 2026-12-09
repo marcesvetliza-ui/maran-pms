@@ -228,6 +228,7 @@ app.use((req, res, next) => {
       await ensureSupplierExpenseSchema();
       const { ensureRoomPreventiveSchema } = await import("./maintenance/roomPreventiveSchema");
       await ensureRoomPreventiveSchema();
+      await (await import("./maintenance/equipmentSchema")).ensureMaintenanceEquipmentSchema();
       const { loadRolePermissionsCache } = await import("./permissions");
       await loadRolePermissionsCache();
     } catch (err: any) {
