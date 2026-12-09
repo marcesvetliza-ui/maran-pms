@@ -15,6 +15,7 @@ import { Textarea } from "./ui/textarea";
 import { formatDisplayDate } from "@shared/date-display";
 import type {
   GroupBlockDeletePreview,
+  GroupSlotReleasePreview,
   GroupRestorePreview,
 } from "@shared/groupBlockLifecycle";
 
@@ -379,6 +380,134 @@ export function GroupReservationRestoreDialog({
             {busy
               ? "Restaurando…"
               : `Restaurar ${reservationIds.length} reserva(s)`}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function GroupSlotReleaseDialog({
+  blockId,
+  onClose,
+  onReleased,
+}: {
+  blockId: string;
+  onClose: () => void;
+  onReleased: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const preview = useQuery<GroupSlotReleasePreview>({
+    queryKey: [`/api/group-blocks/${blockId}/release-slot-preview`],
+    staleTime: 0,
+  });
+  useEffect(() => setConfirmed(false), [preview.data?.fingerprint]);
+  const mutation = useMutation({
+    mutationFn: () =>
+      apiRequest("POST", `/api/group-blocks/${blockId}/release-slot`, {
+        fingerprint: preview.data!.fingerprint,
+        reason: reason.trim(),
+        confirmed,
+      }),
+    onSuccess: async () => {
+      await refreshGroupLifecycle();
+      onReleased();
+    },
+    onError: () => {
+      setConfirmed(false);
+      void preview.refetch();
+    },
+  });
+  const data = preview.data,
+    busy = mutation.isPending;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-xl max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Liberar un cupo sin reserva</DialogTitle>
+          <DialogDescription>
+            El pendiente representa un cupo del grupo; la habitación donde se
+            muestra es orientativa. Se conservarán las reservas asignadas y sus
+            cuentas.
+          </DialogDescription>
+        </DialogHeader>
+        {preview.isPending && <p>Cargando revisión del cupo…</p>}
+        {preview.error && <p role="alert">{parseApiError(preview.error)}</p>}
+        {data && (
+          <>
+            <p>
+              <strong>
+                {data.groupName} · {data.category}
+              </strong>
+            </p>
+            <p>
+              {formatDisplayDate(data.checkIn)} →{" "}
+              {formatDisplayDate(data.checkOut)}
+            </p>
+            <p>
+              Cupos del bloque:{" "}
+              <strong>
+                {data.beforeQuantity} → {data.afterQuantity}
+              </strong>
+              . Reservas vinculadas que se conservan:{" "}
+              <strong>{data.linkedReservations}</strong>.
+            </p>
+            {data.blockers.map((text) => (
+              <p role="alert" key={text}>
+                {text}
+              </p>
+            ))}
+            {data.canRelease && (
+              <>
+                <label className="block space-y-1">
+                  Motivo de liberación
+                  <Textarea
+                    aria-label="Motivo de liberación"
+                    maxLength={1000}
+                    disabled={busy}
+                    value={reason}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                      setConfirmed(false);
+                    }}
+                  />
+                </label>
+                <label className="flex items-start gap-2">
+                  <Checkbox
+                    disabled={busy}
+                    checked={confirmed}
+                    onCheckedChange={(v) => setConfirmed(v === true)}
+                  />
+                  <span>
+                    Confirmo liberar un solo cupo sin reserva de este bloque.
+                  </span>
+                </label>
+              </>
+            )}
+          </>
+        )}
+        {mutation.error && <p role="alert">{parseApiError(mutation.error)}</p>}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Volver
+          </Button>
+          <Button
+            disabled={
+              busy ||
+              preview.isFetching ||
+              !data?.canRelease ||
+              reason.trim().length < 5 ||
+              !confirmed
+            }
+            onClick={() => mutation.mutate()}
+          >
+            {busy ? "Liberando…" : "Liberar 1 cupo"}
           </Button>
         </DialogFooter>
       </DialogContent>

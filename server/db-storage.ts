@@ -1,3 +1,4 @@
+import { summarizeGroupBlocks } from "@shared/groupBlockAssignments";
 import { assertGroupRestoreReviewed } from "./groupReservationRestoreGuard";
 import { normalizeGroupPaymentRows, groupRetentionSummary, splitGroupRetentions, type GroupRetention, type GroupRetentionSummary } from "@shared/groupRetentions";
 import { assertRoomBatchPayment } from './groupRoomInvoiceBatch';
@@ -2489,22 +2490,40 @@ export class DatabaseStorage implements IStorage {
     );
     
     const unassignedGroupBlocks: NonNullable<PlanningData["unassignedGroupBlocks"]> = [];
-    
+    const pendingRoomsById = new Map(allRooms.map(room => [room.id, room]));
+
     for (const group of allGroups) {
       if (group.status === "cancelled" || group.status === "finished") continue;
       const groupBlocks = allBlocks.filter(b => b.groupId === group.id);
       const groupLinks = allGroupLinks.filter(l => l.groupId === group.id);
-      
+      const linkedIds = new Set(groupLinks.map(link => link.reservationId));
+      const reservationBlockIds: Record<string, string | null> = {};
+      const conflictingReservationBlockIds: string[] = [];
+      for (const link of groupLinks) {
+        if (link.reservationId in reservationBlockIds &&
+            reservationBlockIds[link.reservationId] !== (link.blockId || null)) {
+          conflictingReservationBlockIds.push(link.reservationId);
+        } else {
+          reservationBlockIds[link.reservationId] = link.blockId || null;
+        }
+      }
+      const allocation = summarizeGroupBlocks({
+        ...group,
+        blocks: groupBlocks,
+        reservations: allReservationsFull.filter(row => linkedIds.has(row.id)).map(row => ({
+          ...row,
+          room: row.roomId ? pendingRoomsById.get(row.roomId) : undefined,
+        })),
+        reservationBlockIds,
+        conflictingReservationBlockIds,
+      });
       for (const block of groupBlocks) {
         const blockCheckIn = block.blockCheckInDate || group.checkInDate;
         const blockCheckOut = block.blockCheckOutDate || group.checkOutDate;
         
         if (blockCheckOut <= startDate || blockCheckIn >= endDate) continue;
         
-        const assignedCount = groupLinks.filter(l => {
-          const res = allReservationsFull.find(r => r.id === l.reservationId);
-          return res && res.roomTypeId === block.roomTypeId;
-        }).length;
+        const assignedCount = block.quantity - allocation.byBlock[block.id].pendingRooms;
         
         if (assignedCount < block.quantity) {
           const rt = roomTypesMap.get(block.roomTypeId);

@@ -57,3 +57,17 @@ export type GroupBlockDeletePreview = {
     checkOut: string;
   }>;
 };
+
+export const groupSlotReleaseSchema = groupBlockDeleteSchema;
+export type GroupSlotReleasePreview = {
+  fingerprint: string;
+  canRelease: boolean;
+  blockers: string[];
+  groupName: string;
+  category: string;
+  beforeQuantity: number;
+  afterQuantity: number;
+  linkedReservations: number;
+  checkIn: string;
+  checkOut: string;
+};

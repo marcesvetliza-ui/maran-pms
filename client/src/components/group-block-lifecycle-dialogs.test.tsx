@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 import {
   GroupBlockDeleteDialog,
+  GroupSlotReleaseDialog,
   GroupReservationRestoreDialog,
 } from "./group-block-lifecycle-dialogs";
 
@@ -75,6 +76,19 @@ beforeEach(() => {
       const method = options.method || "GET",
         body = options.body ? JSON.parse(options.body) : null;
       calls.push({ url: String(url), method, body });
+      if (String(url).endsWith("/release-slot-preview"))
+        return Response.json({
+          fingerprint: "a".repeat(64),
+          canRelease: !blocked,
+          blockers: blocked ? ["El cupo tiene una reserva vinculada."] : [],
+          groupName: "Grupo de ejemplo",
+          category: "Premium",
+          beforeQuantity: 8,
+          afterQuantity: 7,
+          linkedReservations: 7,
+          checkIn: "2031-03-10",
+          checkOut: "2031-03-12",
+        });
       if (String(url).endsWith("/delete-preview"))
         return Response.json(deletePreview);
       if (String(url).endsWith("/restore-preview"))
@@ -274,4 +288,55 @@ it("refetches after restoration failure without closing or retrying the mutation
   expect(saved).not.toHaveBeenCalled();
   expect(closed).not.toHaveBeenCalled();
   expect(screen.getByRole("checkbox")).not.toBeChecked();
+});
+
+it("reviews and releases exactly one unused slot without invoking block deletion", async () => {
+  render(
+    <QueryClientProvider client={queryClient}>
+      <GroupSlotReleaseDialog
+        blockId="block1"
+        onClose={closed}
+        onReleased={saved}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/8 → 7/)).toBeInTheDocument();
+  const button = screen.getByRole("button", { name: "Liberar 1 cupo" });
+  expect(button).toBeDisabled();
+  const user = userEvent.setup();
+  await user.type(
+    screen.getByLabelText("Motivo de liberación"),
+    "Reducir un cupo sobrante",
+  );
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(button);
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  const writes = calls.filter((c) => c.method !== "GET");
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    url: "/api/group-blocks/block1/release-slot",
+    method: "POST",
+    body: {
+      confirmed: true,
+      reason: "Reducir un cupo sobrante",
+      fingerprint: "a".repeat(64),
+    },
+  });
+});
+it("keeps a linked reservation protected and never submits a quota change", async () => {
+  blocked = true;
+  render(
+    <QueryClientProvider client={queryClient}>
+      <GroupSlotReleaseDialog
+        blockId="block1"
+        onClose={closed}
+        onReleased={saved}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "reserva vinculada",
+  );
+  expect(screen.getByRole("button", { name: "Liberar 1 cupo" })).toBeDisabled();
+  expect(calls.every((c) => c.method === "GET")).toBe(true);
 });

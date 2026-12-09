@@ -36,7 +36,7 @@ los botones individuales si otra cancelada requiere revisión.
 
 ## Eliminar un bloque a futuro
 
-La X abre una revisión que enumera códigos, habitaciones y fechas afectadas.
+La papelera del bloque en Grupos abre una revisión que enumera códigos, habitaciones y fechas afectadas.
 Cancelar o cerrar esa revisión no modifica el grupo. Para eliminar se requiere
 un motivo y confirmar explícitamente las reservas que se cancelarán.
 
@@ -64,3 +64,24 @@ alternativa, concurrencia, actividad económica, reemplazos, mantenimiento,
 ambigüedad, permisos y rollback de eliminación/restauración ante falla de auditoría.
 Pruebas de interfaz: revisión previa sin mutación, motivo y confirmación,
 recuperación individual y conjunta, cambio de habitación, errores y revalidación.
+
+## Liberar un cupo sobrante desde Planning
+
+La X de una celda **PEND.** abre **Liberar un cupo sin reserva**. La ubicación
+visual del pendiente es orientativa: no prueba que esa habitación esté vinculada
+al grupo. Planning y Grupos usan el mismo cálculo por identidad de bloque,
+categoría contractual y fechas; no se descuentan las reservas de otro bloque de
+la misma categoría.
+
+La revisión muestra grupo, categoría, fechas, cantidad anterior y nueva, y las
+reservas vinculadas que se conservarán. Requiere motivo y confirmación para
+liberar exactamente **1 cupo**. No cancela reservas ni cambia habitaciones,
+tarifas, cobros o comprobantes. Si el último cupo vacío se libera, se retira su
+bloque, conservando las reservas históricas.
+
+Una reserva pendiente vinculada también ocupa su cupo. La liberación se detiene
+si no hay capacidad sin reserva o si existen vínculos de esa categoría por
+revisar. Un aviso de otra categoría conserva su reserva y no impide liberar un
+cupo sobrante. La confirmación valida nuevamente el estado bajo bloqueo y se
+audita en la misma transacción; los reintentos con la misma revisión no liberan
+un segundo cupo.
