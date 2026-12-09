@@ -36,7 +36,7 @@ export function generateSpaVoucherPdf(
   logo?: Buffer,
 ): Promise<Buffer> {
   const width = (80 * 72) / 25.4,
-    margin = (3 * 72) / 25.4,
+    margin = (4 * 72) / 25.4,
     contentWidth = width - margin * 2;
   const blocks: TextBlock[] = [];
   const line = (text: string, extra: Omit<TextBlock, "text"> = {}) =>
