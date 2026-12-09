@@ -149,6 +149,9 @@ test(
         [brisa],
       );
       await page.reload();
+      // Both tabs share the remembered selection. Choose the subject explicitly
+      // after reload, independently of which tab last saved its hotel.
+      await page.locator("#property-selector").selectOption(brisa);
       await page.locator("#admin-tab").click();
       await expect(page.locator("#pms-unavailable")).toContainText(
         "Alojamiento",
@@ -159,6 +162,7 @@ test(
         [brisa],
       );
       await page.reload();
+      await page.locator("#property-selector").selectOption(brisa);
       await page.locator("#admin-tab").click();
       await expect(page.locator("#pms-unavailable")).toContainText("activo");
       await expect(page.locator("#pms-form")).toBeHidden();
