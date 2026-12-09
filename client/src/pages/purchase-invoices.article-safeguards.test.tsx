@@ -5,17 +5,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 
 /**
- * Feedback del programador sobre Compras (documento "Emisión de
- * comprobantes"): permitía cargar el mismo artículo dos veces en un mismo
- * comprobante (correcto en Ventas, no en Compras/stock) y dejaba cambiar
- * libremente la alícuota de IVA a una distinta de la configurada en el
- * artículo sin ningún aviso ni traba, con riesgo de un error fiscal por
- * descuido.
- *
- * Confirmado con el usuario: la alícuota sigue siendo editable (no se quita
- * la posibilidad, ver purchase-invoices.iva-warehouse-suggestion.test.tsx),
- * pero ahora arranca bloqueada y hace falta un clic extra deliberado para
- * habilitarla.
+ * Los artículos pueden repetirse en renglones independientes, como en la
+ * factura del proveedor. Se conservan los filtros de artículos comprables
+ * y el desbloqueo deliberado de la alícuota de IVA por renglón.
  */
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -68,10 +60,10 @@ async function addItemRow(user: ReturnType<typeof userEvent.setup>) {
 
 async function selectItemOnRow(user: ReturnType<typeof userEvent.setup>, name: string, rowIndex: number) {
   await user.click(await screen.findByTestId(`select-existing-item-${rowIndex}`));
-  await user.click(await screen.findByText(name));
+  await user.click(await screen.findByRole("option", { name: new RegExp(name) }));
 }
 
-describe("InvoiceDialog — no permite repetir un artículo en el mismo comprobante", () => {
+describe("InvoiceDialog — permite repetir artículos en renglones independientes", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.stubGlobal("fetch", buildFetchMock());
@@ -95,23 +87,32 @@ describe("InvoiceDialog — no permite repetir un artículo en el mismo comproba
     expect(screen.getByText("Seleccionado:")).toBeInTheDocument();
   });
 
-  it("excluye del segundo picker el artículo ya elegido en el primer renglón", async () => {
+  it("conserva cantidades y costos separados al elegir el mismo artículo dos veces", async () => {
     const user = userEvent.setup();
     renderDialog();
-
     await addItemRow(user);
     await selectItemOnRow(user, "Aceite de Oliva", 0);
-
+    await user.clear(screen.getByTestId("input-inv-qty-0"));
+    await user.type(screen.getByTestId("input-inv-qty-0"), "2");
+    await user.clear(screen.getByTestId("input-inv-cost-0"));
+    await user.type(screen.getByTestId("input-inv-cost-0"), "100");
     await addItemRow(user);
-    await user.click(await screen.findByTestId("select-existing-item-1"));
-    // El trigger del renglón 0 sigue mostrando "Aceite de Oliva" como
-    // elegido — lo que no debe aparecer es una SEGUNDA aparición (la opción
-    // dentro de la lista recién abierta del renglón 1).
-    expect(await screen.findByText("Vino Reserva")).toBeInTheDocument();
-    expect(screen.getAllByText("Aceite de Oliva")).toHaveLength(1);
+    await selectItemOnRow(user, "Aceite de Oliva", 1);
+    await user.clear(screen.getByTestId("input-inv-qty-1"));
+    await user.type(screen.getByTestId("input-inv-qty-1"), "3");
+    await user.clear(screen.getByTestId("input-inv-cost-1"));
+    await user.type(screen.getByTestId("input-inv-cost-1"), "80");
+    expect(screen.getByTestId("input-inv-qty-0")).toHaveValue(2);
+    expect(screen.getByTestId("input-inv-cost-0")).toHaveValue(100);
+    expect(screen.getByTestId("input-inv-qty-1")).toHaveValue(3);
+    expect(screen.getByTestId("input-inv-cost-1")).toHaveValue(80);
+    await user.click(screen.getByTestId("btn-remove-inv-0"));
+    expect(screen.getByTestId("select-existing-item-0")).toHaveTextContent("Aceite de Oliva");
+    expect(screen.getByTestId("input-inv-qty-0")).toHaveValue(3);
+    expect(screen.getByTestId("input-inv-cost-0")).toHaveValue(80);
   });
 
-  it("no excluye el artículo del propio renglón (se puede reabrir y confirmar el mismo)", async () => {
+  it("permite reabrir el artículo del propio renglón", async () => {
     const user = userEvent.setup();
     renderDialog();
 
@@ -126,7 +127,7 @@ describe("InvoiceDialog — no permite repetir un artículo en el mismo comproba
     expect(screen.getAllByText("Aceite de Oliva")).toHaveLength(2);
   });
 
-  it("si se saca el artículo del primer renglón, vuelve a estar disponible en el segundo", async () => {
+  it("permite elegir un artículo después de eliminar otro renglón", async () => {
     const user = userEvent.setup();
     renderDialog();
 

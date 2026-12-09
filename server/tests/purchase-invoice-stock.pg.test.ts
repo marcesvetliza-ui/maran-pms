@@ -226,7 +226,7 @@ suite("PostgreSQL real: factura de compra y stock atómicos", () => {
     }
   });
 
-  it("registra depósito y stock general juntos con el vínculo al comprobante", async () => {
+  it("registra renglones repetidos con precios distintos y suma el stock de ambos", async () => {
     if (!pool) return;
     const suffix = randomUUID();
     const supplier = await pool.query<{ id: number }>(
@@ -248,7 +248,7 @@ suite("PostgreSQL real: factura de compra y stock atómicos", () => {
         numeroComprobante: `R-${suffix}`, fechaEmision: "2026-09-23", montoNeto: "0",
         stockItems: [
           { itemId: item.rows[0].id, warehouseId: warehouse.rows[0].id, quantity: 2, unitCost: 12, unit:"caja" },
-          { itemId: item.rows[0].id, warehouseId: warehouse.rows[0].id, quantity: 3, unitCost: 12 },
+          { itemId: item.rows[0].id, warehouseId: warehouse.rows[0].id, quantity: 3, unitCost: 8 },
         ],
       });
       expect(created.status).toBe(201);
@@ -257,8 +257,10 @@ suite("PostgreSQL real: factura de compra y stock atómicos", () => {
       const inWarehouse = await pool.query("SELECT current_stock FROM warehouse_stock WHERE warehouse_id = $1 AND item_id = $2", [warehouse.rows[0].id, item.rows[0].id]);
       expect(Number(global.rows[0].current_stock)).toBe(16);
       expect(Number(inWarehouse.rows[0].current_stock)).toBe(15);
-      const invoiceLines=await pool.query('SELECT quantity,input_unit,stock_quantity,stock_unit FROM purchase_invoice_lines WHERE invoice_id=$1 ORDER BY line_number',[invoiceId]);
-      expect(invoiceLines.rows[0]).toMatchObject({quantity:'2.000',input_unit:'caja',stock_quantity:'12.000',stock_unit:'unidad'});
+      const invoiceLines=await pool.query('SELECT line_number,item_id,quantity,unit_price,line_total,input_unit,stock_quantity,stock_unit FROM purchase_invoice_lines WHERE invoice_id=$1 ORDER BY line_number',[invoiceId]);
+      expect(invoiceLines.rows).toHaveLength(2);
+      expect(invoiceLines.rows[0]).toMatchObject({line_number:1,item_id:item.rows[0].id,quantity:'2.000',unit_price:'12.00',line_total:'24.00',input_unit:'caja',stock_quantity:'12.000',stock_unit:'unidad'});
+      expect(invoiceLines.rows[1]).toMatchObject({line_number:2,item_id:item.rows[0].id,quantity:'3.000',unit_price:'8.00',line_total:'24.00',stock_quantity:'3.000',stock_unit:'unidad'});
       const movements = await pool.query("SELECT source_id, warehouse_id FROM stock_movements WHERE source_type = 'purchase_invoice' AND source_id = $1", [String(invoiceId)]);
       expect(movements.rows).toHaveLength(2);
       expect(movements.rows.some((row) => row.warehouse_id === warehouse.rows[0].id)).toBe(true);
