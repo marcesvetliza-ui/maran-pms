@@ -44,8 +44,8 @@ export function readXeniaPmsConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): XeniaPmsConfig | undefined {
   if (env.XENIA_PMS_MODE === undefined) return undefined;
-  if (env.XENIA_PMS_MODE !== "qa" && env.XENIA_PMS_MODE !== 'commercial_setup')
-    throw new Error("XENIA_PMS_MODE: admite qa o commercial_setup; la operación comercial todavía no está habilitada.");
+  if (!['qa','commercial_setup','commercial_validation'].includes(env.XENIA_PMS_MODE))
+    throw new Error("XENIA_PMS_MODE: admite qa, commercial_setup o commercial_validation; la operación productiva todavía no está habilitada.");
   const mode = env.XENIA_PMS_MODE;
   const invalid: string[] = [];
   if (env.XENIA_PMS_OPERATIONS_ENABLED !== undefined &&
@@ -90,10 +90,12 @@ export function readXeniaPmsConfig(
       "XENIA_PMS_CLIENT_ID: requiere el identificador de instalación.",
     );
   const template = env.XENIA_PMS_TEMPLATE;
-  if (mode === 'commercial_setup' && template !== 'custom')
+  if (mode !== 'qa' && template !== 'custom')
     invalid.push('La preparación comercial requiere una instalación independiente custom.');
   if (mode === 'commercial_setup' && env.XENIA_PMS_OPERATIONS_ENABLED === 'true')
     invalid.push('La preparación comercial sólo permite configurar habitaciones y tarifas; las operaciones requieren otra entrega validada.');
+  if (mode === 'commercial_validation' && env.XENIA_PMS_OPERATIONS_ENABLED !== 'true')
+    invalid.push('La validación comercial requiere el circuito de pruebas habilitado por su ficha propia.');
   if (template !== "aurora" && template !== "brisa" && template !== "custom")
     invalid.push("XENIA_PMS_TEMPLATE: elegí aurora, brisa o custom.");
   const propertyName = env.XENIA_PMS_PROPERTY_NAME?.trim();
@@ -113,6 +115,9 @@ export function readXeniaPmsConfig(
   }
   if (origin && origin === controlOrigin)
     invalid.push("El panel y el PMS deben tener orígenes distintos.");
+  const localFixtureOrigin=origin && ['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname);
+  if (mode === 'commercial_validation' && production && !localFixtureOrigin && !/^https:\/\/(?!aurora\.|brisa\.)[a-z0-9][a-z0-9-]{0,58}\.qa\.xeniapms\.com$/.test(origin))
+    invalid.push('La validación comercial sólo usa un origen exclusivo de pruebas en qa.xeniapms.com.');
   for (const key of [
     "AFIP_ACCESS_TOKEN",
     "AFIP_CERT",
@@ -137,7 +142,7 @@ export function readXeniaPmsConfig(
       "Configuración del PMS de pruebas incompleta. " + invalid.join(" "),
     );
   return {
-    mode,
+    mode: mode as XeniaPmsMode,
     databaseUrl,
     sessionSecret,
     origin,

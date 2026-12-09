@@ -3,6 +3,15 @@ import { buildCashClosingHtml, compactClosingIdentity, type ClosingPrintReport }
 const base:ClosingPrintReport={area:'Recepción',shift:'Lunes Mañana',date:'lunes, 16/11/2026',openedBy:'A',openedTime:'05:52',closedBy:'B',closedTime:'14:15',generatedAt:'16/11/2026 14:27',total:90,count:2,methods:[{label:'Efectivo',total:90,count:2}],documents:[{label:'Comprobante fiscal',total:100}],systemCash:90,countedCash:90,movements:[]};
 const movement={time:'12:30',description:'PÉREZ',room:'307',method:'Efectivo',amount:100,kind:'income',document:'Factura B 0005-00000001',documentClass:'Comprobante fiscal'};
 describe('compact cash closing print',()=>{
+ it('separates an opening fund from collected revenue and prints the independent establishment identity',()=>{
+  const html=buildCashClosingHtml({...base,brand:'Hotel <Costa>',totalLabel:'FONDOS Y COBROS NETOS',openingCash:10000,total:61000,systemCash:61000,countedCash:60000});
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  expect(doc.querySelector('.brand')?.textContent).toBe('Hotel <Costa>');expect(doc.querySelector('Costa')).toBeNull();
+  expect(doc.querySelector('header .total')?.textContent).toContain('FONDOS Y COBROS NETOS');
+  expect(doc.querySelector('.cash-control')?.textContent).toContain('Fondo inicial o recibido');
+  expect(doc.querySelector('.cash-control')?.textContent).toContain('10.000,00');
+  expect(doc.querySelector('.difference')?.textContent).toContain('1.000,00');
+ });
  it('extracts a reliable surname and room without repeating reservation or payment identifiers',()=>{
   expect(compactClosingIdentity({description:'Reserva RES-1700000000000-345 — Hab. 506 — DE LA CRUZ, JUAN PEDRO — Pago tarjeta_credito'},'Crédito')).toEqual({room:'506',description:'DE LA CRUZ'});
   expect(compactClosingIdentity({sourceLabel:'Reserva RS-001304 — Hab. 12A — Pérez, Juan — Pago efectivo'},'Efectivo')).toEqual({room:'12A',description:'Pérez'});

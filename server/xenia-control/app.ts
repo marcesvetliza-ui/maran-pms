@@ -150,7 +150,7 @@ export async function createControlApp(config: ControlConfig) {
       if (req.get("Origin") && req.get("Origin") !== installation.origin)
         throw new ControlError(403, "Origen del PMS inválido.");
       res.locals.pmsClientId = installation.clientId;
-      if (installation.mode === 'commercial_setup') {
+      if (installation.mode !== 'qa') {
         const revision = req.get('X-Xenia-PMS-Revision');
         if (req.get('X-Xenia-PMS-Mode') !== installation.mode || !/^[a-f0-9]{40}$/.test(revision || '') ||
             (req.path === '/api/pms/ready' ? revision !== req.body?.revision : revision !== installation.verifiedRevision))
@@ -162,7 +162,7 @@ export async function createControlApp(config: ControlConfig) {
   };
   app.post("/api/pms/ready", pmsLimit, pmsClient, route(async (req, res) => {
     const input = z.object({ databaseId: uuid, propertyId: uuid, revision: z.string().regex(/^[a-f0-9]{40}$/),
-      template: z.literal("custom"), mode: z.enum(['qa','commercial_setup']), operationsEnabled: z.boolean() }).strict().parse(req.body);
+      template: z.literal("custom"), mode: z.enum(['qa','commercial_setup','commercial_validation']), operationsEnabled: z.boolean() }).strict().parse(req.body);
     res.json(await pms.ready(res.locals.pmsClientId, res.locals.pmsCredentialVersion, input));
   }));
   const opaqueToken = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
@@ -478,7 +478,7 @@ export async function createControlApp(config: ControlConfig) {
         .object({
           origin: z.string().max(250),
           template: z.enum(["aurora", "brisa", "custom"]).optional(),
-          mode: z.enum(['qa','commercial_setup']).default('qa'),
+          mode: z.enum(['qa','commercial_setup','commercial_validation']).default('qa'),
         })
         .strict()
         .parse(req.body);

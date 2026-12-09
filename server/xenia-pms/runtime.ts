@@ -16,6 +16,7 @@ import type {} from "./request-context";
 import { assertQaOperationsSchema } from "./operations-schema";
 import { hasPermission } from '../permissions';
 import { commercialCatalogReadPath, commercialCatalogWritePath, validateCommercialCatalog, registerReceptionPreparation } from './preparation';
+import { assertValidationCashSchema, registerValidationCash, validationCashReadPath } from './validation-cash';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -218,8 +219,11 @@ export function registerXeniaPmsRuntime(
   config: XeniaPmsConfig,
 ) {
   const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
+  const validationOnly = pmsInstallationMode(config) === 'commercial_validation';
+  const catalogConfiguration = preparationOnly || validationOnly;
   if (preparationOnly && (config.template !== 'custom' || config.operationsEnabled))
     throw Error('La preparación comercial requiere custom sin operaciones.');
+  if (validationOnly && (config.template !== 'custom' || !config.operationsEnabled)) throw Error('La validación comercial requiere custom y su circuito de pruebas.');
   const flowCookie = "xenia-pms-flow-" + config.clientId;
   const cookieOptions = {
     httpOnly: true,
@@ -242,7 +246,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { if (config.operationsEnabled) await assertQaOperationsSchema(pool); })
+      .then(async () => { if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); })
       .then(() =>
         res.json({
           status: "ok",
@@ -441,20 +445,24 @@ export function registerXeniaPmsRuntime(
             403,
             "Tu acceso a este establecimiento es de consulta.",
           );
-        const catalogWrite = preparationOnly && commercialCatalogWritePath(req.method, req.path);
+        const catalogWrite = catalogConfiguration && commercialCatalogWritePath(req.method, req.path);
         if (preparationOnly && !preparationWritePath.test(req.path) && !catalogWrite)
           throw new PmsAccessError(403, 'El establecimiento está en preparación comercial. Podés configurar habitaciones, tarifas, Caja de recepción y conceptos; las operaciones todavía no están habilitadas.');
         if (catalogWrite) {
           if (!hasPermission(req.user.role, XENIA_PREPARATION_CONFIGURE))
             throw new PmsAccessError(403, 'Tu perfil no permite preparar la recepción.');
-          try { validateCommercialCatalog(req); }
+          try { validateCommercialCatalog(req, validationOnly); }
           catch (error) {
             if (error instanceof z.ZodError) throw new PmsAccessError(400, 'Revisá el nombre, importe y opciones de la configuración. No se aplicó el cambio.');
             throw error;
           }
         }
-        if (preparationOnly && /^\/api\/rooms(?:\/[^/]+)?$/.test(req.path) && req.body?.status !== undefined && req.body.status !== 'available')
+        if (catalogConfiguration && /^\/api\/rooms(?:\/[^/]+)?$/.test(req.path) && req.body?.status !== undefined && req.body.status !== 'available')
           throw new PmsAccessError(403, 'En esta etapa las habitaciones se configuran libres; los cambios de estado operativo todavía no están habilitados.');
+        if (validationOnly && req.method==='PATCH' && /^\/api\/rooms\/[^/]+$/.test(req.path) && req.body?.status !== undefined) {
+          const room=(await pool.query('SELECT status FROM rooms WHERE id=$1',[req.path.split('/')[3]])).rows[0];
+          if(room && room.status!==req.body.status)throw new PmsAccessError(403,'Usá el ingreso o la salida de la estadía para cambiar la ocupación.');
+        }
         if (
           !["POST", "PATCH", "DELETE"].includes(req.method) ||
           !(
@@ -472,18 +480,18 @@ export function registerXeniaPmsRuntime(
             req.body?.status !== undefined && !["confirmed", "pending", "tentative"].includes(req.body.status))
           throw new PmsAccessError(403, "Usá la acción de ingreso, salida o anulación para cambiar el estado de la estadía.");
         if (config.operationsEnabled && qaOperationWritePath(req.method, req.path)) {
-          try { await validateQaOperation(req, pool); }
+          try { await validateQaOperation(req, pool, validationOnly); }
           catch (error: any) {
             if (error instanceof z.ZodError)
               throw new PmsAccessError(400, "Revisá los datos de la operación de prueba. No se aplicó el cambio.");
-            if ([403, 404, 409].includes(error?.status)) throw new PmsAccessError(error.status, error.message);
+            if ([400, 403, 404, 409].includes(error?.status)) throw new PmsAccessError(error.status, error.message);
             throw error;
           }
         }
       } else if (
         !readPaths.some(
           (path) => req.path === path || req.path.startsWith(path + "/"),
-        ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(preparationOnly && commercialCatalogReadPath(req.path))
+        ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(catalogConfiguration && commercialCatalogReadPath(req.path)) && !(validationOnly && validationCashReadPath(req.path))
       )
         throw new PmsAccessError(
           403,
@@ -492,7 +500,8 @@ export function registerXeniaPmsRuntime(
       next();
     })().catch((error) => reject(error, res));
   });
-  if (preparationOnly) registerReceptionPreparation(app, pool);
+  if (catalogConfiguration) registerReceptionPreparation(app, pool);
+  if (validationOnly) registerValidationCash(app, pool);
 }
 
 /** A newly prepared custom PMS confirms its own identity after startup. This
@@ -503,6 +512,7 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
     try {
       await assertXeniaPmsBinding(pool, config);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
+      if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
         template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled });

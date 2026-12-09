@@ -906,7 +906,7 @@ function OcupadasView() {
 
 export default function RoomsPage() {
   const {data: installation} = useXeniaInstallation();
-  const preparationOnly = installation?.mode === 'commercial_setup';
+  const preparationOnly = ['commercial_setup','commercial_validation'].includes(installation?.mode??'');
   const { toast } = useToast();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("api:rooms:write");
@@ -1017,7 +1017,7 @@ export default function RoomsPage() {
     { value: "minibar", label: "Minibar" },
     { value: "room", label: "Habitación" },
     { value: "adjustment", label: "Ajuste" },
-  ];
+  ].filter(category=>installation?.mode!=='commercial_validation'||!['room','adjustment'].includes(category.value));
 
   const { data: rooms, isLoading } = useQuery<RoomWithType[]>({
     queryKey: ["/api/rooms"],

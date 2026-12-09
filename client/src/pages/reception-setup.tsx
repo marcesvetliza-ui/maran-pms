@@ -42,14 +42,14 @@ function ReceptionCashForm({initial}: {initial: CashConfiguration | null}) {
 
 export default function ReceptionSetupPage() {
   const {data: installation} = useXeniaInstallation();
-  const preparationOnly = installation?.mode === 'commercial_setup';
+  const preparationOnly = ['commercial_setup','commercial_validation'].includes(installation?.mode??'');
   const cash = useQuery<CashConfiguration | null>({queryKey: [path], enabled: preparationOnly});
-  if (!preparationOnly) return <p className="p-6">Esta pantalla corresponde a la preparación de un establecimiento.</p>;
+  if (!installation || !preparationOnly) return <p className="p-6">Esta pantalla corresponde a la preparación de un establecimiento.</p>;
   return <main className="p-4 md:p-6 space-y-6 max-w-4xl">
     <div>
       <h1 className="text-2xl font-bold">Preparar recepción</h1>
       <p className="text-muted-foreground mt-2">Definí la Caja y los conceptos de consumo de {installation.name}.</p>
-      <p className="text-sm text-muted-foreground mt-1">Guardar esta configuración no abre turnos ni registra movimientos. La operación del hotel se habilita en una etapa posterior.</p>
+      <p className="text-sm text-muted-foreground mt-1">{installation.mode==='commercial_validation' ? 'Prepará esta instalación de pruebas antes de validar reservas y Caja. Guardar la configuración no abre turnos ni registra movimientos.' : 'Guardar esta configuración no abre turnos ni registra movimientos. La operación del hotel se habilita en una etapa posterior.'}</p>
     </div>
     <Card>
       <CardHeader><CardTitle>Caja de recepción</CardTitle><CardDescription>Nombre y cantidad de turnos previstos para este establecimiento.</CardDescription></CardHeader>

@@ -3081,6 +3081,7 @@ export function registerReservationsRoutes(app: Express) {
       }
       const payment = await storage.createReservationPaymentWithLedger({
         paymentRequest,
+        expectedCashShift: req.xeniaPmsAccess?.cashShift,
         postCheckoutInvoiceId,
         expectedReservationStatus: reservationForPayment?.status,
         payment: req.body,

@@ -1796,6 +1796,7 @@ export class DatabaseStorage implements IStorage {
 
   async createReservationPaymentWithLedger(input: {
     paymentRequest?: ReservationPaymentRequest;
+    expectedCashShift?: {id:string;openedBy:string};
     expectedReservationStatus?: string;
     postCheckoutInvoiceId?: number;
     invoiceCollection?: {invoiceId:number;acknowledgeUnassignedAdvance:boolean;userId?:string};
@@ -1896,6 +1897,12 @@ export class DatabaseStorage implements IStorage {
         if ((current.rows[0] as any)?.status !== input.expectedReservationStatus) {
           throw Object.assign(new Error("La estadía cambió mientras se preparaba el pago. Actualizá el folio antes de continuar."), { statusCode: 409 });
         }
+      }
+      if(input.expectedCashShift) {
+        const shift=await tx.execute(sql`SELECT status,opened_by,auto_creado FROM cash_shifts WHERE id=${input.expectedCashShift.id} FOR UPDATE`);
+        const row=shift.rows[0] as any;
+        if(!row||row.status!=='open'||row.auto_creado||row.opened_by!==input.expectedCashShift.openedBy)
+          throw Object.assign(new Error('El turno de Caja cambió durante el cobro. Revisá el folio y tomá el turno vigente antes de continuar.'),{statusCode:409});
       }
       if (input.postCheckoutInvoiceId !== undefined) {
         if (!input.paymentRequest) throw Object.assign(new Error("El cobro necesita una clave de operación."), { statusCode: 400 });

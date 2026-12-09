@@ -4,6 +4,7 @@ import { CASH_DOCUMENT_LABELS, cashDocumentSummary, type CashDocumentEvidence } 
 import { ReservationCancellationHistory } from "@/components/reservation-cancellation-history";
 import { canOperateCash, hasGlobalCashAccess } from "@shared/cash-user-access";
 import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
+import { qaOperationId, confirmQaOperation } from '@/lib/xenia-qa-operation';
 import { formatDisplayDate } from "@shared/date-display";
 import { informationalSummary } from "@/lib/cash-informational-summary";
 import { Fragment, useState, useEffect, useMemo } from "react";
@@ -402,7 +403,7 @@ export function CashDocumentBreakdown({ movements }: {movements: CashMovement[]}
   </div>;
 }
 
-function SummaryTable({ movements }: { movements: CashMovement[] }) {
+function SummaryTable({ movements, showOpeningFund=false }: { movements: CashMovement[];showOpeningFund?:boolean }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const summary = buildSummaryFromMovements(movements.filter(m=>m.movementType !== "informational"));
   const totalGeneral = Object.values(summary).reduce((s, v) => s + v.total, 0);
@@ -412,7 +413,7 @@ function SummaryTable({ movements }: { movements: CashMovement[] }) {
     ...Object.entries(informative).map(([method,data])=>({method,data,informational:true}))];
 
   return (
-    <><CashDocumentBreakdown movements={movements} /><Table>
+    <>{showOpeningFund ? <div className="border rounded-md p-3 text-sm">Fondo inicial o recibido: <strong>{formatCurrency(movements.filter(m=>!m.anulado&&m.sourceType==='opening_balance').reduce((sum,m)=>sum+Number(m.amount),0))}</strong></div> : <CashDocumentBreakdown movements={movements} />}<Table>
       <TableHeader>
         <TableRow>
           <TableHead>Método</TableHead>
@@ -469,7 +470,7 @@ function SummaryTable({ movements }: { movements: CashMovement[] }) {
           </Fragment>
         );})}
         <TableRow className="font-bold border-t-2">
-          <TableCell>TOTAL COBRADO NETO</TableCell>
+          <TableCell>{showOpeningFund?'FONDOS Y COBROS NETOS':'TOTAL COBRADO NETO'}</TableCell>
           <TableCell className="text-center">{totalTx}</TableCell>
           <TableCell className="text-right">{formatCurrency(totalGeneral)}</TableCell>
         </TableRow>
@@ -485,6 +486,7 @@ export function printClosingSummary(
   efectivoSistema: number | null,
   efectivoContado: number | null,
   closingSnapshot?: CashClosingSnapshot | null,
+  validationContext?: {name:string},
 ) {
   const summary = buildSummaryFromMovements(movements);
   const totalGeneral = closingSnapshot
@@ -515,13 +517,15 @@ export function printClosingSummary(
 
   const methodLabel = (method: string) => ({retencion_suss:"Retención SUSS",retencion_tishpys:"Retención TISHPYS"} as Record<string,string>)[method] || PAYMENT_METHOD_MAP[method] || method;
   const html = buildCashClosingHtml({
+    brand:validationContext?.name,totalLabel:validationContext?'FONDOS Y COBROS NETOS':undefined,
+    openingCash:validationContext?movements.filter(m=>!m.anulado&&m.sourceType==='opening_balance').reduce((sum,m)=>sum+Number(m.amount),0):undefined,
     area:areaLabel,shift:formatShiftLabel(shift),date:shiftDateStr,
     openedBy:shift.openedBy || "—",openedTime:formatTime(shift.openedAt),
     closedBy:shift.closedBy || "—",closedTime:shift.closedAt?formatTime(shift.closedAt):"—",
     closedDate:shift.closedAt?formatDate(shift.closedAt):undefined,generatedAt:formatHotelDateTime(new Date()),
     total:totalGeneral,count:totalTx,systemCash:efectivoSistema,countedCash:efectivoContado,
     methods:Object.entries(summary).filter(([,group])=>group.count>0).map(([method,group])=>({label:methodLabel(method),total:group.total,count:group.count})),
-    documents:cashDocumentSummary(movements),
+    documents:cashDocumentSummary(validationContext?movements.filter(m=>m.sourceType!=='opening_balance'):movements),
     movements:movements.map(m=>({
       ...compactClosingIdentity(m,methodLabel(normalizePaymentMethod(m.paymentMethod))),
       time:formatTime(m.createdAt),method:methodLabel(normalizePaymentMethod(m.paymentMethod)),amount:Number(m.amount),
@@ -545,6 +549,10 @@ export function printClosingSummary(
 function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: CashConfig; shiftRefreshToken: number }) {
   const { user, hasPermission } = useAuth();
   const { data: qaInstallation } = useXeniaInstallation();
+  const commercialValidation = qaInstallation?.mode === 'commercial_validation';
+  const cashScope = `${qaInstallation?.propertyId}:${user?.id}:${area}`;
+  const turnTypes = commercialValidation ? config.shiftsPerDay===1 ? [{value:'diario',label:'Diario',hours:'Un turno por día'}] : TURNO_TIPO_OPTIONS.slice(0,config.shiftsPerDay) : TURNO_TIPO_OPTIONS;
+  const [openingFund, setOpeningFund] = useState('0');
   // Etapa 3 del ABM de usuarios: mismo resourceKey server-side.
   const canOperate = canOperateCash(user?.username, area, isXeniaPmsQa && qaInstallation?.operationsEnabled
     ? { xeniaQa: true, role: user?.role || "" } : undefined);
@@ -564,7 +572,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
   const relevantUsers = allUsers.filter(u => u.role === areaRole || u.role === "admin" || u.role === "manager" || u.role === "jefe_recepcion" || u.role === "resp_administracion");
   const getDisplayName = (u: UserBasic) => u.fullName || u.username;
   const [openNotes, setOpenNotes] = useState("");
-  const [turnoTipoOpen, setTurnoTipoOpen] = useState("tarde");
+  const [turnoTipoOpen, setTurnoTipoOpen] = useState(commercialValidation ? turnTypes[0].value : "tarde");
   const [turnoTipoTomar, setTurnoTipoTomar] = useState("tarde");
   const [turnoTipoClose, setTurnoTipoClose] = useState("tarde");
   const [closedBy, setClosedBy] = useState("");
@@ -598,11 +606,12 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
   const [movCCSearch, setMovCCSearch] = useState("");
   const [closingSummaryData, setClosingSummaryData] = useState<{ shift: CashShift; movements: CashMovement[]; turnoNuevo?: CashShift; efectivoContado: number; efectivoSistema: number } | null>(null);
 
-  const efectivoContado =
+  const rawEfectivoContado =
     billetes20000 * 20000 + billetes10000 * 10000 + billetes2000 * 2000 +
     billetes1000 * 1000 + billetes500 * 500 + billetes200 * 200 +
     billetes100 * 100 + billetes50 * 50 + billetes20 * 20 + billetes10 * 10 +
     monedas + extrasConteo.reduce((s, e) => s + e.amount, 0);
+  const efectivoContado=commercialValidation?Math.round(rawEfectivoContado*100)/100:rawEfectivoContado;
 
   function resetCloseDialog() {
     setCloseStep(1);
@@ -674,20 +683,26 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
   })();
 
   const isEfectivo = (method: string) => method === "cash" || method === "efectivo";
-  const efectivoSistema = movements.filter(m => !m.anulado && isEfectivo(m.paymentMethod) && m.movementType !== "informational").reduce((s, m) => s + (m.movementType === "income" ? 1 : -1) * parseFloat(String(m.amount)), 0);
-  const diferencia = efectivoContado - efectivoSistema;
+  const rawEfectivoSistema = movements.filter(m => !m.anulado && isEfectivo(m.paymentMethod) && m.movementType !== "informational").reduce((s, m) => s + (m.movementType === "income" ? 1 : -1) * parseFloat(String(m.amount)), 0);
+  const efectivoSistema=commercialValidation?Math.round(rawEfectivoSistema*100)/100:rawEfectivoSistema;
+  const diferencia = commercialValidation?Math.round((efectivoContado-efectivoSistema)*100)/100:efectivoContado - efectivoSistema;
 
   const openShiftMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("POST", "/api/cash/shifts/open", {
+      const payload = {
         area,
         openedBy,
         notes: openNotes || undefined,
         turnoTipo: turnoTipoOpen || undefined,
-      });
+        ...(commercialValidation ? {openingFund} : {}),
+      };
+      const response = await apiRequest("POST", "/api/cash/shifts/open", commercialValidation ? {
+        ...payload,operationId:qaOperationId(sessionStorage,'cash-open:'+cashScope,payload),
+      } : payload);
       return response.json();
     },
     onSuccess: () => {
+      if(commercialValidation) confirmQaOperation(sessionStorage,'cash-open:'+cashScope);
       queryClient.invalidateQueries({ queryKey: ["/api/cash/shifts/current"] });
       const tipoLabel = TURNO_TIPO_OPTIONS.find(t => t.value === turnoTipoOpen)?.label || turnoTipoOpen;
       toast({ title: "Turno abierto", description: `Turno ${tipoLabel} abierto para ${config.areaLabel}` });
@@ -774,18 +789,24 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
 
   const closeShiftMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("POST", `/api/cash/shifts/${currentShift!.id}/close`, {
+      const payload = {
         closedBy,
         efectivoContado,
-        operadorSiguiente: (operadorSiguiente === "_ninguno" || !operadorSiguiente.trim()) ? null : operadorSiguiente.trim(),
+        operadorSiguiente: commercialValidation || operadorSiguiente === "_ninguno" || !operadorSiguiente.trim() ? null : operadorSiguiente.trim(),
         notes: closeNotes || undefined,
         turnoTipo: turnoTipoClose || undefined,
-      });
+      };
+      const response = await apiRequest("POST", `/api/cash/shifts/${currentShift!.id}/close`, commercialValidation ? {
+        ...payload,operationId:qaOperationId(sessionStorage,'cash-close:'+cashScope+':'+currentShift!.id,payload),
+      } : payload);
       return response.json();
     },
     onSuccess: (result: any) => {
+      if(commercialValidation) confirmQaOperation(sessionStorage,'cash-close:'+cashScope+':'+result.shift.id);
       const sysEfect = movements.filter(m => !m.anulado && isEfectivo(m.paymentMethod) && m.movementType !== "informational").reduce((s, m) => s + (m.movementType === "income" ? 1 : -1) * parseFloat(String(m.amount)), 0);
-      setClosingSummaryData({ shift: result.shift, movements, turnoNuevo: result.turnoNuevo, efectivoContado, efectivoSistema: sysEfect });
+      setClosingSummaryData({ shift: result.shift, movements, turnoNuevo: result.turnoNuevo,
+        efectivoContado: commercialValidation?Number(result.reconciliation.countedCash):efectivoContado,
+        efectivoSistema: commercialValidation?Number(result.reconciliation.expectedCash):sysEfect });
       queryClient.invalidateQueries({ queryKey: ["/api/cash/shifts/current"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash/movements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash/summary"] });
@@ -1081,7 +1102,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
               <CardTitle>Resumen Parcial</CardTitle>
             </CardHeader>
             <CardContent>
-              <SummaryTable movements={movements} />
+              <SummaryTable movements={movements} showOpeningFund={commercialValidation} />
             </CardContent>
           </Card>
         </>
@@ -1096,7 +1117,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
             <div>
               <label className="text-sm font-medium">Tipo de turno *</label>
               <div className="grid grid-cols-3 gap-2 mt-1.5">
-                {TURNO_TIPO_OPTIONS.map(opt => (
+                {turnTypes.map(opt => (
                   <button
                     key={opt.value}
                     onClick={() => setTurnoTipoOpen(opt.value)}
@@ -1122,6 +1143,10 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
                 </SelectContent>
               </Select>
             </div>
+            {commercialValidation && <div>
+              <label className="text-sm font-medium" htmlFor={`opening-fund-${area}`}>Fondo inicial en efectivo ($)</label>
+              <Input id={`opening-fund-${area}`} data-testid={`input-opening-fund-${area}`} type="number" min="0" max="99999999.99" step="0.01" value={openingFund} onChange={event=>setOpeningFund(event.target.value)} />
+            </div>}
             <div>
               <label className="text-sm font-medium">Observaciones</label>
               <Textarea
@@ -1442,7 +1467,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
                 </div>
               </div>
 
-              <SummaryTable movements={movements} />
+              <SummaryTable movements={movements} showOpeningFund={commercialValidation} />
 
               <div className="border rounded-lg p-4 space-y-2 bg-muted/20">
                 <p className="text-sm font-semibold">Conteo de efectivo físico</p>
@@ -1461,7 +1486,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
                 ].map(({ label, val, set, mult }) => (
                   <div key={label} className="flex items-center gap-3">
                     <span className="text-xs w-36 shrink-0">{label}</span>
-                    <Input type="number" min={0} value={val || ""} onChange={e => set(Math.max(0, parseInt(e.target.value) || 0))}
+                    <Input type="number" min={0} step={commercialValidation&&mult===1?'0.01':'1'} value={val || ""} onChange={e => set(Math.max(0, (commercialValidation&&mult===1?parseFloat(e.target.value):parseInt(e.target.value)) || 0))}
                       className="w-20 h-7 text-sm" />
                     {mult > 1 && <span className="text-xs text-muted-foreground">= ${(val * mult).toLocaleString("es-AR")}</span>}
                   </div>
@@ -1544,12 +1569,12 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
               </div>
               <div className="border rounded-lg p-4 bg-muted/20 space-y-1">
                 <p className="text-sm font-semibold">Próximo turno</p>
-                <p className="text-xs text-muted-foreground">El sistema abrirá automáticamente el siguiente turno con saldo inicial $0.</p>
+                <p className="text-xs text-muted-foreground">{commercialValidation ? 'El efectivo contado se entrega al siguiente turno. Queda registrada la diferencia respecto del efectivo esperado.' : 'El sistema abrirá automáticamente el siguiente turno con saldo inicial $0.'}</p>
                 <p className="text-xs text-muted-foreground mt-1">Efectivo contado: <strong>${fmtMoney(efectivoContado)}</strong></p>
               </div>
               <div>
                 <label className="text-sm font-medium">¿Quién toma el siguiente turno? <span className="text-muted-foreground font-normal">(opcional)</span></label>
-                <Select value={operadorSiguiente} onValueChange={setOperadorSiguiente}>
+                <Select value={operadorSiguiente} onValueChange={setOperadorSiguiente} disabled={commercialValidation}>
                   <SelectTrigger data-testid={`select-next-operator-${area}`}>
                     <SelectValue placeholder="Sin relevo inmediato" />
                   </SelectTrigger>
@@ -1589,8 +1614,8 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
             <DialogTitle>Tomar turno — {config.areaLabel}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">Este turno fue creado automáticamente. Seleccioná el tipo y el operador que lo tomará.</p>
-            <div>
+            <p className="text-sm text-muted-foreground">{commercialValidation ? 'El efectivo del turno anterior queda pendiente de toma por un operador.' : 'Este turno fue creado automáticamente. Seleccioná el tipo y el operador que lo tomará.'}</p>
+            {commercialValidation ? <p className="text-sm">Turno asignado: <strong>{currentShift?.turnoTipo}</strong></p> : <div>
               <label className="text-sm font-medium">Tipo de turno *</label>
               <div className="grid grid-cols-3 gap-2 mt-1.5">
                 {TURNO_TIPO_OPTIONS.map(opt => (
@@ -1605,7 +1630,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
                   </button>
                 ))}
               </div>
-            </div>
+            </div>}
             <div>
               <label className="text-sm font-medium">Operador *</label>
               <Select value={openedBy} onValueChange={setOpenedBy}>
@@ -1639,7 +1664,12 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
           </DialogHeader>
           {closingSummaryData && (
             <div className="space-y-4 pr-1">
-              <SummaryTable movements={closingSummaryData.movements} />
+              {commercialValidation&&<div data-testid="validation-cash-reconciliation" className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm border rounded-md p-3">
+                <p>Efectivo esperado<br/><strong>{formatCurrency(closingSummaryData.efectivoSistema)}</strong></p>
+                <p>Efectivo contado<br/><strong>{formatCurrency(closingSummaryData.efectivoContado)}</strong></p>
+                <p>Diferencia<br/><strong>{formatCurrency(closingSummaryData.efectivoContado-closingSummaryData.efectivoSistema)}</strong></p>
+              </div>}
+              <SummaryTable movements={closingSummaryData.movements} showOpeningFund={commercialValidation} />
 
               {changelogHoy.length > 0 && (
                 <div className="border-t pt-4">
@@ -1666,7 +1696,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
 
               <DialogFooter>
                 <Button
-                  onClick={() => printClosingSummary(closingSummaryData.shift, closingSummaryData.movements, closingSummaryData.efectivoSistema, closingSummaryData.efectivoContado)}
+                  onClick={() => printClosingSummary(closingSummaryData.shift, closingSummaryData.movements, closingSummaryData.efectivoSistema, closingSummaryData.efectivoContado,undefined,commercialValidation?{name:qaInstallation!.name}:undefined)}
                   data-testid={`btn-print-closing-${area}`}
                 >
                   <Printer className="h-4 w-4 mr-2" />
@@ -3172,7 +3202,7 @@ function XeniaQaCashRegister() {
   if (isError) return <div className="p-6" role="alert">No se pudo cargar Caja. <Button onClick={() => void refetch()}>Reintentar</Button></div>;
   const reception = configs.find(config => config.area === "reception" && config.isActive);
   return <main className="p-6 space-y-4"><h1 className="text-2xl font-bold">Caja de recepción · Prueba</h1>
-    <p>Los cobros registrados en las estadías aparecen aquí. El cierre compara los cobros con el efectivo contado; no emite comprobantes fiscales.</p>
+    <p>{installation.mode==='commercial_validation' ? 'El fondo inicial y los cobros manuales se registran aquí. Al cerrar, se conserva la diferencia y se entrega el efectivo contado al turno siguiente.' : 'Los cobros registrados en las estadías aparecen aquí. El cierre compara los cobros con el efectivo contado; no emite comprobantes fiscales.'}</p>
     {reception ? <AreaTab area="reception" config={reception} shiftRefreshToken={0} /> : <p role="alert">Falta preparar la Caja de recepción de esta instalación.</p>}
   </main>;
 }

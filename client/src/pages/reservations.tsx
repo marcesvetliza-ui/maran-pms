@@ -2347,6 +2347,7 @@ export function ReservationDetailDialog({
   });
   const reservation = liveReservation || initialReservation;
   const { data: qaInstallation } = useXeniaInstallation();
+  const commercialValidation = qaInstallation?.mode === 'commercial_validation';
   const { user: qaActor } = useAuth();
   const qaReadOnly = isXeniaPmsQa && (!qaInstallation?.operationsEnabled ||
     (currentUserRole || qaActor?.role) === "xenia_viewer");
@@ -4248,10 +4249,10 @@ export function ReservationDetailDialog({
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="efectivo">Efectivo</SelectItem>
-                            <SelectItem value="tarjeta_debito">Débito</SelectItem>
-                            <SelectItem value="tarjeta_credito">Crédito</SelectItem>
+                            {!commercialValidation && <SelectItem value="tarjeta_debito">Débito</SelectItem>}
+                            {!commercialValidation && <SelectItem value="tarjeta_credito">Crédito</SelectItem>}
                             <SelectItem value="transferencia">Transferencia</SelectItem>
-                            <SelectItem value="mercadopago">MercadoPago</SelectItem>
+                            {!commercialValidation && <SelectItem value="mercadopago">MercadoPago</SelectItem>}
                             {!isGroupReservation && !isXeniaPmsQa && <SelectItem value="cuenta_corriente">Cta. Cte.</SelectItem>}
                           </SelectContent>
                         </Select>

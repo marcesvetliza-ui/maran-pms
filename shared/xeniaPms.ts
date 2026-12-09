@@ -1,6 +1,7 @@
 import { ACCOMMODATION_PERMISSION } from "./accommodationPermission";
 
-export type XeniaPmsMode = 'qa' | 'commercial_setup';
+export type XeniaPmsMode = 'qa' | 'commercial_setup' | 'commercial_validation';
+export const XENIA_MANUAL_PAYMENT_METHODS = ['efectivo', 'transferencia'] as const;
 export const XENIA_PREPARATION_CONFIGURE = 'api:xenia-preparation:configure';
 export const XENIA_RECEPTION_PREPARATION_RESOURCES = ['sidebar:/reception-setup', XENIA_PREPARATION_CONFIGURE];
 export const XENIA_COMMERCIAL_SETUP_RESOURCES = ['sidebar:/rooms', 'sidebar:/rate-plans', 'api:rooms:write', 'api:rates:write', ...XENIA_RECEPTION_PREPARATION_RESOURCES];

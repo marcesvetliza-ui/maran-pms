@@ -418,7 +418,7 @@ export function AppSidebar() {
   const { user, hasPermission: roleHasPermission } = useAuth();
   const {data:otaAccess}=useChannexAccess({poll:true});
   const hasPermission=(key:string)=>{
-    if (key === 'sidebar:/reception-setup' && installation?.mode !== 'commercial_setup') return false;
+    if (key === 'sidebar:/reception-setup' && !['commercial_setup','commercial_validation'].includes(installation?.mode??'')) return false;
     if (installation?.mode === 'commercial_setup' && key.startsWith('sidebar:') && !['sidebar:/rooms','sidebar:/rate-plans','sidebar:/reception-setup'].includes(key)) return false;
     return key==='sidebar:/ota-channels'?!!otaAccess?.entry:roleHasPermission(key);
   };

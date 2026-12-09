@@ -49,7 +49,8 @@ export async function exerciseReceptionPreparation(page: Page, origin: string, c
   await page.getByTestId('btn-save-ct').click(); assert.equal((await edited).status(), 200);
   await page.reload(); await expect(page.getByRole('dialog')).toContainText('Agua Costa Norte');
   console.log('[Reception preparation] edited concept persisted and its link reopens after reload');
-  assert.equal(Number((await (await request.get(origin + '/api/charge-types/all')).json())[0].defaultAmount), 1100.25);
+  const persisted=(await (await request.get(origin + '/api/charge-types/all')).json()).find((row:any)=>row.id===concept.id);
+  assert.equal(Number(persisted.defaultAmount), 1100.25);
   if (captureDir) await page.screenshot({path: captureDir + '/concepto-configurado.png', fullPage: true});
 
   // Bad payloads, extra operational fields and wrong-origin requests cannot modify the catalogs.
@@ -64,5 +65,5 @@ export async function exerciseReceptionPreparation(page: Page, origin: string, c
     assert.equal((await request.patch(origin + '/api/charge-types/' + concept.id, {headers,data})).status(), 400);
   assert.deepEqual(await (await request.get(path)).json(), {areaLabel:'Recepción Costa Norte',shiftsPerDay:3});
   console.log('[Reception preparation] extra fields, wrong origins and invalid amounts rejected');
-  return concept;
+  return persisted;
 }
