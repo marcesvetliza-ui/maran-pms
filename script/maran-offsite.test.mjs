@@ -195,7 +195,7 @@ test('complete PG18 capture, private schemas, files and recovery capsule restore
       const env = fixtureEnv(); env.DATABASE_URL = connection('offsite_fixture_source');
       const mock = mockR2(); const deps = { tools, fetchImpl: mock.fetchImpl, temporaryRoot: root };
       const readiness = await checkReady(env, deps);
-      assert.equal(readiness.ok, true); assert.equal(readiness.automatic, false); assert.equal(mock.objects.size, 0);
+      assert.equal(readiness.ok, true, readiness.error); assert.equal(readiness.automatic, false); assert.equal(mock.objects.size, 0);
       const result = await capture(env, deps);
       assert.equal(result.state, 'stored_verified', result.error); assert.equal(result.componentsVerified, 3);
       assert.equal(result.restorationVerified, false); assert.equal(result.requests, 9);
