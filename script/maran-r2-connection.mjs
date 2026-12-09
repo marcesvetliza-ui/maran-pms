@@ -57,7 +57,7 @@ export function readTrialConfig(env) {
   return Object.freeze({ accessKeyId, secretAccessKey });
 }
 
-function signedRequest(credentials, method, key, body, date, extraHeaders = {}) {
+export function signedRequest(credentials, method, key, body, date, extraHeaders = {}) {
   const url = new URL(`${TARGET.endpoint}/${TARGET.bucket}/${key}`);
   const amzDate = date.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const dateStamp = amzDate.slice(0, 8);
