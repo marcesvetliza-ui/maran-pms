@@ -3,7 +3,7 @@ import express from 'express';
 const {storage}=vi.hoisted(()=>({storage:{generateWorkOrderCode:vi.fn(()=> 'OT-test'),createWorkOrder:vi.fn(async(data:any)=>({id:'order',...data})),updateWorkOrder:vi.fn(async(id:string,data:any)=>({id,...data}))}}));
 vi.mock('../db-storage',()=>({storage}));
 vi.mock('../permissions',()=>({hasPermission:()=>true}));
-vi.mock('../db',()=>({db:{execute:vi.fn()},pool:{}}));
+vi.mock('../db',()=>({withDatabaseTransaction:async(action:any)=>action(),db:{execute:vi.fn()},pool:{}}));
 vi.mock('../maintenance/roomPreventiveRoutes',()=>({registerRoomPreventiveRoutes:()=>{}}));
 vi.mock('../auth',()=>({requireAuth:(req:any,res:any,next:any)=>req.user?next():res.status(401).json({error:'Unauthorized'}),requirePermission:()=> (_req:any,_res:any,next:any)=>next()}));
 import {registerMaintenanceRoutes} from '../routes/maintenance';

@@ -1,3 +1,4 @@
+import { EQUIPMENT_MANAGE } from '@shared/maintenanceEquipment';
 import { COMMERCIAL } from '@shared/commercialFollowup';
 import { NEWS, NEWS_DEFAULTS, NEWS_CATALOG } from "@shared/internalNews";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
@@ -215,6 +216,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   ...Object.fromEntries(Object.entries(NEWS_DEFAULTS).filter(([key])=>key!==NEWS.view)),
   "api:support:view-all": ["admin"],
   "api:support:review": ["admin"],
+  [EQUIPMENT_MANAGE]: ["admin", "manager", "ama_de_llaves", "responsable_area", "jefe_recepcion", "maintenance"],
   [MAINTENANCE_REQUEST_CREATE]: [...Object.keys(SYSTEM_ROLE_LABELS) as SystemUserRole[], HR_MANAGER_ROLE as SystemUserRole],
   [HR_ACCESS.edit]: ["admin"],
   [HR_ACCESS.approve]: ["admin"],
@@ -393,6 +395,7 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   [COMMERCIAL.create]: {label:"Registrar consultas e intereses comerciales",section:"Hospitalidad"},
   [COMMERCIAL.manage]: {label:"Gestionar seguimiento, contactos y resultados comerciales",section:"Hospitalidad"},
   [HOSPITALITY_GIFTS_PERMISSION]: { label: "Gestionar presentes de Hospitalidad", section: "Hospitalidad" },
+  [EQUIPMENT_MANAGE]: { label: 'Gestionar equipos e instalaciones', section: 'Mantenimiento' },
   [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
   [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
   [HR_ACCESS.edit]: {label:"Editar RRHH", section:"Recursos Humanos"},

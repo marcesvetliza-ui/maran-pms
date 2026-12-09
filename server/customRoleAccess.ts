@@ -1,3 +1,4 @@
+import { EQUIPMENT_MANAGE } from '@shared/maintenanceEquipment';
 import { dashboardCardAllowed } from "@shared/personalDashboard";
 import { NEWS } from "@shared/internalNews";
 import type { RequestHandler } from "express";
@@ -110,6 +111,8 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
   if (read && under(pathname, "/api/manuals")) return next();
   if (req.method === 'POST' && /^\/api\/maintenance\/work-orders\/?$/.test(pathname)
       && hasPermission(role, MAINTENANCE_VIEW) && hasPermission(role, MAINTENANCE_REQUEST_CREATE)) return next();
+  if ((under(pathname, '/api/maintenance/equipment') || /^\/api\/maintenance\/work-orders\/[^/]+\/equipment\/?$/.test(pathname))
+      && hasPermission(role, MAINTENANCE_VIEW) && hasPermission(role, EQUIPMENT_MANAGE)) return next();
   if (
     modules.some(
       (m) =>
