@@ -49,6 +49,27 @@ function pageSizes(pdf: Buffer) {
   ].map((m) => ({ width: Number(m[1]), height: Number(m[2]) }));
 }
 describe("compact non-fiscal SPA voucher", () => {
+  it("preserves the stored issuer and client identification when present", async () => {
+    const text = contents(
+      await generarFacturaPDF(
+        {
+          ...invoice,
+          cliente_dni: "12345678",
+          cliente_domicilio: "Domicilio de prueba",
+          operador: "Operador de prueba",
+        },
+        { cuit: "30-12345678-1", localidad: "Paraná", provincia: "Entre Ríos" },
+      ),
+    );
+    for (const value of [
+      "30-12345678-1",
+      "12345678",
+      "Domicilio de prueba",
+      "Operador de prueba",
+      "Paraná, Entre Ríos",
+    ])
+      expect(text).toContain(value);
+  });
   it("prints one short 80 mm page with service, client, total and actual payment adjacent", async () => {
     const before = structuredClone(invoice);
     const pdf = await generarFacturaPDF(invoice, {}),

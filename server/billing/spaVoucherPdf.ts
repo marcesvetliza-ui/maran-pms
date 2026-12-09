@@ -43,8 +43,13 @@ export function generateSpaVoucherPdf(
     blocks.push({ text, ...extra });
   line("MARAN SUITES & TOWERS", { bold: true, center: true, size: 11 });
   line(config?.razonSocial || "MARAN S.A.", { center: true, size: 8 });
+  if (config?.cuit) line(`CUIT: ${config.cuit}`, { center: true, size: 8 });
   if (config?.domicilioComercial)
     line(config.domicilioComercial, { center: true, size: 8 });
+  const location = [config?.localidad, config?.provincia]
+    .filter(Boolean)
+    .join(", ");
+  if (location) line(location, { center: true, size: 8 });
   line("VOUCHER SPA", { bold: true, center: true, size: 11, gap: 1 });
   line("DOCUMENTO NO FISCAL", { bold: true, center: true, gap: 6 });
   if (invoice.estado === "anulada")
@@ -53,10 +58,20 @@ export function generateSpaVoucherPdf(
   line(`Nº ${reference}`, { bold: true });
   const date = invoice.fecha_emision ?? invoice.fechaEmision;
   if (date) line(`Fecha: ${formatArgentinaDate(date)}`);
+  if (invoice.operador) line(`Operador: ${invoice.operador}`, { size: 8 });
   line(
     `Cliente: ${invoice.cliente_razon_social ?? invoice.clienteRazonSocial ?? "Consumidor final"}`,
     { gap: 6 },
   );
+  const clientDocument =
+    invoice.cliente_cuit ??
+    invoice.clienteCuit ??
+    invoice.cliente_dni ??
+    invoice.clienteDni;
+  if (clientDocument) line(`CUIT / DNI: ${clientDocument}`, { size: 8 });
+  const clientAddress = invoice.cliente_domicilio ?? invoice.clienteDomicilio;
+  if (clientAddress && clientAddress !== "—")
+    line(`Domicilio: ${clientAddress}`, { size: 8 });
   line("SERVICIOS", { bold: true });
   let items = invoice.items;
   if (typeof items === "string") {
