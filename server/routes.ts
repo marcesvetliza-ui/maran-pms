@@ -41,6 +41,7 @@ import { insertGuestReviewSchema, reservationChangelog, reservations, guests, ho
 import { payments, spaPayments, eventPayments, cashMovements, cashShifts } from "@shared/schema";
 import { stayNotes, hospitalityAlerts, guestPreferences } from "@shared/schema";
 import { requireAuth, requireRole, requirePermission, hashPassword } from "./auth";
+import { registerMaranOffsiteRoutes } from './maran-offsite-routes';
 import { permissionsForRole, hasPermission } from "./permissions";
 import { registerDashboardOnlineAssignments } from "./dashboardOnlineAssignments";
 
@@ -2247,6 +2248,7 @@ export async function registerRoutes(
   });
 
   // ── BACKUP ────────────────────────────────────────────────────────────────
+  registerMaranOffsiteRoutes(app);
   app.get("/api/admin/backup/download", requirePermission("api:admin:backup"), async (req, res) => {
     try {
       const { generateBackupSql, logManualDownload } = await import("./backup");

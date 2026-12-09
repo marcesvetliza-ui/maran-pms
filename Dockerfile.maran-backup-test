@@ -1,0 +1,12 @@
+# Invented data only. This image is never published or deployed as the PMS.
+FROM node:20-bookworm-slim AS node-runtime
+FROM postgres:18.7-bookworm
+COPY --from=node-runtime /usr/local/ /usr/local/
+RUN apt-get update && apt-get install -y --no-install-recommends python3 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /fixture
+RUN npm install --ignore-scripts --no-audit --no-fund --package-lock=false pg@8.16.3 saxes@5.0.1
+COPY server/maran-offsite/ ./server/maran-offsite/
+COPY script/maran-offsite.test.mjs script/maran-offsite-fixture.py ./script/
+USER postgres
+CMD ["python3", "script/maran-offsite-fixture.py"]

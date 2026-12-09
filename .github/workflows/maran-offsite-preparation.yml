@@ -1,0 +1,52 @@
+name: Maran - preparar respaldo externo sin producción
+
+on:
+  pull_request:
+    paths:
+      - 'server/maran-offsite/**'
+      - 'server/maran-offsite-routes.ts'
+      - 'script/maran-offsite*'
+      - 'script/build.ts'
+      - 'client/src/components/maran-offsite-backup.tsx'
+      - 'client/src/pages/email-config.tsx'
+      - 'server/tests/maran-offsite-routes.test.ts'
+      - 'Dockerfile*'
+      - '.github/workflows/maran-offsite-preparation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-restore:
+    name: PG18 y archivos ficticios - sin red ni secretos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Preparar laboratorio desechable
+        run: docker build -f Dockerfile.maran-backup-test --tag maran-offsite-lab:test .
+      - name: Crear, cifrar, verificar y restaurar datos ficticios
+        run: >-
+          docker run --rm --network none --pids-limit 128 --memory 768m --cpus 1
+          --cap-drop ALL --security-opt no-new-privileges
+          --tmpfs /tmp:rw,noexec,nosuid,size=512m maran-offsite-lab:test
+
+  production-image:
+    name: Compilar imagen - respaldo deshabilitado
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Compilar sin publicar ni iniciar el PMS
+        env:
+          MARAN_BUILD_SHA: ${{ github.sha }}
+        run: docker build --build-arg "BUILD_COMMIT_SHA=$MARAN_BUILD_SHA" --tag maran-offsite-candidate:test .
+      - name: Comprobar que el comando queda cerrado por defecto
+        run: |
+          docker run --rm --network none --entrypoint node maran-offsite-candidate:test --input-type=module -e '
+          import { spawnSync } from "node:child_process";
+          const r = spawnSync(process.execPath, ["dist/maran-offsite.mjs", "check"], { encoding: "utf8" });
+          const report = JSON.parse(r.stdout);
+          if (r.status !== 1 || report.error !== "MANUAL_BACKUP_DISABLED" || report.automatic !== false) process.exit(1);
+          console.log("Disabled by default; no application startup or production connection.");
+          '

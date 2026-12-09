@@ -1,4 +1,5 @@
 import {SurveyScheduleSettings} from "@/components/survey-schedule-settings";
+import { MaranOffsiteBackup } from '@/components/maran-offsite-backup';
 import { SURVEY_SENDER_EMAIL } from "@shared/survey-email";
 import { useState, useEffect } from "react";
 import { fmtMoney } from "@/lib/utils";
@@ -594,14 +595,15 @@ function BackupTab() {
 
   return (
     <div className="space-y-4">
+      <MaranOffsiteBackup />
       {/* Info banner */}
       <Card className="border-blue-200 bg-blue-50 dark:bg-blue-950/20">
         <CardContent className="pt-4 pb-4">
           <div className="flex gap-3 items-start">
             <ShieldCheck className="h-5 w-5 text-blue-600 mt-0.5 shrink-0" />
             <div className="text-sm text-blue-800 dark:text-blue-300 space-y-1">
-              <p className="font-semibold">Backup completo de la base de datos</p>
-              <p>El backup incluye todas las tablas del sistema: reservas, huéspedes, folios, pagos, eventos, etc. Se genera como archivo <code className="bg-blue-100 dark:bg-blue-900 px-1 rounded">.sql</code> restaurable en cualquier PostgreSQL.</p>
+              <p className="font-semibold">Descarga SQL del esquema público</p>
+              <p>Esta descarga conserva datos del esquema público y requiere una estructura compatible para restaurar. No incluye los esquemas privados ni el volumen de archivos. Para esa cobertura, usá la copia externa cifrada de Maran cuando esté habilitada.</p>
             </div>
           </div>
         </CardContent>
@@ -614,7 +616,7 @@ function BackupTab() {
             <Download className="h-5 w-5 text-primary" />
             Descargar backup ahora
           </CardTitle>
-          <CardDescription>Genera y descarga un archivo SQL completo en este momento.</CardDescription>
+          <CardDescription>Genera y descarga los datos del esquema público en este momento.</CardDescription>
         </CardHeader>
         <CardContent>
           <Button
@@ -705,7 +707,7 @@ function BackupTab() {
               {cfg?.enabled && cfg?.email && (
                 <div className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950/30 rounded-md px-3 py-2">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>Backup automático activo — se enviará a <strong>{cfg.email}</strong> a las 03:00 y a las 15:00 hs.</span>
+                  <span>Envío automático programado a <strong>{cfg.email}</strong> a las 03:00 y a las 15:00 hs. Confirmá las entregas en el historial.</span>
                 </div>
               )}
             </>
@@ -822,7 +824,7 @@ function BackupTab() {
               <AlertTriangle className="h-4 w-4 flex-shrink-0" />
               <span>
                 {logsData.hours_since_last_success === null
-                  ? "Aún no hay backups registrados."
+                  ? "No hay un backup exitoso entre las últimas 30 operaciones."
                   : `El último backup exitoso fue hace ${Math.round(logsData.hours_since_last_success)} horas.`}
                 {" "}Se recomienda que el backup automático corra diariamente.
               </span>
