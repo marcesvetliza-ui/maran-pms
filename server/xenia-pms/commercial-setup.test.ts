@@ -9,7 +9,7 @@ import { exportXeniaPmsSchema } from '../../script/xenia-pms-schema.mjs';
 import { readControlConfig } from '../xenia-control/config';
 import { setupControl } from '../xenia-control/setup';
 import { createControlApp } from '../xenia-control/app';
-import { CUSTOMER_SCHEMA_DIGEST, PREPARATION_SCHEMA_DIGEST, VALIDATION_SCHEMA_DIGEST } from '../xenia-control/customer-schema';
+import { CUSTOMER_SCHEMA_DIGEST, PREPARATION_SCHEMA_DIGEST, VALIDATION_SCHEMA_DIGEST, RECOVERY_CONTROL_DIGEST } from '../xenia-control/customer-schema';
 import { pkceChallenge } from '../xenia-control/pms';
 import { readXeniaPmsConfig, type XeniaPmsConfig } from './config';
 import { setupXeniaPms } from './setup';
@@ -201,5 +201,5 @@ test('QA cannot be converted by changing variables, and an explicit upgrade pres
     assert.equal((await pool.query('SELECT count(*) FROM reservations')).rows[0].count,'1');
   } finally {await pool.end();}
   const versions=(await control.store.central.query('SELECT version,digest FROM xenia_control.customer_schema_migrations ORDER BY version')).rows;
-  assert.deepEqual(versions,[{version:1,digest:CUSTOMER_SCHEMA_DIGEST},{version:2,digest:PREPARATION_SCHEMA_DIGEST},{version:3,digest:VALIDATION_SCHEMA_DIGEST}]);
+  assert.deepEqual(versions,[{version:1,digest:CUSTOMER_SCHEMA_DIGEST},{version:2,digest:PREPARATION_SCHEMA_DIGEST},{version:3,digest:VALIDATION_SCHEMA_DIGEST},{version:4,digest:RECOVERY_CONTROL_DIGEST}]);
 });

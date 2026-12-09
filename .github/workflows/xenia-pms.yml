@@ -60,6 +60,7 @@ jobs:
           npm run xenia:profiles:test
           npm run xenia:pms:test
           npm run xenia:pms:commercial:test
+          npm run xenia:pms:recovery:test
           npm run xenia:pms:customer:test
           npx vitest run client/src/lib/xenia-qa-operation.test.ts client/src/components/xenia-qa-checkout.test.tsx
           npx vitest run client/src/lib/cash-closing-print.test.ts

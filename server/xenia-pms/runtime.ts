@@ -17,6 +17,7 @@ import { assertQaOperationsSchema } from "./operations-schema";
 import { hasPermission } from '../permissions';
 import { commercialCatalogReadPath, commercialCatalogWritePath, validateCommercialCatalog, registerReceptionPreparation } from './preparation';
 import { assertValidationCashSchema, registerValidationCash, validationCashReadPath } from './validation-cash';
+import { requireReadyInstance, recoveryState } from './recovery-state';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -62,6 +63,7 @@ async function controlRequest(
   config: XeniaPmsConfig,
   path: string,
   body: unknown,
+  runtimeId?: string,
 ) {
   let response: globalThis.Response;
   try {
@@ -73,6 +75,7 @@ async function controlRequest(
         "Content-Type": "application/json",
         'X-Xenia-PMS-Mode': pmsInstallationMode(config),
         'X-Xenia-PMS-Revision': BUILD_REVISION,
+        ...(runtimeId ? {'X-Xenia-PMS-Instance':runtimeId} : {}),
         Authorization:
           "Basic " +
           Buffer.from(config.clientId + ":" + config.clientSecret).toString(
@@ -221,6 +224,15 @@ export function registerXeniaPmsRuntime(
   const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
   const validationOnly = pmsInstallationMode(config) === 'commercial_validation';
   const catalogConfiguration = preparationOnly || validationOnly;
+  const ready = async () => {
+    const state=await recoveryState(pool);
+    if(state.state!=='ready') throw new PmsAccessError(503,'El establecimiento está en mantenimiento por recuperación. Reintentá cuando se habilite desde Xenia.');
+    return state;
+  };
+  const channel = async(path:string,body:unknown) => {
+    const state = await ready();
+    return controlRequest(config,path,body,config.template==='custom'?state.runtime_id:undefined);
+  };
   if (preparationOnly && (config.template !== 'custom' || config.operationsEnabled))
     throw Error('La preparación comercial requiere custom sin operaciones.');
   if (validationOnly && (config.template !== 'custom' || !config.operationsEnabled)) throw Error('La validación comercial requiere custom y su circuito de pruebas.');
@@ -246,7 +258,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); })
+      .then(async () => { await requireReadyInstance(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); })
       .then(() =>
         res.json({
           status: "ok",
@@ -280,6 +292,7 @@ export function registerXeniaPmsRuntime(
   );
   app.get("/xenia/start", (req, res) => {
     void (async () => {
+      await ready();
       const previous = readFlow(req, flowCookie);
       const flow = token.safeParse(previous).success ? previous : opaque();
       const state = opaque(),
@@ -332,7 +345,7 @@ export function registerXeniaPmsRuntime(
           "La solicitud de ingreso venció o ya fue utilizada.",
         );
       const exchanged = exchangeSchema.parse(
-        await controlRequest(config, "/api/pms/exchange", {
+        await channel("/api/pms/exchange", {
           code: parsed.data.code,
           verifier: pending.verifier,
         }),
@@ -365,7 +378,7 @@ export function registerXeniaPmsRuntime(
         throw new PmsAccessError(403, "La solicitud no pudo validarse.");
       const current = req.session.xeniaPms;
       if (current)
-        await controlRequest(config, "/api/pms/revoke", {
+        await channel("/api/pms/revoke", {
           leaseToken: current.leaseToken,
         }).catch(() => {});
       const flow = readFlow(req, flowCookie);
@@ -414,7 +427,7 @@ export function registerXeniaPmsRuntime(
           "Ingresá a esta instalación desde Xenia.",
         );
       const checked = accessSchema.parse(
-        await controlRequest(config, "/api/pms/introspect", {
+        await channel("/api/pms/introspect", {
           leaseToken: current.leaseToken,
         }),
       );
@@ -511,11 +524,14 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
   const attempt = async () => {
     try {
       await assertXeniaPmsBinding(pool, config);
+      // Frozen sources and restored copies never announce themselves active.
+      // The explicit recovery command performs the fenced handoff instead.
+      const state = await requireReadyInstance(pool);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
-        template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled });
+        template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id },state.runtime_id);
     } catch {
       console.warn("[xenia-pms] Falta confirmar la preparación con Xenia; se reintentará sin modificar datos operativos.");
       setTimeout(() => { void attempt(); }, 15000).unref();

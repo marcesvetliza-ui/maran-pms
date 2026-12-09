@@ -16,6 +16,7 @@ import { assertXeniaPmsBinding } from "./binding";
 import { ACCOMMODATION_PERMISSION } from "../../shared/accommodationPermission";
 import { prepareQaOperationsSchema } from "./operations-schema";
 import { prepareValidationCashSchema } from './validation-cash';
+import { prepareRecoverySchema, recoveryState } from './recovery-state';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
 async function seedAccommodationPermission(connection: pg.PoolClient) {
@@ -102,6 +103,11 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
         throw new Error(
           "La versión del esquema cambió; prepará una migración explícita antes de actualizar esta base.",
         );
+      if ((await connection.query("SELECT to_regclass('xenia_pms.recovery_state') AS present")).rows[0].present &&
+          (await recoveryState(connection)).state !== 'ready') {
+        await connection.query('COMMIT');
+        return { alreadyInitialized: true };
+      }
       // Explicit, additive preparation of old QA databases; their mode remains QA.
       await connection.query("ALTER TABLE xenia_pms.installation ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'qa' CHECK(mode IN ('qa','commercial_setup'))");
       await seedAccommodationPermission(connection);
@@ -109,6 +115,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
       if (mode === 'commercial_validation') await prepareValidationCashSchema(connection);
       await seedQaOperations(connection, config);
+      await prepareRecoverySchema(connection);
       await connection.query("COMMIT");
       return { alreadyInitialized: true };
     }
@@ -202,6 +209,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       "INSERT INTO bed_types(id,code,name,is_active,display_order) VALUES($1,'matrimonial',$2,true,1)",
       [mode === 'qa' ? 'xenia-qa-bed' : 'xenia-standard-bed', config.template === "custom" ? "Matrimonial" : "Matrimonial de prueba"],
     );
+    await prepareRecoverySchema(connection);
     await connection.query("COMMIT");
     return { alreadyInitialized: false };
   } catch (error) {

@@ -39,3 +39,5 @@ npm run xenia:pms:customer:test
 Estas pruebas crean sus propios clústeres PostgreSQL, identidades sintéticas y navegador HTTPS local. Comprueban separación entre establecimientos, falta/sobra/cero, centavos, reintentos concurrentes, rollback, conservación de QA y de las preparaciones comerciales, permisos y revocación. No requieren ni usan una base operativa o credenciales de proveedores.
 
 Antes de operar un cliente real todavía se deben aprobar el perfil productivo y su transición desde preparación, versiones y migraciones/reversión, restauración de datos/archivos/configuración, continuidad ante caída del panel, soporte/monitoreo y las integraciones que efectivamente se contraten. Una validación comercial aprobada es evidencia para esas etapas; no las reemplaza.
+
+La [recuperación controlada por establecimiento](RECUPERACION_CONTROLADA.md) permite ensayar un respaldo cifrado del PMS y su traspaso a una base nueva sin recuperar sesiones viejas. La recuperación del panel central y el respaldo externo automático siguen siendo etapas pendientes.
