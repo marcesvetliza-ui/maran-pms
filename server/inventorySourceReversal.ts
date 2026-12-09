@@ -4,8 +4,9 @@ import {db as rootDb,withDatabaseTransaction} from './db';
 import {stockUnits} from './inventorySafety';
 import {stockAmount} from './inventoryStockEngine';
 const fail=(message:string)=>Object.assign(new Error(message),{statusCode:409});
-export async function reverseInventorySource(type:string,id:string,reason:string,actor:string,executor?:Omit<typeof rootDb,"$client">){
- if(!['purchase_invoice','internal_movement','production_run','spa_account_item','restaurant_order','spa_account'].includes(type)||!id||!reason?.trim())throw fail('Indicá un origen válido y el motivo de la devolución o anulación de stock');
+export async function reverseInventorySource(type:string,id:string,reason:string,actor:string,executor?:Omit<typeof rootDb,"$client">,allowHospitality=false){
+ const allowed=['purchase_invoice','internal_movement','production_run','spa_account_item','restaurant_order','spa_account',...(allowHospitality?['hospitality_gift_acquisition','hospitality_gift_delivery']:[])];
+ if(!allowed.includes(type)||!id||!reason?.trim())throw fail('Indicá un origen válido y el motivo de la devolución o anulación de stock');
  const run=async()=>{
   const db=executor ?? rootDb;
   // Serialize purchase reversals with receipt conversion, editing and payment.

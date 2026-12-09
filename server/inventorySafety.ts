@@ -12,7 +12,7 @@ async function log(entityId: string, actor: string, description: string, details
   await db.execute(sql`INSERT INTO audit_logs(user_id,user_name,action,module,entity_type,entity_id,description,details,timestamp)
     VALUES(${actor},${actor},'update','inventory','stock_movement',${entityId},${description},${JSON.stringify(details)},now())`);
 }
-export async function safeWarehouseMovement(warehouseId: string, data: {itemId:string; movementType:string; quantity:unknown; notes?:string; unitCost?:unknown}, actor:string) {
+export async function safeWarehouseMovement(warehouseId: string, data: {itemId:string; movementType:string; quantity:unknown; notes?:string; unitCost?:unknown}, actor:string, source?: {type:string;id:string}) {
   const qty = stockUnits(data.quantity);
   if (!['entrada','salida','consumo','ajuste'].includes(data.movementType) || (data.movementType !== 'ajuste' && qty === 0)) throw error("Tipo o cantidad inválida",400);
   const cost = data.unitCost == null || data.unitCost === '' ? null : Number(data.unitCost);
@@ -31,14 +31,14 @@ export async function safeWarehouseMovement(warehouseId: string, data: {itemId:s
     if(global<0)throw error("El stock global no permite esta operación; revisá la conciliación");
     await db.execute(sql`INSERT INTO warehouse_stock(warehouse_id,item_id,current_stock,updated_at) VALUES(${warehouseId},${data.itemId},${amount(next)},now()) ON CONFLICT(warehouse_id,item_id) DO UPDATE SET current_stock=EXCLUDED.current_stock,updated_at=now()`);
     await db.execute(sql`UPDATE inventory_items SET current_stock=${amount(global)} WHERE id=${data.itemId}`);
-    const movement=await db.execute(sql`INSERT INTO stock_movements(item_id,movement_type,quantity,previous_stock,new_stock,unit_cost,notes,source_type,created_at,created_by,warehouse_id) VALUES(${data.itemId},${data.movementType},${amount(qty)},${amount(previous)},${amount(next)},${cost},${data.notes || null},'manual',now(),${actor},${warehouseId}) RETURNING id`);
+    const movement=await db.execute(sql`INSERT INTO stock_movements(item_id,movement_type,quantity,previous_stock,new_stock,unit_cost,notes,source_type,source_id,created_at,created_by,warehouse_id) VALUES(${data.itemId},${data.movementType},${amount(qty)},${amount(previous)},${amount(next)},${cost},${data.notes || null},${source?.type ?? 'manual'},${source?.id ?? null},now(),${actor},${warehouseId}) RETURNING id`);
     if(data.movementType==='entrada' && cost !== null && cost>0 && cost !== Number(item.cost_price ?? 0)){
       await db.execute(sql`INSERT INTO item_price_history(item_id,price,source,notes) VALUES(${data.itemId},${cost},'entrada',${data.notes || null})`);
       await db.execute(sql`UPDATE inventory_items SET cost_price=${cost} WHERE id=${data.itemId}`);
       await (await import("./recipeCostCascade")).refreshRecipeCostsForInventoryEntry(db,data.itemId,cost);
     }
     await log(String(movement.rows[0].id),actor,'Movimiento de depósito',{warehouseId,itemId:data.itemId,previousStock:amount(previous),newStock:amount(next),previousGlobal:item.current_stock,newGlobal:amount(global)});
-    return {success:true,newWarehouseStock:next/1000,newGlobalStock:global/1000};
+    return {success:true,newWarehouseStock:next/1000,newGlobalStock:global/1000,...(source?{movementId:String(movement.rows[0].id)}:{})};
   });
 }
 export async function safeInventoryTransfer(from:string,to:string,items:{itemId:string;quantity:unknown}[],notes:string|undefined,actor:string){

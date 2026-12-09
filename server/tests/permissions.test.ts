@@ -122,8 +122,13 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it("tiene los 54 resourceKey activos del sidebar, incluidos Housekeeping y RRHH", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(54);
+  it("limita presentes a Admin, Gerencia y Comercial",()=>{
+    const key="sidebar:/hospitality/presents";
+    expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(["admin","manager","comercial"]);
+    expect(RESOURCE_KEY_LABELS[key]).toEqual({label:"Gestionar presentes de Hospitalidad",section:"Hospitalidad"});
+  });
+  it("tiene los 55 resourceKey activos del sidebar, incluidos Presentes, Housekeeping y RRHH", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(55);
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);

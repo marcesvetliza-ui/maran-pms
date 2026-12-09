@@ -1,3 +1,5 @@
+import { HospitalityGifts } from "@/components/hospitality-gifts";
+import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isSelectableGuest } from "@shared/guest-selection";
 import { IncludedServicesPanel } from "@/components/included-services";
 import { allowedInclusionAreas } from "@shared/hospitalityInclusions";
@@ -1268,8 +1270,10 @@ function HistoryTab() {
 export default function HospitalityPage() {
   const {hasPermission,user}=useAuth();
   const search=useSearch();
-  const [tab,setTab]=useState(()=>new URLSearchParams(search).get('tab')==='stay-notes'?'stay-notes':'dashboard');
-  useEffect(()=>setTab(new URLSearchParams(search).get('tab')==='stay-notes'?'stay-notes':'dashboard'),[search]);
+  const canGifts=hasPermission(HOSPITALITY_GIFTS_PERMISSION);
+  const requestedTab=()=>{const value=new URLSearchParams(search).get('tab');return value==='presents'&&canGifts?'presents':value==='stay-notes'?'stay-notes':'dashboard';};
+  const [tab,setTab]=useState(requestedTab);
+  useEffect(()=>setTab(requestedTab()),[search,canGifts]);
   const canInclusions=!!user&&allowedInclusionAreas(user.role).length>0;
   const canCampaign=hasPermission("api:hospitality:campaigns");
   return (
@@ -1284,6 +1288,7 @@ export default function HospitalityPage() {
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex h-auto flex-wrap justify-start gap-1" data-testid="hospitality-tabs">
+          {canGifts&&<TabsTrigger value="presents">Presentes de Hospitalidad</TabsTrigger>}
           <TabsTrigger value="dashboard" data-testid="tab-dashboard">Dashboard</TabsTrigger>
           <TabsTrigger value="preferences" data-testid="tab-preferences">Preferencias</TabsTrigger>
           <TabsTrigger value="stay-notes" data-testid="tab-stay-notes">Notas de Estadía</TabsTrigger>
@@ -1292,6 +1297,7 @@ export default function HospitalityPage() {
           {canInclusions&&<TabsTrigger value="included-services">Servicios incluidos</TabsTrigger>}
         </TabsList>
 
+        {canGifts&&<TabsContent value="presents" className="mt-6"><HospitalityGifts/></TabsContent>}
         {canInclusions&&<TabsContent value="included-services" className="mt-6"><IncludedServicesPanel/></TabsContent>}
         {canCampaign&&<TabsContent value="special-dates" className="mt-6"><HospitalitySpecialDates/></TabsContent>}
         <TabsContent value="dashboard" className="mt-6">

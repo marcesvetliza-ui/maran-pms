@@ -1,3 +1,4 @@
+import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { HR_ACCESS } from "@shared/hr";
 import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
 import { HR_MANAGER_ROLE, SYSTEM_ROLE_LABELS } from '@shared/user-roles';
@@ -30,6 +31,7 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
  * agrega o se saca) — el resto reproduce el comportamiento actual tal cual.
  */
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [HOSPITALITY_GIFTS_PERMISSION]: ["admin", "manager", "comercial"],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
   "sidebar:/": [
     "admin", "manager", "ama_de_llaves", "spa", "restaurant", "events", "reception",
@@ -367,6 +369,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  [HOSPITALITY_GIFTS_PERMISSION]: { label: "Gestionar presentes de Hospitalidad", section: "Hospitalidad" },
   [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
   [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
   [HR_ACCESS.edit]: {label:"Editar RRHH", section:"Recursos Humanos"},

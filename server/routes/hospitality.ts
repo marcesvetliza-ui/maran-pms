@@ -1,3 +1,4 @@
+import { registerHospitalityGifts } from "../hospitalityGifts";
 import {hospitalityStayIsRelevant} from '@shared/hospitalityNotifications';
 import {requestHospitalityNotificationRefresh,closeHospitalityBellItem,lockHospitalityNotifications} from '../hospitalityNotifications';
 import { registerHospitalityInclusions } from "../hospitalityInclusions";
@@ -51,6 +52,7 @@ async function enrichAlerts(alerts: any[]) {
 }
 
 export function registerHospitalityRoutes(app: Express) {
+  registerHospitalityGifts(app);
   registerHospitalityInclusions(app);
   registerHospitalitySpecialDates(app);
   app.get("/api/reservations/:id/stay-notes", async (req, res) => {
