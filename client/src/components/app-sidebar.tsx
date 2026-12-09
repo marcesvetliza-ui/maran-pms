@@ -1,3 +1,4 @@
+import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isCustomRole } from "@shared/user-roles";
 import { HR_ACCESS } from "@shared/hr";
 import { canReadReviews } from "@shared/survey-sectors";
@@ -508,7 +509,10 @@ export function AppSidebar() {
 
       <SidebarContent>
         {menuSections.map((section) => {
-          const visibleItems = section.items.filter(item => {
+          const visibleItems = section.items.map(item =>
+            (item as any).resourceKey === "sidebar:/hospitality" && !hasPermission("sidebar:/hospitality") && hasPermission(HOSPITALITY_GIFTS_PERMISSION)
+              ? {...item, href:"/hospitality/presents", label:"Presentes de Hospitalidad", resourceKey:HOSPITALITY_GIFTS_PERMISSION} : item
+          ).filter(item => {
             const resourceKey = (item as any).resourceKey as string | undefined;
             if (resourceKey && !hasPermission(resourceKey)) return false;
             if ((item as any).devOnly && !import.meta.env.DEV) return false;
