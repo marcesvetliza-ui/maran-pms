@@ -45,6 +45,7 @@ describe("Birthday provider boundary · simulated network only", () => {
     const request = fetcher.mock.calls[0][1],
       body = JSON.parse(request.body);
     expect(body.to).toEqual(["guest@example.invalid"]);
+    expect(body.from).toBe("Hotel <hotel@example.invalid>");
     expect(body.html).toContain("&lt;script&gt;");
     expect(body.html).not.toContain("<script>");
     expect(request.headers["Idempotency-Key"]).toBe("synthetic-key");

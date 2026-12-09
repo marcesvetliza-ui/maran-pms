@@ -3,6 +3,8 @@ const state = vi.hoisted(() => ({
   cfg: {} as any,
   reservation: {} as any,
   guest: {} as any,
+  smtpSend: vi.fn(),
+  smtpClose: vi.fn(),
 }));
 vi.mock("../db", () => ({
   db: {
@@ -25,7 +27,13 @@ vi.mock("../db", () => ({
     }),
   },
 }));
-import { sendSurveyInvitationEmail } from "../email-service";
+vi.mock("../lib/smtpTransport", () => ({
+  createIpv4SmtpTransport: async () => ({
+    sendMail: state.smtpSend,
+    close: state.smtpClose,
+  }),
+}));
+import { sendSurveyInvitationEmail, sendBirthdayEmail } from "../email-service";
 beforeEach(() => {
   vi.stubEnv("SITE_BASE_URL", "https://hotel.example.invalid/ignored-path");
   state.cfg = {
@@ -52,6 +60,8 @@ beforeEach(() => {
     lastName: "Huésped",
     email: "survey@example.invalid",
   };
+  state.smtpSend.mockReset();
+  state.smtpClose.mockReset();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -84,7 +94,64 @@ describe("Correo posestadía: transporte simulado, enlace público y texto segur
     expect(message.html).not.toContain("<script>");
     expect(message.html).toContain("&lt;script&gt;");
     expect(message.to).toEqual(["survey@example.invalid"]);
+    expect(message.from).toBe("Hotel <encuestas@maran.com.ar>");
   });
+  it.each(["resend", "smtp"])(
+    "usa el remitente exclusivo en %s para envíos y reenvíos, conservando el remitente general",
+    async (provider) => {
+      state.cfg.provider = provider;
+      state.cfg.smtpUser = "synthetic@example.invalid";
+      state.cfg.smtpPass = "synthetic";
+      state.smtpSend.mockResolvedValue({
+        accepted: ["survey@example.invalid"],
+        messageId: "synthetic",
+      });
+      const sender = vi
+        .fn()
+        .mockImplementation(async () => Response.json({ id: "synthetic" }));
+      vi.stubGlobal("fetch", sender);
+      const before = structuredClone(state.cfg);
+      for (const key of ["survey/first/1", "survey/manual-resend/2"]) {
+        expect(
+          (
+            await sendSurveyInvitationEmail(
+              "reservation",
+              "synthetic-token",
+              "survey@example.invalid",
+              key,
+            )
+          ).status,
+        ).toBe("sent");
+      }
+      expect(
+        (
+          await sendBirthdayEmail({
+            to: "birthday@example.invalid",
+            subject: "Cumpleaños",
+            body: "Mensaje de prueba",
+            idempotencyKey: "birthday/1",
+          })
+        ).status,
+      ).toBe("sent");
+      const messages =
+        provider === "smtp"
+          ? state.smtpSend.mock.calls.map(([message]) => message)
+          : sender.mock.calls.map(([, request]) => JSON.parse(request.body));
+      expect(messages.map((message) => message.from)).toEqual([
+        "Hotel <encuestas@maran.com.ar>",
+        "Hotel <encuestas@maran.com.ar>",
+        "Hotel <hotel@example.invalid>",
+      ]);
+      expect(state.cfg).toEqual(before);
+      if (provider === "resend")
+        expect(
+          sender.mock.calls.map(
+            ([, request]) => request.headers["Idempotency-Key"],
+          ),
+        ).toEqual(["survey/first/1", "survey/manual-resend/2", "birthday/1"]);
+      else expect(state.smtpClose).toHaveBeenCalledTimes(3);
+    },
+  );
   it.each(["checked_in", "cancelled", "no_show"])(
     "no contacta al proveedor para una reserva %s",
     async (status) => {
