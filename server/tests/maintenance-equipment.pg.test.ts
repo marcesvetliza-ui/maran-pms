@@ -380,27 +380,19 @@ describe.skipIf(!enabled)(
       });
     });
     it("orders history numerically across a sequence digit boundary", async () => {
-      const last = (
-        await pool.query(
-          `SELECT greatest((SELECT last_value FROM maintenance_equipment_events_id_seq),coalesce(max(id),0))::text AS last FROM maintenance_equipment_events`,
-        )
-      ).rows[0].last;
-      const boundary = 10 ** String(last).length;
-      await pool.query(
-        "SELECT setval('maintenance_equipment_events_id_seq',$1,true)",
-        [boundary - 2],
-      );
       const e = await create();
-      expect(
-        (
-          await api("PUT", `/api/maintenance/equipment/${e.id}`, {
-            name: e.name,
-            location: "Roof",
-            status: "repair",
-            version: 1,
-          })
-        ).status,
-      ).toBe(200);
+      // Fixture-only IDs cross a digit boundary without advancing the global
+      // sequence. Repeating this regression must not exhaust a bigint counter.
+      await pool.query(
+        "DELETE FROM maintenance_equipment_events WHERE equipment_id=$1",
+        [e.id],
+      );
+      await pool.query(
+        `INSERT INTO maintenance_equipment_events(id,equipment_id,kind,actor) VALUES
+        (999999999999999999,$1,'created','Fixture technician'),
+        (1000000000000000000,$1,'edited','Fixture technician')`,
+        [e.id],
+      );
       const detail = (await api("GET", `/api/maintenance/equipment/${e.id}`))
         .body;
       expect(detail.events.map((event: any) => event.kind)).toEqual([
@@ -408,8 +400,8 @@ describe.skipIf(!enabled)(
         "created",
       ]);
       expect(detail.events.map((event: any) => event.id)).toEqual([
-        String(boundary),
-        String(boundary - 1),
+        "1000000000000000000",
+        "999999999999999999",
       ]);
     });
     it("retains retired fiches and history, allows unlink but prevents new work; can reactivate", async () => {
