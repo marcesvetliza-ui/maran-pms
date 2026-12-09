@@ -1,3 +1,4 @@
+import type { SpaDelivery } from "./use-spa-receipt-delivery";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,11 +19,12 @@ const terminal = (operation: FundingOperation) => ["applied", "aborted"].include
 type Shift = { id: string; label: string };
 
 /** Only consumes the funding API. Never invokes billing, payments, Caja or legacy settlement. */
-export function SpaFundingPanel({ accountId, userId, canWrite, collectionShifts = [], onCompleted, onPrepareDocument, recipientEditor, operational = false, prefactura }: {
+export function SpaFundingPanel({ accountId, userId, canWrite, collectionShifts = [], onCompleted, onPrepareDocument, recipientEditor, operational = false, prefactura, delivery }: {
   accountId: string; userId: string; canWrite: boolean;
   // Must come from verified server data; no manual shift IDs or synthetic defaults.
   collectionShifts?: Shift[];
   onCompleted?: () => void;
+  delivery?: SpaDelivery;
   onPrepareDocument?: () => Promise<string>;
   recipientEditor?: ReactNode;
   operational?: boolean;
@@ -180,7 +182,8 @@ export function SpaFundingPanel({ accountId, userId, canWrite, collectionShifts 
       next = await fundingApi.action(next.id, "authorize");
       acceptOperation(next);
     }
-    if (operational && next.canFinalize) acceptOperation(await fundingApi.action(next.id, "finalize"));
+    if (operational && next.canFinalize) { next = await fundingApi.action(next.id, "finalize"); acceptOperation(next); }
+    await delivery?.completeOperation(next);
     await refresh();
   }
   async function recover() {
@@ -193,6 +196,7 @@ export function SpaFundingPanel({ accountId, userId, canWrite, collectionShifts 
       next = await reservePlan(journal);
     }
     acceptOperation(next);
+    await delivery?.completeOperation(next);
     await refresh();
   }
   async function advance(action: "authorize" | "finalize" | "resume") {
@@ -200,9 +204,18 @@ export function SpaFundingPanel({ accountId, userId, canWrite, collectionShifts 
     const current = await fundingApi.operation(operation.id);
     acceptOperation(current);
     const allowed = action === "authorize" ? current.canAuthorize : action === "finalize" ? current.canFinalize : current.canResume;
-    if (!allowed || terminal(current)) return;
-    acceptOperation(await fundingApi.action(current.id, action));
+    if (terminal(current)) { await delivery?.completeOperation(current); return; }
+    if (!allowed) return;
+    const next = await fundingApi.action(current.id, action);
+    acceptOperation(next);
+    await delivery?.completeOperation(next);
     await refresh();
+  }
+
+  function issue(task: () => Promise<unknown>) {
+    if (inFlight.current) return;
+    delivery?.begin();
+    void run(async () => { try { await task(); } finally { delivery?.closeUnused(); } });
   }
 
   return <section className="space-y-4" aria-label="Facturación del folio SPA">
@@ -270,17 +283,17 @@ export function SpaFundingPanel({ accountId, userId, canWrite, collectionShifts 
         <p>Importe a facturar: <strong>{fundingMoney(preview.totalCents)}</strong></p>
         <p>{preview.fundingMode === "existing_only" ? "Cubierto por pagos registrados." : "Incluye el pago indicado."}</p>
         {preview.paymentMethods.map((row,index) => <p key={`${row.method}:${index}`}>{fundingMethodLabels[row.method]}: {fundingMoney(row.amountCents)}</p>)}
-        <Button disabled={locked||!!prefactura&&!prefactura.valid} onClick={() => void run(confirm)}>{prefactura?"Registrar y emitir":operational ? "Confirmar y emitir factura" : "Confirmar y reservar fondos"}</Button>
+        <Button disabled={locked||!!prefactura&&!prefactura.valid} onClick={() => issue(confirm)}>{prefactura?"Registrar y emitir":operational ? "Confirmar y emitir factura" : "Confirmar y reservar fondos"}</Button>
       </div>}
       {rejectedPlanId && <Button disabled={busy || !canWrite} onClick={() => void run(reviseRejectedPlan)}>Revisar selección rechazada</Button>}
       {(active || operation) && <div className="space-y-2 rounded border p-3">
         {!operational && <p>Operación: {active ?? operation?.id}</p>}
         {operation && <p>{statusLabels[operation.status]}</p>}
         {operation?.fundsRetained && <p>Los fondos permanecen reservados para esta operación.</p>}
-        {active && <Button variant="outline" disabled={busy || !canWrite || fatalJournal.current} onClick={() => void run(recover)}>Consultar misma operación</Button>}
-        {operation?.canAuthorize && <Button disabled={busy || !canWrite} onClick={() => void run(() => advance("authorize"))}>Autorizar esta operación</Button>}
-        {operation?.canFinalize && <Button disabled={busy || !canWrite} onClick={() => void run(() => advance("finalize"))}>Finalizar esta operación</Button>}
-        {operation?.canResume && <Button disabled={busy || !canWrite} onClick={() => void run(() => advance("resume"))}>Recuperar esta operación</Button>}
+        {active && <Button variant="outline" disabled={busy || !canWrite || fatalJournal.current} onClick={() => issue(recover)}>Consultar misma operación</Button>}
+        {operation?.canAuthorize && <Button disabled={busy || !canWrite} onClick={() => issue(() => advance("authorize"))}>Autorizar esta operación</Button>}
+        {operation?.canFinalize && <Button disabled={busy || !canWrite} onClick={() => issue(() => advance("finalize"))}>Finalizar esta operación</Button>}
+        {operation?.canResume && <Button disabled={busy || !canWrite} onClick={() => issue(() => advance("resume"))}>Recuperar esta operación</Button>}
       </div>}
       {projection.operations.length > 0 && <details><summary>Historial de operaciones</summary>{projection.operations.map(item => <div className="py-2" key={item.id}>{item.id} · {statusLabels[item.status]} <Button variant="outline" disabled={busy || !!active} onClick={() => void run(async () => acceptOperation(await fundingApi.operation(item.id)))}>Ver operación</Button></div>)}</details>}
       {projection.rectifications.map(row => <p key={`${row.shiftId}:${row.revision}`}>Turno {row.shiftId} · Revisión {row.revision} · Conteo físico: {row.physicalCountCents === null ? "No verificable" : fundingMoney(row.physicalCountCents)} · {row.reason}</p>)}

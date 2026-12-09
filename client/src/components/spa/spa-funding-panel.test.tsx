@@ -2,7 +2,7 @@ import { render, screen, waitFor, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { SpaFundingPanel } from "./spa-funding-panel";
-import { fundingJournalKey } from "@/lib/paymentFunding";
+import { type FundingOperation, fundingJournalKey } from "@/lib/paymentFunding";
 
 const id = "12345678-1234-4234-a234-123456789abc";
 const scope = { kind: "spa", id: "spa-1" };
@@ -122,6 +122,53 @@ describe("SPA conectado al contrato de financiación", () => {
     expect(calls.some(call => call.url.endsWith("/abort"))).toBe(false);
   });
 
+  it("en la emisión operativa completa, autoriza y vincula antes de entregar", async () => {
+    const delegate = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if(url.endsWith("/authorize")) { state = operation("authorized_pending_link"); return ok(state); }
+      if(url.endsWith("/finalize")) { state = operation("applied"); return ok(state); }
+      return delegate(url, init);
+    }));
+    const delivery = { begin: vi.fn(), closeUnused: vi.fn(), complete: vi.fn(), completeOperation: vi.fn(), actions: undefined };
+    render(<SpaFundingPanel accountId="spa-1" userId="u1" canWrite operational delivery={delivery}/>);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Revisar factura" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Revisar factura" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Revisar factura" }));
+    await user.click(await screen.findByRole("button", { name: "Confirmar y emitir factura" }));
+    await waitFor(() => expect(delivery.completeOperation).toHaveBeenCalledOnce());
+    expect(delivery.completeOperation).toHaveBeenCalledWith(expect.objectContaining({status:"applied"}));
+    expect(delivery.begin).toHaveBeenCalledOnce();
+    expect(delivery.closeUnused).toHaveBeenCalledOnce();
+  });
+  it("la entrega se prepara con el clic y la consulta del historial nunca la repite", async () => {
+    const delivered = vi.fn();
+    const delivery = { begin: vi.fn(), closeUnused: vi.fn(), complete: vi.fn(), actions: undefined,
+      completeOperation: vi.fn(async (next: FundingOperation) => { if(next.status === "applied") delivered(next.id); }) };
+    render(<SpaFundingPanel accountId="spa-1" userId="u1" canWrite delivery={delivery}/>);
+    const user = await selectExisting();
+    expect(delivery.begin).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Confirmar y reservar fondos" }));
+    expect(delivery.begin).toHaveBeenCalledOnce(); expect(delivered).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Autorizar esta operación" }));
+    expect(await screen.findByText("Resultado fiscal pendiente de conciliación")).toBeInTheDocument();
+    expect(delivered).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Recuperar esta operación" }));
+    await screen.findByText("Operación finalizada");
+    expect(delivered).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ver operación" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Ver operación" }));
+    expect(delivered).toHaveBeenCalledOnce();
+    expect(delivery.closeUnused).toHaveBeenCalledTimes(3);
+  });
+  it("recuperar el estado al montar no abre ventanas ni entrega documentos", async () => {
+    sessionStorage.setItem(fundingJournalKey("u1", "spa-1"), JSON.stringify({ operationId: id, previewHash: "a".repeat(64), request: { scope, documentId: "doc-1", applications: [], newCollections: [] } }));
+    state = operation("applied");
+    const delivery = { begin: vi.fn(), closeUnused: vi.fn(), complete: vi.fn(), completeOperation: vi.fn(), actions: undefined };
+    render(<SpaFundingPanel accountId="spa-1" userId="u1" canWrite delivery={delivery}/>);
+    await screen.findByText("Operación finalizada");
+    expect(delivery.begin).not.toHaveBeenCalled(); expect(delivery.completeOperation).not.toHaveBeenCalled();
+  });
   it("un usuario de consulta no puede preparar ni recuperar escrituras", async () => {
     state = operation("fiscal_unknown");
     render(<SpaFundingPanel accountId="spa-1" userId="u1" canWrite={false} />);

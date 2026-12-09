@@ -1,3 +1,4 @@
+import { useSpaReceiptDelivery } from "@/components/spa/use-spa-receipt-delivery";
 import { occasionalRecipientError, type OccasionalRecipientSave } from "@shared/occasionalRecipient";
 import { BillingCatalogPicker, defaultCatalogArea, type CatalogArea, type SaleCatalogOption, type SaleCatalogGroup } from "@/components/billing-catalog-picker";
 import { useRegisteredAdvanceInvoiceRecovery } from "@/hooks/use-registered-advance-invoice-recovery";
@@ -966,7 +967,7 @@ function FacturaFormShell({ embedded, open, onOpenChange, title, children, conte
   );
 }
 
-export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, initialValues, onSuccess, allowedTipos, cashArea, showPaymentMethod, allowCuentaCorriente = true, requiresEmission, paymentId, reservationId, reservationAdvancePreview, spaAccountId, groupId, groupPaymentId, groupPaymentGroupId, groupPaymentDraft, groupInvoiceSources, groupPaymentDestinations, groupFolioContext, lockCondicionIva, hideAddItems, lockItems, billingEntityType, billingEntityId, recipientProfile, compactMode, skipReview, operationKey, embedded, requireLinkedRecipient = false }: {
+export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, initialValues, onSuccess: receiptSuccess, allowedTipos, cashArea, showPaymentMethod, allowCuentaCorriente = true, requiresEmission, paymentId, reservationId, reservationAdvancePreview, spaAccountId, groupId, groupPaymentId, groupPaymentGroupId, groupPaymentDraft, groupInvoiceSources, groupPaymentDestinations, groupFolioContext, lockCondicionIva, hideAddItems, lockItems, billingEntityType, billingEntityId, recipientProfile, compactMode, skipReview, operationKey, embedded, requireLinkedRecipient = false }: {
   open: boolean;
   onClose: () => void;
   /** Return a compact group confirmation to its originating payment draft. */
@@ -1040,6 +1041,12 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
   /** Centro de Comprobantes: receptor explícito, catálogo y cobros conciliados. */
   requireLinkedRecipient?: boolean;
 }) {
+  const spaDelivery = useSpaReceiptDelivery(spaAccountId || "");
+  const deliverSpa = cashArea === "spa" && !!spaAccountId;
+  const onSuccess = (invoice?: any) => {
+    if (deliverSpa && invoice?.id) void spaDelivery.complete(String(invoice.id));
+    receiptSuccess?.(invoice);
+  };
   const { toast } = useToast();
   const tipos = allowedTipos && allowedTipos.length > 0 ? allowedTipos : ["FA", "FB"];
   const centerAttemptRef = useRef<{ request: string; operationId: string } | null>(null);
@@ -1633,7 +1640,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
         variant: groupCashInformationError ? "destructive" : "default",
       });
       setEmitted(true);
-      setTimeout(() => window.open(`/api/billing/invoices/${data.id}/pdf`, "_blank"), 200);
+      if (!deliverSpa) setTimeout(() => window.open(`/api/billing/invoices/${data.id}/pdf`, "_blank"), 200);
       if (requireLinkedRecipient && data.cashMovementError) {
         setEmittedInvoiceData(data);
         setLinkError(true);
@@ -1716,10 +1723,12 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
             onSuccess?.(data);
             onClose(); resetForm();
           } else {
+            spaDelivery.closeUnused();
             setLinkError(true);
           }
         } catch {
           setLinkPending(false);
+          spaDelivery.closeUnused();
           setLinkError(true);
         }
       } else if (groupPaymentDraft && groupPaymentGroupId) {
@@ -1797,6 +1806,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
       }
     },
     onError: async (e: any, _body, scope) => {
+      spaDelivery.closeUnused();
       if (scope !== initializedOperationRef.current) return;
       toast({ title: "Error", description: parseApiError(e), variant: "destructive" });
       if (paymentId && reservationId) advanceRecovery.refresh();
@@ -1859,6 +1869,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
 
   async function handleRetryLink() {
     if (!emittedInvoiceData || (!paymentId && !spaAccountId && !groupId && !(groupPaymentId && groupPaymentGroupId) && !(groupPaymentDraft && groupPaymentGroupId))) return;
+    if (deliverSpa) spaDelivery.begin();
     setLinkRetrying(true);
     try {
       if (paymentId) {
@@ -1933,6 +1944,7 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
       toast({ title: "Reintento fallido", description: "Error de red. Intente nuevamente.", variant: "destructive" });
       if (groupPaymentDraft && groupPaymentGroupId) await refreshGroupDraftRecovery();
     } finally {
+      spaDelivery.closeUnused();
       setLinkRetrying(false);
     }
   }
@@ -2087,8 +2099,10 @@ export function EmitirFacturaDialog({ open, onClose, onBackToSource, config, ini
         return;
       }
       centerAttemptRef.current ||= { request, operationId: crypto.randomUUID() };
+      if (deliverSpa) spaDelivery.begin();
       mutation.mutate({ ...requestBody, operationId: centerAttemptRef.current.operationId });
     } else {
+      if (deliverSpa) spaDelivery.begin();
       mutation.mutate(requestBody);
     }
   }

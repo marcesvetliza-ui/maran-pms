@@ -17,6 +17,9 @@ import { Toaster } from "@/components/ui/toaster";
 
 // ── Module mocks must be declared before the dynamic import ──────────────────
 
+const spaDelivery = vi.hoisted(() => ({ begin: vi.fn(), closeUnused: vi.fn(), complete: vi.fn(), actions: undefined }));
+vi.mock("@/components/spa/use-spa-receipt-delivery", () => ({ useSpaReceiptDelivery: () => spaDelivery }));
+
 vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast: vi.fn(), toasts: [], dismiss: vi.fn() }),
 }));
@@ -157,6 +160,7 @@ describe("EmitirFacturaDialog — link-failure error banner", () => {
   let fetchMock: ReturnType<typeof buildFetchMock>;
 
   beforeEach(() => {
+    vi.clearAllMocks();
     fetchMock = buildFetchMock();
     vi.stubGlobal("fetch", fetchMock);
     // Suppress the automatic PDF popup triggered after invoice emission
@@ -253,4 +257,44 @@ describe("EmitirFacturaDialog — link-failure error banner", () => {
     expect(screen.queryByTestId("btn-cerrar-sin-vincular")).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
+  it("SPA entrega después de vincular el comprobante al turno, sin abrir otro PDF", async () => {
+    let release!: () => void;
+    const linked = new Promise<void>(resolve => { release = resolve; });
+    const delegate = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+      if(String(url).endsWith("/spa/accounts/spa-1/link-invoice")) {
+        await linked;
+        return new Response(JSON.stringify({ id: "spa-1" }), {status:200});
+      }
+      if (String(url).includes("/api/billing/invoices") && options?.method === "POST") return new Response(JSON.stringify({...FAKE_INVOICE,id:901}), {status:200});
+      return delegate(url,options);
+    }));
+    const { onClose } = renderDialog({ paymentId:undefined, spaAccountId:"spa-1", cashArea:"spa" });
+    await fillAndSubmitForm(userEvent.setup());
+    expect(spaDelivery.begin).toHaveBeenCalledOnce();
+    expect(spaDelivery.complete).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
+    release();
+    await waitFor(() => expect(spaDelivery.complete).toHaveBeenCalledWith("901"));
+    expect(onClose).toHaveBeenCalledOnce();
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(window.open).not.toHaveBeenCalledWith("/api/billing/invoices/901/pdf", "_blank");
+  });
+  it("un vínculo SPA fallido no entrega; reintentar recupera la factura existente", async () => {
+    let failed = true, emitted = 0;
+    const delegate = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+      if(String(url).endsWith("/spa/accounts/spa-1/link-invoice")) return new Response(JSON.stringify(failed?{error:"Error temporal"}:{id:"spa-1"}),{status:failed?500:200});
+      if(String(url).includes("/api/billing/invoices")&&options?.method==="POST") emitted++;
+      return delegate(url,options);
+    }));
+    renderDialog({ paymentId:undefined, spaAccountId:"spa-1", cashArea:"spa" });
+    await fillAndSubmitForm(userEvent.setup());
+    await screen.findByTestId("btn-reintentar-vinculo");
+    expect(spaDelivery.complete).not.toHaveBeenCalled(); expect(spaDelivery.closeUnused).toHaveBeenCalled();
+    failed=false;
+    await userEvent.click(screen.getByTestId("btn-reintentar-vinculo"));
+    await waitFor(() => expect(spaDelivery.complete).toHaveBeenCalledWith("99"));
+    expect(emitted).toBe(1);
+  });
+
 });
