@@ -1,4 +1,5 @@
 import {SurveyScheduleSettings} from "@/components/survey-schedule-settings";
+import { SURVEY_SENDER_EMAIL } from "@shared/survey-email";
 import { useState, useEffect } from "react";
 import { fmtMoney } from "@/lib/utils";
 import { formatHotelDateTime } from "@/lib/hotelTime";
@@ -216,7 +217,7 @@ export default function EmailConfigPage() {
               key: "checkout",
               label: "Post checkout + encuesta",
               icon: Send,
-              desc: "Se envía después de la salida según el horario configurado. Incluye un enlace individual a la encuesta",
+              desc: `Se envía después de la salida según el horario configurado desde ${SURVEY_SENDER_EMAIL}. Incluye un enlace individual a la encuesta`,
               enabledField: "checkoutEnabled",
               subjectField: "checkoutSubject",
               bodyField: "checkoutBody",
@@ -270,6 +271,7 @@ export default function EmailConfigPage() {
                     placeholder="reservas@maransuites.com"
                     data-testid="input-from-email"
                   />
+                  <p className="text-xs text-muted-foreground">Las encuestas usan el remitente exclusivo {SURVEY_SENDER_EMAIL}.</p>
                 </div>
               </div>
               <div className="space-y-2">

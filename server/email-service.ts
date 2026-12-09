@@ -8,6 +8,7 @@ import { createIpv4SmtpTransport } from "./lib/smtpTransport";
 import { getOrCreateWebCheckin, publicHotelBaseUrl, WebCheckinAccessError } from "./lib/webCheckinAccess";
 import { withWebCheckinInvitation } from "./lib/webCheckinEmail";
 import { addArgentinaOperationalDays } from "./utils/argentinaDateTime";
+import { SURVEY_SENDER_EMAIL } from "@shared/survey-email";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Template interpolation
@@ -538,7 +539,7 @@ export async function sendBirthdayEmail(opts: {
   return sendConfiguredMessage(opts);
 }
 
-async function sendConfiguredMessage(opts:{to:string;subject:string;body:string;idempotencyKey:string;html?:string}):Promise<BirthdayEmailResult>{
+async function sendConfiguredMessage(opts:{to:string;subject:string;body:string;idempotencyKey:string;html?:string}, senderEmail?:string):Promise<BirthdayEmailResult>{
   const cfg = await getConfig();
   if (!cfg?.globalEnabled)
     return { status: "failed", error: "Correo no configurado o desactivado." };
@@ -555,7 +556,7 @@ async function sendConfiguredMessage(opts:{to:string;subject:string;body:string;
         })[char]!,
     );
   const html = opts.html ?? `<div style="font-family:Arial,sans-serif;white-space:pre-wrap">${escape(opts.body)}</div>`;
-  const from = `${cfg.fromName} <${cfg.fromEmail}>`;
+  const from = `${cfg.fromName} <${senderEmail ?? cfg.fromEmail}>`;
   if (cfg.provider === "smtp") {
     if (!cfg.smtpUser || !cfg.smtpPass)
       return { status: "failed", error: "SMTP sin configurar." };
@@ -656,5 +657,5 @@ export async function sendSurveyInvitationEmail(reservationId:string,token:strin
   const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
   return sendConfiguredMessage({to:recipient,subject,body,idempotencyKey,html:buildHtmlEmail(escape(body),escape(subject),{
     bannerUrl:cfg.emailBannerBase64?`${publicHotelBaseUrl()}/api/public/email-images/banner`:undefined,
-    footerImageUrl:cfg.emailFooterBase64?`${publicHotelBaseUrl()}/api/public/email-images/footer`:undefined},publicHotelBaseUrl())});
+    footerImageUrl:cfg.emailFooterBase64?`${publicHotelBaseUrl()}/api/public/email-images/footer`:undefined},publicHotelBaseUrl())}, SURVEY_SENDER_EMAIL);
 }
