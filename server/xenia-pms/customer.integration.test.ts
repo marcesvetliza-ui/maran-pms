@@ -112,6 +112,10 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
     await page.locator("#open-pms").click(); await expect(page).toHaveURL(origin + (mode === 'commercial_setup' ? '/rooms' : '/planning'));
     await expect(page.locator("body")).toContainText("Hotel Costa Norte");
     const request = context.request, headers = { Origin: origin };
+    const backupStatus=await request.get(origin+'/api/xenia/backup/status');
+    assert.equal(backupStatus.status(),200);
+    assert.deepEqual(await backupStatus.json(),{state:'unverified',lastAttemptAt:null,lastVerifiedAt:null,archiveBytes:null,failureCode:null});
+    assert.equal((await request.get(config.origin+'/api/admin/backup-status')).status(),403);
     const create = async (path: string, data: unknown) => { const r = await request.post(origin + path, { headers, data, timeout: 12000 }); assert.equal(r.status(), 201, await r.text()); return r.json(); };
     const { type, rooms: configuredRooms, rate } = await exerciseNativeCustomerConfiguration(page, origin, captureDir);
     const room = configuredRooms[0];
@@ -170,6 +174,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
     if (mode !== 'commercial_setup') {
     await viewerPage.locator("#open-pms").click(); await expect(viewerPage).toHaveURL(origin + "/planning");
     await viewerPage.goto(origin + "/rooms");
+    assert.equal((await viewerContext.request.get(origin+'/api/xenia/backup/status')).status(),403);
     await expect(viewerPage.getByTestId("button-new-room-type")).toHaveCount(0);
     await expect(viewerPage.getByTestId("button-new-room")).toHaveCount(0);
     assert.equal((await viewerContext.request.post(origin + "/api/room-types", { headers, data: { code: "FORBIDDEN", name: "Tipo no permitido" } })).status(), 403);
@@ -178,6 +183,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
     assert.equal((await request.get(config.origin + `/api/properties/${originals[0].id}/reservations`)).status(), 404);
     for (let i = 0; i < originals.length; i++) assert.deepEqual(await control.store.reservations(platform, originals[i].id), originalReservations[i]);
     await control.customers.revokeAdministrator(platform, customer.id, customerAdmin.id);
+    assert.equal((await request.get(origin+'/api/xenia/backup/status')).status(),401);
     assert.equal((await request.get(origin + "/api/reservations")).status(), 401);
     if (mode === 'commercial_setup') assert.equal((await request.get(origin + '/api/xenia/preparation/reception-cash')).status(), 401);
     assert.equal((await viewerContext.request.get(origin + "/api/reservations")).status(), mode !== 'commercial_setup' ? 200 : 401);

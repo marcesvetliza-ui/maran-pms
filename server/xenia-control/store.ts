@@ -3,6 +3,8 @@ import pg from "pg";
 import bcrypt from "bcryptjs";
 import { prepareCustomerSchema } from "./customer-schema";
 import type { ControlConfig } from "./config";
+import { prepareCentralRecoverySchema } from './recovery-state';
+import { prepareOffsiteJournal } from '../xenia-backup/journal';
 
 export class ControlError extends Error {
   constructor(
@@ -119,6 +121,8 @@ export class ControlStore {
       CREATE INDEX IF NOT EXISTS pms_grants_expires ON xenia_control.pms_grants(expires_at);
       CREATE INDEX IF NOT EXISTS pms_leases_expires ON xenia_control.pms_leases(expires_at);`);
       await prepareCustomerSchema(connection);
+      await prepareOffsiteJournal(connection,'xenia_control');
+      await prepareCentralRecoverySchema(connection);
       await connection.query("COMMIT");
     } catch (error) {
       await connection.query("ROLLBACK");

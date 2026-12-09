@@ -17,6 +17,8 @@ import { PmsBroker } from "./pms";
 import { CustomerManagement } from "./customer-management";
 import { assertCustomerSchema } from "./customer-schema";
 import {BUILD_REVISION} from '../buildRevision';
+import { centralRecoveryState,requireReadyCentral,CENTRAL_RECOVERY_LOCK } from './recovery-state';
+import { offsiteStatus } from '../xenia-backup/journal';
 import { XENIA_MODULE_IDS, XENIA_MODULE_LABELS } from "../../shared/xeniaModules";
 import { createBaseInstallationProfile, reviewInstallationProfile } from "../../shared/xeniaInstallationProfile";
 
@@ -99,6 +101,7 @@ export async function createControlApp(config: ControlConfig) {
       "SELECT id FROM xenia_control.principals LIMIT 1",
     );
     await assertCustomerSchema(store.central);
+    await centralRecoveryState(store.central);
   } catch (error) {
     await store.close();
     throw error;
@@ -122,6 +125,11 @@ export async function createControlApp(config: ControlConfig) {
     }),
   );
   app.use(express.json({ limit: "24kb" }));
+  app.use((req,res,next)=>{
+    if(!req.path.startsWith('/api/')&&!req.path.startsWith('/pms/'))return next();
+    res.set('Cache-Control','no-store');
+    void requireReadyCentral(store.central).then(()=>next()).catch(()=>next(new ControlError(503,'El panel está en mantenimiento por recuperación. Reintentá cuando se habilite el reemplazo.')));
+  });
   // Back-channel endpoints authenticate the installation, never a browser
   // cookie. Register before browser sessions and their Origin/CSRF middleware.
   const pmsLimit = rateLimit({
@@ -219,9 +227,8 @@ export async function createControlApp(config: ControlConfig) {
     }),
   );
   app.get("/healthz", (_req, res) => {
-    void store.central
-      .query("SELECT 1")
-      .then(() => res.json({ status: "ok", ...(/^[a-f0-9]{40}$/.test(BUILD_REVISION) ? {revision:BUILD_REVISION} : {}) }))
+    void requireReadyCentral(store.central)
+      .then(state => res.json({ status: "ok", controlId:state.control_id,runtimeId:state.runtime_id,...(/^[a-f0-9]{40}$/.test(BUILD_REVISION) ? {revision:BUILD_REVISION} : {}) }))
       .catch(() => res.status(503).json({ status: "unavailable" }));
   });
   const PgSession = connectPgSimple(session);
@@ -329,6 +336,7 @@ export async function createControlApp(config: ControlConfig) {
       user: principal,
       csrfToken: req.session.xeniaCsrf,
       demo: config.demo,
+      recoveryReviewRequired:principal.platformAdmin&&(await centralRecoveryState(store.central)).review_required,
       ...(redirectTo ? { redirectTo } : {}),
     });
   };
@@ -391,6 +399,7 @@ export async function createControlApp(config: ControlConfig) {
         user,
         csrfToken: user ? req.session.xeniaCsrf : null,
         demo: config.demo,
+        recoveryReviewRequired:!!user?.platformAdmin&&(await centralRecoveryState(store.central)).review_required,
       });
     }),
   );
@@ -512,6 +521,22 @@ export async function createControlApp(config: ControlConfig) {
       profile: createBaseInstallationProfile(config.origin.startsWith("https://") ? config.origin : null),
       modules: XENIA_MODULE_IDS.map(id => ({ id, label: XENIA_MODULE_LABELS[id] })),
     });
+  }));
+  app.post('/api/admin/recovery/reviewed',authorize,route(async(req,res)=>{
+    store.requireAdmin(actor(res));z.object({confirmed:z.literal(true)}).strict().parse(req.body);
+    const c=await store.central.connect();
+    try{
+      await c.query('BEGIN');await c.query(`SELECT pg_advisory_xact_lock_shared(${CENTRAL_RECOVERY_LOCK})`);
+      const state=await requireReadyCentral(c);
+      if(state.review_required){
+        await c.query('UPDATE xenia_control.recovery_state SET review_required=false WHERE singleton');
+        await c.query("INSERT INTO xenia_control.audit(actor_id,action) VALUES($1,'central_recovery_accesses_reviewed')",[actor(res).id]);
+      }
+      await c.query('COMMIT');res.json({reviewRequired:false});
+    }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
+  }));
+  app.get('/api/admin/backup-status',authorize,route(async(_req,res)=>{
+    store.requireAdmin(actor(res));const s=await centralRecoveryState(store.central);res.json(await offsiteStatus(store.central,'xenia_control',s.runtime_id));
   }));
   app.post("/api/admin/installation-profile/review", authorize, route(async (req, res) => {
     store.requireAdmin(actor(res));

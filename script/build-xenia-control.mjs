@@ -12,6 +12,7 @@ await build({
   entryPoints: {
     index: "server/xenia-control/index.ts",
     setup: "server/xenia-control/setup.ts",
+    recovery: "server/xenia-control/recovery-cli.ts",
   },
   outdir: out,
   bundle: true,
@@ -22,4 +23,6 @@ await build({
   define: {__BUILD_REVISION__: JSON.stringify(revision)},
 });
 await cp("server/xenia-control/public", out + "/public", { recursive: true });
+await build({entryPoints:['server/xenia-backup/offsite-cli.ts'],outfile:'dist/xenia-backup/offsite.js',bundle:true,platform:'node',format:'esm',packages:'external',sourcemap:true,
+  define:{__BUILD_REVISION__:JSON.stringify(revision)}});
 console.log("Panel de Xenia compilado en " + out);

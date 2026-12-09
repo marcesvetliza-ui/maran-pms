@@ -34,6 +34,7 @@ import {
   restoreRecovery,
   activateRecovery,
   cancelSourceRecovery,
+  backupOnline,freezeSourceFromBackup,
 } from "./recovery";
 
 let fixture: ReturnType<typeof createDisposableXeniaPostgres>,
@@ -797,4 +798,19 @@ test("tool and unsafe-file failures keep data fenced; cancellation is available 
       ) + "\n",
     );
   }
+});
+test('online PMS backups leave operations available and can only activate through a new frozen handoff',async()=>{
+ const path=join(fixture.base,'online.enc');
+ await targetPool.query("UPDATE guests SET last_name=last_name WHERE id='recovery-guest'");
+ const expected=await snapshot(targetPool),result=await backupOnline(options(target,targetRoot,path));
+ assert.equal(result.state,'ready');assert.equal((await recoveryState(targetPool)).state,'ready');
+ const {bundle}=await readRecoveryArchive(options(target,targetRoot,path));assert.equal(bundle.kind,'online');
+ const next={...target,databaseUrl:await newDatabase('xenia_online_restored'),sessionSecret:randomBytes(40).toString('hex')},root=join(fixture.base,'online-files');await mkdir(root,{mode:0o700});
+ const nextPool=pool(next),copied=await restoreRecovery(options(next,root,path));
+ assert.deepEqual(await snapshot(nextPool),expected);assert.equal((await recoveryState(nextPool)).state,'restored');
+ await assert.rejects(()=>activateRecovery(options(next,root,path)),/rechazó/);
+ await freezeSourceFromBackup(options(target,targetRoot,path));await sourceRecovery(options(target,targetRoot,path),'register');
+ const sheet=await control.pms.configure(owner,target.propertyId,target.origin,'custom','commercial_validation');next.clientSecret=sheet.clientSecret;
+ await activateRecovery(options(next,root,path));assert.equal((await recoveryState(nextPool)).state,'ready');assert.equal((await recoveryState(targetPool)).state,'frozen');
+ assert.notEqual(copied.runtimeId,bundle.runtimeId);
 });

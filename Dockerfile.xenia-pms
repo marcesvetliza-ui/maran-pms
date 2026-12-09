@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libpq5 liblz4-1
 COPY --from=pg-client /xenia-pg-client/pg_dump /xenia-pg-client/pg_restore /usr/local/bin/
 COPY --from=pg-client /xenia-pg-client/libpq.so.5 /usr/local/lib/libpq.so.5
 RUN ldconfig && pg_dump --version && pg_restore --version
+RUN install -d -o node -g node -m 0700 /app/recovery-files
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --from=build /app/dist ./dist

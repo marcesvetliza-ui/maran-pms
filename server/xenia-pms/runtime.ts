@@ -18,6 +18,7 @@ import { hasPermission } from '../permissions';
 import { commercialCatalogReadPath, commercialCatalogWritePath, validateCommercialCatalog, registerReceptionPreparation } from './preparation';
 import { assertValidationCashSchema, registerValidationCash, validationCashReadPath } from './validation-cash';
 import { requireReadyInstance, recoveryState } from './recovery-state';
+import {offsiteStatus} from '../xenia-backup/journal';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -184,6 +185,7 @@ async function localPrincipal(
 
 const readPaths = [
   "/api/auth/me",
+  "/api/xenia/backup/status",
   "/api/permissions/mine",
   "/api/reservation-edit-permission",
   "/api/pos-configs",
@@ -258,10 +260,11 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { await requireReadyInstance(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); })
-      .then(() =>
+      .then(async () => { const state=await requireReadyInstance(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); return state; })
+      .then(state =>
         res.json({
           status: "ok",
+          runtimeId:state.runtime_id,
           mode: pmsInstallationMode(config),
           readyForProduction: false,
           revision: BUILD_REVISION,
@@ -444,6 +447,8 @@ export function registerXeniaPmsRuntime(
           "La identidad o los permisos cambiaron. Ingresá desde Xenia.",
         );
       const read = ["GET", "HEAD"].includes(req.method);
+      if(req.path==='/api/xenia/backup/status'&&!['owner','customer_admin'].includes(checked.identity.role))
+        throw new PmsAccessError(403,'El estado de los respaldos requiere la administración de este establecimiento.');
       req.xeniaPmsAccess = {
         principalId: checked.identity.principalId,
         propertyId: checked.identity.propertyId,
@@ -514,6 +519,9 @@ export function registerXeniaPmsRuntime(
     })().catch((error) => reject(error, res));
   });
   if (catalogConfiguration) registerReceptionPreparation(app, pool);
+  app.get('/api/xenia/backup/status',(_req,res)=>{
+    void recoveryState(pool).then(s=>offsiteStatus(pool,'xenia_pms',s.runtime_id)).then(result=>res.json(result)).catch(error=>reject(error,res));
+  });
   if (validationOnly) registerValidationCash(app, pool);
 }
 
