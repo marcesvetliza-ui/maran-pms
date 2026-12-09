@@ -10,4 +10,15 @@ La descarga y la impresión tienen recuperaciones independientes. Los botones de
 
 Se usa el diálogo nativo de impresión del navegador; en la PC del SPA se elige **Maran_Spa**. El navegador controla la ubicación de descarga y no informa si el operador imprimió o canceló. Esta función no requiere el servicio local de Restaurant en el puerto 8080 ni cambia la impresora predeterminada.
 
+La comanda conserva sus dos copias en una sola hoja de rollo de 80 mm cuya
+altura se mide según el contenido. La separación de corte no fuerza un salto
+al final de una página fija, evitando alimentar papel vacío entre copias.
+
+El PDF de **Cierre de SPA** también usa 80 mm y altura según sus servicios,
+cliente, referencia, total y medios de pago guardados. No reserva la zona del
+pie de una factura A4 ni imprime grillas vacías de tributos o autorización
+fiscal en un voucher no fiscal. El PDF de las facturas fiscales conserva su
+formato A4 y los datos de autorización. Reimprimir regenera el documento
+existente y no vuelve a emitir ni cobrar.
+
 Validación automatizada: operaciones pendientes y recuperación, consulta histórica sin efectos de entrega, datos del folio, copia escapada contra HTML, total fiscal, PDF y ventana bloqueados con recuperación independiente, voucher no fiscal. La prueba en navegador usa datos sintéticos y no realiza emisiones ni cobros reales.

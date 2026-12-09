@@ -106,9 +106,8 @@ describe("entrega SPA del comprobante existente", () => {
     expect(text).not.toContain("9.999,00");
     expect(text).toContain("Tratamiento de prueba");
     expect(text).toContain("Agua");
-    expect(target.document.querySelector("style")?.textContent).toContain(
-      "size: 80mm auto",
-    );
+    expect(target.document.head.textContent).toMatch(/size: 80mm \d+mm/);
+    expect(target.document.head.textContent).not.toContain("page-break-after: always");
     expect(target.document.querySelectorAll("img, script")).toHaveLength(0);
   });
   it("no repite la entrega automática y permite reimprimir sin descargar ni emitir de nuevo", async () => {

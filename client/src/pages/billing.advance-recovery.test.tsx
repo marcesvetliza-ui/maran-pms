@@ -135,6 +135,11 @@ describe("Registered advance invoicing dialog", () => {
         ([method, path]) => method === "POST" && path === "/api/payments",
       ),
     ).toBe(false);
+    // This new emission intentionally opens its PDF after a delay. Await that
+    // effect here so it cannot hit the next test's replacement window mock.
+    await waitFor(() =>
+      expect(window.open).toHaveBeenCalledWith("/api/billing/invoices/99/pdf", "_blank"),
+    );
   });
   it("a new rejection automatically refreshes verification without resubmitting the invoice", async () => {
     const user = userEvent.setup();

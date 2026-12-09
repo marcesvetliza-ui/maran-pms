@@ -6,6 +6,7 @@ import type { GroupInvoiceComposition } from "@shared/groupInvoiceComposition";
 import { formatArgentinaDate, formatArgentinaDateTime } from "../utils/argentinaDateTime";
 import { resolveFiscalRecipientDocument } from "./fiscalDocument";
 import { normalizeToSpanishPaymentMethod } from '../payment-method';
+import { generateSpaVoucherPdf } from "./spaVoucherPdf";
 
 const $n = (v: any) => parseFloat(String(v ?? 0)) || 0;
 
@@ -249,6 +250,13 @@ export async function generarFacturaPDF(
   retenciones?: FacturaRetenciones,
   groupComposition?: GroupInvoiceComposition,
 ): Promise<Buffer> {
+  if ((factura.tipo_comprobante ?? factura.tipoComprobante) === "cierre_spa") {
+    return generateSpaVoucherPdf(factura, config, getInvoicePaymentAmounts(
+      factura.cash_forma_pago ?? factura.cashFormaPago,
+      factura.cash_forma_pago_detalle ?? factura.cashFormaPagoDetalle,
+      $n(factura.monto_total ?? factura.montoTotal ?? factura.total),
+    ), getInvoiceSaleCondition(factura), logoBuffer);
+  }
   const qrUrl = buildArcaQrUrl(factura, config);
   const qrBuffer = qrUrl
     ? await QRCode.toBuffer(qrUrl, { type: "png", width: 180, margin: 1, errorCorrectionLevel: "M" })

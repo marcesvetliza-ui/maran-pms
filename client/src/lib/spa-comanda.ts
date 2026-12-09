@@ -132,9 +132,9 @@ export function printSpaComanda({
   printWindow.document.write(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>Comanda SPA</title>
 <style>
-  @page { margin: 4mm; size: 80mm auto; }
+  @page { margin: 4mm; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Courier New', Courier, monospace; font-size: 11px; width: 300px; margin: 0 auto; color: #000; background: #fff; }
+  body { font-family: 'Courier New', Courier, monospace; font-size: 11px; width: 72mm; margin: 0 auto; color: #000; background: #fff; }
   .copy { width: 100%; padding: 4px 2px; }
   .header { text-align: center; margin-bottom: 4px; }
   .hotel { font-size: 13px; font-weight: bold; letter-spacing: 1px; }
@@ -158,8 +158,7 @@ export function printSpaComanda({
   .delivery-actions { margin-bottom: 12px; font: 14px sans-serif; display: flex; gap: 8px; flex-wrap: wrap; }
   @media print {
     .delivery-actions { display: none; }
-    .page-cut { page-break-after: always; border: none; }
-    body { width: 100%; }
+    .page-cut { break-after: auto; }
   }
 </style>
 </head><body>
@@ -170,6 +169,15 @@ ${buildCopy("COPIA ESTABLECIMIENTO — FIRMAR", true)}
 
 </body></html>`);
   printWindow.document.close();
+  // Measure the same 72 mm content width used on paper. A fixed page break
+  // between copies used to feed the unused part of the driver's paper size.
+  const actions = printWindow.document.querySelector<HTMLElement>(".delivery-actions");
+  if (actions) actions.style.display = "none";
+  const paperHeight = Math.ceil(printWindow.document.body.getBoundingClientRect().height * 25.4 / 96 + 8);
+  const pageStyle = printWindow.document.createElement("style");
+  pageStyle.textContent = `@page { size: 80mm ${paperHeight}mm; margin: 4mm; }`;
+  printWindow.document.head.appendChild(pageStyle);
+  if (actions) actions.style.display = "";
   printWindow.focus();
   printWindow.print();
 }
