@@ -1,0 +1,50 @@
+name: Maran - prueba ficticia de conexión R2
+
+# One explicitly authorized trial branch. No merge, production deploy, schedule,
+# pull_request trigger, application install, database credentials or backup files.
+on:
+  push:
+    branches: [test/maran-r2-connection-20261209]
+    paths:
+      - .github/workflows/maran-r2-connection.yml
+      - script/maran-r2-connection.mjs
+      - script/maran-r2-connection.test.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maran-r2-connection-trial
+  cancel-in-progress: false
+
+jobs:
+  connection:
+    if: github.repository == 'marcesvetliza-ui/maran-pms' && github.ref == 'refs/heads/test/maran-r2-connection-20261209'
+    environment: maran-backups
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout de la revisión de prueba
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Verificar controles sin claves ni conexiones externas
+        run: node --test script/maran-r2-connection.test.mjs
+      - name: Subir, descargar, verificar y retirar un objeto ficticio
+        env:
+          MARAN_R2_CONNECTION_TEST: synthetic-only
+          MARAN_R2_ACCESS_KEY_ID: ${{ secrets.MARAN_R2_ACCESS_KEY_ID }}
+          MARAN_R2_SECRET_ACCESS_KEY: ${{ secrets.MARAN_R2_SECRET_ACCESS_KEY }}
+        run: node script/maran-r2-connection.mjs
+      - name: Conservar informe sanitizado de la prueba
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: maran-r2-connection-result
+          path: maran-r2-connection-result.json
+          if-no-files-found: ignore
+          retention-days: 7
