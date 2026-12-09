@@ -9,6 +9,7 @@ declare global {
         principalId: string;
         role: XeniaPmsRole;
         operationsEnabled: boolean;
+        cashShift?: {id:string;openedBy:string};
       };
     }
   }

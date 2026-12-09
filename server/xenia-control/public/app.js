@@ -338,10 +338,11 @@ async function selectProperty(property) {
     $("#pms-title").textContent = property.name;
     $("#open-pms").href = new URL("/xenia/start", pms.origin).href;
     const preparation = pms.mode === 'commercial_setup';
-    $("#pms-scope-title").textContent = preparation ? 'PREPARACIÓN COMERCIAL · ALOJAMIENTO' : 'PMS DE PRUEBAS · ALOJAMIENTO';
+    const validation = pms.mode === 'commercial_validation';
+    $("#pms-scope-title").textContent = validation ? 'VALIDACIÓN COMERCIAL · DATOS FICTICIOS' : preparation ? 'PREPARACIÓN COMERCIAL · ALOJAMIENTO' : 'PMS DE PRUEBAS · ALOJAMIENTO';
     $("#pms-scope-description").textContent = preparation ? 'Configurá habitaciones, tarifas, Caja de recepción y conceptos de consumo en la instalación del establecimiento.' : 'Planning, habitaciones, huéspedes y reservas en una instalación independiente. Usá datos ficticios.';
-    $("#pms-scope-note").textContent = preparation ? 'Reservas, estadías, Caja e integraciones pendientes de habilitación. Esta preparación todavía no permite operar el hotel.' : 'Estas reservas se guardan en el PMS. La demostración del panel conserva sus propias reservas.';
-    $("#open-pms").textContent = preparation ? 'Configurar establecimiento' : 'Abrir PMS';
+    $("#pms-scope-note").textContent = validation ? 'Probá reservas, estadías y Caja con configuración propia y datos ficticios. Facturación e integraciones externas pendientes. Todavía no es una instalación productiva.' : preparation ? 'Reservas, estadías, Caja e integraciones pendientes de habilitación. Esta preparación todavía no permite operar el hotel.' : 'Estas reservas se guardan en el PMS. La demostración del panel conserva sus propias reservas.';
+    $("#open-pms").textContent = validation ? 'Abrir validación' : preparation ? 'Configurar establecimiento' : 'Abrir PMS';
   }
   $("#pms-configuration").hidden = !state.user?.platformAdmin || !property;
   $("#pms-configuration-title").textContent = property
@@ -826,6 +827,8 @@ function renderPmsMode(template, mode) {
   const independent = template === 'custom';
   $("#pms-mode").value = independent ? mode : 'qa';
   $("#pms-mode option[value='commercial_setup']").disabled = !independent;
+  $("#pms-mode option[value='commercial_validation']").disabled = !independent;
+  $("#pms-mode-description").textContent = mode === 'commercial_validation' ? 'Instalación nueva y exclusiva de pruebas para validar estadías y Caja con configuración propia. Usa datos ficticios y un dominio qa; no convierte la preparación comercial ni habilita producción.' : 'La preparación comercial permite configurar habitaciones, tarifas, Caja de recepción y conceptos. Las operaciones requieren una validación posterior.';
   $("#pms-origin").placeholder = independent ? mode === 'commercial_setup' ? 'https://hotel-nuevo.xeniapms.com' : 'https://hotel-nuevo.qa.xeniapms.com' : template ? `https://${template}.qa.xeniapms.com` : 'https://brisa.qa.xeniapms.com';
 }
 $("#pms-template").addEventListener("change", (event) => {

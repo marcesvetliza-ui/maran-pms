@@ -26,6 +26,8 @@ No se cargan habitaciones, tarifas, huéspedes, reservas, usuarios, conceptos ni
 
 ## Publicación y siguientes etapas
 
+La siguiente etapa de pruebas disponible es [Validación comercial con configuración propia](VALIDACION_COMERCIAL.md). Usa otra instalación y base, datos ficticios y un dominio QA; no convierte esta preparación ni habilita operaciones productivas.
+
 El panel se publica por `release/xenia-control`, con la preparación explícita de `railway.xenia-control.json` antes de iniciar. Su salud incluye la revisión congelada al compilar para comprobar la versión desplegada. La rama de producto `release/xenia-pms-preparation`, creada al publicar esta entrega, se reserva para nuevas preparaciones; no reemplaza las ramas que ejecutan Aurora, Brisa o la demo del asistente.
 
 Una futura habilitación operativa requiere una migración y una versión compatibles, con revisión humana. No se resuelve cambiando `commercial_setup` por `qa` o activando operaciones por variables. Quedan pendientes la operación comercial de estadías y Caja, la configuración y validación de medios de cobro, el catálogo de revisiones aprobadas, la actualización/reversión compatible, la restauración de base/archivos/configuración, la continuidad ante caída del panel y la validación de soporte/monitoreo. Fiscalidad, canales, correo y asistente se incorporarán por instalación con sus permisos y límites.

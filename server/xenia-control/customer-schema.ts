@@ -42,6 +42,12 @@ const preparationMigration = `
     WHERE database_binding_id IS NOT NULL;
 `;
 export const PREPARATION_SCHEMA_DIGEST = createHash('sha256').update(preparationMigration).digest('hex');
+const validationMigration = `
+  ALTER TABLE xenia_control.pms_installations DROP CONSTRAINT pms_installations_mode_check;
+  ALTER TABLE xenia_control.pms_installations ADD CONSTRAINT pms_installations_mode_check
+    CHECK(mode IN ('qa','commercial_setup','commercial_validation'));
+`;
+export const VALIDATION_SCHEMA_DIGEST = createHash('sha256').update(validationMigration).digest('hex');
 type Connection = Pick<pg.PoolClient, "query">;
 
 export async function prepareCustomerSchema(connection: Connection) {
@@ -61,6 +67,13 @@ export async function prepareCustomerSchema(connection: Connection) {
     await connection.query(preparationMigration);
     await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(2,$1)', [PREPARATION_SCHEMA_DIGEST]);
   }
+  const validation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=3')).rows[0];
+  if (validation) {
+    if (validation.digest !== VALIDATION_SCHEMA_DIGEST) throw Error('La validación comercial requiere una migración explícita nueva.');
+  } else {
+    await connection.query(validationMigration);
+    await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(3,$1)',[VALIDATION_SCHEMA_DIGEST]);
+  }
 }
 
 export async function assertCustomerSchema(connection: Connection) {
@@ -68,4 +81,6 @@ export async function assertCustomerSchema(connection: Connection) {
   if (row?.digest !== CUSTOMER_SCHEMA_DIGEST) throw Error("Ejecutá la preparación explícita de Xenia-Control para esta versión de clientes.");
   const preparation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=2')).rows[0];
   if (preparation?.digest !== PREPARATION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para esta versión comercial.');
+  const validation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=3')).rows[0];
+  if (validation?.digest !== VALIDATION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la validación comercial.');
 }

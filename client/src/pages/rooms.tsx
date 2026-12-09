@@ -906,7 +906,7 @@ function OcupadasView() {
 
 export default function RoomsPage() {
   const {data: installation} = useXeniaInstallation();
-  const preparationOnly = installation?.mode === 'commercial_setup';
+  const preparationOnly = ['commercial_setup','commercial_validation'].includes(installation?.mode??'');
   const { toast } = useToast();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("api:rooms:write");

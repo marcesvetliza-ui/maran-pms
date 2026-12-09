@@ -24,7 +24,7 @@ import { exerciseReceptionPreparation } from './reception-configuration.acceptan
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
-for (const mode of ['qa','commercial_setup'] as const) test(`an independent customer uses a clean compiled PMS in ${mode} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
+for (const mode of ['qa','commercial_setup','commercial_validation'] as const) test(`an independent customer uses a clean compiled PMS in ${mode} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
   const fixture = createDisposableXeniaPostgres(), servers: Server[] = [];
   let control: Awaited<ReturnType<typeof createControlApp>> | undefined, browser: Browser | undefined, child: ChildProcess | undefined;
   let output = "";
@@ -69,18 +69,18 @@ for (const mode of ['qa','commercial_setup'] as const) test(`an independent cust
     const values = Object.fromEntries(sheet.split("\n").map(line => { const i = line.indexOf("="); const value = line.slice(i + 1); return [line.slice(0, i), value.startsWith('"') ? JSON.parse(value) : value]; }));
     assert.equal(values.XENIA_PMS_TEMPLATE, "custom"); assert.equal(values.XENIA_PMS_PROPERTY_NAME, "Hotel Costa Norte");
     assert.equal(values.XENIA_PMS_MODE, mode);
-    assert.equal(values.XENIA_PMS_OPERATIONS_ENABLED, String(mode === 'qa'));
+    assert.equal(values.XENIA_PMS_OPERATIONS_ENABLED, String(mode !== 'commercial_setup'));
     await globalPage.locator("#pms-hide-credentials").click();
     const operationalUrl = JSON.parse(fixture.env.XENIA_PROPERTY_DATABASES).extra;
     const env: NodeJS.ProcessEnv = { ...values, PATH: process.env.PATH, PORT: String(backendPort), DATABASE_URL: operationalUrl,
-      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode === 'qa') };
+      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup') };
     await setupXeniaPms(readXeniaPmsConfig(env)!, exportXeniaPmsSchema());
     const pool = new pg.Pool({ connectionString: operationalUrl });
     try {
       for (const table of ["rooms", "guests", "reservations", "rate_plans", "system_users"])
         assert.equal((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count, "0");
       assert.equal((await pool.query("SELECT value FROM system_settings WHERE key='hotel_name'")).rows[0].value, "Hotel Costa Norte");
-      if (mode === 'commercial_setup') {
+      if (mode !== 'qa') {
         for (const table of ['cash_register_configs','charge_types','charges','payments'])
           assert.equal((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count, '0');
         assert.equal((await pool.query("SELECT value FROM system_settings WHERE key='hotel_email'")).rows[0].value, '');
@@ -109,16 +109,18 @@ for (const mode of ['qa','commercial_setup'] as const) test(`an independent cust
     await page.goto(config.origin); await page.locator("#username").fill("admin.costa.integration"); await page.locator("#password").fill(password); await page.locator("#login-form .primary").click();
     await expect(page.locator("#property-selector option")).toHaveCount(1); await expect(page.locator("#admin-tab")).toBeHidden();
     if (mode === 'commercial_setup') await expect(page.locator('#open-pms')).toHaveText('Configurar establecimiento');
-    await page.locator("#open-pms").click(); await expect(page).toHaveURL(origin + (mode === 'qa' ? '/planning' : '/rooms'));
+    await page.locator("#open-pms").click(); await expect(page).toHaveURL(origin + (mode === 'commercial_setup' ? '/rooms' : '/planning'));
     await expect(page.locator("body")).toContainText("Hotel Costa Norte");
     const request = context.request, headers = { Origin: origin };
     const create = async (path: string, data: unknown) => { const r = await request.post(origin + path, { headers, data, timeout: 12000 }); assert.equal(r.status(), 201, await r.text()); return r.json(); };
     const { type, rooms: configuredRooms, rate } = await exerciseNativeCustomerConfiguration(page, origin, captureDir);
     const room = configuredRooms[0];
+    const centralSession = await (await request.get(config.origin + "/api/session")).json();
+    const centralHeaders = { Origin: config.origin, "X-CSRF-Token": centralSession.csrfToken };
     if (mode === 'qa') {
       const guest = await create("/api/guests", { firstName: "Viaje", lastName: "Costa Prueba", nationality: "Argentina", active: true });
       await exerciseQaOperations(page, { origin, databaseUrl: operationalUrl, template: "custom", fixtureIds: { guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id } }, captureDir);
-    } else {
+    } else if (mode === 'commercial_setup') {
       await page.goto(origin + '/rooms');
       await expect(page.getByTestId('xenia-pms-context')).toContainText('Preparación comercial');
       await expect(page.getByTestId('xenia-pms-context')).not.toContainText('datos ficticios');
@@ -138,14 +140,33 @@ for (const mode of ['qa','commercial_setup'] as const) test(`an independent cust
         assert.equal((await check.query('SELECT area_label FROM cash_register_configs')).rows[0].area_label, 'Recepción Costa Norte');
         assert.equal(Number((await check.query('SELECT default_amount FROM charge_types')).rows[0].default_amount), 1100.25);
       } finally { await check.end(); }
+    } else {
+      const concept=await exerciseReceptionPreparation(page,origin,captureDir);
+      await expect(page.getByTestId('xenia-pms-context')).toContainText('Validación comercial');
+      await expect(page.getByTestId('xenia-pms-context')).toContainText('DATOS FICTICIOS');
+      const createdStaff=await request.post(config.origin+`/api/organizations/${customer.id}/users`,{headers:centralHeaders,data:{requestId:randomUUID(),username:'recepcion.costa.validacion',name:'Recepción Costa',password,role:'reception',propertyIds:[hotel.id]}});
+      assert.equal(createdStaff.status(),201);
+      const staffContext=await browser.newContext({ignoreHTTPSErrors:true,locale:'es-AR',timezoneId:'America/Argentina/Buenos_Aires',viewport:{width:1440,height:1000}});
+      const staffPage=await staffContext.newPage();staffPage.setDefaultTimeout(12000);
+      await staffPage.goto(config.origin);await staffPage.locator('#username').fill('recepcion.costa.validacion');await staffPage.locator('#password').fill(password);await staffPage.locator('#login-form .primary').click();
+      await staffPage.locator('#open-pms').click();await expect(staffPage).toHaveURL(origin+'/planning');
+      assert.equal((await staffContext.request.patch(origin+'/api/xenia/preparation/reception-cash',{headers,data:{areaLabel:'No autorizado',shiftsPerDay:1}})).status(),403);
+      assert.equal((await staffContext.request.post(origin+'/api/room-types',{headers,data:{code:'NO',name:'No autorizado'}})).status(),403);
+      const guestResponse=await staffContext.request.post(origin+'/api/guests',{headers,data:{firstName:'Viaje',lastName:'Costa Validación',nationality:'Argentina',active:true}});
+      assert.equal(guestResponse.status(),201);const guest=await guestResponse.json();
+      await exerciseQaOperations(staffPage,{origin,databaseUrl:operationalUrl,template:'custom',fixtureIds:{guestId:guest.id,roomId:room.id,roomTypeId:type.id,ratePlanId:rate.id},
+        validation:{conceptName:concept.label,conceptAmount:Number(concept.defaultAmount),openingFund:10000}},captureDir);
+      const check=new pg.Pool({connectionString:operationalUrl});
+      try {
+        assert.equal((await check.query("SELECT count(*) FROM cash_register_configs WHERE id LIKE 'xenia-qa-%'")).rows[0].count,'0');
+        assert.equal((await check.query("SELECT count(*) FROM charge_types WHERE id LIKE 'xenia-qa-%'")).rows[0].count,'0');
+      } finally {await check.end();}
     }
-    const centralSession = await (await request.get(config.origin + "/api/session")).json();
-    const centralHeaders = { Origin: config.origin, "X-CSRF-Token": centralSession.csrfToken };
     const staffResponse = await request.post(config.origin + `/api/organizations/${customer.id}/users`, { headers: centralHeaders, data: { requestId: randomUUID(), username: "consulta.costa.integration", name: "Consulta Costa", password, role: "viewer", propertyIds: [hotel.id] } });
     assert.equal(staffResponse.status(), 201); await staffResponse.json();
     const viewerContext = await browser.newContext({ ignoreHTTPSErrors: true }); const viewerPage = await viewerContext.newPage(); viewerPage.setDefaultTimeout(12000);
     await viewerPage.goto(config.origin); await viewerPage.locator("#username").fill("consulta.costa.integration"); await viewerPage.locator("#password").fill(password); await viewerPage.locator("#login-form .primary").click();
-    if (mode === 'qa') {
+    if (mode !== 'commercial_setup') {
     await viewerPage.locator("#open-pms").click(); await expect(viewerPage).toHaveURL(origin + "/planning");
     await viewerPage.goto(origin + "/rooms");
     await expect(viewerPage.getByTestId("button-new-room-type")).toHaveCount(0);
@@ -158,11 +179,11 @@ for (const mode of ['qa','commercial_setup'] as const) test(`an independent cust
     await control.customers.revokeAdministrator(platform, customer.id, customerAdmin.id);
     assert.equal((await request.get(origin + "/api/reservations")).status(), 401);
     if (mode === 'commercial_setup') assert.equal((await request.get(origin + '/api/xenia/preparation/reception-cash')).status(), 401);
-    assert.equal((await viewerContext.request.get(origin + "/api/reservations")).status(), mode === 'qa' ? 200 : 401);
+    assert.equal((await viewerContext.request.get(origin + "/api/reservations")).status(), mode !== 'commercial_setup' ? 200 : 401);
     if (captureDir) { mkdirSync(captureDir, { recursive: true }); writeFileSync(captureDir + "/acceptance.json", JSON.stringify({
       status: "passed", environment: "synthetic PostgreSQL and compiled PMS over local HTTPS", revision: health.revision,
       customerId: customer.id, propertyId: hotel.id, template: "custom", readinessAuthenticated: true,
-      mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, receptionAndConceptsConfiguredByNativeUI: mode === 'commercial_setup', guestAndReservationFixturesCreatedByAuthorizedAPI: mode === 'qa', fullNativeStayAndCashFlow: mode === 'qa', commercialOperationsRefused: mode === 'commercial_setup',
+      mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, receptionAndConceptsConfiguredByNativeUI: mode !== 'qa', guestAndReservationFixturesCreatedByAuthorizedAPI: mode !== 'commercial_setup', fullNativeStayAndCashFlow: mode !== 'commercial_setup', commercialOperationsRefused: mode === 'commercial_setup',
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
     }, null, 2)); }

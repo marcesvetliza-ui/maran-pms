@@ -32,7 +32,7 @@ export class PmsBroker {
     return (
       await this.store.central.query(
         `SELECT i.client_id AS "clientId",i.property_id AS "propertyId",i.origin,i.enabled,i.template,i.mode FROM xenia_control.pms_installations i
-       WHERE i.property_id=ANY($1::uuid[]) AND i.enabled=true AND (i.mode='qa' OR $2::boolean OR EXISTS(
+       WHERE i.property_id=ANY($1::uuid[]) AND i.enabled=true AND (i.mode<>'commercial_setup' OR $2::boolean OR EXISTS(
          SELECT 1 FROM xenia_control.organization_administrators a JOIN xenia_control.properties p ON p.organization_id=a.organization_id
          WHERE a.principal_id=$3 AND p.id=i.property_id))`,
         [properties.filter((p) => p.status === "active" || principal.platformAdmin && p.storageKind === "pms").map((p) => p.id), principal.platformAdmin, principal.id],
@@ -66,7 +66,7 @@ export class PmsBroker {
       );
     if ((property.storageKind === "pms") !== (template === "custom"))
       throw new ControlError(409, "El tipo de conexión debe coincidir con el alta del establecimiento.");
-    if (!['qa','commercial_setup'].includes(mode) || mode === 'commercial_setup' && template !== 'custom')
+    if (!['qa','commercial_setup','commercial_validation'].includes(mode) || mode !== 'qa' && template !== 'custom')
       throw new ControlError(400, 'La preparación comercial requiere un PMS independiente.');
     if (!property.modules.includes("lodging"))
       throw new ControlError(
@@ -162,7 +162,7 @@ export class PmsBroker {
        LEFT JOIN xenia_control.memberships m ON m.principal_id=u.id AND m.property_id=p.id
        LEFT JOIN xenia_control.organization_administrators a ON a.organization_id=p.organization_id AND a.principal_id=u.id
        WHERE i.client_id=$2 AND i.enabled=true AND p.status='active' AND u.active=true AND 'lodging'=ANY(p.modules)
-       AND (i.mode='qa' OR u.platform_admin OR a.principal_id IS NOT NULL)`,
+       AND (i.mode<>'commercial_setup' OR u.platform_admin OR a.principal_id IS NOT NULL)`,
         [principalId, clientId],
       )
     ).rows[0];
@@ -220,7 +220,7 @@ export class PmsBroker {
       const row = (await connection.query(`SELECT i.property_id,i.template,i.secret_hash,i.verified_revision,i.database_binding_id,i.mode,p.organization_id,p.storage_kind
         FROM xenia_control.pms_installations i JOIN xenia_control.properties p ON p.id=i.property_id
         WHERE i.client_id=$1 AND i.enabled FOR UPDATE OF i,p`, [clientId])).rows[0];
-      if (!row || row.secret_hash !== credentialVersion || row.property_id !== input.propertyId || row.template !== "custom" || row.storage_kind !== "pms" || row.mode !== input.mode || input.mode === 'commercial_setup' && input.operationsEnabled || (row.database_binding_id && row.database_binding_id !== input.databaseId))
+      if (!row || row.secret_hash !== credentialVersion || row.property_id !== input.propertyId || row.template !== "custom" || row.storage_kind !== "pms" || row.mode !== input.mode || input.mode === 'commercial_setup' && input.operationsEnabled || input.mode === 'commercial_validation' && !input.operationsEnabled || (row.database_binding_id && row.database_binding_id !== input.databaseId))
         throw new ControlError(403, "La confirmación no corresponde a esta instalación.");
       await connection.query("UPDATE xenia_control.pms_installations SET verified_revision=$2,database_binding_id=$3 WHERE client_id=$1", [clientId, input.revision, input.databaseId]);
       await connection.query("UPDATE xenia_control.properties SET status='active' WHERE id=$1", [input.propertyId]);

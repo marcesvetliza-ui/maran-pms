@@ -15,6 +15,7 @@ import {
 import { assertXeniaPmsBinding } from "./binding";
 import { ACCOMMODATION_PERMISSION } from "../../shared/accommodationPermission";
 import { prepareQaOperationsSchema } from "./operations-schema";
+import { prepareValidationCashSchema } from './validation-cash';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
 async function seedAccommodationPermission(connection: pg.PoolClient) {
@@ -35,7 +36,7 @@ async function seedAccommodationPermission(connection: pg.PoolClient) {
 // Add the new configuration permissions once to existing preparation databases.
 // Re-running setup never re-grants a permission revoked locally afterwards.
 async function seedReceptionPreparation(connection: pg.PoolClient, mode: string) {
-  if (mode !== 'commercial_setup') return;
+  if (mode === 'qa') return;
   const marker = await connection.query(`INSERT INTO resource_permission_seeds(resource_key)
     VALUES('xenia-commercial:reception-preparation:v1') ON CONFLICT DO NOTHING RETURNING resource_key`);
   if (!marker.rows.length) return;
@@ -57,6 +58,7 @@ async function seedQaOperations(connection: pg.PoolClient, config: XeniaPmsConfi
          SELECT $1,$2 WHERE EXISTS (SELECT 1 FROM role_permissions WHERE role=$1 AND resource_key='sidebar:/planning')
          ON CONFLICT DO NOTHING`, [role, resource],
       );
+  if (pmsInstallationMode(config) === 'commercial_validation') return;
   await connection.query(`INSERT INTO cash_register_configs(id,area,area_label,shifts_per_day,is_active)
     VALUES('xenia-qa-reception','reception','Recepción de prueba',1,true) ON CONFLICT DO NOTHING`);
   await connection.query(`INSERT INTO charge_types(id,label,description,default_amount,category,active,allow_price_edit,allow_recurring)
@@ -70,6 +72,8 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
   const mode = pmsInstallationMode(config);
   if (mode === 'commercial_setup' && (config.template !== 'custom' || config.operationsEnabled))
     throw Error('La preparación comercial requiere custom sin operaciones.');
+  if (mode === 'commercial_validation' && (config.template !== 'custom' || !config.operationsEnabled))
+    throw Error('La validación comercial requiere custom y su circuito de pruebas.');
   if (
     !schema.startsWith("CREATE ") ||
     !schema.includes('CREATE TABLE "reservations"')
@@ -103,6 +107,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       await seedAccommodationPermission(connection);
       await seedReceptionPreparation(connection, mode);
       if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
+      if (mode === 'commercial_validation') await prepareValidationCashSchema(connection);
       await seedQaOperations(connection, config);
       await connection.query("COMMIT");
       return { alreadyInitialized: true };
@@ -116,7 +121,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       );
     await connection.query(schema);
     await connection.query(`CREATE SCHEMA xenia_pms;
-      CREATE TABLE xenia_pms.installation(singleton boolean PRIMARY KEY CHECK(singleton),property_id uuid NOT NULL,client_id uuid NOT NULL,template text NOT NULL,schema_digest text NOT NULL,database_instance_id uuid NOT NULL,mode text NOT NULL CHECK(mode IN ('qa','commercial_setup')),created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE xenia_pms.installation(singleton boolean PRIMARY KEY CHECK(singleton),property_id uuid NOT NULL,client_id uuid NOT NULL,template text NOT NULL,schema_digest text NOT NULL,database_instance_id uuid NOT NULL,mode text NOT NULL CHECK(mode IN ('qa','commercial_setup','commercial_validation')),created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE xenia_pms.principal_links(principal_id uuid PRIMARY KEY,user_id varchar UNIQUE NOT NULL REFERENCES public.system_users(id));
       CREATE TABLE xenia_pms.login_requests(state_hash text PRIMARY KEY,flow_hash text NOT NULL,verifier text NOT NULL,expires_at timestamptz NOT NULL);
       CREATE TABLE public.sessions(sid varchar PRIMARY KEY,sess json NOT NULL,expire timestamp(6) NOT NULL);
@@ -177,17 +182,21 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
         "INSERT INTO system_settings(id,key,value,category,updated_at,updated_by) VALUES($1,$2,$3,'general',now(),$4)",
         ["xenia-" + mode + '-' + key, key, value, 'xenia-' + mode + '-setup'],
       );
-    for (const role of ["admin", "manager", "reception", "xenia_viewer"])
+    for (const role of ["admin", "manager", "reception", "xenia_viewer"]) {
       for (const resource of mode === 'commercial_setup' ? (role === 'admin' ? XENIA_COMMERCIAL_SETUP_RESOURCES : []) : role === "xenia_viewer"
         ? XENIA_QA_READ_RESOURCES
-        : XENIA_QA_WRITE_RESOURCES)
+        : XENIA_QA_WRITE_RESOURCES) {
+        if(mode==='commercial_validation'&&role!=='admin'&&['api:rooms:write','api:rates:write'].includes(resource))continue;
         await connection.query(
           "INSERT INTO role_permissions(role,resource_key) VALUES($1,$2) ON CONFLICT DO NOTHING",
           [role, resource],
         );
+      }
+    }
     await seedAccommodationPermission(connection);
     await seedReceptionPreparation(connection, mode);
     if (config.operationsEnabled) await prepareQaOperationsSchema(connection);
+    if (mode === 'commercial_validation') await prepareValidationCashSchema(connection);
     await seedQaOperations(connection, config);
     await connection.query(
       "INSERT INTO bed_types(id,code,name,is_active,display_order) VALUES($1,'matrimonial',$2,true,1)",

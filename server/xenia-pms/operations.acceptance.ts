@@ -9,6 +9,7 @@ import { expect, type Page } from "@playwright/test";
 export async function exerciseQaOperations(page: Page, installation: {
   origin: string; databaseUrl: string; template: string;
   fixtureIds?: { guestId: string; roomId: string; roomTypeId: string; ratePlanId: string };
+  validation?: {conceptName:string;conceptAmount:number;openingFund:number};
 }, screenshotDir?: string) {
   const url = new URL(installation.databaseUrl);
   assert.equal(url.hostname, "localhost");
@@ -19,8 +20,11 @@ export async function exerciseQaOperations(page: Page, installation: {
   const tomorrow = new Date(new Date(today + "T12:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
   const checks: string[] = [];
   const ids = installation.fixtureIds ?? { guestId: "xenia-qa-guest-1", roomId: "xenia-qa-room-102", roomTypeId: "xenia-qa-type", ratePlanId: "xenia-qa-rate" };
-  const cashPayment = installation.template === "aurora";
-  const mark = (message: string) => { checks.push(message); console.info("[QA operations]", installation.template, message); };
+  const validation=installation.validation;
+  const cashPayment = !!validation || installation.template === "aurora";
+  const openingFund=validation?.openingFund??0,presetAmount=validation?.conceptAmount??1000;
+  const mark = (message: string) => { checks.push(message); console.info(validation?'[Commercial validation]':'[QA operations]', installation.template, message); };
+  let raceBlocker:pg.PoolClient|undefined,paymentRace:ReturnType<typeof request.post>|undefined,racePaymentId:string|undefined;
   const boundedJson = async (response: { json: () => Promise<any> }) => {
     let timer: ReturnType<typeof setTimeout>;
     try { return await Promise.race([response.json(), new Promise<never>((_, reject) => {
@@ -34,7 +38,7 @@ export async function exerciseQaOperations(page: Page, installation: {
     const health = await (await request.get(origin + "/healthz")).json();
     const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.equal(health.revision, revision);
-    assert.equal(health.mode, "qa");
+    assert.equal(health.mode, validation?'commercial_validation':'qa');
     const actor = await (await request.get(origin + "/api/auth/me")).json();
     const actorName = actor.fullName || actor.username;
     // Open the real reception shift through the normal Caja UI.
@@ -43,11 +47,20 @@ export async function exerciseQaOperations(page: Page, installation: {
     await page.getByTestId("btn-turno-tipo-mañana-reception").click();
     await page.getByTestId("select-opened-by-reception").click();
     await page.getByRole("option", { name: actorName, exact: true }).click();
+    if(validation)await page.getByTestId('input-opening-fund-reception').fill(String(openingFund));
     const opened = page.waitForResponse(r => new URL(r.url()).pathname === "/api/cash/shifts/open");
     await page.getByTestId("btn-confirm-open-shift-reception").click();
     const openResponse = await opened;
     assert.equal(openResponse.status(), 201);
     const shift = await boundedJson(openResponse);
+    if(validation) {
+      const body=openResponse.request().postDataJSON();
+      const replays=await Promise.all([request.post(origin+'/api/cash/shifts/open',{headers,data:body}),request.post(origin+'/api/cash/shifts/open',{headers,data:body})]);
+      for(const response of replays)assert.equal(response.status(),200);
+      assert.equal((await pool.query("SELECT count(*) FROM cash_movements WHERE shift_id=$1 AND source_type='opening_balance'",[shift.id])).rows[0].count,'1');
+      assert.equal(shift.openedBy,actor.username);
+      mark('initial cash fund and concurrent retries create one opening movement');
+    }
     mark("native reception shift opening with the verified Xenia identity");
 
     const created = await request.post(origin + "/api/reservations", { timeout: 12000, headers, data: {
@@ -76,7 +89,7 @@ export async function exerciseQaOperations(page: Page, installation: {
     await openFolio();
     await page.getByTestId("button-add-charge").click();
     await page.getByTestId("select-charge-preset").click();
-    await page.getByRole("option", { name: "Agua de prueba", exact: true }).click();
+    await page.getByRole("option", { name: validation?.conceptName??"Agua de prueba", exact: true }).click();
     const charged = page.waitForResponse(r => new URL(r.url()).pathname === "/api/charges" && r.request().method() === "POST");
     await page.getByTestId("button-confirm-charge").click();
     const chargeResponse = await charged;
@@ -108,7 +121,7 @@ export async function exerciseQaOperations(page: Page, installation: {
     await openFolio();
     const folio = await (await request.get(origin + `/api/reservations/${reservation.id}/folio`)).json();
     const expected = Number(folio.balance);
-    assert.equal(expected, 51250);
+    assert.equal(expected, 50000+presetAmount+250);
     let paymentBody: any, droppedStatus: number | undefined;
     await page.route(origin + "/api/payments", async route => {
       if (route.request().method() !== "POST" || paymentBody) return route.continue();
@@ -163,11 +176,25 @@ export async function exerciseQaOperations(page: Page, installation: {
     assert.equal((await pool.query("SELECT count(*) FROM sales_invoices")).rows[0].count, "0");
     mark("native checkout at zero balance without issuing fiscal documents");
 
+    if(validation) {
+      const available=(await (await request.get(origin+'/api/rooms')).json()).find((room:any)=>room.id!==ids.roomId&&room.isActive!==false&&room.status==='available');
+      assert.ok(available);
+      const createdRace=await request.post(origin+'/api/reservations',{headers,data:{...ids,roomId:available.id,
+        checkInDate:today,checkOutDate:tomorrow,nights:1,numberOfGuests:1,baseRatePerNight:'50000',finalRatePerNight:'50000',totalRoomAmount:'50000',status:'confirmed'}});
+      assert.equal(createdRace.status(),201);const raceReservation=await createdRace.json();
+      raceBlocker=await pool.connect();await raceBlocker.query('BEGIN');
+      await raceBlocker.query('SELECT id FROM reservations WHERE id=$1 FOR UPDATE',[raceReservation.id]);
+      const pid=(await raceBlocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      racePaymentId=randomUUID();
+      paymentRace=request.post(origin+'/api/payments',{headers,timeout:30000,data:{paymentRequestId:racePaymentId,reservationId:raceReservation.id,amount:'1',method:'efectivo',date:today,billingTarget:'guest'}});
+      await expect.poll(async()=>Number((await pool.query(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid))`,[pid])).rows[0].count),{timeout:5000}).toBeGreaterThan(0);
+    }
+
     await page.goto(origin + "/cash-register");
     await page.getByTestId("btn-close-shift-header-reception").click();
     if (cashPayment) {
-      await page.getByText("Billetes $1.000", { exact: true }).locator("..").locator("input").fill("51");
-      await page.getByText("Monedas ($)", { exact: true }).locator("..").locator("input").fill("250");
+      await page.getByText("Billetes $1.000", { exact: true }).locator("..").locator("input").fill(String(Math.floor((expected+openingFund)/1000)));
+      await page.getByText("Monedas ($)", { exact: true }).locator("..").locator("input").fill(((expected+openingFund)%1000).toFixed(2));
     }
     await page.getByTestId("select-closed-by-reception").click();
     await page.getByRole("option", { name: actorName, exact: true }).click();
@@ -176,14 +203,47 @@ export async function exerciseQaOperations(page: Page, installation: {
     const closeResponse = await closed;
     assert.equal(closeResponse.status(), 200);
     const closing = await boundedJson(closeResponse);
-    assert.equal(Number(closing.summary.totalCash), cashPayment ? expected : 0);
+    assert.equal(Number(closing.summary.totalCash), cashPayment ? expected+openingFund : 0);
     assert.equal(Number(closing.summary.totalTransfer), cashPayment ? 0 : expected);
-    assert.equal(Number(closing.summary.totalGeneral), expected);
+    assert.equal(Number(closing.summary.totalGeneral), expected+openingFund);
     assert.equal(Number(closeResponse.request().postDataJSON().efectivoContado) - Number(closing.summary.totalCash), 0);
     assert.equal(closing.shift.closedBy, actor.username);
     assert.equal((await pool.query("SELECT count(*) FROM cash_closing_summaries WHERE shift_id=$1", [shift.id])).rows[0].count, "1");
     mark("native cash count and shift closing reconcile exactly with the durable payment");
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/${installation.template}-cierre-caja.png` });
+    if(validation) {
+      await expect(page.getByTestId('validation-cash-reconciliation')).toContainText('Efectivo esperado');
+      await expect(page.getByTestId('validation-cash-reconciliation')).toContainText('61.350,25');
+      await expect(page.getByRole('dialog',{name:'Resumen de Cierre'})).toContainText('FONDOS Y COBROS NETOS');
+    }
+    if(screenshotDir)await page.screenshot({path:`${screenshotDir}/${installation.template}-cierre-caja.png`});
+    if(validation) {
+      await raceBlocker!.query('COMMIT');raceBlocker!.release();raceBlocker=undefined;
+      assert.equal((await paymentRace!).status(),409);
+      assert.equal((await pool.query('SELECT count(*) FROM payments WHERE payment_request_id=$1',[racePaymentId])).rows[0].count,'0');
+      mark('a payment waiting during closure is rejected atomically instead of moving into the unassigned next shift');
+      assert.equal((await request.post(origin+'/api/payments',{headers,data:paymentBody})).status(),200);
+      const body=closeResponse.request().postDataJSON();
+      assert.equal((await request.post(origin+`/api/cash/shifts/${shift.id}/close`,{headers,data:body})).status(),200);
+      const reconciliation=await request.get(origin+`/api/xenia/validation/cash-reconciliations/${shift.id}`);
+      assert.equal(reconciliation.status(),200);assert.equal((await reconciliation.json()).difference,'0.00');
+      assert.equal(Number((await pool.query('SELECT sum(amount) AS amount FROM cash_movements WHERE shift_id=$1',[closing.turnoNuevo.id])).rows[0].amount),expected+openingFund);
+      const invalid=await request.post(origin+'/api/payments',{headers,data:{...paymentBody,paymentRequestId:randomUUID(),method:'mercadopago'}});
+      assert.equal(invalid.status(),400);
+      await page.reload();
+      await page.getByTestId('btn-tomar-turno-reception').click();
+      await page.getByTestId('select-tomar-turno-operador-reception').click();
+      await page.getByRole('option',{name:actorName,exact:true}).click();
+      const taking=page.waitForResponse(r=>r.url().endsWith(`/api/cash/shifts/${closing.turnoNuevo.id}/tomar`));
+      await page.getByTestId('btn-confirm-tomar-turno-reception').click();assert.equal((await taking).status(),200);
+      const taken=await (await request.get(origin+'/api/cash/shifts/current?area=reception')).json();
+      assert.equal(taken.openedBy,actor.username);assert.equal(taken.turnoTipo,'tarde');
+      const shortage=await request.post(origin+`/api/cash/shifts/${taken.id}/close`,{headers,data:{operationId:randomUUID(),efectivoContado:expected+openingFund-1000}});
+      assert.equal(shortage.status(),200);const next=await shortage.json();
+      assert.equal(Number(next.reconciliation.difference),-1000);
+      assert.equal(Number(next.reconciliation.expectedCash),expected+openingFund);
+      assert.equal(Number(next.reconciliation.countedCash),expected+openingFund-1000);
+      mark('verified operator takes the handover; expected, counted, shortage and carried cash stay distinct');
+    }
     for (const path of ["/api/billing/emit", "/api/billing/invoices", "/api/channex/ari/sync", "/api/cash/init-shifts",
       "/api/cash/movements", "/api/admin/init-cash-configs", "/api/system-users"])
       assert.equal((await request.post(origin + path, { timeout: 12000, headers, data: {} })).status(), 403, path);
@@ -192,10 +252,14 @@ export async function exerciseQaOperations(page: Page, installation: {
     mark("fiscal, integration, manual-Caja and administration writers remain blocked");
     if (screenshotDir) writeFileSync(`${screenshotDir}/${installation.template}-operaciones.json`, JSON.stringify({
       status: "passed", environment: "owned synthetic PostgreSQL; compiled PMS over local HTTPS; native Chromium UI",
-      template: installation.template, revision, checks, roomTotal: 50000, consumptions: 1250, paid: expected,
-      paymentMethod: cashPayment ? "cash" : "transfer", countedCash: cashPayment ? expected : 0,
+      template: installation.template, mode:validation?'commercial_validation':'qa', revision, checks, roomTotal: 50000, consumptions: presetAmount+250, paid: expected,openingFund,
+      paymentMethod: cashPayment ? "cash" : "transfer", countedCash: cashPayment ? expected+openingFund : 0,
       finalBalance: 0, cashDifference: 0, paymentCount: 1, fiscalDocuments: 0,
       actualHotelOperations: 0, providerCalls: 0, at: new Date().toISOString(),
     }, null, 2));
-  } finally { await pool.end(); }
+  } finally {
+    if(raceBlocker){await raceBlocker.query('ROLLBACK');raceBlocker.release();}
+    if(paymentRace)await Promise.allSettled([paymentRace]);
+    await pool.end();
+  }
 }

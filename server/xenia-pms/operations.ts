@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { Request } from "express";
 import type pg from "pg";
-import { XENIA_QA_OPERATE_STAY } from "../../shared/xeniaPms";
+import { XENIA_QA_OPERATE_STAY, XENIA_MANUAL_PAYMENT_METHODS } from "../../shared/xeniaPms";
 import { hasPermission } from "../permissions";
+import { validationCashOpenInput, validationCashCloseInput } from './validation-cash';
 import type {} from "./request-context";
 
 export const qaOperationReadPath = (path: string) =>
@@ -28,12 +29,16 @@ const payment = z.object({
 const fail = (message: string, status = 403) => Object.assign(new Error(message), { status });
 
 /** This runs after central introspection and before the common PMS handlers. */
-export async function validateQaOperation(req: Request, pool: pg.Pool) {
+export async function validateQaOperation(req: Request, pool: pg.Pool, validation = false) {
   if (!hasPermission(req.user?.role || "", XENIA_QA_OPERATE_STAY))
     throw fail("Tu perfil no permite operar estadías y Caja en esta prueba.");
   let value: unknown = req.body;
   if (req.path === "/api/charges") value = qaChargeInput.parse(req.body);
-  else if (req.path === "/api/payments") value = payment.parse(req.body);
+  else if (req.path === "/api/payments") {
+    value = payment.parse(req.body);
+    if (validation && !XENIA_MANUAL_PAYMENT_METHODS.some(method=>method===(value as z.infer<typeof payment>).method))
+      throw fail('Esta validación admite registro manual de efectivo y transferencia.',400);
+  }
   else if (/\/check-in$/.test(req.path))
     value = z.object({ motivo: z.string().trim().min(1).max(1000).optional() }).strict().parse(req.body);
   else if (/\/check-out$/.test(req.path)) {
@@ -43,28 +48,41 @@ export async function validateQaOperation(req: Request, pool: pg.Pool) {
       throw fail("La salida de prueba requiere una estadía con ingreso registrado.", 409);
     value = { requireSettled: true };
   } else if (req.path === "/api/cash/shifts/open") {
+    if (validation) {
+      value = {...validationCashOpenInput.parse(req.body),openedBy:req.user!.username};
+    } else {
     const input = z.object({ area: z.literal("reception"), openedBy: z.string().optional(),
       turnoTipo: z.string().max(100).nullable().optional(), notes: z.string().max(1000).optional() }).strict().parse(req.body);
     value = { ...input, openedBy: req.user!.username };
+    }
   } else {
     const id = req.path.split("/")[4];
-    const shift = (await pool.query("SELECT area FROM cash_shifts WHERE id=$1", [id])).rows[0];
+    const shift = (await pool.query("SELECT area,status FROM cash_shifts WHERE id=$1", [id])).rows[0];
     if (!shift) throw fail("Turno no encontrado.", 404);
     if (!["reception", "recepcion"].includes(shift.area))
       throw fail("Esta prueba sólo habilita Caja de recepción.");
     if (req.path.endsWith("/close")) {
+      if (validation) {
+        value = {...validationCashCloseInput.parse(req.body),closedBy:req.user!.username};
+      } else {
       const input = z.object({ closedBy: z.string().optional(), efectivoContado: z.number().finite().min(0).max(99999999.99),
         operadorSiguiente: z.string().max(200).nullable().optional(), enviarAAdministracion: z.literal(false).optional(),
         notes: z.string().max(1000).optional(), turnoTipo: z.string().max(100).nullable().optional() }).strict().parse(req.body);
       value = { ...input, closedBy: req.user!.username, enviarAAdministracion: false };
+      }
     } else {
       const input = z.object({ operador: z.string().optional(), turnoTipo: z.string().max(100).nullable().optional() }).strict().parse(req.body);
       value = { ...input, operador: req.user!.username };
     }
   }
   if (req.path === "/api/payments") {
-    const open = await pool.query("SELECT 1 FROM cash_shifts WHERE area IN ('reception','recepcion') AND status='open' LIMIT 1");
+    const completed=validation && (await pool.query('SELECT 1 FROM payments WHERE payment_request_id=$1',[(value as z.infer<typeof payment>).paymentRequestId])).rows.length>0;
+    if(completed) {req.body=value;return;} // The common handler verifies the saved request fingerprint before returning it.
+    const open = await pool.query("SELECT id,opened_by,auto_creado FROM cash_shifts WHERE area IN ('reception','recepcion') AND status='open' LIMIT 1");
     if (!open.rows.length) throw fail("Abrí primero la Caja de recepción para registrar el cobro de prueba.", 409);
+    if (validation && (open.rows[0].opened_by !== req.user!.username || open.rows[0].auto_creado))
+      throw fail('Tomá primero el turno de Caja con tu usuario para registrar el cobro.',409);
+    if(validation)req.xeniaPmsAccess!.cashShift={id:open.rows[0].id,openedBy:req.user!.username};
   }
   req.body = value;
 }
