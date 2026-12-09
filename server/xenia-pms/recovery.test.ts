@@ -442,22 +442,42 @@ test("wrong keys, tampering, identity/revision changes and reused destinations f
   assert.deepEqual(await readdir(targetRoot), []);
 });
 
-test("archive paths and source symlinks cannot escape the declared files directory", async () => {
+test("archive paths and incompatible PostgreSQL versions are rejected before loading the destination", async () => {
   const { bundle } = await readRecoveryArchive(options());
+  const seal = async (path: string) => {
+    const magic = Buffer.from("XENIA-RECOVERY-1\n"),
+      iv = randomBytes(12),
+      cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(magic);
+    const crafted = Buffer.concat([
+      magic,
+      iv,
+      cipher.update(Buffer.from(JSON.stringify(bundle))),
+      cipher.final(),
+      cipher.getAuthTag(),
+    ]);
+    await writeFile(path, crafted);
+  };
+  const originalMajor = bundle.database.dumpMajor;
+  bundle.database.dumpMajor = 99;
+  const incompatible = join(fixture.base, "newer-postgres.enc");
+  await seal(incompatible);
+  await assert.rejects(
+    () => restoreRecovery(options(target, targetRoot, incompatible)),
+    /versión de PostgreSQL/,
+  );
+  assert.equal(
+    (
+      await targetPool.query(
+        "SELECT count(*) FROM pg_tables WHERE schemaname='xenia_pms'",
+      )
+    ).rows[0].count,
+    "0",
+  );
+  bundle.database.dumpMajor = originalMajor;
   bundle.files[0].path = "../outside.txt";
-  const magic = Buffer.from("XENIA-RECOVERY-1\n"),
-    iv = randomBytes(12),
-    cipher = createCipheriv("aes-256-gcm", key, iv);
-  cipher.setAAD(magic);
-  const crafted = Buffer.concat([
-    magic,
-    iv,
-    cipher.update(Buffer.from(JSON.stringify(bundle))),
-    cipher.final(),
-    cipher.getAuthTag(),
-  ]);
   const path = join(fixture.base, "crafted.enc");
-  await writeFile(path, crafted);
+  await seal(path);
   await assert.rejects(
     () => restoreRecovery(options(target, targetRoot, path)),
     /inválido/,

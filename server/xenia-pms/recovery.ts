@@ -77,7 +77,14 @@ const bundleSchema = z
       })
       .strict(),
     sessionFingerprint: digest,
-    database: z.object({ digest, data: z.string() }).strict(),
+    database: z
+      .object({
+        digest,
+        data: z.string(),
+        serverMajor: z.number().int().min(14).max(99),
+        dumpMajor: z.number().int().min(14).max(99),
+      })
+      .strict(),
     files: z.array(fileSchema).max(RECOVERY_LIMITS.fileCount),
   })
   .strict();
@@ -246,6 +253,33 @@ async function postgres(
     ),
   );
 }
+async function postgresMajor(command: "pg_dump" | "pg_restore", bin?: string) {
+  return new Promise<number>((ok, fail) =>
+    execFile(
+      bin ? join(bin, command) : command,
+      ["--version"],
+      { timeout: 5000, maxBuffer: 4096 },
+      (error, stdout) => {
+        const major = Number(stdout?.match(/\(PostgreSQL\) (\d+)\./)?.[1]);
+        if (error || !Number.isInteger(major) || major < 14)
+          fail(
+            Error(
+              `${command}: no se pudo comprobar una versión PostgreSQL compatible.`,
+            ),
+          );
+        else ok(major);
+      },
+    ),
+  );
+}
+async function serverMajor(pool: pg.Pool) {
+  const row = (
+    await pool.query(
+      "SELECT current_setting('server_version_num')::int AS version",
+    )
+  ).rows[0];
+  return Math.floor(Number(row.version) / 10000);
+}
 async function identity(pool: pg.Pool, config: XeniaPmsConfig) {
   await assertXeniaPmsBinding(pool, config);
   const row = (
@@ -404,6 +438,8 @@ export async function freezeAndBackup(options: Options) {
       [pointId],
     );
     await connection.query("COMMIT");
+    const dumpMajor = await postgresMajor("pg_dump", options.pgBin),
+      sourceMajor = await serverMajor(pool);
     scratch = await mkdtemp(join(tmpdir(), "xenia-recovery-"));
     const dump = join(scratch, "database.dump");
     await postgres(
@@ -429,7 +465,12 @@ export async function freezeAndBackup(options: Options) {
       createdAt: new Date().toISOString(),
       identity: ownIdentity,
       sessionFingerprint: sha(options.config.sessionSecret),
-      database: { digest: sha(database), data: database.toString("base64") },
+      database: {
+        digest: sha(database),
+        data: database.toString("base64"),
+        serverMajor: sourceMajor,
+        dumpMajor,
+      },
       files: await collectFiles(options.filesRoot),
     };
     const archiveDigest = await writeArchive(
@@ -582,6 +623,20 @@ export async function restoreRecovery(options: Options) {
     if (existing.length)
       throw Error(
         "La restauración requiere una base nueva y vacía; no se borró ni sobrescribió ningún dato.",
+      );
+    const restoreMajor = await postgresMajor("pg_restore", options.pgBin),
+      targetMajor = await serverMajor(pool);
+    if (
+      restoreMajor < bundle.database.dumpMajor ||
+      targetMajor <
+        Math.max(
+          bundle.database.serverMajor,
+          bundle.database.dumpMajor,
+          restoreMajor,
+        )
+    )
+      throw Error(
+        "La versión de PostgreSQL destino o pg_restore es demasiado antigua para este respaldo. El destino sigue vacío.",
       );
     scratch = await mkdtemp(join(tmpdir(), "xenia-recovery-"));
     const dump = join(scratch, "database.dump");
