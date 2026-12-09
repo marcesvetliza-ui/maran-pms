@@ -1,3 +1,4 @@
+import type { SpaDelivery } from "./use-spa-receipt-delivery";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   spaPrefacturaInputSchema,
@@ -59,6 +60,7 @@ export function SpaVoucherConfirmation(p: {
   onPending: (pending: boolean) => void;
   onBusy: (busy: boolean) => void;
   onCompleted: () => void;
+  delivery?: SpaDelivery;
 }) {
   const [pending, setPending] = useState(() =>
       readSpaVoucherJournal(p.userId, p.accountId),
@@ -76,6 +78,7 @@ export function SpaVoucherConfirmation(p: {
       (!retry && !p.valid)
     )
       return;
+    p.delivery?.begin();
     flight.current = true;
     setBusy(true);
     p.onBusy(true);
@@ -101,12 +104,13 @@ export function SpaVoucherConfirmation(p: {
       );
       setPending(command);
       p.onPending(true);
-      await fundingApi.issueVoucher(p.accountId, command);
+      const issued = await fundingApi.issueVoucher(p.accountId, command);
       sessionStorage.removeItem(key(p.userId, p.accountId));
       setPending(null);
       p.onPending(false);
       setReviewed(false);
       p.onCompleted();
+      await p.delivery?.complete(issued.invoiceId);
     } catch (e) {
       if (e instanceof FundingApiError && e.status >= 400 && e.status < 500) {
         sessionStorage.removeItem(key(p.userId, p.accountId));
@@ -117,6 +121,7 @@ export function SpaVoucherConfirmation(p: {
         e instanceof Error ? e.message : "No se pudo completar el voucher.",
       );
     } finally {
+      p.delivery?.closeUnused();
       flight.current = false;
       setBusy(false);
       p.onBusy(false);

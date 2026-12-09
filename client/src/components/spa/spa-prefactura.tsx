@@ -1,3 +1,4 @@
+import { useSpaReceiptDelivery } from "./use-spa-receipt-delivery";
 import { useAuth } from "@/App";
 import { useEffect,useRef,useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -23,6 +24,7 @@ export function SpaPrefactura(props:{accountId:string;userId:string;canWrite:boo
 function PrefacturaForm({accountId,userId,canWrite,account,refreshAccount,onCompleted,onRoomTransfer}:{
  accountId:string;userId:string;canWrite:boolean;account:SpaAccountView;refreshAccount:()=>Promise<unknown>;onCompleted?:()=>void;onRoomTransfer?:()=>void;
 }) {
+ const delivery = useSpaReceiptDelivery(accountId);
  const { hasPermission } = useAuth();
  const journal=readSpaVoucherJournal(userId,accountId);
  const initial=spaPrefacturaSettingsSchema.safeParse(journal&&journal!=="damaged"?journal.settings:account.preferences);
@@ -152,9 +154,10 @@ function PrefacturaForm({accountId,userId,canWrite,account,refreshAccount,onComp
     }}>Cargar a habitación</Button>}</div>
    </>;
  return <div className="space-y-4">
+  {delivery.actions}
   <h3 className="text-xl font-semibold">Prefactura SPA <span className="text-sm font-normal text-muted-foreground">— {account.guestName}</span></h3>
-  {effectiveType==="cierre_spa"||voucherPending?<SpaVoucherConfirmation accountId={accountId} userId={userId} canWrite={canWrite} valid={!problem&&!typeProblem&&discountValid&&!!projection.data&&!!context.data&&!active} selectionKey={selectionKey} settings={settings} expectedVersion={account.chargeVersion} collections={collections} review={reviewContent} form={formContent} onPending={setVoucherPending} onBusy={setVoucherBusy} onCompleted={()=>{void refreshAccount();onCompleted?.();}}/>:<>
-  <SpaFundingPanel key={`${userId}:${accountId}:${revision}`} accountId={accountId} userId={userId} canWrite={canWrite&&!voucherPending} operational collectionShifts={shifts.data??[]} onCompleted={onCompleted}
+  {effectiveType==="cierre_spa"||voucherPending?<SpaVoucherConfirmation delivery={delivery} accountId={accountId} userId={userId} canWrite={canWrite} valid={!problem&&!typeProblem&&discountValid&&!!projection.data&&!!context.data&&!active} selectionKey={selectionKey} settings={settings} expectedVersion={account.chargeVersion} collections={collections} review={reviewContent} form={formContent} onPending={setVoucherPending} onBusy={setVoucherBusy} onCompleted={()=>{void refreshAccount();onCompleted?.();}}/>:<>
+  <SpaFundingPanel delivery={delivery} key={`${userId}:${accountId}:${revision}`} accountId={accountId} userId={userId} canWrite={canWrite&&!voucherPending} operational collectionShifts={shifts.data??[]} onCompleted={onCompleted}
    onPrepareDocument={async()=>{
     if(!prepareAttempt.current||prepareAttempt.current.selectionKey!==selectionKey)prepareAttempt.current={selectionKey,body:{requestId:crypto.randomUUID(),expectedVersion:account.chargeVersion,settings}};
     try {const prepared=await fundingApi.prepareDocument(accountId,prepareAttempt.current.body);prepareAttempt.current=null;await refreshAccount();return prepared.documentId;}

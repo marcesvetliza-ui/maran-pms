@@ -9,9 +9,10 @@ const settings = {
   discount: null,
   notes: "",
 };
-function mount() {
+function mount(delivery?: Parameters<typeof SpaVoucherConfirmation>[0]["delivery"]) {
   return render(
     <SpaVoucherConfirmation
+      delivery={delivery}
       accountId="account"
       userId="user"
       canWrite
@@ -87,4 +88,16 @@ it("a damaged recovery journal blocks another issue instead of inventing an iden
   );
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   expect(calls).toHaveLength(0);
+});
+
+it("entrega el voucher confirmado y deja el mismo intento recuperable cuando la respuesta se pierde", async () => {
+  const delivery = { begin: vi.fn(), closeUnused: vi.fn(), complete: vi.fn(), completeOperation: vi.fn(), actions: undefined };
+  mount(delivery);
+  await userEvent.click(screen.getByRole("button", { name: "Revisar comprobante" }));
+  await userEvent.click(screen.getByRole("button", { name: /Confirmar/ }));
+  await waitFor(() => expect(delivery.closeUnused).toHaveBeenCalledOnce());
+  expect(delivery.complete).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Consultar el mismo voucher" }));
+  await waitFor(() => expect(delivery.complete).toHaveBeenCalledWith("1"));
+  expect(calls[0].requestId).toBe(calls[1].requestId);
 });
