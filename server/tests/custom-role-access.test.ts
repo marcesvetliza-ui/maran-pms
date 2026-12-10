@@ -58,11 +58,10 @@ it('permite crear solicitudes sólo con los dos permisos, conservando el resto d
   expect(check('/api/maintenance/work-orders','POST').status).toBe(403);
 });
 
-it('deja que los permisos finos de seguimiento comercial controlen el acceso sin habilitar Hospitalidad', () => {
-  keys.clear();keys.add('sidebar:/presupuestos/seguimiento/nuevo');
-  expect(check('/api/commercial-followup', 'POST').allowed).toBe(true);
-  expect(check('/api/commercial-followup/owners').allowed).toBe(true);
+it('no permite reabrir seguimiento comercial mediante permisos antiguos de un rol personalizado', () => {
+  keys.clear();
+  for (const key of ['sidebar:/presupuestos/seguimiento', 'sidebar:/presupuestos/seguimiento/nuevo', 'sidebar:/hospitality/commercial', 'api:commercial:followup:manage']) keys.add(key);
+  expect(check('/api/commercial-followup', 'POST').status).toBe(403);
+  expect(check('/api/commercial-followup/owners').status).toBe(403);
   expect(check('/api/hospitality/alerts').status).toBe(403);
-  expect(check('/api/invoices', 'POST').status).toBe(403);
-  keys.clear();expect(check('/api/commercial-followup', 'POST').status).toBe(403);
 });
