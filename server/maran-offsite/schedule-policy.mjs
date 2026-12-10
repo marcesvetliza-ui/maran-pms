@@ -1,6 +1,6 @@
 import { TARGET, LIMITS, fail, dayInArgentina } from './policy.mjs';
 
-export const SCHEDULE = Object.freeze({ zone:'America/Argentina/Cordoba', hours:[3,15], windowMs:3600000,
+export const SCHEDULE = Object.freeze({ zone:'America/Argentina/Cordoba', hours:Object.freeze([3,15]), windowMs:3600000,
   tickMs:60000, monitorCron:'20 7,19 * * *', monitorAgeMs:13*3600000, monitorDurationMs:120000,
   monitorRequests:21, bucketWarning:4*1024**3 });
 // Tighter limits for unattended copies; the reviewed manual limits stay intact.

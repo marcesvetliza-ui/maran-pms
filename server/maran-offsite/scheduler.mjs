@@ -11,21 +11,21 @@ export function scheduledController(env,dependencies={}) {
     if(!scheduleConfig(env).enabled)return {state:'disabled'};
     const slot=currentSlot(now);if(!slot||seen.has(slot))return {state:'idle'};
     seen.add(slot);if(seen.size>30)seen.delete(seen.values().next().value);active=true;
-    let claimed=false;
+    let claimed=false,noticeStarted=false;
     try {
       claimed=await claimScheduledSlot(slot,dependencies.root||TARGET.files);
       if(!claimed)return {state:'slot_already_claimed'};
       const result=await (dependencies.capture||capture)(env,dependencies.captureDependencies,slot);
       const success=result.state==='stored_verified';
       let notice;
-      if(!success)notice=await (dependencies.notice||sendBackupNotice)(env,{slot,channel:'origin',reason:
-        ['BUCKET_CAPACITY_INSUFFICIENT','BUCKET_LIMIT_EXCEEDED'].includes(result.error)?'STORAGE_LIMIT':'BACKUP_FAILED'});
+      if(!success){noticeStarted=true;notice=await (dependencies.notice||sendBackupNotice)(env,{slot,channel:'origin',reason:
+        ['BUCKET_CAPACITY_INSUFFICIENT','BUCKET_LIMIT_EXCEEDED'].includes(result.error)?'STORAGE_LIMIT':'BACKUP_FAILED'});}
       return {state:success?'stored_verified':'failed',automatic:true,slot,notice:notice?.ok===true,
         ...(success?{}:{error:'SCHEDULED_COPY_NOT_VERIFIED'})};
     }catch(error){
       // On claim failure no capture is attempted. The external monitor remains
       // responsible for missing slots; do not create an unbounded mail loop.
-      if(claimed)await (dependencies.notice||sendBackupNotice)(env,{slot,channel:'origin',reason:'BACKUP_FAILED'}).catch(()=>{});
+      if(claimed&&!noticeStarted)await (dependencies.notice||sendBackupNotice)(env,{slot,channel:'origin',reason:'BACKUP_FAILED'}).catch(()=>{});
       return {state:'failed',error:claimed?'SCHEDULED_COPY_FAILED':'SCHEDULE_CLAIM_FAILED'};
     }finally{active=false;}
   };

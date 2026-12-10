@@ -50,6 +50,12 @@ test('disabled schedule and hostile state paths have no provider or copy effects
  const other=path.join(root,'outside');await mkdir(other);await symlink(other,path.join(root,'.maran-offsite-state'));
  await assert.rejects(claimScheduledSlot('2026-12-10@03',root),/STATE_DIRECTORY_INVALID/);
 }));
+test('an unexpected notice transport failure is recorded without calling it twice',async()=>temporary(async root=>{
+ let calls=0;const tick=scheduledController(env(),{root,capture:async()=>({state:'failed'}),notice:async()=>{calls++;throw Error('invented transport exception');}});
+ assert.equal((await tick(new Date('2026-12-10T06:00:00Z'))).state,'failed');assert.equal(calls,1);
+ await scheduledController(env(),{root,capture:()=>assert.fail(),notice:()=>assert.fail()})(new Date('2026-12-10T06:00:00Z'));
+ assert.equal(calls,1);
+}));
 test('email notices have no attachments or operational payloads, use stable idempotency and make only one bounded attempt',async()=>{
  let calls=0,first;
  const settings=env(),event={slot:'2026-12-10@03',channel:'origin',reason:'BACKUP_FAILED',sql:'DO-NOT-INCLUDE',credentials:'DO-NOT-INCLUDE'};
