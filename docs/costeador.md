@@ -35,3 +35,22 @@ Permisos separados en **Permisos por Rol → Costeador**:
 - Configurar categorías e insumos: Administración y Gerencia por defecto.
 
 Los permisos pueden asignarse a otros roles desde esa pantalla. Los presupuestos de clientes mantienen sus propios registros y precios. Guardar o duplicar un costeo no genera movimientos de Caja, stock, reservas ni documentos de clientes.
+
+## Presentación de la planilla
+
+Las categorías se muestran abiertas, con su costo total y por persona. Cada ítem
+muestra nombre, cantidad, costo unitario y subtotal; **Ajustes** permite cambiar
+el modo de cálculo, las jornadas/factor, la unidad y el IVA recuperable sin
+ensachar la planilla. **Agregar ítem** dentro de una categoría la preselecciona.
+
+El resumen queda al lado de la planilla en escritorio y antes de las categorías
+en pantallas pequeñas. Permite cambiar invitados, ganancia buscada y precio final.
+El campo de precio final vacío utiliza el sugerido; completarlo elige un importe
+manual. Los criterios de margen/recargo, IVA de venta y unidad de venta se conservan
+bajo **Criterio, IVA y unidad de venta**. El desglose conserva los importes netos,
+impuestos y mínimo para cubrir costos.
+
+Para ventas por persona completas se muestra una comparación de asistencia al
+75%, cantidad base y 125%, manteniendo el precio final por persona, los costos
+fijos y las cantidades de personal. Sólo se ajustan los ítems por persona.
+La comparación se calcula localmente y no guarda ni modifica el costeo.

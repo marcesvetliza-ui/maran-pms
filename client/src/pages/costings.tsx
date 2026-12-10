@@ -1,13 +1,17 @@
+import { CostingWorksheet } from "@/components/costings/worksheet";
+import {
+  CostingPriceSummary,
+  CostingAttendancePreview,
+} from "@/components/costings/price-summary";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, Calculator, Copy, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Calculator, Copy, Plus, Save } from "lucide-react";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -252,12 +256,6 @@ function CostingWorkspace() {
     }
   const historical = !!detail && shownVersion !== detail.version,
     writable = canManage && !historical && !uncertain;
-  const unitName =
-    document.saleUnit === "person"
-      ? "persona"
-      : document.saleUnit === "package"
-        ? "paquete"
-        : "evento";
   function receive(result: Detail) {
     setDetail({ ...result, history: result.history || [] });
     setShownVersion(result.version);
@@ -769,37 +767,6 @@ function CostingWorkspace() {
                 <option value="package">Paquete</option>
               </select>
             </Field>
-            <Field label="Invitados">
-              <NumberInput
-                label="Invitados"
-                value={document.people}
-                step="1"
-                min="1"
-                onChange={(v) => update("people", Number(v))}
-              />
-            </Field>
-            <Field label="Precio expresado">
-              <select
-                className={selectStyle}
-                value={document.saleUnit}
-                onChange={(e) => update("saleUnit", e.target.value as any)}
-              >
-                <option value="person">Por persona</option>
-                <option value="package">Por paquete</option>
-                <option value="event">Evento completo</option>
-              </select>
-            </Field>
-            {document.saleUnit === "package" && (
-              <Field label="Paquetes a vender">
-                <NumberInput
-                  label="Paquetes a vender"
-                  value={document.saleQuantity}
-                  step="1"
-                  min="1"
-                  onChange={(v) => update("saleQuantity", Number(v))}
-                />
-              </Field>
-            )}
             <Field label="Estado">
               <select
                 className={selectStyle}
@@ -825,45 +792,14 @@ function CostingWorkspace() {
               {calculationError}
             </p>
           )}
-          <div className="grid sm:grid-cols-3 gap-3" aria-live="polite">
-            {[
-              [
-                "Costo total",
-                totals
-                  ? money(totals.costCents) +
-                    (totals.pending ? " + pendientes" : "")
-                  : "A completar",
-              ],
-              [
-                "Costo por persona",
-                totals?.complete
-                  ? money(totals.costPerPersonCents)
-                  : "A completar",
-              ],
-              [
-                `Precio sugerido por ${unitName} · IVA incluido`,
-                totals?.complete
-                  ? money(totals.suggestedPriceCents)
-                  : "A completar",
-              ],
-            ].map(([name, value]) => (
-              <Card key={name}>
-                <CardContent className="p-4">
-                  <p className="text-sm text-muted-foreground">{name}</p>
-                  <p
-                    className="text-xl font-semibold tabular-nums"
-                    data-testid={
-                      name === "Costo total" ? "costing-total" : undefined
-                    }
-                  >
-                    {value}
-                  </p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-          <div className="grid xl:grid-cols-[minmax(0,1fr)_320px] gap-4 items-start">
-            <div className="min-w-0 space-y-3">
+          <div className="grid xl:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
+            <CostingPriceSummary
+              document={document}
+              totals={totals}
+              disabled={!writable || writer.isPending}
+              update={update}
+            />
+            <div className="min-w-0 space-y-4 xl:order-first">
               <div className="flex justify-between gap-3 items-center">
                 <h2 className="font-semibold">Categorías e insumos</h2>
                 {writable && (
@@ -889,192 +825,23 @@ function CostingWorkspace() {
                 )}
               </div>
               {catalogError}
-              {[...new Set(document.lines.map((l) => l.categoryId))].map(
-                (id, index) => {
-                  const group = totals?.categories.find((c) => c.id === id),
-                    lines = document.lines.filter((l) => l.categoryId === id);
-                  return (
-                    <details
-                      key={id}
-                      open={index === 0}
-                      className="border rounded-lg overflow-hidden"
-                    >
-                      <summary className="p-3 bg-muted/50 flex flex-wrap gap-2 justify-between cursor-pointer">
-                        <span className="font-medium">
-                          {lines[0].categoryName} ({lines.length})
-                        </span>
-                        <span className="text-sm tabular-nums">
-                          {group
-                            ? `${money(group.costCents)} · ${money(group.perPersonCents)} / persona${group.pending ? " · pendientes" : ""}`
-                            : "A completar"}
-                        </span>
-                      </summary>
-                      <fieldset
-                        disabled={!writable || writer.isPending}
-                        className="overflow-x-auto"
-                      >
-                        <Table className="min-w-[850px]">
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Ítem / modo</TableHead>
-                              <TableHead>Cantidad</TableHead>
-                              <TableHead>Jornadas / factor</TableHead>
-                              <TableHead>Costo unitario · ARS</TableHead>
-                              <TableHead>IVA del costo</TableHead>
-                              <TableHead>Total efectivo</TableHead>
-                              <TableHead>Quitar</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {lines.map((l) => (
-                              <TableRow key={l.key}>
-                                <TableCell className="min-w-[170px]">
-                                  <Input
-                                    aria-label={`Nombre de ${l.name}`}
-                                    value={l.name}
-                                    maxLength={160}
-                                    onChange={(e) =>
-                                      setLine(l.key, { name: e.target.value })
-                                    }
-                                  />
-                                  <select
-                                    aria-label={`Modo de ${l.name}`}
-                                    className={selectStyle + " mt-1"}
-                                    value={l.mode}
-                                    onChange={(e) =>
-                                      setLine(l.key, {
-                                        mode: e.target.value as any,
-                                        ...(e.target.value === "fixed"
-                                          ? { quantity: "1", multiplier: "1" }
-                                          : {}),
-                                      })
-                                    }
-                                  >
-                                    {modeOptions.map(([key, label]) => (
-                                      <option key={key} value={key}>
-                                        {label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {l.mode === "per_person" && (
-                                    <span className="text-xs text-muted-foreground">
-                                      × {document.people} invitados
-                                    </span>
-                                  )}
-                                </TableCell>
-                                <TableCell>
-                                  <NumberInput
-                                    label={`Cantidad de ${l.name}`}
-                                    value={l.quantity}
-                                    step="0.0001"
-                                    onChange={(v) =>
-                                      setLine(l.key, { quantity: v })
-                                    }
-                                    disabled={l.mode === "fixed"}
-                                  />
-                                </TableCell>
-                                <TableCell>
-                                  <NumberInput
-                                    label={`Factor de ${l.name}`}
-                                    value={l.multiplier}
-                                    step="0.0001"
-                                    onChange={(v) =>
-                                      setLine(l.key, { multiplier: v })
-                                    }
-                                    disabled={l.mode === "fixed"}
-                                  />
-                                  <Input
-                                    className="mt-1"
-                                    aria-label={`Unidad de ${l.name}`}
-                                    placeholder="jornadas, noches…"
-                                    value={l.unit}
-                                    onChange={(e) =>
-                                      setLine(l.key, { unit: e.target.value })
-                                    }
-                                  />
-                                </TableCell>
-                                <TableCell className="min-w-[130px]">
-                                  <NumberInput
-                                    label={`Costo de ${l.name}`}
-                                    value={l.unitCost ?? ""}
-                                    onChange={(v) =>
-                                      setLine(l.key, {
-                                        unitCost: v === "" ? null : v,
-                                      })
-                                    }
-                                  />
-                                  {l.unitCost === null && (
-                                    <span className="text-xs text-destructive">
-                                      A completar
-                                    </span>
-                                  )}
-                                </TableCell>
-                                <TableCell className="min-w-[180px]">
-                                  <select
-                                    aria-label={`Tratamiento IVA de ${l.name}`}
-                                    className={selectStyle}
-                                    value={l.taxTreatment}
-                                    onChange={(e) =>
-                                      setLine(l.key, {
-                                        taxTreatment: e.target.value as any,
-                                      })
-                                    }
-                                  >
-                                    {Object.entries(COSTING_TAX).map(
-                                      ([key, name]) => (
-                                        <option key={key} value={key}>
-                                          {name}
-                                        </option>
-                                      ),
-                                    )}
-                                  </select>
-                                  {l.taxTreatment === "recoverable" && (
-                                    <NumberInput
-                                      label={`IVA recuperable de ${l.name}`}
-                                      value={l.costVatPercent}
-                                      onChange={(v) =>
-                                        setLine(l.key, { costVatPercent: v })
-                                      }
-                                    />
-                                  )}
-                                </TableCell>
-                                <TableCell className="tabular-nums whitespace-nowrap">
-                                  {l.unitCost === null
-                                    ? "A completar"
-                                    : totals
-                                      ? money(
-                                          totals.lines.find(
-                                            (r) => r.key === l.key,
-                                          )!.costCents,
-                                        )
-                                      : "Revisar"}
-                                </TableCell>
-                                <TableCell>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label={`Quitar ${l.name}`}
-                                    onClick={() =>
-                                      update(
-                                        "lines",
-                                        document.lines.filter(
-                                          (r) => r.key !== l.key,
-                                        ),
-                                      )
-                                    }
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </Button>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </fieldset>
-                    </details>
-                  );
-                },
-              )}
+              <CostingWorksheet
+                document={document}
+                totals={totals}
+                disabled={!writable || writer.isPending}
+                setLine={setLine}
+                remove={(key) =>
+                  update(
+                    "lines",
+                    document.lines.filter((l) => l.key !== key),
+                  )
+                }
+                add={(categoryId) => {
+                  setAddCategory(categoryId);
+                  setAddItem("");
+                  setAddOpen(true);
+                }}
+              />
               {!document.lines.length && (
                 <p className="p-5 border rounded-lg text-muted-foreground">
                   Agregá ítems habituales o libres para comenzar.
@@ -1085,6 +852,7 @@ function CostingWorkspace() {
                 Los importes de este costeo se conservan aunque cambie el
                 catálogo.
               </p>
+              <CostingAttendancePreview document={document} totals={totals} />
               <Field label="Notas internas">
                 <Textarea
                   disabled={!writable || writer.isPending}
@@ -1094,136 +862,6 @@ function CostingWorkspace() {
                 />
               </Field>
             </div>
-            <aside className="space-y-4">
-              <fieldset
-                disabled={!writable || writer.isPending}
-                className="border rounded-lg p-4 space-y-3"
-              >
-                <h2 className="font-semibold">Precio de venta</h2>
-                <Field label="Criterio">
-                  <select
-                    aria-label="Criterio de precio"
-                    className={selectStyle}
-                    value={document.pricingMode}
-                    onChange={(e) => {
-                      update("pricingMode", e.target.value as any);
-                      update("target", "0");
-                    }}
-                  >
-                    <option value="profit">
-                      Ganancia fija por unidad de venta
-                    </option>
-                    <option value="markup">Recargo sobre costo (%)</option>
-                    <option value="margin">Margen sobre venta neta (%)</option>
-                  </select>
-                </Field>
-                <Field
-                  label={
-                    document.pricingMode === "profit"
-                      ? `Ganancia deseada por ${unitName} · ARS`
-                      : "Porcentaje deseado"
-                  }
-                >
-                  <NumberInput
-                    label="Objetivo de precio"
-                    value={document.target}
-                    onChange={(v) => update("target", v)}
-                  />
-                </Field>
-                <Field label="IVA de venta (%)">
-                  <NumberInput
-                    label="IVA de venta"
-                    value={document.saleVatPercent}
-                    onChange={(v) => update("saleVatPercent", v)}
-                  />
-                </Field>
-                <label className="flex gap-2 items-center text-sm">
-                  <input
-                    type="checkbox"
-                    checked={document.manualFinalPrice !== null}
-                    onChange={(e) =>
-                      update(
-                        "manualFinalPrice",
-                        e.target.checked
-                          ? ((totals?.suggestedPriceCents || 0) / 100).toFixed(
-                              2,
-                            )
-                          : null,
-                      )
-                    }
-                  />
-                  Elegir precio final manual
-                </label>
-                {document.manualFinalPrice !== null && (
-                  <Field label={`Precio final por ${unitName} · IVA incluido`}>
-                    <NumberInput
-                      label="Precio final manual"
-                      value={document.manualFinalPrice}
-                      onChange={(v) => update("manualFinalPrice", v)}
-                    />
-                  </Field>
-                )}
-              </fieldset>
-              <Card>
-                <CardContent className="p-4 space-y-3">
-                  <h2 className="font-semibold">Resultado al precio elegido</h2>
-                  {totals?.complete ? (
-                    <div className="space-y-2 text-sm" aria-live="polite">
-                      {[
-                        [
-                          `Precio por ${unitName}`,
-                          money(totals.finalPriceCents),
-                        ],
-                        ["Venta total con IVA", money(totals.grossSaleCents)],
-                        ["IVA de venta", money(totals.saleVatCents)],
-                        ["Venta neta", money(totals.netSaleCents)],
-                        ["Costo efectivo total", money(totals.costCents)],
-                        ["Ganancia estimada total", money(totals.profitCents)],
-                        [
-                          `Ganancia estimada por ${unitName}`,
-                          money(totals.profitPerUnitCents),
-                        ],
-                        [
-                          "Margen sobre venta neta",
-                          totals.marginPercent === null
-                            ? "Sin venta neta"
-                            : `${totals.marginPercent.toLocaleString("es-AR")}%`,
-                        ],
-                        [
-                          `Mínimo por ${unitName} para cubrir costos`,
-                          money(totals.minimumPriceCents),
-                        ],
-                      ].map(([name, value]) => (
-                        <div key={name} className="flex justify-between gap-2">
-                          <span>{name}</span>
-                          <strong className="tabular-nums whitespace-nowrap">
-                            {value}
-                          </strong>
-                        </div>
-                      ))}
-                      {totals.profitCents < 0 && (
-                        <p className="text-destructive" role="alert">
-                          El precio elegido no cubre los costos cargados.
-                        </p>
-                      )}
-                      {document.manualFinalPrice !== null &&
-                        totals.finalPriceCents < totals.suggestedPriceCents &&
-                        totals.profitCents >= 0 && (
-                          <p className="text-muted-foreground">
-                            El precio manual deja una ganancia menor que la
-                            buscada.
-                          </p>
-                        )}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Completá los costos para conocer el resultado. Los
-                      importes pendientes no se consideran costo cero.
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            </aside>
           </div>
         </>
       )}
