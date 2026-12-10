@@ -78,6 +78,7 @@ export function CostingWorksheet({
   setLine,
   remove,
   add,
+  canAdd,
 }: {
   document: CostingDocument;
   totals: CostingTotals | null;
@@ -85,6 +86,7 @@ export function CostingWorksheet({
   setLine: (key: string, patch: Partial<CostingLine>) => void;
   remove: (key: string) => void;
   add: (categoryId: string) => void;
+  canAdd: (categoryId: string) => boolean;
 }) {
   const ids = [...new Set(document.lines.map((l) => l.categoryId))];
   return (
@@ -317,6 +319,7 @@ export function CostingWorksheet({
                   size="sm"
                   className="h-auto min-h-9 max-w-full whitespace-normal text-primary dark:text-sky-300"
                   aria-label={"Agregar ítem en " + lines[0].categoryName}
+                  disabled={!canAdd(id)}
                   onClick={() => add(id)}
                 >
                   <Plus className="mr-1 h-4 w-4 shrink-0" />

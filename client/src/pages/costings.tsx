@@ -836,6 +836,12 @@ function CostingWorkspace() {
                     document.lines.filter((l) => l.key !== key),
                   )
                 }
+                canAdd={(categoryId) =>
+                  document.lines.length < 200 &&
+                  !!catalog.data?.categories.some(
+                    (c) => c.id === categoryId && c.active,
+                  )
+                }
                 add={(categoryId) => {
                   setAddCategory(categoryId);
                   setAddItem("");

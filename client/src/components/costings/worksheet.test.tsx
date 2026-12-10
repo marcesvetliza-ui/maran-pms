@@ -73,6 +73,7 @@ function Model({ disabled = false }: { disabled?: boolean }) {
             document.lines.filter((l) => l.key !== key),
           )
         }
+        canAdd={() => true}
         add={() => {}}
       />
       <CostingPriceSummary

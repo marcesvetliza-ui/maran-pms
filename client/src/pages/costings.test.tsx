@@ -44,6 +44,7 @@ const document = {
 };
 let responseLost = false;
 let catalogCategoryName = "Cocina";
+let catalogCategoryActive = true;
 const calls: { method: string; url: string; body: any }[] = [];
 const id = "c98c4e21-5c42-4f63-9fba-8136e813df07";
 const detail = () => ({
@@ -70,6 +71,7 @@ beforeEach(() => {
   calls.length = 0;
   responseLost = false;
   catalogCategoryName = "Cocina";
+  catalogCategoryActive = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: any, options: any = {}) => {
@@ -89,7 +91,12 @@ beforeEach(() => {
       } else if (String(url).includes("/catalog"))
         result = {
           categories: [
-            { id: "food", name: catalogCategoryName, active: true, version: 1 },
+            {
+              id: "food",
+              name: catalogCategoryName,
+              active: catalogCategoryActive,
+              version: 1,
+            },
           ],
           items: [],
         };
@@ -145,6 +152,22 @@ describe("Costeador: independent entry, permissions and safe writes", () => {
         .find((c) => c.method === "PUT")!
         .body.document.lines.map((l: any) => l.categoryName),
     ).toEqual(["Cocina", "Cocina"]);
+  });
+  it("conserva la categoría histórica editable pero no ofrece agregar ítems cuando fue desactivada", async () => {
+    catalogCategoryActive = false;
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Abrir" }));
+    await screen.findByDisplayValue("Cena de prueba");
+    expect(
+      screen.getByRole("button", { name: "Agregar ítem en Cocina" }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Costo de Menú"), {
+      target: { value: "110" },
+    });
+    expect(screen.getByTestId("costing-total")).toHaveTextContent("1.100,00");
+    expect(
+      screen.getByRole("button", { name: "Guardar nueva versión" }),
+    ).toBeEnabled();
   });
   it("does not load private costs without the dedicated view permission", () => {
     access.keys = [];
