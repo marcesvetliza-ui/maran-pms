@@ -1,6 +1,6 @@
 # Cierre mensual por áreas · Maran PMS
 
-Ruta: Gerencia & Revenue → Reportes Gerenciales → Cierre mensual (`/admin/reportes?tab=monthly-close`).
+Ruta: Administración → Reportes Gerenciales → Cierre mensual (`/admin/reportes?tab=monthly-close`).
 
 ## Qué significa aprobar
 
