@@ -1,0 +1,432 @@
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { db, withDatabaseTransaction } from "../db";
+import {
+  readKitchenPrinting,
+  kitchenPrintingKey,
+} from "@shared/kitchen-printing";
+import type {
+  PrintDestination,
+  PrintKind,
+  TicketSnapshot,
+  TicketLine,
+} from "@shared/restaurantPrinting";
+export const printLock = () =>
+  db.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext('restaurant-printing'),0)`,
+  );
+export const rows = async (q: any) => (await db.execute(q)).rows as any[];
+export async function printingEnabled() {
+  const [r] = await rows(
+    sql`SELECT value FROM system_settings WHERE key=${kitchenPrintingKey}`,
+  );
+  const [c] = await rows(
+    sql`SELECT enabled FROM kitchen_print_control WHERE id=true`,
+  );
+  return !!c?.enabled && readKitchenPrinting(r?.value).restaurant;
+}
+export async function orderSnapshot(orderId: string): Promise<TicketSnapshot> {
+  const [r] = await rows(
+    sql`SELECT o.*,COALESCE(t.table_number::text,o.order_label,'Sin mesa') AS mesa,COALESCE(a.name,oa.name,'Restaurant') AS sector FROM restaurant_orders o LEFT JOIN restaurant_tables t ON t.id=o.table_id LEFT JOIN restaurant_areas a ON a.id=t.area_id LEFT JOIN restaurant_areas oa ON oa.id=o.area_id WHERE o.id=${orderId}`,
+  );
+  if (!r)
+    throw Object.assign(Error("Comanda no encontrada"), { statusCode: 404 });
+  return {
+    number: r.order_number,
+    table: r.mesa,
+    area: r.sector,
+    waiter: r.waiter_name || "Sin mozo",
+    at: new Date().toISOString(),
+    lines: [],
+    total: r.total,
+  };
+}
+export async function itemSnapshots(
+  orderId: string,
+  ids?: string[],
+): Promise<TicketLine[]> {
+  const found = await rows(
+    sql`SELECT i.id,i.quantity,i.notes,i.course,i.paid,i.subtotal::text AS amount,m.name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.order_id=${orderId} AND i.status<>'cancelled' ${
+      ids
+        ? sql`AND i.id IN (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`,`,
+          )})`
+        : sql``
+    } ORDER BY i.created_at,i.id`,
+  );
+  return found.map((r) => ({ ...r, name: r.name }));
+}
+export async function enqueuePrint(
+  orderId: string,
+  eventKey: string,
+  kind: PrintKind,
+  snapshot: TicketSnapshot,
+  actor: string,
+  destinations: PrintDestination[],
+  copyOf?: string,
+) {
+  if (kind !== "test" && !(await printingEnabled())) return [];
+  const result = [];
+  for (const destination of destinations) {
+    const id = randomUUID();
+    const [job] = await rows(
+      sql`INSERT INTO kitchen_print_jobs(id,order_id,event_key,destination,kind,snapshot,item_ids,created_by,copy_of)VALUES(${id},${orderId},${eventKey},${destination},${kind},${JSON.stringify(snapshot)}::jsonb,${JSON.stringify(snapshot.lines.map((l) => l.id))}::jsonb,${actor},${copyOf || null}::uuid) ON CONFLICT(event_key,destination) DO NOTHING RETURNING id`,
+    );
+    if (job) result.push(job.id);
+  }
+  return result;
+}
+export async function confirmKitchen(orderId: string, actor: string) {
+  return withDatabaseTransaction(async () => {
+    const [order] = await rows(
+      sql`SELECT id,status FROM restaurant_orders WHERE id=${orderId} FOR UPDATE`,
+    );
+    await printLock();
+    if (!order)
+      throw Object.assign(Error("Orden no encontrada"), { statusCode: 404 });
+    if (["closed", "cancelled"].includes(order.status))
+      throw Object.assign(Error("La comanda está cerrada o anulada"), {
+        statusCode: 409,
+      });
+    const pending = await rows(
+      sql`SELECT id FROM order_items WHERE order_id=${orderId} AND sent_at IS NULL AND status='pending' ORDER BY id FOR UPDATE`,
+    );
+    if (!pending.length) return { count: 0, jobs: [] };
+    const enabled = await printingEnabled();
+    const snapshot = await orderSnapshot(orderId);
+    delete snapshot.total;
+    const items = await itemSnapshots(
+      orderId,
+      pending.map((i) => i.id),
+    );
+    snapshot.lines = items
+      .filter((i: any) => !i.is_beverage)
+      .map(({ amount, ...i }) => i);
+    const previous = await rows(
+      sql`SELECT id FROM kitchen_print_jobs WHERE order_id=${orderId} AND kind IN('order','addition') LIMIT 1`,
+    );
+    const [epoch] = await rows(
+      sql`SELECT enabled_at FROM kitchen_print_control WHERE id=true`,
+    );
+    const currentIds = new Set(
+      (
+        await rows(
+          sql`SELECT id FROM order_items WHERE order_id=${orderId} AND (created_at AT TIME ZONE 'UTC')>=${epoch?.enabled_at || new Date()}::timestamptz`,
+        )
+      ).map((r) => r.id),
+    );
+    snapshot.lines = snapshot.lines.filter((l) => currentIds.has(l.id));
+    const jobs =
+      enabled && snapshot.lines.length
+        ? await enqueuePrint(
+            orderId,
+            "confirm:" + randomUUID(),
+            previous.length ? "addition" : "order",
+            snapshot,
+            actor,
+            ["cold", "hot"],
+          )
+        : [];
+    await db.execute(
+      sql`UPDATE order_items SET sent_at=now(),status='preparing' WHERE id IN(${sql.join(
+        pending.map((i) => sql`${i.id}`),
+        sql`,`,
+      )})`,
+    );
+    return { count: pending.length, jobs };
+  });
+}
+/** Capture before deletion; cancel only work that has never been claimed. */
+export async function cancelPrintedItems(
+  orderId: string,
+  itemIds: string[] | null,
+  reason: string,
+  actor: string,
+) {
+  await printLock();
+  const previous = await rows(
+    sql`SELECT * FROM kitchen_print_jobs WHERE order_id=${orderId} AND kind IN('order','addition','change') ${
+      itemIds
+        ? sql`AND item_ids ?| ARRAY[${sql.join(
+            itemIds.map((id) => sql`${id}`),
+            sql`,`,
+          )}]`
+        : sql``
+    } ORDER BY sequence FOR UPDATE`,
+  );
+  if (!previous.length) return;
+  const snapshot = await orderSnapshot(orderId);
+  delete snapshot.total;
+  snapshot.reason = reason;
+  const current = new Map(
+    (await itemSnapshots(orderId, itemIds || undefined)).map((l) => [l.id, l]),
+  );
+  const byId = new Map<string, TicketLine>();
+  const destinations = new Set<PrintDestination>();
+  for (const job of previous) {
+    const relevant = (job.snapshot as TicketSnapshot).lines.filter(
+      (l) => !itemIds || itemIds.includes(l.id),
+    );
+    if (!relevant.length) continue;
+    if (
+      ["queued", "claimed"].includes(job.status) &&
+      !job.snapshot.preparationSent
+    ) {
+      const keep = (job.snapshot as TicketSnapshot).lines.filter(
+        (l) => itemIds && !itemIds.includes(l.id),
+      );
+      await db.execute(
+        sql`UPDATE kitchen_print_jobs SET status='cancelled',detail='Anulado antes del envío',finished_at=clock_timestamp() WHERE id=${job.id}`,
+      );
+      if (keep.length)
+        await enqueuePrint(
+          orderId,
+          "replace:" + job.id + ":" + randomUUID(),
+          job.kind,
+          { ...job.snapshot, lines: keep },
+          actor,
+          [job.destination],
+        );
+    } else if (!["cancelled"].includes(job.status)) {
+      if (["queued", "claimed"].includes(job.status))
+        await db.execute(
+          sql`UPDATE kitchen_print_jobs SET status='cancelled',finished_at=clock_timestamp(),detail='Reasignación anulada' WHERE id=${job.id}::uuid`,
+        );
+      destinations.add(job.destination);
+      for (const line of relevant) {
+        const actual = current.get(line.id);
+        byId.set(
+          line.id,
+          actual ? { ...line, quantity: actual.quantity } : line,
+        );
+      }
+    }
+  }
+  snapshot.lines = [...byId.values()];
+  snapshot.reference = [
+    ...new Set(
+      previous
+        .filter(
+          (j) =>
+            !["queued", "claimed", "cancelled"].includes(j.status) ||
+            j.snapshot.preparationSent,
+        )
+        .map(
+          (j) =>
+            `Preparación original: ${j.snapshot.number}, mesa ${j.snapshot.table}`,
+        ),
+    ),
+  ].join(" / ");
+  if (snapshot.lines.length && destinations.size)
+    await enqueuePrint(
+      orderId,
+      "cancel:" + randomUUID(),
+      "cancel",
+      snapshot,
+      actor,
+      [...destinations],
+    );
+}
+export async function queueBarDocument(
+  orderId: string,
+  eventKey: string,
+  kind: "bill" | "payment",
+  actor: string,
+  reference?: string,
+) {
+  await printLock();
+  if (!(await printingEnabled())) return [];
+  const snapshot = await orderSnapshot(orderId);
+  snapshot.lines = (await itemSnapshots(orderId)).filter(
+    (line: any) => !line.paid,
+  );
+  snapshot.reference = reference;
+  return enqueuePrint(orderId, eventKey, kind, snapshot, actor, ["bar"]);
+}
+export async function queuePaymentReceipt(
+  orderId: string,
+  payment: {
+    id: string;
+    amount: string;
+    sourceLabel: string | null;
+    paymentMethod: string;
+  },
+  actor: string,
+) {
+  await printLock();
+  if (!(await printingEnabled())) return;
+  const snapshot = await orderSnapshot(orderId);
+  snapshot.lines = [];
+  snapshot.total = payment.amount;
+  snapshot.reference =
+    "Pago registrado: " +
+    payment.sourceLabel +
+    " / Medio: " +
+    payment.paymentMethod;
+  await enqueuePrint(
+    orderId,
+    "payment:" + payment.id,
+    "payment",
+    snapshot,
+    actor,
+    ["bar"],
+  );
+}
+export async function notifyPrintedChange(
+  orderId: string,
+  itemId: string,
+  actor: string,
+) {
+  await printLock();
+  if (!(await printingEnabled())) return;
+  const previous = await rows(
+    sql`SELECT * FROM kitchen_print_jobs WHERE order_id=${orderId} AND item_ids ? ${itemId} AND kind IN('order','addition','change') AND status<>'cancelled' FOR UPDATE`,
+  );
+  if (!previous.length) return;
+  const snapshot = await orderSnapshot(orderId);
+  delete snapshot.total;
+  snapshot.lines = (await itemSnapshots(orderId, [itemId])).map(
+    ({ amount, ...line }) => line,
+  );
+  snapshot.reason = "Actualización del paso de servicio";
+  snapshot.preparationSent = true;
+  const attempted = new Set<PrintDestination>();
+  for (const job of previous) {
+    if (["queued", "claimed"].includes(job.status)) {
+      await db.execute(
+        sql`UPDATE kitchen_print_jobs SET status='cancelled',detail='Reemplazado por una corrección antes del envío',finished_at=clock_timestamp() WHERE id=${job.id}::uuid`,
+      );
+      await enqueuePrint(
+        orderId,
+        "replace:" + job.id + ":" + randomUUID(),
+        job.kind,
+        {
+          ...job.snapshot,
+          lines: job.snapshot.lines.map((l: TicketLine) =>
+            l.id === itemId ? snapshot.lines[0] : l,
+          ),
+        },
+        actor,
+        [job.destination],
+      );
+    } else attempted.add(job.destination);
+  }
+  if (attempted.size)
+    await enqueuePrint(
+      orderId,
+      "change:" + randomUUID(),
+      "change",
+      snapshot,
+      actor,
+      [...attempted],
+    );
+}
+/** A move changes service location, never the number of dishes to prepare.
+ * Claimed-but-not-started work can still be revoked under the dispatch lock. */
+export async function notifyPrintedTransfer(
+  sourceId: string,
+  targetId: string,
+  items: Array<{ id: string; sourceItemId?: string; quantity: number }>,
+  actor: string,
+) {
+  await printLock();
+  if (!(await printingEnabled()) || !items.length) return;
+  const sourceIds = items.map((i) => i.sourceItemId || i.id);
+  const history = await rows(
+    sql`SELECT * FROM kitchen_print_jobs WHERE order_id=${sourceId} AND kind IN('order','addition','change') AND status<>'cancelled' AND item_ids ?| ARRAY[${sql.join(
+      sourceIds.map((id) => sql`${id}`),
+      sql`,`,
+    )}] ORDER BY sequence DESC FOR UPDATE`,
+  );
+  const target = await orderSnapshot(targetId);
+  delete target.total;
+  const targetLines = new Map(
+    (
+      await itemSnapshots(
+        targetId,
+        items.map((i) => i.id),
+      )
+    ).map((i) => [i.id, i]),
+  );
+  const selected = new Set<string>();
+  const plans = new Map<
+    string,
+    {
+      destination: PrintDestination;
+      attempted: boolean;
+      lines: TicketLine[];
+      reference: string;
+    }
+  >();
+  const touched = new Map<string, Map<string, number>>();
+  for (const job of history) {
+    for (const item of items) {
+      const original = item.sourceItemId || item.id,
+        key = job.destination + ":" + original;
+      if (selected.has(key) || !job.item_ids.includes(original)) continue;
+      selected.add(key);
+      const line = targetLines.get(item.id);
+      if (!line) continue;
+      const attempted =
+        !!job.snapshot.preparationSent ||
+        !["queued", "claimed"].includes(job.status);
+      const planKey = job.destination + ":" + attempted;
+      if (!plans.has(planKey))
+        plans.set(planKey, {
+          destination: job.destination,
+          attempted,
+          lines: [],
+          reference: `Origen: comanda ${job.snapshot.number}, mesa ${job.snapshot.table}. ${attempted ? "YA ENVIADO: NO DUPLICAR PREPARACION." : ""}`,
+        });
+      const { amount, ...ticketLine } = line;
+      plans
+        .get(planKey)!
+        .lines.push({ ...ticketLine, quantity: item.quantity });
+      if (["queued", "claimed"].includes(job.status)) {
+        if (!touched.has(job.id)) touched.set(job.id, new Map());
+        touched.get(job.id)!.set(original, item.quantity);
+      }
+    }
+  }
+  for (const [jobId, quantities] of touched) {
+    const job = history.find((j) => j.id === jobId)!;
+    await db.execute(
+      sql`UPDATE kitchen_print_jobs SET status='cancelled',finished_at=clock_timestamp(),detail='Reubicado antes del envío' WHERE id=${jobId}::uuid`,
+    );
+    const keep = job.snapshot.lines
+      .map((l: TicketLine) => ({
+        ...l,
+        quantity: l.quantity - (quantities.get(l.id) || 0),
+      }))
+      .filter((l: TicketLine) => l.quantity > 0);
+    if (keep.length)
+      await enqueuePrint(
+        sourceId,
+        "move-remaining:" + jobId + ":" + randomUUID(),
+        job.kind,
+        { ...job.snapshot, lines: keep },
+        actor,
+        [job.destination],
+      );
+  }
+  for (const plan of plans.values()) {
+    const snapshot = {
+      ...target,
+      lines: plan.lines,
+      reason: plan.attempted
+        ? "Cambio de mesa / sector. No volver a preparar."
+        : undefined,
+      reference: plan.reference,
+      preparationSent: plan.attempted,
+    };
+    await enqueuePrint(
+      targetId,
+      "move:" + randomUUID(),
+      plan.attempted ? "change" : "order",
+      snapshot,
+      actor,
+      [plan.destination],
+    );
+  }
+}

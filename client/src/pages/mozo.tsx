@@ -1,3 +1,4 @@
+import { RestaurantPrintMonitor } from '@/components/restaurant-print-monitor';
 import { useState, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { fmtMoney } from "@/lib/utils";
@@ -47,6 +48,7 @@ function ElapsedBadge({ since, className = "" }: { since: string | null; classNa
 }
 
 export default function MozoPage() {
+  const [showPrinting,setShowPrinting]=useState(false);
   const { user, logout } = useAuth();
   const { toast } = useToast();
 
@@ -284,6 +286,7 @@ export default function MozoPage() {
           </button>
         </div>
       </header>
+      <details className="m-3 rounded border bg-background p-3" onToggle={event=>setShowPrinting(event.currentTarget.open)}><summary className="cursor-pointer text-sm font-medium">Estado de las impresoras</summary>{showPrinting&&<RestaurantPrintMonitor orderId={selectedOrderId||undefined}/>}</details>
 
       {/* ── Tables View ─────────────────────────────────────────────────── */}
       {view === "tables" && (

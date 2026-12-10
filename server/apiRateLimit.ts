@@ -35,6 +35,7 @@ function limited(scope: string): RateLimitExceededEventHandler {
 export function createApiLimiter(max = 500, sessionMax = 60, readMax = 180) {
   const router = Router();
   const isPublic = (req: Request) => req.originalUrl.split('?')[0].startsWith('/api/public/');
+  const isPrintDevice = (req:Request) => req.originalUrl.split('?')[0].startsWith('/api/kitchen-printing/agent/');
   const isStaffRead = (req: Request) => !!req.isAuthenticated?.() && ['GET', 'HEAD'].includes(req.method);
   // Business activity must not prevent identity/permission checks or logout.
   // Each control operation retains its own per-user/IP quota.
@@ -59,7 +60,7 @@ export function createApiLimiter(max = 500, sessionMax = 60, readMax = 180) {
     windowMs:15*60*1000,max,standardHeaders:true,legacyHeaders:false,
     message:{error:'Demasiadas solicitudes, intente en unos minutos'},
     keyGenerator:identityKey,
-    skip:req=>sessionAction(req) !== null || isPublic(req) || isStaffRead(req),
+    skip:req=>sessionAction(req) !== null || isPublic(req) || isStaffRead(req) || isPrintDevice(req),
     handler:limited('business'),
   }));
   return router;
