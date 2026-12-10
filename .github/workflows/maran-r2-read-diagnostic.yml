@@ -1,0 +1,43 @@
+name: Maran - contrastar lectura R2 sin cargas
+
+on:
+  push:
+    branches: [test/maran-offsite-live-check-20261209]
+    paths:
+      - 'script/maran-r2-read-diagnostic.mjs'
+      - 'script/maran-r2-read-diagnostic.test.mjs'
+      - '.github/workflows/maran-r2-read-diagnostic.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  readonly-r2:
+    runs-on: ubuntu-latest
+    environment: maran-backups
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Preparar sólo el parser XML de la comprobación
+        run: |
+          npm install --prefix "$RUNNER_TEMP/maran-r2-read" --ignore-scripts --no-audit --no-fund --package-lock=false saxes@5.0.1
+          ln -s "$RUNNER_TEMP/maran-r2-read/node_modules" node_modules
+      - name: Verificar consulta de lectura y salida sanitizada
+        run: node --test script/maran-r2-read-diagnostic.test.mjs
+      - name: Contrastar credenciales existentes de GitHub con la consulta de metadatos
+        env:
+          MARAN_R2_DIAG_MODE: read-only
+          MARAN_R2_ACCESS_KEY_ID: ${{ secrets.MARAN_R2_ACCESS_KEY_ID }}
+          MARAN_R2_SECRET_ACCESS_KEY: ${{ secrets.MARAN_R2_SECRET_ACCESS_KEY }}
+        run: node script/maran-r2-read-diagnostic.mjs
+      - name: Conservar sólo el informe sanitizado
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: maran-r2-read-diagnostic
+          path: maran-r2-read-diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 7
