@@ -1,4 +1,3 @@
-import { COMMERCIAL, COMMERCIAL_ROOT } from "@shared/commercialFollowup";
 import { EQUIPMENT_MANAGE } from '@shared/maintenanceEquipment';
 import { dashboardCardAllowed } from "@shared/personalDashboard";
 import { NEWS } from "@shared/internalNews";
@@ -14,7 +13,6 @@ const modules: Array<{
   fine?: boolean;
 }> = [
   { view: NEWS.view, prefixes: ["/api/internal-news"], fine: true },
-  { view: COMMERCIAL.view, prefixes: [COMMERCIAL_ROOT], fine: true },
   { view: "sidebar:/rrhh", prefixes: ["/api/hr"], fine: true },
   {
     view: "sidebar:/revenue-management",
@@ -108,7 +106,6 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
     )
   )
     return next();
-  if (under(pathname, COMMERCIAL_ROOT) && Object.values(COMMERCIAL).some(key => hasPermission(role, key))) return next();
   if (under(pathname, "/api/auth")) return next();
   if (read && under(pathname, "/api/manuals")) return next();
   if (req.method === 'POST' && /^\/api\/maintenance\/work-orders\/?$/.test(pathname)

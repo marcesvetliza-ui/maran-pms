@@ -4,7 +4,7 @@ Fuente verificada: versión de Xenia `318ffdf643573d51404456d5c4261478acfeca41`.
 
 - Novedades internas, pizarras por área, accesos desde cada sector, reserva/check-in y tablero personal con tarjetas autorizadas.
 - Equipos e instalaciones dentro de Mantenimiento: fichas, ubicación, estado, vínculo a órdenes e historial atribuido. Se conservan los bloqueos por habitación/piso que ya tiene Maran.
-- Seguimiento comercial desde el botón de Presupuestos. Cada presupuesto, huésped y reserva puede abrir una consulta vinculada. La agenda está en `/presupuestos/seguimiento`; el registro limitado está en `/presupuestos/seguimiento/nuevo`. Sus permisos se administran en la sección Presupuestos. No se agrega una entrada comercial independiente en el menú de Hospitalidad.
+- Seguimiento comercial: retirado el 10/12/2026 por pedido del usuario. Se conservan los registros históricos; ver `commercial-followup.md`.
 
 Las tablas nuevas se crean de forma aditiva en la migración normal y en la preparación de arranque. No se importan registros, oportunidades, fichas ni preferencias del piloto. Las novedades conservan las notas/alertas de Maran como fuente original y sus restricciones por área. Los contactos comerciales son registros manuales y no disparan correos ni WhatsApp. Los historiales no modifican Caja ni saldos.
 

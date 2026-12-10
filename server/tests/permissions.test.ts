@@ -127,8 +127,8 @@ describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
     expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(["admin","manager","comercial"]);
     expect(RESOURCE_KEY_LABELS[key]).toEqual({label:"Gestionar presentes de Hospitalidad",section:"Hospitalidad"});
   });
-  it("tiene los 60 accesos iniciales, incluido el Costeador independiente", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(61);
+  it("conserva los accesos iniciales y el Costeador sin seguimiento comercial", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(58);
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);
@@ -347,6 +347,23 @@ describe("Conciliación y cierre mensual — permisos de Maran", () => {
     for (const key of ["api:bank-reconciliation:manage", "api:reports:monthly-close"]) {
       expect(API_RESOURCE_PERMISSIONS[key]).toEqual(["admin", "manager", "resp_administracion"]);
       expect(RESOURCE_KEY_LABELS[key].label).toBeTruthy();
+    }
+  });
+});
+
+
+describe("seguimiento comercial retirado", () => {
+  const keys = ["sidebar:/presupuestos/seguimiento", "sidebar:/presupuestos/seguimiento/nuevo", "sidebar:/hospitality/commercial", "sidebar:/hospitality/commercial/new", "api:commercial:followup:manage", "api:hospitality:commercial:manage"];
+  it.each(["admin", "comercial", "custom_ventas"])("ignora concesiones anteriores para %s sin quitar otros accesos", role => {
+    setRolePermissionsCacheForTests([...keys.map(resourceKey => ({role:role as any,resourceKey})),{role:role as any,resourceKey:"sidebar:/presupuestos"}]);
+    for (const key of keys) expect(hasPermission(role,key)).toBe(false);
+    expect(permissionsForRole(role)).toEqual(["sidebar:/presupuestos"]);
+  });
+  it("no publica ni vuelve a conceder permisos retirados", async () => {
+    for (const key of keys) {
+      expect(INITIAL_ROLE_PERMISSIONS[key]).toBeUndefined();
+      expect(RESOURCE_KEY_LABELS[key]).toBeUndefined();
+      await expect(grantPermission("admin",key)).rejects.toThrow("desactivado");
     }
   });
 });
