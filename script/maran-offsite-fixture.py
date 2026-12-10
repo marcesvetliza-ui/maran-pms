@@ -49,6 +49,12 @@ try:
         VALUES (1,12345.67,'{"ficticio":true,"valores":[1,null,"ñ"]}',E'Comilla '' y salto\\nLínea'),(2,0,'{}',NULL);
       INSERT INTO hr_private.documents(contents,instant) VALUES (decode('00ff1020','hex'),'2026-12-09 12:00:00-03'),(NULL,NULL);
       INSERT INTO payment_funding.entries(reservation_id,amount) VALUES (1,10.25),(2,0);
+      -- A small TOC followed by several MiB of poorly compressible invented
+      -- data reproduces pg_restore --list closing its input before EOF.
+      CREATE TABLE public.archive_stream_fixture AS
+        SELECT i AS id, string_agg(md5(i::text || ':' || j::text),'') AS payload
+        FROM generate_series(1,2048) AS i CROSS JOIN generate_series(1,100) AS j
+        GROUP BY i;
     """
     run(CLIENT / 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', 'offsite_fixture_source', '-c', sql)
     child_env = dict(env, MARAN_OFFSITE_SYNTHETIC_FIXTURE='owned-socket-only', MARAN_OFFSITE_FIXTURE_ROOT=str(root),

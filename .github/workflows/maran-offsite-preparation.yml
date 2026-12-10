@@ -23,8 +23,35 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
       - name: Preparar laboratorio desechable
         run: docker build -f Dockerfile.maran-backup-test --tag maran-offsite-lab:test .
+      - name: Reproducir el cierre temprano del validador anterior con datos ficticios
+        run: |
+          python3 - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          source=subprocess.run(['git','show','30558780e10c447445a28089a689e3eb7784a12a:server/maran-offsite/runner.mjs'],capture_output=True,text=True,check=True).stdout
+          needle="} catch (error) { report.state = 'failed'; report.error = safeError(error); }"
+          assert source.count(needle)==1
+          source=source.replace(needle,"} catch (error) { if (error?.code === 'EPIPE') console.log('SYNTHETIC_EPIPE_CONFIRMED'); report.state = 'failed'; report.error = safeError(error); }")
+          target=Path(os.environ['RUNNER_TEMP'])/'maran-baseline-runner.mjs'
+          target.write_text(source);target.chmod(0o644)
+          PY
+          set +e
+          docker run --rm --network none --pids-limit 128 --memory 768m --cpus 1 \
+            --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=1g \
+            --mount "type=bind,src=$RUNNER_TEMP/maran-baseline-runner.mjs,dst=/fixture/server/maran-offsite/runner.mjs,readonly" \
+            maran-offsite-lab:test > "$RUNNER_TEMP/maran-baseline-fixture.log" 2>&1
+          maran_baseline_exit=$?
+          set -e
+          MARAN_BASELINE_EXIT="$maran_baseline_exit" node --input-type=module -e '
+          import { readFileSync } from "node:fs";
+          const log=readFileSync(process.env.RUNNER_TEMP+"/maran-baseline-fixture.log","utf8");
+          if(process.env.MARAN_BASELINE_EXIT==="0" || !log.includes("SYNTHETIC_EPIPE_CONFIRMED")) throw Error("Expected synthetic early-pipe failure was not reproduced");
+          console.log(JSON.stringify({kind:"maran-large-archive-regression",originalFailureReproduced:true,nativeError:"EPIPE",productionAccess:false}));
+          '
       - name: Crear, cifrar, verificar y restaurar datos ficticios
         run: >-
           docker run --rm --network none --pids-limit 128 --memory 768m --cpus 1
