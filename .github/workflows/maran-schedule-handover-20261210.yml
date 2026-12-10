@@ -1,0 +1,46 @@
+# Inactive until the reviewed release is healthy and its exact SHA is filled.
+name: Maran - retirar adjunto antiguo tras comprobar el respaldo externo
+on:
+  push:
+    branches: [test/maran-offsite-live-check-20261209]
+    paths: ['script/maran-schedule-handover-authorized-20261210.txt']
+permissions:
+  contents: read
+concurrency:
+  group: maran-schedule-handover-20261210
+  cancel-in-progress: false
+jobs:
+  handover:
+    if: github.run_attempt == 1 && github.ref == 'refs/heads/test/maran-offsite-live-check-20261209'
+    runs-on: ubuntu-latest
+    environment: maran-backups
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exigir la nueva autorizacion y rechazar reejecuciones
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git diff --name-status HEAD^ HEAD -- script/maran-schedule-handover-authorized-20261210.txt)" = $'A\tscript/maran-schedule-handover-authorized-20261210.txt'
+          test "$(cat script/maran-schedule-handover-authorized-20261210.txt)" = maran-scheduled-handover-20261210
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Probar el cambio con transporte inventado antes de cargar la clave
+        run: node --test script/maran-schedule-handover-20261210.test.mjs
+      - name: Comprobar capacidad y apagar solamente el adjunto antiguo
+        env:
+          MARAN_HANDOVER_AUTHORIZATION: maran-scheduled-handover-20261210
+          MARAN_HANDOVER_EXPECTED_REVISION: 7ca679dc2c84a4bc10c42cde0041d41ad3f3e152
+          SMOKE_TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+        run: node script/maran-schedule-handover-20261210.mjs
+      - name: Conservar solamente metadatos
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: maran-schedule-handover-20261210
+          path: maran-schedule-handover-result.json
+          if-no-files-found: ignore
+          retention-days: 7
