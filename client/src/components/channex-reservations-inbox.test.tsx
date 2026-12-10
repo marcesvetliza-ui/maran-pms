@@ -190,3 +190,12 @@ it("does not turn a failed detail lookup into a claim that the channel sent no g
     within(dialog).queryByText(/El canal no incluyó observaciones/),
   ).not.toBeInTheDocument();
 });
+it('shows source PNR and payment and refreshes assigned-room beds by remote identity while preserving reception guest data',async()=>{
+ const stored={version:1,bookerName:'Ana Perez',guestNames:['Recepción conservada'],guestSource:'room',guestStatus:'preserved_local',bedRequest:null,importedBedNotes:null};
+ const b={...booking,channel:'Despegar',status:'applied',review_code:null,reservations:[{...booking.reservations[0],remoteRoomId:'remote-1',guestName:'Huésped confirmado',otaRoomDetails:stored}]};
+ const channelInfo={reference:'OTA-EXAMPLE-123',pnr:'SYNTHETIC-PNR',paymentCollect:'ota',paymentType:'credit_card'};
+ const request={occupancy:{adults:2,children:0,infants:0,total:2},rooms:[{key:'remote-other',category:null,occupancy:null,details:{...stored,bedRequest:{text:'Tipo de cama: Matrimonial ajena',scope:'room'}}},{key:'remote-1',category:null,occupancy:null,details:{...stored,guestNames:['Original del canal'],guestStatus:'imported',bedRequest:{text:'Camaje: 2 camas individuales',scope:'room'}}}]};
+ vi.mocked(apiRequest).mockImplementation(async(_method,url)=>new Response(JSON.stringify(String(url).includes('/booking-detail/')?{notes:null,notesStatus:'none',settlements:[],request,channelInfo}:{counts:{attention:0,new:1,modified:0,cancelled:0,all:1},bookings:[b],page:1,pageSize:25}),{headers:{'Content-Type':'application/json'}}));
+ mount(false);await screen.findByText('Ana Perez');await userEvent.click(screen.getByRole('button',{name:/Ver detalle de Ana Perez/}));const dialog=await screen.findByRole('dialog');
+ expect(await within(dialog).findByText('SYNTHETIC-PNR')).toBeInTheDocument();expect(within(dialog).getByText('Tarjeta de crédito')).toBeInTheDocument();expect(within(dialog).getByText('Camaje: 2 camas individuales')).toBeInTheDocument();expect(within(dialog).getByText(/Recepción conservada/)).toBeInTheDocument();expect(within(dialog).getByText(/Se conservaron los datos locales/)).toBeInTheDocument();expect(within(dialog).queryByText(/Matrimonial ajena/)).not.toBeInTheDocument();expect(vi.mocked(apiRequest).mock.calls.every(([method])=>method==='GET')).toBe(true);
+});
