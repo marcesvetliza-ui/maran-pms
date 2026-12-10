@@ -1,3 +1,7 @@
+import { NEWS, NEWS_DEFAULTS, NEWS_CATALOG } from "@shared/internalNews";
+import { HANDOVER_PERMISSION } from "@shared/receptionHandover";
+import { COMMERCIAL } from "@shared/commercialFollowup";
+import { EQUIPMENT_MANAGE } from "@shared/maintenanceEquipment";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { HR_ACCESS } from "@shared/hr";
 import { MAINTENANCE_REQUEST_CREATE } from '@shared/maintenanceRequests';
@@ -31,6 +35,10 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
  * agrega o se saca) — el resto reproduce el comportamiento actual tal cual.
  */
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
+  [COMMERCIAL.view]: ["admin", "manager", "comercial", "resp_administracion"],
+  [COMMERCIAL.create]: ["admin", "manager", "comercial", "resp_administracion"],
+  [COMMERCIAL.manage]: ["admin", "manager", "comercial", "resp_administracion"],
   [HOSPITALITY_GIFTS_PERMISSION]: ["admin", "manager", "comercial"],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
   "sidebar:/": [
@@ -199,6 +207,9 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  ...Object.fromEntries(Object.entries(NEWS_DEFAULTS).filter(([key]) => key !== NEWS.view)),
+  [HANDOVER_PERMISSION]: ["admin", "manager", "jefe_recepcion", "reception", "comercial", "responsable_area"],
+  [EQUIPMENT_MANAGE]: ["admin", "manager", "ama_de_llaves", "responsable_area", "jefe_recepcion", "maintenance"],
   [MAINTENANCE_REQUEST_CREATE]: [...Object.keys(SYSTEM_ROLE_LABELS) as SystemUserRole[], HR_MANAGER_ROLE as SystemUserRole],
   [HR_ACCESS.edit]: ["admin"],
   [HR_ACCESS.approve]: ["admin"],
@@ -369,6 +380,12 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  ...NEWS_CATALOG,
+  [HANDOVER_PERMISSION]: {label: "Consultar pases anteriores de Recepción", section: "Hospitalidad"},
+  [EQUIPMENT_MANAGE]: {label: "Gestionar equipos e instalaciones", section: "Mantenimiento"},
+  [COMMERCIAL.view]: {label: "Consultar agenda e historial comercial", section: "Presupuestos"},
+  [COMMERCIAL.create]: {label: "Registrar consultas e intereses comerciales", section: "Presupuestos"},
+  [COMMERCIAL.manage]: {label: "Gestionar seguimiento, contactos y resultados comerciales", section: "Presupuestos"},
   [HOSPITALITY_GIFTS_PERMISSION]: { label: "Gestionar presentes de Hospitalidad", section: "Hospitalidad" },
   [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
   [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},

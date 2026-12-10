@@ -1,4 +1,5 @@
 import { printSpaComanda } from "@/lib/spa-comanda";
+import { AreaNewsAccess } from "@/components/area-news-access";
 import { InclusionTemplateEditor } from "@/components/inclusion-rules-editor";
 import { IncludedServicesButton } from "@/components/included-services";
 import { useSpaPlanningMove } from "@/components/spa/use-spa-planning-move";
@@ -1835,6 +1836,7 @@ export default function SpaPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <AreaNewsAccess area="spa" />
           <IncludedServicesButton area="spa"/>
           <InventoryPendingConsumptions area="spa" readOnly compact label="Consumos pendientes de stock"/>
         <div className="flex flex-wrap items-center gap-1 bg-muted rounded-lg p-1">

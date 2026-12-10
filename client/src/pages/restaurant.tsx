@@ -1,3 +1,4 @@
+import { AreaNewsAccess } from "@/components/area-news-access";
 import {RestaurantLegacyEventPreload} from '@/components/restaurant-legacy-event-preload';
 import {restaurantEventTableAction} from '@shared/restaurant-event-legacy';
 import { isSelectableGuest } from "@shared/guest-selection";
@@ -2616,6 +2617,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
           <p className="text-muted-foreground">Gestiona mesas, pedidos y menu</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <AreaNewsAccess area="restaurant" />
           <IncludedServicesButton area="restaurant"/>
           <InventoryPendingConsumptions area="restaurant" readOnly compact label="Consumos pendientes de stock"/>
           <Link href="/mozo">

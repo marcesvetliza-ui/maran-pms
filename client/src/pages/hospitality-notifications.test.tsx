@@ -5,7 +5,7 @@ import {queryClient} from '@/lib/queryClient';
 import HospitalityPage from './hospitality';
 const route=vi.hoisted(()=>({search:''}));
 vi.mock('wouter',async original=>({...await original<typeof import('wouter')>(),useSearch:()=>route.search}));
-vi.mock('@/App',()=>({useAuth:()=>({hasPermission:()=>false,user:{username:'Synthetic Operator'}})}));
+vi.mock('@/App',()=>({useAuth:()=>({hasPermission:(key:string)=>key==="sidebar:/hospitality",user:{username:'Synthetic Operator'}})}));
 vi.mock('@/hooks/use-toast',()=>({useToast:()=>({toast:vi.fn()})}));
 beforeEach(()=>{
  queryClient.clear();

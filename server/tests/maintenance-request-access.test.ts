@@ -7,7 +7,7 @@ const {keys,storage,db}=vi.hoisted(()=>({
 }));
 vi.mock('../permissions',()=>({hasPermission:(_role:string,key:string)=>keys.has(key)}));
 vi.mock('../db-storage',()=>({storage}));
-vi.mock('../db',()=>({db,pool:{}}));
+vi.mock('../db',()=>({withDatabaseTransaction:async(action:any)=>action(),db,pool:{}}));
 vi.mock('../maintenance/roomPreventiveRoutes',()=>({registerRoomPreventiveRoutes:()=>{}}));
 vi.mock('../auth',()=>({
   requireAuth:(req:any,res:any,next:any)=>req.user?next():res.status(401).json({message:'No autenticado'}),

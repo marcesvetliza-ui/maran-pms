@@ -1,3 +1,7 @@
+import type { ReactNode } from "react";
+import { DASHBOARD_CARDS, type DashboardCardId } from "@shared/personalDashboard";
+import { DashboardEditor, ServiceDashboardCard, usePersonalDashboard, useDashboardCardQuery } from "@/components/personal-dashboard";
+import { DashboardNewsCard } from "@/components/area-news-access";
 import { useAuth } from "@/App";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -223,6 +227,7 @@ type InHouseEntry = {
 
 export default function Dashboard() {
   const { hasPermission } = useAuth();
+  const personal = usePersonalDashboard();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [inHouseOpen, setInHouseOpen] = useLocalState(false);
@@ -235,26 +240,11 @@ export default function Dashboard() {
     getArgentinaToday()
   );
 
-  const { data: stats, isLoading: statsLoading } = useQuery<DashboardStats>({
-    queryKey: ["/api/dashboard/stats"],
-    refetchInterval: 30_000,
-  });
-
-  const { data: recentReservations, isLoading: reservationsLoading } = useQuery<ReservationWithDetails[]>({
-    queryKey: ["/api/reservations/recent"],
-  });
-
-  const { data: roomsOverview, isLoading: roomsLoading } = useQuery<RoomWithType[]>({
-    queryKey: ["/api/rooms"],
-  });
-
-  const { data: arrivals = [], isLoading: arrivalsLoading } = useQuery<ReservationWithDetails[]>({
-    queryKey: ["/api/dashboard/arrivals"],
-  });
-
-  const { data: departuresRaw = [], isLoading: departuresLoading } = useQuery<ReservationWithDetails[]>({
-    queryKey: ["/api/dashboard/departures"],
-  });
+  const { data: stats, isLoading: statsLoading, isError: statsError } = useDashboardCardQuery<DashboardStats>("hotel", personal.visible("hotel") || personal.visible("alerts"));
+  const { data: recentReservations, isLoading: reservationsLoading, isError: reservationsError } = useDashboardCardQuery<ReservationWithDetails[]>("recent", personal.visible("recent"));
+  const { data: roomsOverview, isLoading: roomsLoading, isError: roomsError } = useDashboardCardQuery<RoomWithType[]>("rooms", personal.visible("rooms"));
+  const { data: arrivals = [], isLoading: arrivalsLoading, isError: arrivalsError } = useDashboardCardQuery<ReservationWithDetails[]>("arrivals", personal.visible("arrivals"));
+  const { data: departuresRaw = [], isLoading: departuresLoading, isError: departuresError } = useDashboardCardQuery<ReservationWithDetails[]>("departures", personal.visible("departures"));
   const todayDash = getLocalToday();
   const departures = departuresRaw.filter((r) => r.checkOutDate <= todayDash);
 
@@ -265,7 +255,7 @@ export default function Dashboard() {
       if (!res.ok) throw new Error("Error cargando listado");
       return res.json();
     },
-    enabled: inHouseOpen,
+    enabled: inHouseOpen && personal.visible("hotel"),
     staleTime: 0,
     refetchOnMount: 'always',
     refetchInterval: 30_000,
@@ -338,9 +328,7 @@ export default function Dashboard() {
     if (w) { w.document.write(html); w.document.close(); }
   };
 
-  const { data: cancelledLogs = [] } = useQuery<any[]>({
-    queryKey: ["/api/cancelled-reservations"],
-  });
+  const { data: cancelledLogs = [], isError: cancelledError } = useDashboardCardQuery<any[]>("cancelled", personal.visible("cancelled"));
   const todayStr = getArgentinaToday();
   const todayCancelled = cancelledLogs.filter((log: any) => {
     const d = new Date(log.cancellationDate);
@@ -355,6 +343,7 @@ export default function Dashboard() {
       return apiRequest("POST", `/api/reservations/${id}/check-in`, {});
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["personal-dashboard-data"] });
       queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/inhouse"] });
@@ -388,18 +377,14 @@ export default function Dashboard() {
     day: "numeric",
   });
 
-  return (
-    <div className="flex flex-col gap-6 p-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h1>
-        <p className="text-muted-foreground capitalize">{today}</p>
-      </div>
-
-      <DashboardOnlineAssignments/>
-
-      {/* Stats Grid */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-        {statsLoading ? (
+  const widgets: Partial<Record<DashboardCardId, ReactNode>> = {
+    news: <DashboardNewsCard />,
+    restaurant: <ServiceDashboardCard area="restaurant" />,
+    spa: <ServiceDashboardCard area="spa" />,
+    online: <DashboardOnlineAssignments />,
+    hotel: <>
+<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+        {statsError ? <p role="alert">No se pudo consultar el resumen del hotel.</p> : statsLoading ? (
           <>
             {[...Array(5)].map((_, i) => (
               <Card key={i}>
@@ -479,7 +464,7 @@ export default function Dashboard() {
       </div>
 
       {/* In-House Panel */}
-      {inHouseOpen && (
+      {inHouseOpen && personal.visible("hotel") && (
         <Card>
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -618,12 +603,12 @@ export default function Dashboard() {
       )}
 
       {/* Breakfast Panel */}
-      {breakfastOpen && (
+      {breakfastOpen && personal.visible("hotel") && (
         <BreakfastList enabled={breakfastOpen} onClose={() => setBreakfastOpen(false)} />
       )}
-
-      {/* Quick Actions */}
-      <div>
+    </>,
+    quick: <>
+<div>
         <h2 className="text-xl font-semibold mb-4">Acciones Rápidas</h2>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {hasPermission("sidebar:/reservations") && <QuickActionCard
@@ -634,45 +619,43 @@ export default function Dashboard() {
             variant="primary"
             testId="action-new-reservation"
           />}
-          <QuickActionCard
+          {hasPermission("sidebar:/check-in") && <QuickActionCard
             title="Check-in"
             description="Registrar llegada de huésped"
             icon={ArrowUpRight}
             href="/check-in"
             testId="action-check-in"
-          />
-          <QuickActionCard
+          />}
+          {hasPermission("sidebar:/check-out") && <QuickActionCard
             title="Check-out"
             description="Registrar salida de huésped"
             icon={ArrowDownRight}
             href="/check-out"
             testId="action-check-out"
-          />
-          <QuickActionCard
+          />}
+          {hasPermission("sidebar:/rooms") && <QuickActionCard
             title="Ver Habitaciones"
             description="Estado de todas las habitaciones"
             icon={DoorOpen}
             href="/rooms"
             testId="action-view-rooms"
-          />
+          />}
         </div>
       </div>
-
-      {/* Arrivals & Departures */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Today's Arrivals */}
-        <Card>
+    </>,
+    arrivals: <>
+<Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2">
                 <LogIn className="h-5 w-5 text-green-600" />
                 Llegadas del Dia
               </CardTitle>
-              <CardDescription>{arrivals.length} check-ins pendientes</CardDescription>
+              <CardDescription>{arrivalsError ? "Sin datos disponibles" : `${arrivals.length} check-ins pendientes`}</CardDescription>
             </div>
           </CardHeader>
           <CardContent>
-            {arrivalsLoading ? (
+            {arrivalsError ? <p role="alert">No se pudieron consultar las llegadas.</p> : arrivalsLoading ? (
               <div className="space-y-3">
                 {[...Array(3)].map((_, i) => (
                   <Skeleton key={i} className="h-16 w-full" />
@@ -735,20 +718,20 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
-
-        {/* Today's Departures */}
-        <Card>
+    </>,
+    departures: <>
+<Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2">
                 <LogOut className="h-5 w-5 text-orange-600" />
                 Salidas del Dia
               </CardTitle>
-              <CardDescription>{departures.length} check-outs pendientes</CardDescription>
+              <CardDescription>{departuresError ? "Sin datos disponibles" : `${departures.length} check-outs pendientes`}</CardDescription>
             </div>
           </CardHeader>
           <CardContent>
-            {departuresLoading ? (
+            {departuresError ? <p role="alert">No se pudieron consultar las salidas.</p> : departuresLoading ? (
               <div className="space-y-3">
                 {[...Array(3)].map((_, i) => (
                   <Skeleton key={i} className="h-16 w-full" />
@@ -794,50 +777,9 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
-      </div>
-
-      {/* Cancelled Today */}
-      {todayCancelled.length > 0 && (
-        <Card className="border-destructive/30 bg-destructive/5">
-          <details className="group">
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg p-5 text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-              <XCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span className="text-lg font-semibold">Anulaciones del día</span>
-              <Badge variant="destructive" className="ml-auto">{todayCancelled.length}</Badge>
-              <ChevronDown className="h-5 w-5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
-            </summary>
-          <CardContent>
-            <p className="mb-3 text-sm text-muted-foreground">Reservas canceladas hoy — registradas con motivo</p>
-            <div className="space-y-3">
-              {todayCancelled.map((log: any, i: number) => (
-                <div key={i} className="flex flex-col sm:flex-row sm:items-start gap-2 p-3 rounded-md border border-destructive/20 bg-background">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-medium text-sm">{log.guestName} — Hab. <span className="font-semibold text-foreground">{log.roomNumber}</span></p>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {log.reservationCode} · {fmtDate(log.checkInDate)} → {fmtDate(log.checkOutDate)}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Anulada: {fmtDateTime(log.cancellationDate)}
-                      {log.cancelledBy ? ` · Por: ${log.cancelledBy}` : ""}
-                    </p>
-                    {log.reason && (
-                      <p className="text-xs mt-1 text-destructive/80 italic">Motivo: {log.reason}</p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-          </details>
-        </Card>
-      )}
-
-      {/* Main Content Grid */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Recent Reservations */}
-        <Card>
+    </>,
+    recent: <>
+<Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
               <CardTitle>Reservas Recientes</CardTitle>
@@ -848,7 +790,7 @@ export default function Dashboard() {
             </Button>
           </CardHeader>
           <CardContent>
-            {reservationsLoading ? (
+            {reservationsError ? <p role="alert">No se pudieron consultar las reservas recientes.</p> : reservationsLoading ? (
               <div className="space-y-4">
                 {[...Array(3)].map((_, i) => (
                   <div key={i} className="flex items-center gap-4">
@@ -902,9 +844,9 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
-
-        {/* Room Status Overview */}
-        <Card>
+    </>,
+    rooms: <>
+<Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
               <CardTitle>Estado de Habitaciones</CardTitle>
@@ -915,7 +857,7 @@ export default function Dashboard() {
             </Button>
           </CardHeader>
           <CardContent>
-            {roomsLoading ? (
+            {roomsError ? <p role="alert">No se pudo consultar el estado de habitaciones.</p> : roomsLoading ? (
               <div className="grid grid-cols-4 gap-2">
                 {[...Array(8)].map((_, i) => (
                   <Skeleton key={i} className="h-16 rounded-md" />
@@ -982,10 +924,49 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
-      </div>
-
-      {/* Alerts Section */}
-      {stats && (stats.maintenanceRooms > 0 || stats.pendingReservations > 0) && (
+    </>,
+    cancelled: <>
+      {cancelledError && <p role="alert">No se pudieron consultar las anulaciones.</p>}
+{todayCancelled.length > 0 && (
+        <Card className="border-destructive/30 bg-destructive/5">
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg p-5 text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+              <XCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span className="text-lg font-semibold">Anulaciones del día</span>
+              <Badge variant="destructive" className="ml-auto">{todayCancelled.length}</Badge>
+              <ChevronDown className="h-5 w-5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+          <CardContent>
+            <p className="mb-3 text-sm text-muted-foreground">Reservas canceladas hoy — registradas con motivo</p>
+            <div className="space-y-3">
+              {todayCancelled.map((log: any, i: number) => (
+                <div key={i} className="flex flex-col sm:flex-row sm:items-start gap-2 p-3 rounded-md border border-destructive/20 bg-background">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="font-medium text-sm">{log.guestName} — Hab. <span className="font-semibold text-foreground">{log.roomNumber}</span></p>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {log.reservationCode} · {fmtDate(log.checkInDate)} → {fmtDate(log.checkOutDate)}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Anulada: {fmtDateTime(log.cancellationDate)}
+                      {log.cancelledBy ? ` · Por: ${log.cancelledBy}` : ""}
+                    </p>
+                    {log.reason && (
+                      <p className="text-xs mt-1 text-destructive/80 italic">Motivo: {log.reason}</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+          </details>
+        </Card>
+      )}
+    </>,
+    alerts: <>
+      {statsError && <p role="alert">No se pudo consultar la atención operativa.</p>}
+{stats && (stats.maintenanceRooms > 0 || stats.pendingReservations > 0) && (
         <Card className="border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-900/20">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-yellow-800 dark:text-yellow-200">
@@ -1020,6 +1001,21 @@ export default function Dashboard() {
           </CardContent>
         </Card>
       )}
+    </>,
+  };
+  return (
+    <div className="flex flex-col gap-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex flex-col gap-1">
+        <h1 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h1>
+        <p className="text-muted-foreground capitalize">{today}</p>
+      </div><DashboardEditor personal={personal} /></div>
+
+      {personal.error && <p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">No se pudo recuperar tu distribución. Mostramos la inicial; podés seguir trabajando.</p>}
+      {!personal.ready && <p role="status">Preparando tu dashboard…</p>}
+      {personal.ready && personal.allowed && !personal.layout.cards.some(c => c.visible) && <div className="rounded-2xl border border-dashed p-8 text-center"><h2 className="text-lg font-semibold">Elegí lo que querés ver</h2><p className="mt-2 text-sm text-muted-foreground">Abrí Personalizar mi dashboard para agregar tus tarjetas.</p></div>}
+      <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+        {personal.layout.cards.filter(c => personal.visible(c.id)).map(c => <div key={c.id} data-testid={`dashboard-card-${c.id}`} className={"min-w-0 " + (DASHBOARD_CARDS.find(x => x.id === c.id && "wide" in x && x.wide) ? "lg:col-span-2" : "")}>{widgets[c.id]}</div>)}
+      </div>
       {/* Dialog: habitación sucia al hacer check-in desde Dashboard */}
       <Dialog open={dirtyRoomDialog.open} onOpenChange={(open) => { if (!open) setDirtyRoomDialog({ open: false, reservation: null }); }}>
         <DialogContent className="max-w-sm">

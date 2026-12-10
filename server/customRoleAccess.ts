@@ -1,3 +1,7 @@
+import { COMMERCIAL, COMMERCIAL_ROOT } from "@shared/commercialFollowup";
+import { EQUIPMENT_MANAGE } from '@shared/maintenanceEquipment';
+import { dashboardCardAllowed } from "@shared/personalDashboard";
+import { NEWS } from "@shared/internalNews";
 import type { RequestHandler } from "express";
 import { isCustomRole } from "@shared/user-roles";
 import { hasPermission } from "./permissions";
@@ -9,6 +13,8 @@ const modules: Array<{
   write?: string[];
   fine?: boolean;
 }> = [
+  { view: NEWS.view, prefixes: ["/api/internal-news"], fine: true },
+  { view: COMMERCIAL.view, prefixes: [COMMERCIAL_ROOT], fine: true },
   { view: "sidebar:/rrhh", prefixes: ["/api/hr"], fine: true },
   {
     view: "sidebar:/revenue-management",
@@ -83,6 +89,8 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
   if (!role || !isCustomRole(role)) return next();
   const pathname = req.originalUrl.split("?")[0],
     read = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+  if (read && ["/api/dashboard/inhouse", "/api/dashboard/inhouse/export-xls"].includes(pathname) && dashboardCardAllowed("hotel", key => hasPermission(role, key))) return next();
+  if (under(pathname, "/api/dashboard/personal") && hasPermission(role, "sidebar:/")) return next();
   // Preserve public booking/survey flows even when the visitor has an HR session.
   if (
     under(pathname, "/api/public") ||
@@ -100,10 +108,13 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
     )
   )
     return next();
+  if (under(pathname, COMMERCIAL_ROOT) && Object.values(COMMERCIAL).some(key => hasPermission(role, key))) return next();
   if (under(pathname, "/api/auth")) return next();
   if (read && under(pathname, "/api/manuals")) return next();
   if (req.method === 'POST' && /^\/api\/maintenance\/work-orders\/?$/.test(pathname)
       && hasPermission(role, MAINTENANCE_VIEW) && hasPermission(role, MAINTENANCE_REQUEST_CREATE)) return next();
+  if ((under(pathname, '/api/maintenance/equipment') || /^\/api\/maintenance\/work-orders\/[^/]+\/equipment\/?$/.test(pathname))
+      && hasPermission(role, MAINTENANCE_VIEW) && hasPermission(role, EQUIPMENT_MANAGE)) return next();
   if (
     modules.some(
       (m) =>

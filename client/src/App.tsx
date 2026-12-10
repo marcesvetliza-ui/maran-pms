@@ -1,3 +1,8 @@
+import { InternalNews } from "@/components/internal-news";
+import { NEWS } from "@shared/internalNews";
+import { AreaNewsAccess } from "@/components/area-news-access";
+import { CommercialFollowup } from "@/components/commercial-followup";
+import { COMMERCIAL } from "@shared/commercialFollowup";
 import { HospitalityGifts } from "@/components/hospitality-gifts";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isCustomRole, customRoleHome, customRolePageAllowed, type RoleOption } from "@shared/user-roles";
@@ -208,6 +213,12 @@ function getRoleHomePage(role: string): string {
 // server/permissions.ts). Antes AdminRoute usaba una lógica fija (admin o
 // manager) para dos rutas que en realidad necesitaban permisos distintos
 // entre sí — eso ya no puede pasar: cada ruta declara su propio resourceKey.
+function InternalNewsPage() { return <PermissionRoute component={InternalNewsScreen} resourceKey={NEWS.view}/>; }
+function InternalNewsScreen() { return <div className="min-w-0 p-4 sm:p-6"><InternalNews/></div>; }
+function CommercialFollowupPage() { return <PermissionRoute component={CommercialFollowupScreen} resourceKey={COMMERCIAL.view}/>; }
+function CommercialFollowupScreen() { return <div className="min-w-0 p-4 sm:p-6"><CommercialFollowup/></div>; }
+function CommercialCreatePage() { return <PermissionRoute component={CommercialCreateScreen} resourceKey={COMMERCIAL.create}/>; }
+function CommercialCreateScreen() { return <div className="min-w-0 p-4 sm:p-6"><CommercialFollowup/></div>; }
 function HospitalityGiftsPage() { return <PermissionRoute component={HospitalityGiftsScreen} resourceKey={HOSPITALITY_GIFTS_PERMISSION}/>; }
 function HospitalityGiftsScreen() { return <div className="min-w-0 p-4 sm:p-6"><HospitalityGifts/></div>; }
 function PermissionRoute({ component: Component, resourceKey }: { component: React.ComponentType; resourceKey: string }) {
@@ -286,6 +297,8 @@ function Router() {
         <Route path="/reviews" component={ReviewsPage} />
         <Route path="/rrhh">{() => <PermissionRoute component={HrPage} resourceKey={HR_ACCESS.view} />}</Route>
         <Route path="/housekeeping" component={HousekeepingPage} />
+        <Route path="/presupuestos/seguimiento/nuevo" component={CommercialCreatePage} />
+        <Route path="/presupuestos/seguimiento" component={CommercialFollowupPage} />
         <Route path="/presupuestos" component={PresupuestosPage} />
         <Route path="/config/presupuestos" component={ConfigPresupuestosPage} />
         <Route path="/restaurant" component={RestaurantPage} />
@@ -306,6 +319,7 @@ function Router() {
         <Route path="/agencies" component={AgenciesPage} />
         <Route path="/chatbot" component={ChatbotDashboardPage} />
         <Route path="/hospitality/presents" component={HospitalityGiftsPage} />
+        <Route path="/hospitality/internal-news" component={InternalNewsPage} />
         <Route path="/hospitality" component={HospitalityPage} />
         <Route path="/reports" component={ReportsPage} />
         <Route path="/revenue-management" component={RevenueManagementPage} />
@@ -382,6 +396,7 @@ function AppLayout() {
           <header className="flex items-center justify-between gap-2 sm:gap-4 px-2 sm:px-4 py-2 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50 shrink-0 min-w-0">
             <SidebarTrigger data-testid="button-sidebar-toggle" className="shrink-0" />
             <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 overflow-hidden">
+              <AreaNewsAccess area="reception" compact />
               {selectedPosNumero && (
                 <button
                   onClick={changePosMode}

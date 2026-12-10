@@ -1,5 +1,7 @@
 import { loadHousekeepingBlockConflicts } from "@/lib/housekeeping-block-conflicts";
 import { MaintenanceOrderBlocks } from "@/components/maintenance-order-blocks";
+import { MaintenanceEquipmentTab, WorkOrderEquipment } from '@/components/maintenance-equipment';
+import { AreaNewsAccess } from "@/components/area-news-access";
 import {useRoomStatusCorrection} from "@/components/use-room-status-correction";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect } from "react";
@@ -848,6 +850,7 @@ export default function MaintenancePage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/maintenance/equipment"] });
       setSelectedOrder(null);
       toast({ title: "Orden actualizada", description: "Los cambios fueron guardados" });
     },
@@ -864,6 +867,7 @@ export default function MaintenancePage() {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/maintenance/equipment"] });
       setSelectedOrder(null);
       toast({ title: "Orden eliminada" });
     },
@@ -1104,10 +1108,11 @@ export default function MaintenancePage() {
           <h1 className="text-2xl font-bold" data-testid="text-page-title">Mantenimiento</h1>
           <p className="text-muted-foreground">Gestione ordenes de trabajo y personal de mantenimiento</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2"><AreaNewsAccess area="maintenance" />
         {customRole ? <MaintenanceRequestButton allowed={canRequest} rooms={rooms} roomsError={roomsError}/> : <Button disabled={!hasPermission?.(MAINTENANCE_REQUEST_CREATE)} onClick={() => setIsNewOrderDialogOpen(true)} data-testid="button-new-order">
           <Plus className="mr-2 h-4 w-4" />
           Nueva Orden
-        </Button>}
+        </Button>}</div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
@@ -1159,7 +1164,8 @@ export default function MaintenancePage() {
       </div>
 
       <Tabs defaultValue="orders" className="space-y-4">
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
+          <TabsTrigger value="equipment">Equipos e instalaciones</TabsTrigger>
           <TabsTrigger value="orders" data-testid="tab-orders">Ordenes de Trabajo</TabsTrigger>
           <TabsTrigger value="rooms" data-testid="tab-rooms">
             <Wrench className="h-4 w-4 mr-1" />
@@ -1176,6 +1182,17 @@ export default function MaintenancePage() {
             Preventivo
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="equipment">
+          <MaintenanceEquipmentTab rooms={rooms} onOpenOrder={async id => {
+            try {
+              const order = workOrders.find(o => o.id === id) || await (await apiRequest("GET", `/api/maintenance/work-orders/${id}`)).json();
+              setSelectedOrder(order);
+            } catch {
+              toast({ title: "No se pudo abrir la orden", description: "Actualizá la lista y volvé a intentarlo.", variant: "destructive" });
+            }
+          }} />
+        </TabsContent>
 
         <TabsContent value="orders" className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -1854,6 +1871,7 @@ export default function MaintenancePage() {
                   </p>
                 </div>
               </div>
+              <WorkOrderEquipment key={selectedOrder.id} orderId={selectedOrder.id} />
               {selectedOrder.description && (
                 <div>
                   <p className="text-sm text-muted-foreground">Descripcion</p>
