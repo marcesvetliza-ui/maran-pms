@@ -10,6 +10,8 @@ Para la instalación real, la habilitación del monitor y sus direcciones se adm
 
 El cambio de correo antiguo se limita a `enabled: false` en `/api/admin/backup/config` mediante el administrador existente; conserva el destinatario anterior y deja intacta la programación privada de RRHH. La preparación verifica capacidad y configuración sin solicitar una copia extra. La primera copia se deja para su ventana programada.
 
+El ensayo integrado detectó además una pérdida intermitente de la salida de procesos muy cortos: Node puede vaciar la salida de un hijo ya terminado antes de que abra el archivo cifrado. Se reproduce con una salida ficticia corta y con archivos vacíos en Node 20. La lectura se conecta inmediatamente a un búfer limitado de 64 KiB, manteniendo la contrapresión y los topes de componentes. No se ignoran errores de herramientas ni fallos de autenticación.
+
 La reversión apaga `MARAN_OFFSITE_AUTOMATIC_ENABLED` en Maran y vuelve a `if: false` en el monitor, conservando copias, claves y locks. No reactiva por sí sola el antiguo adjunto que excedía el límite del proveedor.
 
 Los costos y sus supuestos siguen en [la propuesta revisada](maran-dos-copias-y-avisos-20261210.md). La alerta de R2 de US$5 es informativa; el control de capacidad no constituye un tope monetario global.

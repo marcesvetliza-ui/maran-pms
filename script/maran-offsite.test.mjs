@@ -64,6 +64,13 @@ export function mockR2({ corruptComponent = null, failManifestRead = false, init
   return { fetchImpl, objects, methods };
 }
 
+test('short child output survives process exit before its consumer opens the encrypted destination', async () => {
+  const task=command(process.execPath,['-e','process.stdout.write("invented-short-output")'],AbortSignal.timeout(5000));
+  task.child.stdin.end();await task.done;
+  const chunks=[];for await(const part of task.stream)chunks.push(part);
+  await task.finish();assert.equal(Buffer.concat(chunks).toString(),'invented-short-output');
+});
+
 test('disabled and wrong installation fail before any SQL, files or HTTP request', async () => {
   let accessed = false;
   const dependencies = { clientFactory: () => { accessed = true; throw Error('must not connect'); }, fetchImpl: () => { accessed = true; } };

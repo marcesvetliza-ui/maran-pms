@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath, statfs, mkdtemp, rm } from 'node:fs/promises';
@@ -11,11 +12,18 @@ export function command(binary, args, signal, env = {}) {
   const child = spawn(binary, args, { env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...env },
     stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
   let spawnFailed = false;
+  // Attach a bounded consumer immediately: Node drains an exited child's
+  // stdio, which can otherwise discard a short archive while the encrypted
+  // destination is being opened. The intermediate stream survives that exit.
+  const stream = new PassThrough({ highWaterMark: 64 * 1024 });
+  stream.on('error', () => {});
+  child.stdout.on('error', () => { spawnFailed = true; stream.destroy(new Error('SOURCE_COMMAND_FAILED')); });
+  child.stdout.pipe(stream);
   child.on('error', () => { spawnFailed = true; });
   child.stdin.on('error', () => {});
   // Always resolve. The caller observes failure after consuming stdout.
   const done = new Promise(resolve => child.once('close', code => resolve(!spawnFailed && code === 0)));
-  return { child, stream: child.stdout, done, async finish() { if (!(await done)) fail('SOURCE_COMMAND_FAILED'); } };
+  return { child, stream, done, async finish() { if (!(await done)) fail('SOURCE_COMMAND_FAILED'); } };
 }
 export async function versionOf(binary, signal, env) {
   const task = command(binary, ['--version'], signal, env); task.child.stdin.end();
