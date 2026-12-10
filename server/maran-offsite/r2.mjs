@@ -61,12 +61,13 @@ export function parseList(xml) {
   return { bytes, count, truncated, token };
 }
 
-export function createR2(credentials, signal, fetchImpl = fetch) {
+export function createR2(credentials, signal, fetchImpl = fetch, requestLimit = LIMITS.requests) {
+  if(!Number.isInteger(requestLimit)||requestLimit<1||requestLimit>LIMITS.requests)fail('R2_REQUEST_LIMIT_INVALID');
   let requests = 0;
   const request = async (method, objectKey, body, digest, extra = {}, query = {}) => {
     if (!['GET', 'PUT'].includes(method) || (objectKey && !OBJECT.test(objectKey)) || (!objectKey && (method !== 'GET' || query['list-type'] !== '2'))) fail('R2_OPERATION_REJECTED');
     signal?.throwIfAborted();
-    if (++requests > LIMITS.requests) fail('R2_REQUEST_LIMIT');
+    if (++requests > requestLimit) fail('R2_REQUEST_LIMIT');
     const { url, headers } = sign(credentials, method, objectKey, digest, extra, query);
     let response;
     try {

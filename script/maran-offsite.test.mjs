@@ -291,6 +291,22 @@ test('complete PG18 capture, private schemas, files and recovery capsule restore
       assert.equal(fullResult.error, 'BUCKET_LIMIT_EXCEEDED'); assert.equal(full.objects.size, 0);
       const fourth = await capture(env, deps);
       assert.equal(fourth.error, 'DAILY_ATTEMPT_LIMIT');
+      // The unattended path uses the same PG18 capture/verifier, but tags the
+      // authenticated manifest and shares the normal daily counter.
+      const autoFiles=path.join(root,'automatic-files');await mkdir(autoFiles);
+      const autoEnv={...env,MARAN_OFFSITE_AUTOMATIC_ENABLED:'true',MARAN_BACKUP_ALERT_ENABLED:'true',
+        MARAN_BACKUP_ALERT_TO:'owner@example.invalid',MARAN_BACKUP_ALERT_FROM:'backups@example.invalid',
+        MARAN_BACKUP_ALERT_RESEND_API_KEY:'re_'+'invented'.repeat(5)};
+      const autoMock=mockR2(),autoDeps={...deps,tools:{...tools,files:autoFiles},fetchImpl:autoMock.fetchImpl,
+        now:()=>new Date('2026-12-10T06:00:00Z')};
+      const auto=await capture(autoEnv,autoDeps,'2026-12-10@03');assert.equal(auto.state,'stored_verified',auto.error);
+      const autoKey=masterKey(autoEnv.MARAN_BACKUP_ENCRYPTION_KEY);
+      const autoManifest=readManifest(autoMock.objects.get(auto.manifestKey),autoKey);autoKey.fill(0);
+      assert.equal(autoManifest.automatic,true);assert.equal(autoManifest.scheduledSlot,'2026-12-10@03');
+      const beforeDuplicate=autoMock.methods.length;
+      assert.equal((await capture(autoEnv,autoDeps,'2026-12-10@03')).error,'SCHEDULE_SLOT_ALREADY_STARTED');
+      assert.equal(autoMock.methods.length,beforeDuplicate);
+      assert.equal((await readState(autoFiles)).length,1);
       assert.equal((await client.query('SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) AS digest FROM public.reservations t')).rows[0].digest, before);
     } finally { await client.end(); }
   });

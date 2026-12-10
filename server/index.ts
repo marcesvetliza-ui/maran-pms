@@ -375,5 +375,11 @@ app.use((req, res, next) => {
     } catch {
       logger.warn("[startup] Respaldo privado de RRHH no disponible; los demás módulos continúan operativos.");
     }
+    try {
+      const { startMaranBackupScheduler } = await import("./maran-offsite/scheduler.mjs");
+      httpServer.once("close", startMaranBackupScheduler(process.env, entry => log(JSON.stringify(entry))));
+    } catch {
+      logger.warn("[startup] Programación de respaldos externos no disponible; revisar configuración.");
+    }
   })().catch((err) => logger.error("Background startup error", err));
 })();
