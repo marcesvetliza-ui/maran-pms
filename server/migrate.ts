@@ -5149,6 +5149,7 @@ WHERE status='limpia_ocupada' AND housekeeping_service_date IS NULL;`);
   const { printerTestsDdl } = await import("./printerTestsSchema");
   await db.execute(sql.raw(createTableWithoutRerunNotice("kitchen_printer_tests", printerTestsDdl)));
   await (await import("./receptionHandoverSchema")).ensureReceptionHandoverSchema();
+  await (await import("./board/schema")).ensureBoardItemsSchema();
   await (await import("./commercialFollowupSchema")).ensureCommercialFollowupSchema();
   await (await import("./costingSchema")).ensureCostingSchema();
   await (await import("./bankReconciliationSchema")).ensureBankReconciliationSchema();

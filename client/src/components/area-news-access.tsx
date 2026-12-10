@@ -1,3 +1,4 @@
+import { BOARD_ROOT, boardBucket, type BoardItem } from "@shared/boardItems";
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MessageSquare, X } from "lucide-react";
@@ -6,9 +7,7 @@ import {
   NEWS,
   NEWS_AREAS,
   areaPermission,
-  newsBucket,
   type NewsArea,
-  type NewsItem,
 } from "@shared/internalNews";
 import { Button } from "./ui/button";
 import {
@@ -141,9 +140,18 @@ export function AreaNewsAccess({
 export function DashboardNewsCard() {
   const { user, hasPermission } = useAuth();
   const summary = useSummary();
-  const boards = useQuery<NewsItem[]>({
-    queryKey: ["internal-news", user?.id, user?.role, "dashboard-boards"],
-    queryFn: ({ signal }) => read("/boards", signal),
+  const boards = useQuery<BoardItem[]>({
+    queryKey: [
+      "internal-news", user?.id, user?.role, "dashboard-board-items",
+      Object.keys(NEWS_AREAS)
+        .filter(a => hasPermission(areaPermission(a as NewsArea))).join(","),
+      summary.allowed,
+    ],
+    queryFn: async ({ signal }) => {
+      const r = await fetch(BOARD_ROOT, { credentials: "include", cache: "no-store", signal });
+      if (!r.ok) throw Error("No se pudo consultar la Pizarra");
+      return r.json();
+    },
     enabled: !!user && summary.allowed,
     staleTime: 30_000,
     gcTime: 0,
@@ -154,8 +162,8 @@ export function DashboardNewsCard() {
   const active = (boards.data ?? []).filter(
     (b) =>
       summary.data &&
-      newsBucket(b, summary.data.day) === "today" &&
-      b.areas.some((a) => hasPermission(areaPermission(a as NewsArea))),
+      boardBucket(b, summary.data.day) === "active" &&
+      hasPermission(areaPermission(b.area)),
   );
   return (
     <section
@@ -184,10 +192,10 @@ export function DashboardNewsCard() {
               className="rounded-xl border border-blue-100 bg-background p-4 shadow-sm dark:border-blue-900"
             >
               <p className="mb-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
-                {b.areas.map((a) => NEWS_AREAS[a as NewsArea] ?? a).join(" · ")}
+                {NEWS_AREAS[b.area]}
               </p>
               <p className="line-clamp-5 whitespace-pre-wrap text-sm leading-relaxed">
-                {b.text.replace(/^Pizarra · [^\n]+\n?/, "")}
+                {"○ " + b.text}
               </p>
             </article>
           ))}

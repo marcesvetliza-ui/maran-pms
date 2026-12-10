@@ -202,6 +202,7 @@ app.use((req, res, next) => {
       const { ensureRoomPreventiveSchema } = await import("./maintenance/roomPreventiveSchema");
       await ensureRoomPreventiveSchema();
       await (await import("./receptionHandoverSchema")).ensureReceptionHandoverSchema();
+      await (await import("./board/schema")).ensureBoardItemsSchema();
       await (await import("./commercialFollowupSchema")).ensureCommercialFollowupSchema();
       await (await import("./costingSchema")).ensureCostingSchema();
       await (await import("./bankReconciliationSchema")).ensureBankReconciliationSchema();

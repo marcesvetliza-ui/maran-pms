@@ -1,3 +1,4 @@
+import { registerBoardItems } from "./board/routes";
 import type { Express, Request, Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
@@ -25,7 +26,6 @@ import {
   newsCreate,
   newsEdit,
   newsAction,
-  boardInput,
   type NewsArea,
   type NewsItem,
 } from "@shared/internalNews";
@@ -475,44 +475,14 @@ export function registerInternalNews(app: Express) {
     requestHospitalityNotificationRefresh();
     res.json({ id });
   });
-  route("put", "/boards/:area", async (req, res) => {
-    const area = newsArea.parse(req.params.area),
-      input = boardInput.parse(req.body),
-      today = getArgentinaToday();
+  route("put", "/boards/:area", async (req, _res) => {
+    const area = newsArea.parse(req.params.area);
     if (!areasFor(req).includes(area))
       fail("No podés modificar la pizarra de esa área", 403);
-    if (input.endsOn && input.endsOn < today)
-      fail("La vigencia debe ser hoy o una fecha posterior", 400);
-    const id = await withDatabaseTransaction(async () => {
-      await lock("request:" + input.requestId);
-      await lock("board:" + area);
-      const previous = await previousRequest(req, { ...input, area }, "board");
-      if (previous) return previous;
-      const [old] = await rows(
-        sql`SELECT source_id FROM internal_news_metadata WHERE entry_type='board' AND NOT withdrawn AND areas=ARRAY[${area}]::text[] FOR UPDATE`,
-      );
-      if ((old?.source_id ?? null) !== input.expectedId)
-        fail(
-          "La pizarra cambió. Conservamos tu texto; actualizá antes de guardar",
-        );
-      await db.execute(
-        sql`UPDATE internal_news_metadata SET withdrawn=true,withdrawn_by=${actor(req).id},withdrawn_at=now(),version=version+1 WHERE entry_type='board' AND NOT withdrawn AND areas=ARRAY[${area}]::text[]`,
-      );
-      const id = randomUUID();
-      await db.execute(
-        sql`INSERT INTO reception_handover_notes(id,request_id,payload_hash,title,description,created_by,created_by_name)VALUES(${id},${input.requestId},${hash({ input: { ...input, area }, type: "board", actor: actor(req).id })},${"Pizarra · " + NEWS_AREAS[area]},${input.text},${actor(req).id},${actor(req).name})`,
-      );
-      await db.execute(
-        sql`INSERT INTO internal_news_metadata(source_type,source_id,entry_type,areas,starts_on,ends_on,withdrawn)VALUES('general',${id},'board',ARRAY[${area}]::text[],${today}::date,${input.endsOn}::date,${!input.text})`,
-      );
-      await audit(
-        req,
-        id,
-        input.text ? "Pizarra de área actualizada" : "Pizarra de área retirada",
-        { area, beforeId: old?.source_id ?? null, ...input },
-      );
-      return id;
-    });
-    res.json({ id });
+    fail(
+      "La Pizarra ahora se edita por indicación. Actualizá la página para continuar sin modificar las demás.",
+      409,
+    );
   });
+  registerBoardItems(app);
 }

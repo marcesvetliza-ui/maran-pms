@@ -73,7 +73,8 @@ function mount(
           canOperate: !options.reader,
           canLinkReservation: true,
         });
-      if (pathname === "/boards") return Response.json([]);
+      if (pathname === "/boards" || pathname === "/board-items")
+        return Response.json([]);
       if (pathname === "/rooms")
         return Response.json([{ id: "room1", roomNumber: "901" }]);
       if (pathname === "/items") {
@@ -170,7 +171,7 @@ it("un resultado incierto conserva texto, bloquea cambios y reintenta exactament
       first = false;
       throw Error("Corte de red");
     }
-    if (path.startsWith("/requests/")) return Response.json({id:null});
+    if (path.startsWith("/requests/")) return Response.json({ id: null });
     return undefined;
   });
   await user.click(
@@ -222,32 +223,28 @@ it("consulta de reserva no exige recibos ni resuelve tareas por leer", async () 
     screen.queryByRole("button", { name: "Hecho" }),
   ).not.toBeInTheDocument();
 });
-it("la pizarra usa vigencia y conserva el texto tras un conflicto de otra persona", async () => {
+it("la indicación de pizarra conserva su borrador tras un conflicto", async () => {
   const x = mount(),
     user = userEvent.setup();
   x.onRequest(async (path, init) =>
-    path === "/boards/reception" && init.method === "PUT"
-      ? Response.json({ message: "La pizarra cambió" }, { status: 409 })
+    path === "/board-items/reception" && init.method === "POST"
+      ? Response.json({ message: "La indicación cambió" }, { status: 409 })
       : undefined,
   );
   await user.click(
-    await screen.findByRole("button", { name: "Editar pizarra" }),
+    await screen.findByRole("button", { name: "Agregar indicación" }),
   );
-  await user.type(
-    screen.getByLabelText("Notas de Recepción"),
-    "Paquete del día",
-  );
-  fireEvent.change(screen.getByLabelText("Vigencia"), {
-    target: { value: "forever" },
-  });
+  await user.type(screen.getByLabelText("Indicación"), "Paquete del día");
   fireEvent.submit(
-    screen.getByRole("button", { name: "Guardar pizarra" }).closest("form")!,
+    screen.getByRole("button", { name: "Guardar indicación" }).closest("form")!,
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "La pizarra cambió",
+    "La indicación cambió",
   );
-  expect(screen.getByLabelText("Notas de Recepción")).toHaveValue(
-    "Paquete del día",
-  );
-  expect(x.writes[0].body.endsOn).toBeNull();
+  expect(screen.getByLabelText("Indicación")).toHaveValue("Paquete del día");
+  expect(x.writes[0].body).toMatchObject({
+    dateMode: "none",
+    startsOn: null,
+    endsOn: null,
+  });
 });
