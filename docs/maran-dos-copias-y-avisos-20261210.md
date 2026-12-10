@@ -1,6 +1,6 @@
 # Maran: dos copias diarias y avisos — propuesta para revisar
 
-**Estado: preparado, probado y sin activar.** No se desplegó esta rama, no se modificaron variables productivas ni se enviaron correos. El monitor programado es una plantilla fuera de `.github/workflows`. Xenia conserva su configuración independiente.
+**Estado: preparado, probado y sin activar.** No se desplegó esta rama ni se modificaron variables productivas. En una ejecución independiente, el propietario autorizó un único correo de prueba: Resend lo aceptó y el titular confirmó su recepción el 10/12/2026. El flujo temporal fue retirado; ese permiso no activa la programación. El monitor programado sigue como plantilla fuera de `.github/workflows`. Xenia conserva su configuración independiente.
 
 ## Configuración propuesta
 
@@ -14,8 +14,8 @@
 | Destino | Bucket privado existente `mp-prod-538cff63-backups`, clase Standard; sin recursos ni volúmenes nuevos de Railway |
 | Control externo | GitHub Actions, runner estándar Linux, **04:20 y 16:20 de Argentina** (`20 7,19 * * *` UTC) |
 | Qué comprueba | Manifiesto autenticado, ámbito Maran, ventana automática esperada, edad del punto consistente y espacio acumulado; no descarga componentes ni restaura datos |
-| Destinatario propuesto | **Contacto@xeniapms.com**, pendiente de ratificar en esta revisión |
-| Remitente propuesto | `respaldos@avisos.xeniapms.com`; dominio, DKIM y SPF **Verified** y envío habilitado en las capturas del titular del 10/12. Falta comprobar el alcance de la clave y la recepción de un correo de prueba |
+| Destinatario propuesto | **Contacto@xeniapms.com**, con recepción del correo de prueba confirmada por el titular; los avisos automáticos siguen sujetos a la aprobación de activación |
+| Remitente propuesto | `respaldos@avisos.xeniapms.com`; dominio, DKIM y SPF **Verified**. El envío real único pasó con HTTP 200 y recepción confirmada. La clave está guardada en GitHub `maran-backups`; su carga privada en el servicio Maran sigue pendiente |
 | Correos | Sólo ante fallo, copia ausente/antigua o almacenamiento en advertencia. Sin adjuntos, datos de huéspedes, claves ni enlaces privados de descarga |
 
 La base y los archivos conservan la limitación de la implementación verificada: no comparten una instantánea atómica. Dos copias por día apuntan a doce horas entre capturas en condiciones normales; hay que añadir la ventana de demora, la duración y posibles caídas. No es una garantía de pérdida máxima de doce horas ni archivado continuo/PITR.
@@ -75,7 +75,7 @@ La fórmula con los precios mostrados es: `subida_GB × 0,05 + vCPU_extra_min ×
 - Límites automáticos más bajos, conservando el flujo manual y su autenticación de administrador.
 - Aviso de origen y lector externo separados; el lector rechaza URLs de base o tokens de Railway y sólo admite LIST/GET de metadatos del bucket fijo.
 - Autenticación HMAC con la clave que ya está custodiada en `maran-backups`. No se crea otra clave de cifrado ni se solicita pegarla en el chat. El monitor posee capacidad criptográfica sensible porque usa esa clave existente; el código limita las lecturas a manifiestos, pero no equivale a un monitor con clave pública solamente. Un diseño con firma asimétrica requeriría una etapa adicional.
-- Correo Resend con endpoint fijo, tiempo de espera de quince segundos, sin adjuntos ni respuestas arbitrarias del proveedor en los logs. La aceptación por Resend no acredita llegada a la bandeja; eso debe comprobarse con el correo de prueba.
+- Correo Resend con endpoint fijo, tiempo de espera de quince segundos, sin adjuntos ni respuestas arbitrarias del proveedor en los logs. La aceptación por Resend no acredita llegada a la bandeja por sí sola; para esta prueba, el titular ya confirmó la recepción. No se reenvía el mensaje de prueba.
 - El comparador de archivos autentica primero un tar comprimido temporal privado (directorio 0700, archivo 0600), lo compara como archivo regular y lo elimina al terminar. El laboratorio detectó fallos intermitentes del flujo anterior por tubería con catálogos vacíos. Se incluyen casos vacíos, manipulación y limpieza; la reserva de disco existente se conserva. Ese temporal no se sube a R2 ni se adjunta a mensajes.
 - Captura y restauración de datos ficticios en PostgreSQL 18 sin red, comprobación de ventanas, reinicios, duplicados, límites, corrupción, otra instalación y fallos del canal de avisos. Compilación de cliente/servidor y permisos de rutas.
 
@@ -83,14 +83,14 @@ El monitor externo revisa dos veces al día; GitHub puede demorar u omitir cron 
 
 ## Secuencia de activación para una aprobación posterior
 
-1. Ratificar el destinatario. El dominio ya figura **Verified** con DKIM/SPF verificados y envío habilitado. Revisar primero los nombres, permisos y ámbito de las claves existentes; después preparar privadamente una credencial de envío apropiada para ese dominio, sin modificar la configuración del correo comercial del hotel.
-2. Guardar `MARAN_BACKUP_ALERT_RESEND_API_KEY` privadamente en el servicio Maran y en el entorno GitHub `maran-backups`. Los secretos R2 y de cifrado existentes no se regeneran. Aplicar los dos nombres de correo y habilitar sólo los avisos para realizar **un correo de prueba autorizado**, comprobando recepción.
+1. Completado para la prueba: dominio **Verified**, credencial de envío preparada por el titular, secreto `MARAN_BACKUP_ALERT_RESEND_API_KEY` guardado en GitHub `maran-backups` y un único envío aceptado y recibido en `Contacto@xeniapms.com`. No se requiere otra clave ni repetir el correo de prueba.
+2. Pendiente para una activación aprobada: guardar esa misma credencial privadamente en el servicio Maran y aplicar los dos nombres de correo. Los secretos R2 y de cifrado existentes no se regeneran. La confirmación del correo recibido no autoriza por sí sola las copias ni los avisos automáticos.
 3. Publicar el código revisado con `MARAN_OFFSITE_AUTOMATIC_ENABLED=false`. Revisar identidad, espacio, clase Standard y recursos disponibles, y ratificar la estimación con las tarifas/cupos ya observados. Instalar el monitor desde la plantilla, inicialmente con la variable de repositorio `MARAN_BACKUP_MONITOR_ENABLED` apagada.
 4. Registrar el ajuste anterior y **apagar el antiguo «Backup automático» que adjunta SQL por correo** en `/email-config`, clave `backup_auto_enabled`. Sus adjuntos exceden los 40 MB de Resend; no se lo presenta como copia R2 ni se deja duplicando capturas. El respaldo privado de RRHH conserva su programación.
 5. Sólo tras esa revisión, habilitar `MARAN_OFFSITE_AUTOMATIC_ENABLED=true` en Maran y `MARAN_BACKUP_MONITOR_ENABLED=true` en las variables del repositorio. Verificar la primera ventana y su control externo; no forzar una captura extra ni un segundo intento automático si falla.
 6. Revisar el consumo y crecimiento real durante el primer mes y aprobar por separado cualquier retención o limpieza. La preparación no incluye borrar copias al cumplir treinta días.
 
-`config/maran-backup-schedule.proposed.env` contiene únicamente valores propuestos y banderas apagadas. `config/maran-backup-monitor.workflow.yml.disabled` no es un workflow instalado. No se aplicó ninguno de los pasos de activación.
+`config/maran-backup-schedule.proposed.env` contiene únicamente valores propuestos y banderas apagadas. `config/maran-backup-monitor.workflow.yml.disabled` no es un workflow instalado. El despliegue y la activación de copias, avisos automáticos y monitor externo siguen pendientes de aprobación.
 
 Para revertir una activación futura: apagar el programador y el monitor, mantener copias y claves, y revisar intentos en curso. No borrar el bucket, retirar locks, restaurar una base ni reactivar automáticamente el envío antiguo de adjuntos que ya falla.
 
@@ -100,3 +100,4 @@ Para revertir una activación futura: apagar el programador y el monitor, manten
 - [R2, precios y redondeos](https://developers.cloudflare.com/r2/pricing/), documentación oficial leída el 10/12/2026 mediante su repositorio; blob `9a0931a13de793b2f77d4d05ee4711f9260a695f`.
 - [GitHub Actions, facturación](https://docs.github.com/en/billing/concepts/product-billing/github-actions), fuente oficial leída el 10/12/2026; blob `8eb24ae7a91e4f7aceff903aae7c069f40f19765`.
 - [Restauración real de Maran](https://github.com/marcesvetliza-ui/maran-pms/actions/runs/48559425114): 281 tablas y 52 archivos verificados; no sustituye ensayos funcionales futuros del PMS.
+- [Correo de prueba único](https://github.com/marcesvetliza-ui/maran-pms/actions/runs/48585011358): una solicitud aceptada con HTTP 200, sin reintentos. El titular confirmó después la recepción en esta conversación el 10/12/2026; la ejecución temporal ya fue retirada.
