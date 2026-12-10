@@ -2,8 +2,6 @@ import { COSTINGS } from '@shared/costings';
 import { InternalNews } from "@/components/internal-news";
 import { NEWS } from "@shared/internalNews";
 import { AreaNewsAccess } from "@/components/area-news-access";
-import { CommercialFollowup } from "@/components/commercial-followup";
-import { COMMERCIAL } from "@shared/commercialFollowup";
 import { HospitalityGifts } from "@/components/hospitality-gifts";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isCustomRole, customRoleHome, customRolePageAllowed, type RoleOption } from "@shared/user-roles";
@@ -218,10 +216,6 @@ function getRoleHomePage(role: string): string {
 // entre sí — eso ya no puede pasar: cada ruta declara su propio resourceKey.
 function InternalNewsPage() { return <PermissionRoute component={InternalNewsScreen} resourceKey={NEWS.view}/>; }
 function InternalNewsScreen() { return <div className="min-w-0 p-4 sm:p-6"><InternalNews/></div>; }
-function CommercialFollowupPage() { return <PermissionRoute component={CommercialFollowupScreen} resourceKey={COMMERCIAL.view}/>; }
-function CommercialFollowupScreen() { return <div className="min-w-0 p-4 sm:p-6"><CommercialFollowup/></div>; }
-function CommercialCreatePage() { return <PermissionRoute component={CommercialCreateScreen} resourceKey={COMMERCIAL.create}/>; }
-function CommercialCreateScreen() { return <div className="min-w-0 p-4 sm:p-6"><CommercialFollowup/></div>; }
 function HospitalityGiftsPage() { return <PermissionRoute component={HospitalityGiftsScreen} resourceKey={HOSPITALITY_GIFTS_PERMISSION}/>; }
 function HospitalityGiftsScreen() { return <div className="min-w-0 p-4 sm:p-6"><HospitalityGifts/></div>; }
 function PermissionRoute({ component: Component, resourceKey }: { component: React.ComponentType; resourceKey: string }) {
@@ -302,8 +296,6 @@ function Router() {
         <Route path="/housekeeping" component={HousekeepingPage} />
         <Route path="/presupuestos/costeos/catalogo">{() => <PermissionRoute component={CostingsPage} resourceKey={COSTINGS.view}/>}</Route>
         <Route path="/presupuestos/costeos">{() => <PermissionRoute component={CostingsPage} resourceKey={COSTINGS.view}/>}</Route>
-        <Route path="/presupuestos/seguimiento/nuevo" component={CommercialCreatePage} />
-        <Route path="/presupuestos/seguimiento" component={CommercialFollowupPage} />
         <Route path="/presupuestos" component={PresupuestosPage} />
         <Route path="/config/presupuestos" component={ConfigPresupuestosPage} />
         <Route path="/restaurant" component={RestaurantPage} />

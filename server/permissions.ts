@@ -39,9 +39,6 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
   [COSTINGS.view]: ['admin', 'manager', 'resp_administracion'],
   "sidebar:/admin/reconciliation": ["admin", "manager", "resp_administracion"],
-  [COMMERCIAL.view]: ["admin", "manager", "comercial", "resp_administracion"],
-  [COMMERCIAL.create]: ["admin", "manager", "comercial", "resp_administracion"],
-  [COMMERCIAL.manage]: ["admin", "manager", "comercial", "resp_administracion"],
   [HOSPITALITY_GIFTS_PERMISSION]: ["admin", "manager", "comercial"],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
   "sidebar:/": [
@@ -398,9 +395,6 @@ export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: strin
   [COSTINGS.catalog]: {label: 'Configurar categorías e insumos del Costeador', section: 'Costeador'},
   [HANDOVER_PERMISSION]: {label: "Consultar pases anteriores de Recepción", section: "Hospitalidad"},
   [EQUIPMENT_MANAGE]: {label: "Gestionar equipos e instalaciones", section: "Mantenimiento"},
-  [COMMERCIAL.view]: {label: "Consultar agenda e historial comercial", section: "Presupuestos"},
-  [COMMERCIAL.create]: {label: "Registrar consultas e intereses comerciales", section: "Presupuestos"},
-  [COMMERCIAL.manage]: {label: "Gestionar seguimiento, contactos y resultados comerciales", section: "Presupuestos"},
   [HOSPITALITY_GIFTS_PERMISSION]: { label: "Gestionar presentes de Hospitalidad", section: "Hospitalidad" },
   [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
   [HR_ACCESS.view]: {label:"Consultar legajos", section:"Recursos Humanos"},
@@ -586,7 +580,11 @@ export const ALL_SYSTEM_ROLES: SystemUserRole[] = [
 
 // Retired modules remain disabled even if historical grants are still stored.
 export function isRetiredResourceKey(resourceKey: string): boolean {
-  return resourceKey === "sidebar:/new-reservation";
+  return resourceKey === "sidebar:/new-reservation"
+    || Object.values(COMMERCIAL).some(key => key === resourceKey)
+    || ["sidebar:/presupuestos/seguimiento", "sidebar:/presupuestos/seguimiento/nuevo",
+        "sidebar:/hospitality/commercial", "sidebar:/hospitality/commercial/new",
+        "api:commercial:followup:manage", "api:hospitality:commercial:manage"].includes(resourceKey);
 }
 
 let cache: Map<SystemUserRole, Set<string>> | null = null;

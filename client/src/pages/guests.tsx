@@ -1,4 +1,3 @@
-import { CommercialEntry } from '@/components/commercial-entry';
 import { isSelectableGuest } from "@shared/guest-selection";
 import { formatDisplayDate } from "@shared/date-display";
 import { GuestStayProfileEditor } from "@/components/guest-stay-profile";
@@ -1554,7 +1553,6 @@ export default function GuestsPage() {
                   </TableCell>
                   <TableCell>{guest.nationality || "Argentina"}</TableCell>
                   <TableCell>
-                    <CommercialEntry type="guest" id={guest.id} compact/>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" data-testid={`btn-guest-menu-${guest.id}`}>
