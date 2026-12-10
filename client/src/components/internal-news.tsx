@@ -1,5 +1,5 @@
+import { BoardWorkspace } from "./board-items";
 import {
-  Pin,
   Plus,
   Pencil,
   CalendarDays,
@@ -12,12 +12,6 @@ import {
   Check,
   CheckCircle2,
   Clock3,
-  Users,
-  DoorOpen,
-  Utensils,
-  Sparkles,
-  Wrench,
-  Megaphone,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -123,79 +117,6 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 const areaName = (a: string) =>
   NEWS_AREAS[a as NewsArea] ?? (a === "all" ? "Todas las áreas" : a);
-const areaStyle: Record<
-  string,
-  {
-    icon: typeof Users;
-    accent: string;
-    tile: string;
-    line: string;
-    placeholder: string;
-  }
-> = {
-  reception: {
-    icon: DoorOpen,
-    accent: "text-blue-700 dark:text-blue-300",
-    tile: "bg-blue-50 dark:bg-blue-950/60",
-    line: "bg-blue-500",
-    placeholder:
-      "Llegadas especiales, paquetes a destacar o indicaciones para Recepción.",
-  },
-  restaurant: {
-    icon: Utensils,
-    accent: "text-orange-700 dark:text-orange-300",
-    tile: "bg-orange-50 dark:bg-orange-950/60",
-    line: "bg-orange-500",
-    placeholder:
-      "Especiales del día, platos no disponibles o recomendaciones para el servicio.",
-  },
-  spa: {
-    icon: Sparkles,
-    accent: "text-teal-700 dark:text-teal-300",
-    tile: "bg-teal-50 dark:bg-teal-950/60",
-    line: "bg-teal-500",
-    placeholder:
-      "Tratamientos a destacar, recomendaciones o cambios para el equipo de SPA.",
-  },
-  maintenance: {
-    icon: Wrench,
-    accent: "text-slate-700 dark:text-slate-300",
-    tile: "bg-slate-100 dark:bg-slate-800",
-    line: "bg-slate-500",
-    placeholder: "Indicaciones y prioridades para el equipo de Mantenimiento.",
-  },
-  events: {
-    icon: CalendarDays,
-    accent: "text-violet-700 dark:text-violet-300",
-    tile: "bg-violet-50 dark:bg-violet-950/60",
-    line: "bg-violet-500",
-    placeholder: "Indicaciones importantes para los eventos y el equipo.",
-  },
-  commercial: {
-    icon: Megaphone,
-    accent: "text-indigo-700 dark:text-indigo-300",
-    tile: "bg-indigo-50 dark:bg-indigo-950/60",
-    line: "bg-indigo-500",
-    placeholder:
-      "Paquetes, propuestas o indicaciones para el equipo Comercial.",
-  },
-};
-const defaultAreaStyle = {
-  icon: Users,
-  accent: "text-blue-700 dark:text-blue-300",
-  tile: "bg-blue-50 dark:bg-blue-950/60",
-  line: "bg-blue-500",
-  placeholder:
-    "Indicaciones, cambios o información que tu equipo necesita tener a mano.",
-};
-const initials = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
 type PendingNews = { requestId: string; body: any };
 function NewsForm({
   config,
@@ -563,259 +484,6 @@ function NewsForm({
     </form>
   );
 }
-function Board({
-  area,
-  item,
-  config,
-}: {
-  area: NewsArea;
-  item?: NewsItem;
-  config: NewsConfig;
-}) {
-  const [editing, setEditing] = useState(false),
-    [text, setText] = useState(""),
-    [validity, setValidity] = useState("today"),
-    [date, setDate] = useState(config.today),
-    [expectedId, setExpected] = useState<string | null>(null);
-  const write = useWrite(),
-    attempt = useRef<any>(null),
-    definitiveFailure = useRef(false);
-  const active = item && newsBucket(item, config.today) === "today";
-  const style = areaStyle[area] ?? defaultAreaStyle,
-    AreaIcon = style.icon;
-  return (
-    <section
-      className="relative min-w-0 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900"
-      aria-label={"Pizarra de " + areaName(area)}
-    >
-      <div className={"absolute inset-x-0 top-0 h-1 " + style.line} />
-      <div className="space-y-5 p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div
-              className={
-                "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl " +
-                style.tile +
-                " " +
-                style.accent
-              }
-            >
-              <AreaIcon aria-hidden="true" className="h-5 w-5" />
-            </div>
-            <div>
-              <h4 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-                {areaName(area)}
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Nota del equipo
-              </p>
-            </div>
-          </div>
-          {config.canOperate && !editing && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="min-h-10 gap-2 rounded-lg border-slate-200 bg-white text-slate-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
-              onClick={() => {
-                setEditing(true);
-                setText(
-                  active ? item!.text.split("\n").slice(1).join("\n") : "",
-                );
-                setExpected(item?.id ?? null);
-                setValidity(
-                  active && !item?.endsOn
-                    ? "forever"
-                    : active && item?.endsOn !== config.today
-                      ? "date"
-                      : "today",
-                );
-                setDate(item?.endsOn ?? config.today);
-                attempt.current = null;
-                write.reset();
-              }}
-            >
-              <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
-              Editar pizarra
-            </Button>
-          )}
-        </div>
-        {!editing &&
-          (active ? (
-            <>
-              <div className="min-h-24 border-l-2 border-stone-100 pl-4 dark:border-slate-700">
-                <p className="whitespace-pre-wrap break-words text-[17px] leading-8 text-slate-800 dark:text-slate-100">
-                  {item!.text.split("\n").slice(1).join("\n")}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 dark:border-slate-800">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    aria-hidden="true"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                  >
-                    {initials(item!.createdByName ?? areaName(area))}
-                  </span>
-                  <p className="min-w-0 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                    <span className="block font-medium text-slate-700 dark:text-slate-200">
-                      {item!.createdByName ?? areaName(area)}
-                    </span>
-                    {formatDisplayDateTime(item!.createdAt)}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  <Clock3 aria-hidden="true" className="h-3 w-3" />
-                  {item!.endsOn
-                    ? item!.endsOn === config.today
-                      ? "Vigente hoy"
-                      : "Hasta " + formatDisplayDate(item!.endsOn)
-                    : "Hasta que se quite"}
-                </span>
-              </div>
-            </>
-          ) : (
-            <div className="flex min-h-32 items-start gap-3 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 p-4 dark:border-slate-700 dark:bg-slate-950/40">
-              <Pin
-                aria-hidden="true"
-                className="mt-0.5 h-5 w-5 shrink-0 text-stone-400"
-              />
-              <div>
-                <p className="font-medium text-slate-700 dark:text-slate-200">
-                  Sin notas vigentes.
-                </p>
-                <p className="mt-1 max-w-lg text-sm leading-6 text-slate-500 dark:text-slate-400">
-                  {config.canOperate
-                    ? style.placeholder
-                    : "Acá vas a encontrar las indicaciones compartidas por tu equipo."}
-                </p>
-              </div>
-            </div>
-          ))}
-        {editing && (
-          <form
-            className="space-y-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!attempt.current)
-                attempt.current = {
-                  requestId: crypto.randomUUID(),
-                  text,
-                  endsOn:
-                    validity === "forever"
-                      ? null
-                      : validity === "today"
-                        ? config.today
-                        : date,
-                  expectedId,
-                };
-              try {
-                await write.mutateAsync({
-                  method: "PUT",
-                  path: "/boards/" + area,
-                  body: attempt.current,
-                });
-                setEditing(false);
-              } catch (error: any) {
-                definitiveFailure.current = typeof error?.status === "number";
-              }
-            }}
-          >
-            <fieldset
-              disabled={write.isPending || !!attempt.current}
-              className="space-y-4"
-            >
-              <Field label={"Notas de " + areaName(area)}>
-                <textarea
-                  autoFocus
-                  className={input + " min-h-40 resize-y text-base leading-7"}
-                  placeholder={style.placeholder}
-                  value={text}
-                  maxLength={2000}
-                  onChange={(e) => setText(e.target.value)}
-                />
-              </Field>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Vigencia">
-                  <select
-                    className={input}
-                    value={validity}
-                    onChange={(e) => setValidity(e.target.value)}
-                  >
-                    <option value="today">Solo hoy</option>
-                    <option value="date">Hasta una fecha</option>
-                    <option value="forever">Hasta que se quite</option>
-                  </select>
-                </Field>
-                {validity === "date" && (
-                  <Field label="Hasta qué fecha">
-                    <input
-                      type="date"
-                      className={input}
-                      min={config.today}
-                      required
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </Field>
-                )}
-              </div>
-            </fieldset>
-            <ErrorMessage error={write.error} />
-            {write.isError && (
-              <p className="text-sm">
-                Tu texto está conservado. Reintentá el mismo envío o consultá si
-                se guardó.
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="submit"
-                disabled={write.isPending}
-                className="gap-2 rounded-lg"
-              >
-                <Check aria-hidden="true" className="h-4 w-4" />
-                {attempt.current ? "Reintentar" : "Guardar pizarra"}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={write.isPending}
-                onClick={async () => {
-                  if (attempt.current) {
-                    try {
-                      const saved = await request<{ id: string | null }>(
-                        "/requests/" + attempt.current.requestId,
-                      );
-                      if (saved.id) {
-                        setEditing(false);
-                        return;
-                      }
-                      if (!definitiveFailure.current) return;
-                      const current = await request<NewsItem[]>("/boards");
-                      attempt.current = null;
-                      setExpected(
-                        current.find((b) => b.areas.includes(area))?.id ?? null,
-                      );
-                      write.reset();
-                    } catch {
-                      return;
-                    }
-                  } else setEditing(false);
-                }}
-              >
-                {attempt.current ? "Comprobar y habilitar edición" : "Cancelar"}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Dejá el texto vacío para quitar la pizarra. Las versiones
-              anteriores quedan en el historial.
-            </p>
-          </form>
-        )}
-      </div>
-    </section>
-  );
-}
 function Card({
   item,
   onEdit,
@@ -1013,7 +681,8 @@ function Card({
   );
 }
 export function InternalNews({ initialArea = "", embedded = false }: { initialArea?: NewsArea | ""; embedded?: boolean }) {
-  const { hasPermission } = useAuth(),
+  const { user, hasPermission } = useAuth(),
+    queryClient = useQueryClient(),
     [view, setView] = useState<"today" | "upcoming" | "history">("today"),
     [area, setArea] = useState<string>(initialArea),
     [day, setDay] = useState(getArgentinaToday),
@@ -1024,7 +693,6 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
     [legacy, setLegacy] = useState(false),
     lastDay = useRef(getArgentinaToday());
   const config = useRead<NewsConfig>("/config"),
-    boards = useRead<NewsItem[]>("/boards"),
     feed = useRead<{ items: NewsItem[]; total: number; maxPages: number }>(
       `/items?view=${view}&day=${day}&area=${encodeURIComponent(area)}&search=${encodeURIComponent(search)}&page=${page}`,
     );
@@ -1046,77 +714,14 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
       view === "today"
         ? list.filter((i) => newsBucket(i, day) === "previous")
         : [];
-  const boardAreas =
-    config.data?.areas.filter((a) =>
-      area
-        ? a === area
-        : boards.data?.some(
-            (b) =>
-              b.areas.includes(a) &&
-              newsBucket(b, config.data!.today) === "today",
-          ),
-    ) ?? [];
-  if (!boardAreas.length && !area && config.data?.areas[0])
-    boardAreas.push(config.data.areas[0]);
-  const boardPanel = (view === "today" && config.data && (
-        <section
-          className="min-w-0 overflow-hidden rounded-[20px] border border-amber-200 bg-amber-50/70 shadow-sm lg:col-start-2 lg:row-start-1 dark:border-amber-900/60 dark:bg-amber-950/15"
-          aria-label="Pizarra del equipo"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-200 bg-amber-100/80 px-5 py-5 text-amber-950 sm:px-6 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
-            <div className="flex items-center gap-3.5">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-300/70 bg-white/70 text-amber-700 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-                <Pin aria-hidden="true" className="h-6 w-6 -rotate-12" />
-              </span>
-              <div>
-                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">
-                  Indicaciones a mano
-                </p>
-                <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
-                  Pizarra del equipo
-                </h3>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-amber-300/70 bg-white/60 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
-              />
-              Hoy · {formatDisplayDate(config.data.today)}
-            </span>
-          </div>
-          <div className="space-y-4 p-3 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-              <p className="text-sm leading-6 text-stone-600 dark:text-slate-400">
-                Lo importante para tener presente durante el día.
-              </p>
-              {config.data.areas.length > 1 && !area && (
-                <p className="inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-slate-400">
-                  <Users aria-hidden="true" className="h-3.5 w-3.5" />
-                  Elegí un área en el filtro para ver su pizarra.
-                </p>
-              )}
-            </div>
-            <ErrorMessage error={boards.error} />
-            {boards.isPending ? (
-              <p role="status" className="px-1 text-sm">
-                Consultando pizarras…
-              </p>
-            ) : (
-              <div className="grid min-w-0 gap-4">
-                {boardAreas.map((a) => (
-                  <Board
-                    key={a}
-                    area={a}
-                    item={boards.data?.find((b) => b.areas.includes(a))}
-                    config={config.data!}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      ));
+  const boardPanel = hasPermission(NEWS.view) && config.data && (
+    <BoardWorkspace
+      key={[user?.id, user?.role, config.data.areas.join(","), hasPermission(NEWS.operate)].join(":")}
+      config={{ ...config.data, canOperate: config.data.canOperate && hasPermission(NEWS.operate) }}
+      selectedArea={area}
+      visible={view === "today"}
+    />
+  );
   return (
     <div className="min-w-0 space-y-6 pb-4" data-testid="internal-news">
       {!embedded && <header className="flex flex-wrap items-start justify-between gap-4">
@@ -1151,7 +756,7 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
           puede asignarlas en Permisos.
         </p>
       )}
-      <div className={"grid min-w-0 items-start gap-6 " + (boardPanel ? "lg:grid-cols-2" : "")}>
+      <div className={"grid min-w-0 items-start gap-6 " + (view === "today" && boardPanel ? "lg:grid-cols-2" : "")}>
       {boardPanel}
       <section
         aria-label="Novedades del equipo"
@@ -1224,7 +829,7 @@ export function InternalNews({ initialArea = "", embedded = false }: { initialAr
             onClick={() => {
               void feed.refetch();
               void config.refetch();
-              void boards.refetch();
+              void queryClient.invalidateQueries({ queryKey: ["internal-news"] });
             }}
           >
             <RefreshCw

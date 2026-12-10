@@ -401,59 +401,37 @@ describe.skipIf(!enabled)(
           .withdrawn,
       ).toBe(true);
     });
-    it("pizarra: una vigente por área, reemplazo conserva versiones, idempotencia y retiro", async () => {
-      const put = async (
-        text: string,
-        expectedId: string | null = null,
-        requestId = randomUUID(),
-      ) =>
-        api("/boards/reception", "rec", "PUT", {
-          text,
-          endsOn: null,
-          expectedId,
-          requestId,
-        });
-      const first = await put("Especial del día");
-      expect(first.status).toBe(200);
-      const one = await first.json();
+    it("rechaza el editor antiguo de pizarra sin afectar otras novedades", async () => {
+      const before = await pool.query(
+        "SELECT count(*)::int AS n FROM reception_handover_notes",
+      );
+      expect(
+        (
+          await api("/boards/reception", "rec", "PUT", {
+            requestId: randomUUID(),
+            text: "No debe reemplazar",
+            endsOn: null,
+            expectedId: null,
+          })
+        ).status,
+      ).toBe(409);
       expect(
         (
           await api("/boards/reception", "rest", "PUT", {
-            text: "Ajeno",
-            expectedId: null,
-            endsOn: null,
             requestId: randomUUID(),
+            text: "Ajeno",
+            endsOn: null,
+            expectedId: null,
           })
         ).status,
       ).toBe(403);
-      const requestId = randomUUID(),
-        two = await put("Nueva indicación", one.id, requestId);
-      expect(two.status).toBe(200);
-      const second = await two.json();
       expect(
-        await (await put("Nueva indicación", one.id, requestId)).json(),
-      ).toEqual(second);
-      expect((await put("Pisando", one.id)).status).toBe(409);
-      const current = await json("/boards");
-      expect(
-        current.filter((i: any) => i.areas.includes("reception")),
-      ).toHaveLength(1);
-      expect(
-        (await json("/boards", "rest")).some((i: any) =>
-          i.areas.includes("reception"),
-        ),
-      ).toBe(false);
-      expect(
-        (await json("/items?view=history&search=Especial")).items.map(
-          (i: any) => i.id,
-        ),
-      ).toContain(one.id);
-      expect((await put("", second.id)).status).toBe(200);
-      expect(
-        (await json("/boards")).filter((i: any) =>
-          i.areas.includes("reception"),
-        ),
-      ).toHaveLength(0);
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM reception_handover_notes",
+          )
+        ).rows,
+      ).toEqual(before.rows);
     });
     it("termina la nota de estadía y su campana originales, sin ledger paralelo", async () => {
       await pool.query(
@@ -509,21 +487,31 @@ describe.skipIf(!enabled)(
         new Set([...first.items, ...second.items].map((i: any) => i.id)).size,
       ).toBe(43);
     });
-    it("dos ediciones simultáneas de pizarra no se pisan", async () => {
-      const make = (text: string) =>
-        api("/boards/restaurant", "rest", "PUT", {
-          requestId: randomUUID(),
-          text,
-          endsOn: today,
-          expectedId: null,
-        });
-      const results = await Promise.all([make("Primera"), make("Segunda")]);
-      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    it("la edición global antigua de Pizarra pide actualizar y conserva las notas", async () => {
+      const before = (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM reception_handover_notes",
+        )
+      ).rows[0].n;
+      const body = {
+        requestId: randomUUID(),
+        text: "Edición antigua",
+        endsOn: today,
+        expectedId: null,
+      };
+      expect((await api("/boards/reception", "rec", "PUT", body)).status).toBe(
+        409,
+      );
+      expect((await api("/boards/restaurant", "rec", "PUT", body)).status).toBe(
+        403,
+      );
       expect(
-        (await json("/boards", "rest")).filter((b: any) =>
-          b.areas.includes("restaurant"),
-        ),
-      ).toHaveLength(1);
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM reception_handover_notes",
+          )
+        ).rows[0].n,
+      ).toBe(before);
     });
     it("un pase conserva su snapshot pero no revela cambios posteriores dirigidos a otra área", async () => {
       const oldApi = async (path: string, body: any) =>
