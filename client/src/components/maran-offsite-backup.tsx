@@ -7,6 +7,7 @@ import { formatHotelDateTime } from '@/lib/hotelTime';
 
 type Status = {
   available: boolean; configured: boolean; active: boolean; error: string | null; attemptsToday: number | null;
+  automatic?: boolean; schedule?: {error: string | null};
   last: null | { state: string; startedAt: string; consistentAt?: string; error?: string };
 };
 type Check = { ok: boolean; estimatedBytes: number; files: { count: number }; error?: string };
@@ -48,11 +49,13 @@ export function MaranOffsiteBackup() {
   return <Card>
     <CardHeader>
       <CardTitle className="text-base">Copia externa cifrada de Maran</CardTitle>
-      <CardDescription>Base de datos y volumen de archivos. Ejecución manual; el automático externo está apagado.</CardDescription>
+      <CardDescription>Base de datos y volumen de archivos. {data.automatic ? 'Copias automáticas a las 03:00 y 15:00 de Argentina.' : 'Programación automática desactivada.'}</CardDescription>
     </CardHeader>
     <CardContent className="space-y-3 text-sm">
       <p>Topes: 4 GiB por copia, 5 GiB acumulados observados en el bucket y 3 intentos al día de Argentina.
         La alerta de facturación avisa y no corta el gasto.</p>
+      {data.automatic && <p>Las copias automáticas tienen un tope de 64 MiB. No se repiten los intentos fallidos ni se eliminan copias anteriores.</p>}
+      {data.schedule?.error && <p role="status">No se pudo habilitar la programación. Soporte debe revisar la configuración y los avisos.</p>}
       {data.attemptsToday !== null && <p>Intentos de hoy: {data.attemptsToday}/3. Los intentos interrumpidos también cuentan.</p>}
       {dailyLimit && <p role="status">{explain('DAILY_ATTEMPT_LIMIT')}</p>}
       {!data.configured && <p role="status">{explain(data.error)}</p>}

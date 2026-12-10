@@ -1,0 +1,54 @@
+name: Maran - preparar dos copias y avisos sin activar produccion
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/maran-offsite/**'
+      - 'server/index.ts'
+      - 'client/src/components/maran-offsite-backup.tsx'
+      - 'script/maran*'
+      - 'Dockerfile.maran-backup-test'
+      - '.github/workflows/maran-backup-monitor.yml'
+      - '.github/workflows/maran-schedule-preparation-20261210.yml'
+  push:
+    branches: [test/maran-schedule-preparation-20261210]
+    paths:
+      - 'server/maran-offsite/**'
+      - 'server/index.ts'
+      - 'client/src/components/maran-offsite-backup.tsx'
+      - 'script/maran*'
+      - 'Dockerfile.maran-backup-test'
+      - 'config/maran-backup*'
+      - '.github/workflows/maran-schedule-preparation-20261210.yml'
+permissions:
+  contents: read
+jobs:
+  invented-data-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compilar laboratorio sin credenciales
+        run: docker build -f Dockerfile.maran-backup-test --tag maran-schedule-lab:test .
+      - name: Probar captura PG18, limites, reinicios, monitor y correo con datos ficticios
+        run: >-
+          docker run --rm --network none --read-only --pids-limit 128 --memory 768m --cpus 1
+          --cap-drop ALL --security-opt no-new-privileges
+          --tmpfs /tmp:rw,noexec,nosuid,size=1g maran-schedule-lab:test
+  build-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Probar permisos de las rutas y compilar sin publicar
+        run: |
+          npx vitest run --config vitest.server.config.ts server/tests/maran-offsite-routes.test.ts
+          npm run build

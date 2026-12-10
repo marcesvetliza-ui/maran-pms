@@ -36,11 +36,28 @@ async function writeState(state, root) {
 }
 // Only call with the database advisory lock held, so multiple processes and
 // restarts share one daily counter. Started and interrupted attempts count.
-export async function startAttempt(id, now, root = TARGET.files) {
+export async function startAttempt(id, now, root = TARGET.files, scheduledSlot) {
   const state = await readState(root), day = dayInArgentina(now);
+  if (scheduledSlot && state.some(run => run.scheduledSlot === scheduledSlot)) fail('SCHEDULE_SLOT_ALREADY_STARTED');
   if (state.filter(run => run.day === day).length >= LIMITS.attemptsPerDay) fail('DAILY_ATTEMPT_LIMIT');
-  state.push({ id, day, startedAt: now.toISOString(), state: 'started' });
+  state.push({ id, day, startedAt: now.toISOString(), state: 'started', ...(scheduledSlot ? {scheduledSlot,automatic:true} : {}) });
   await writeState(state.slice(-30), root);
+}
+
+// A durable, exclusive claim counts an interrupted scheduled slot too. No
+// automatic replay after a restart, provider error or ambiguous completion.
+export async function claimScheduledSlot(slot,root=TARGET.files) {
+  if(!/^\d{4}-\d{2}-\d{2}@(03|15)$/.test(slot))fail('SCHEDULE_SLOT_INVALID');
+  const rootInfo=await lstat(root);if(!rootInfo.isDirectory()||rootInfo.isSymbolicLink())fail('FILES_ROOT_INVALID');
+  const dir=path.join(root,STATE);await mkdir(dir,{mode:0o700}).catch(error=>{if(error.code!=='EEXIST')throw error;});
+  const info=await lstat(dir);if(!info.isDirectory()||info.isSymbolicLink()||(info.mode&0o077))fail('STATE_DIRECTORY_INVALID');
+  let file;
+  try {
+    file=await open(path.join(dir,'schedule-'+slot.replace('@','-')+'.json'),'wx',0o600);
+    await file.writeFile(JSON.stringify({slot,claimed:true}));await file.sync();
+    const handle=await open(dir,'r');try{await handle.sync();}finally{await handle.close();}
+    return true;
+  }catch(error){if(error.code==='EEXIST')return false;throw error;}finally{await file?.close();}
 }
 export async function finishAttempt(report, root = TARGET.files) {
   const state = await readState(root), index = state.findIndex(s => s.id === report.id);

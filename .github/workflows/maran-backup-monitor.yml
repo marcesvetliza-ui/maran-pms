@@ -1,0 +1,46 @@
+# Installed with the owner-approved release. Enable after the source handover.
+name: Maran - comprobar copias desde fuera de Railway
+on:
+  schedule:
+    - cron: '20 7,19 * * *' # 04:20 and 16:20 Argentina
+permissions:
+  contents: read
+concurrency:
+  group: maran-backup-monitor
+  cancel-in-progress: false
+jobs:
+  check:
+    if: false && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: maran-backups
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Preparar el lector sin claves
+        run: |
+          npm install --prefix "$RUNNER_TEMP/maran-monitor-dependencies" --ignore-scripts --no-audit --no-fund --package-lock=false saxes@5.0.1
+          ln -s "$RUNNER_TEMP/maran-monitor-dependencies/node_modules" node_modules
+      - name: Comprobar metadatos autenticados y avisar si requieren atencion
+        env:
+          MARAN_BACKUP_MONITOR_ENABLED: 'true'
+          MARAN_R2_ACCESS_KEY_ID: ${{ secrets.MARAN_R2_ACCESS_KEY_ID }}
+          MARAN_R2_SECRET_ACCESS_KEY: ${{ secrets.MARAN_R2_SECRET_ACCESS_KEY }}
+          MARAN_BACKUP_ENCRYPTION_KEY: ${{ secrets.MARAN_BACKUP_ENCRYPTION_KEY }}
+          MARAN_BACKUP_ALERT_ENABLED: 'true'
+          MARAN_BACKUP_ALERT_TO: Contacto@xeniapms.com
+          MARAN_BACKUP_ALERT_FROM: respaldos@avisos.xeniapms.com
+          MARAN_BACKUP_ALERT_RESEND_API_KEY: ${{ secrets.MARAN_BACKUP_ALERT_RESEND_API_KEY }}
+        run: node script/maran-backup-monitor.mjs
+      - name: Guardar solamente metadatos
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: maran-backup-monitor
+          path: maran-backup-monitor-result.json
+          if-no-files-found: ignore
+          retention-days: 7
