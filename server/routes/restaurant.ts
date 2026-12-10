@@ -10,8 +10,7 @@ import { restaurantCashPosting } from "@shared/restaurant-settlement";
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import type { Express } from "express";
 import { storage } from "../db-storage";
-import { requireAuth, requirePermission } from "../auth";
-import { PRINT_PERMISSION } from "@shared/restaurantPrinting";
+import { requireAuth } from "../auth";
 import { emitirFactura } from "../billing/invoiceService";
 import { restaurantPaymentTransaction, afterRestaurantPaymentCommit } from "../restaurantPaymentTransaction";
 import { requestRestaurantInvoiceReconciliation } from "../billing/restaurantInvoiceReconciliation";
@@ -1864,7 +1863,7 @@ export function registerRestaurantRoutes(app: Express) {
   // ── Mozo / Cocina ────────────────────────────────────────────────────────
 
   // Enviar items pendientes a cocina (sentAt = now, status → preparing)
-  app.post("/api/restaurant/orders/:id/send-kitchen", requireAuth, requirePermission(PRINT_PERMISSION), async (req, res) => {
+  app.post("/api/restaurant/orders/:id/send-kitchen", requireAuth, async (req, res) => {
     try {
       const dispatch = await confirmKitchen(req.params.id,req.user!.id);
       const updated = await storage.getRestaurantOrder(req.params.id);

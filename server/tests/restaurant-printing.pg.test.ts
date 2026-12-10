@@ -542,6 +542,20 @@ describe.skipIf(!enabled)(
         ).rows[0],
       ).toEqual(before);
     });
+    it("conserva el envío operativo autorizado sin exigir el permiso nuevo de supervisión", async () => {
+      await arm();
+      const o = await order();
+      await ok(
+        "/api/restaurant/orders/" + o.id + "/send-kitchen",
+        "POST",
+        {},
+        "reception",
+      );
+      expect(await resultRows(o.id)).toHaveLength(2);
+      expect(
+        (await call(root + "/status", "GET", undefined, "reception")).status,
+      ).toBe(403);
+    });
     it("confirma por HTTP y exige motivo para anular un ítem ya enviado", async () => {
       await arm();
       const o = await order();
