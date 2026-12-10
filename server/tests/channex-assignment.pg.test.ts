@@ -51,6 +51,65 @@ describe.skipIf(!enabled)('manual OTA inbox assignment with category warning and
   expect(preview.rooms[0].choices.map(r=>r.id)).toEqual([`${f.type}-0`]);expect(preview).toMatchObject({currency:'USD',amount:'142.04',settlementTotal:'213060.00'});expect(await state(f)).toHaveLength(0);
   expect(JSON.stringify(preview)).not.toMatch(/payload"|token|customer|mail/);
  });
+ it('assigns an ARS Despegar reservation on the USD feed without FX or a USD repricing default, then applies a peso revision',async()=>{
+  const f=await fixture(),raw:any=payload(f),second=addDays(arrival,1);
+  Object.assign(raw.attributes,{ota_name:'Despegar',currency:'ARS',amount:'357900.43',departure_date:addDays(arrival,2)});
+  raw.attributes.rooms[0].days={[arrival]:'178950.21',[second]:'178950.22'};
+  await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);
+  await pool.query('UPDATE channex_inbound_settings SET settlement_exchange_rate=NULL WHERE connection_id=$1',[f.id]);
+  await service.persistInboundRevision(pool,f.id,raw);
+  const original=(await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0];
+  identity=actor;
+  const response=await fetch(`${base}/api/channex/connections/${f.id}/inbound/assignment/${f.rev}`);
+  expect(response.status).toBe(200);
+  const preview=await response.json() as InboundAssignmentOptions;
+  expect(preview).toMatchObject({currency:'ARS',amount:'357900.43',exchangeRate:'1.000000',settlementTotal:'357900.43'});
+  expect(preview.rooms[0].choices.filter(room=>!room.scopeOverride)).toEqual([expect.objectContaining({id:`${f.type}-0`,scopeOverride:false,categoryChanged:false})]);
+  expect((await manual.getInboundAssignmentOptions(f.id,f.rev,false)).rooms[0].choices).toHaveLength(1);
+  const result=await service.applyInboundRevision(f.id,f.rev,request(preview,`${f.type}-0`,{canOverrideScope:false}));
+  expect(result?.applied).toBe(true);
+  const [stay]=await state(f);
+  expect(stay).toMatchObject({total_room_amount:'357900.43',rate_plan_id:null,nightly_pricing:[{rateCents:17895021},{rateCents:17895022}]});
+  expect((await pool.query('SELECT source_currency,source_total,exchange_rate,settlement_total FROM channex_inbound_settlements WHERE connection_id=$1',[f.id])).rows)
+   .toEqual([{source_currency:'ARS',source_total:'357900.43',exchange_rate:'1.000000',settlement_total:'357900.43'}]);
+  expect((await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2',[f.id,f.rev])).rows[0]).toEqual(original);
+  const modified=structuredClone(raw);modified.id=randomUUID();modified.attributes.status='modified';modified.attributes.inserted_at='2026-11-17T20:46:00Z';
+  modified.attributes.amount='357900.44';modified.attributes.rooms[0].days[second]='178950.23';
+  await pool.query('UPDATE channex_inbound_settings SET settlement_exchange_rate=2000 WHERE connection_id=$1',[f.id]);
+  await service.persistInboundRevision(pool,f.id,modified);await service.applyInboundRevision(f.id,modified.id);
+  expect((await pool.query('SELECT status FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2',[f.id,modified.id])).rows[0].status).toBe('applied');
+  expect((await state(f))[0]).toMatchObject({id:stay.id,total_room_amount:'357900.44',rate_plan_id:null});
+  expect((await pool.query('SELECT manual_scope_override FROM channex_inbound_bookings WHERE connection_id=$1',[f.id])).rows[0].manual_scope_override).toBe(false);
+  const changed=structuredClone(modified);changed.id=randomUUID();changed.attributes.currency='USD';changed.attributes.inserted_at='2026-11-18T20:46:00Z';
+  await service.persistInboundRevision(pool,f.id,changed);await service.applyInboundRevision(f.id,changed.id);
+  expect((await pool.query('SELECT review_code FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2',[f.id,changed.id])).rows[0].review_code).toBe('SOURCE_CURRENCY_CHANGED');
+  expect((await state(f))[0].total_room_amount).toBe('357900.44');
+ });
+ it('settles USD with the explicit quote on an ARS selling feed without attaching a peso selling plan',async()=>{
+  const f=await fixture();
+  await pool.query("UPDATE channex_ari_settings SET currency='ARS' WHERE connection_id=$1",[f.id]);
+  await pool.query("UPDATE rate_plans SET currency='ARS' WHERE id=$1",[f.plan]);
+  const preview=await manual.getInboundAssignmentOptions(f.id,f.rev,false);
+  expect(preview.rooms[0].choices).toEqual([expect.objectContaining({id:`${f.type}-0`,scopeOverride:false})]);
+  expect(preview).toMatchObject({currency:'USD',exchangeRate:'1500.000000',settlementTotal:'213060.00'});
+  await service.applyInboundRevision(f.id,f.rev,request(preview,`${f.type}-0`,{canOverrideScope:false}));
+  expect((await state(f))[0]).toMatchObject({total_room_amount:'213060.00',rate_plan_id:null});
+ });
+ it('still requires a USD quote and rejects unsupported source currencies or inconsistent selling mappings',async()=>{
+  const f=await fixture();
+  await pool.query('UPDATE channex_inbound_settings SET settlement_exchange_rate=NULL WHERE connection_id=$1',[f.id]);
+  await expect(manual.getInboundAssignmentOptions(f.id,f.rev,false)).rejects.toMatchObject({code:'SETTLEMENT_RATE_REQUIRED'});
+  const raw:any=payload(f);raw.attributes.currency='EUR';
+  await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);
+  await service.persistInboundRevision(pool,f.id,raw);
+  await expect(manual.getInboundAssignmentOptions(f.id,f.rev,false)).rejects.toThrow(/moneda/);
+  await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);
+  await service.persistInboundRevision(pool,f.id,payload(f));
+  await pool.query('UPDATE channex_inbound_settings SET settlement_exchange_rate=1500 WHERE connection_id=$1',[f.id]);
+  await pool.query("UPDATE rate_plans SET currency='ARS' WHERE id=$1",[f.plan]);
+  expect((await manual.getInboundAssignmentOptions(f.id,f.rev,false)).rooms[0].choices).toEqual([]);
+  expect(await state(f)).toHaveLength(0);
+ });
  it('assigns the legacy null-plan VAT shape only after an explicit scoped exception, with exact original and peso totals',async()=>{
   const f=await fixture(1,true);
   await pool.query('UPDATE channex_inbound_settings SET settlement_exchange_rate=1545 WHERE connection_id=$1',[f.id]);

@@ -159,7 +159,7 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
           if (money.rows.length) return review("LOCAL_FINANCIAL_HISTORY");
           existing.set(link.remote_room_id, r);
         }
-        if (booking.status !== "cancelled" && (booking.currency !== config.currency || !["ARS", "USD"].includes(booking.currency!))) return review("UNSUPPORTED_CURRENCY");
+        if (booking.status !== "cancelled" && !["ARS", "USD"].includes(booking.currency!)) return review("UNSUPPORTED_CURRENCY");
         const priorCurrency = cursor.source_currency || (cursor.last_revision_id && !cursor.cancelled ? "ARS" : null);
         if (booking.status !== "cancelled" && priorCurrency && priorCurrency !== booking.currency) return review("SOURCE_CURRENCY_CHANGED");
         // A booking keeps its original conversion for all revisions. An
@@ -217,10 +217,11 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
               FROM channex_room_type_mappings rm JOIN channex_rate_plan_mappings rp ON rp.connection_id=rm.connection_id AND rp.channex_room_type_id=rm.channex_room_type_id
               JOIN room_types rt ON rt.id=rm.room_type_id JOIN rate_plans p ON p.id=rp.rate_plan_id
               WHERE rm.connection_id=${connectionId} AND rm.channex_room_type_id=${room.remoteType} AND rp.channex_rate_plan_id=${room.remotePlan} AND rp.remote_present FOR SHARE OF rm,rp,rt,p`)).rows as any[];
-            if (!manual && (maps.length !== 1 || maps[0].room_type_id !== maps[0].plan_room_type || maps[0].currency !== booking.currency)) return review("INVALID_ROOM_MAPPING");
+            if (!manual && (maps.length !== 1 || maps[0].room_type_id !== maps[0].plan_room_type || maps[0].currency !== config.currency)) return review("INVALID_ROOM_MAPPING");
             const choice = selected?.get(room.key);
             const map = choice ? { room_type_id: choice.categoryId, room_ids: null, max_occupancy: choice.capacity,
-              rate_plan_id: maps.length === 1 && maps[0].room_type_id === choice.categoryId && maps[0].plan_room_type === choice.categoryId && maps[0].currency === booking.currency ? maps[0].rate_plan_id : null } : maps[0];
+              currency: maps.length === 1 ? maps[0].currency : null,
+              rate_plan_id: maps.length === 1 && maps[0].room_type_id === choice.categoryId && maps[0].plan_room_type === choice.categoryId && maps[0].currency === config.currency ? maps[0].rate_plan_id : null } : maps[0];
             const old = existing.get(room.key);
             if(!manual&&!old)return review('MANUAL_ASSIGNMENT_REQUIRES_REVIEW');
             if (map.room_ids === null && room.occupancy > map.max_occupancy) return review("OCCUPANCY_EXCEEDS_CAPACITY");
@@ -244,8 +245,9 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
             if (old?.otaRoomDetails?.agencyOrigin || agencyOrigin) bedPatch.otaRoomDetails.agencyOrigin = old?.otaRoomDetails?.agencyOrigin ?? agencyOrigin;
             const average = amountString(Math.round(room.totalCents / room.nights.length));
             const patch = {
-              // USD selling plans must not become peso repricing defaults.
-              ...bedPatch, guestId: guest.id, roomId: candidates[0].id, roomTypeId: map.room_type_id, ratePlanId: booking.currency === "USD" ? null : map.rate_plan_id,
+              // Keep channel amounts as received/settled. A USD selling plan must
+              // never become a peso repricing default, even for an ARS booking.
+              ...bedPatch, guestId: guest.id, roomId: candidates[0].id, roomTypeId: map.room_type_id, ratePlanId: booking.currency === "ARS" && map.currency === "ARS" ? map.rate_plan_id : null,
               checkInDate: booking.arrival!, checkOutDate: booking.departure!, nights: room.nights.length,
               totalRoomAmount: amountString(room.totalCents), baseRatePerNight: average, finalRatePerNight: average,
               discountType: "none" as const, discountValue: "0", status: "confirmed" as const, numberOfGuests: room.occupancy, lastModifiedBy: "Channex"
