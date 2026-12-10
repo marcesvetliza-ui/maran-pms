@@ -1,3 +1,4 @@
+import { CostingsEntry } from '@/components/costings-entry';
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -466,6 +467,7 @@ export default function ConfigPresupuestosPage() {
         </div>
       </div>
 
+      <div className="border rounded-lg p-4 flex flex-wrap justify-between items-center gap-3"><div><h2 className="font-semibold">Catálogo de costeo independiente</h2><p className="text-sm text-muted-foreground">Categorías e insumos con costos de referencia. Se mantiene separado del catálogo de precios de venta.</p></div><CostingsEntry catalog/></div>
       <Tabs defaultValue="grupos">
         <TabsList className="flex-wrap h-auto gap-1">
           {AREA_TABS.map(({ value, label, icon: Icon }) => (

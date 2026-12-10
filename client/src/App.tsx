@@ -1,3 +1,4 @@
+import { COSTINGS } from '@shared/costings';
 import { InternalNews } from "@/components/internal-news";
 import { NEWS } from "@shared/internalNews";
 import { AreaNewsAccess } from "@/components/area-news-access";
@@ -72,6 +73,7 @@ const DailyReportPage = lazy(() => import("@/pages/daily-report"));
 const HousekeepingDailyReportPage=lazy(()=>import('@/pages/housekeeping-daily-report'));
 const SpaClientsPage = lazy(() => import("@/pages/spa-clients"));
 const GiftVouchersPage = lazy(() => import("@/pages/gift-vouchers"));
+const CostingsPage = lazy(() => import('@/pages/costings'));
 const PresupuestosPage = lazy(() => import("@/pages/presupuestos"));
 const ConfigPresupuestosPage = lazy(() => import("@/pages/config-presupuestos"));
 const AccountingSuppliersPage = lazy(() => import("@/pages/accounting-suppliers"));
@@ -297,6 +299,8 @@ function Router() {
         <Route path="/reviews" component={ReviewsPage} />
         <Route path="/rrhh">{() => <PermissionRoute component={HrPage} resourceKey={HR_ACCESS.view} />}</Route>
         <Route path="/housekeeping" component={HousekeepingPage} />
+        <Route path="/presupuestos/costeos/catalogo">{() => <PermissionRoute component={CostingsPage} resourceKey={COSTINGS.view}/>}</Route>
+        <Route path="/presupuestos/costeos">{() => <PermissionRoute component={CostingsPage} resourceKey={COSTINGS.view}/>}</Route>
         <Route path="/presupuestos/seguimiento/nuevo" component={CommercialCreatePage} />
         <Route path="/presupuestos/seguimiento" component={CommercialFollowupPage} />
         <Route path="/presupuestos" component={PresupuestosPage} />

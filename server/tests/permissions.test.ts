@@ -127,8 +127,8 @@ describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
     expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(["admin","manager","comercial"]);
     expect(RESOURCE_KEY_LABELS[key]).toEqual({label:"Gestionar presentes de Hospitalidad",section:"Hospitalidad"});
   });
-  it("tiene los 59 accesos iniciales, incluidos novedades y seguimiento comercial, Housekeeping y RRHH", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(59);
+  it("tiene los 60 accesos iniciales, incluido el Costeador independiente", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(60);
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);

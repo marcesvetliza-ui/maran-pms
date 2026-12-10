@@ -1,3 +1,4 @@
+import { COSTINGS } from '@shared/costings';
 import { NEWS, NEWS_DEFAULTS, NEWS_CATALOG } from "@shared/internalNews";
 import { HANDOVER_PERMISSION } from "@shared/receptionHandover";
 import { COMMERCIAL } from "@shared/commercialFollowup";
@@ -36,6 +37,7 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
  */
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
+  [COSTINGS.view]: ['admin', 'manager', 'resp_administracion'],
   [COMMERCIAL.view]: ["admin", "manager", "comercial", "resp_administracion"],
   [COMMERCIAL.create]: ["admin", "manager", "comercial", "resp_administracion"],
   [COMMERCIAL.manage]: ["admin", "manager", "comercial", "resp_administracion"],
@@ -207,6 +209,8 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  [COSTINGS.manage]: ['admin', 'manager', 'resp_administracion'],
+  [COSTINGS.catalog]: ['admin', 'manager'],
   ...Object.fromEntries(Object.entries(NEWS_DEFAULTS).filter(([key]) => key !== NEWS.view)),
   [HANDOVER_PERMISSION]: ["admin", "manager", "jefe_recepcion", "reception", "comercial", "responsable_area"],
   [EQUIPMENT_MANAGE]: ["admin", "manager", "ama_de_llaves", "responsable_area", "jefe_recepcion", "maintenance"],
@@ -381,6 +385,9 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
   ...NEWS_CATALOG,
+  [COSTINGS.view]: {label: 'Consultar costeos y sus costos internos', section: 'Costeador'},
+  [COSTINGS.manage]: {label: 'Crear, editar y duplicar costeos y plantillas', section: 'Costeador'},
+  [COSTINGS.catalog]: {label: 'Configurar categorías e insumos del Costeador', section: 'Costeador'},
   [HANDOVER_PERMISSION]: {label: "Consultar pases anteriores de Recepción", section: "Hospitalidad"},
   [EQUIPMENT_MANAGE]: {label: "Gestionar equipos e instalaciones", section: "Mantenimiento"},
   [COMMERCIAL.view]: {label: "Consultar agenda e historial comercial", section: "Presupuestos"},
