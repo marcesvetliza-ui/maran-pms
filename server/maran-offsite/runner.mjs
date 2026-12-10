@@ -6,10 +6,11 @@ import path from 'node:path';
 import { TARGET, LIMITS, readConfig, safeError, fail, dayInArgentina } from './policy.mjs';
 import { encryptFile, verifyFile, sealManifest, readManifest, publicComponent } from './crypto.mjs';
 import { createR2 } from './r2.mjs';
-import { command, versionOf, inventory, compareInventory, archiveFiles, compareTar, requireDisk, dumpDatabase, databaseEnvironment } from './source.mjs';
+import { versionOf, inventory, compareInventory, archiveFiles, compareTar, verifyDatabaseCatalog, requireDisk, dumpDatabase, databaseEnvironment } from './source.mjs';
 import { readState, startAttempt, finishAttempt } from './state.mjs';
 
 const ADVISORY_LOCK = '7242829023247851';
+const PHASES = new Set(['prepare','database_dump','database_catalog','files_archive','recovery_capsule','upload_components','publish_manifest','complete']);
 let active = false;
 function clientFor(config) {
   return new pg.Client({ connectionString: config.databaseUrl, application_name: 'maran-offsite-read-only',
@@ -78,7 +79,7 @@ export async function capture(env, dependencies) {
   if (active) return { state: 'failed', error: 'BACKUP_ALREADY_RUNNING', restorationVerified: false };
   active = true;
   const report = { id: randomUUID(), startedAt: new Date().toISOString(), state: 'started', automatic: false,
-    restorationVerified: false, componentsVerified: 0, requests: 0 };
+    restorationVerified: false, componentsVerified: 0, requests: 0, phase: 'prepare' };
   let ctx, staging, locked = false, counted = false, transaction = false, runningTask;
   try {
     ctx = context(env, dependencies); const { config, client, tools, signal, r2 } = ctx;
@@ -107,18 +108,18 @@ export async function capture(env, dependencies) {
     const prefix = `backups/${report.startedAt.slice(0, 10)}/${report.id}/`;
     const identity = { system: 'maran', project: TARGET.project, bucket: TARGET.bucket, run: report.id, keyVersion: config.version };
     const proofs = {}, paths = {};
+    report.phase = 'database_dump';
     paths.database = path.join(staging, 'database.enc');
     runningTask = dumpDatabase(config, snap.snapshot, signal, tools);
     proofs.database = await encryptFile(runningTask.stream, paths.database, config.key, { ...identity, component: 'database' }, LIMITS.database, signal);
     await runningTask.finish(); runningTask = undefined;
     await client.query('ROLLBACK'); transaction = false;
     // Check the archive's TOC with PG18, without a connection or restoration.
-    const listing = command(path.join(tools.pgBin, 'pg_restore'), ['--list'], signal, { LD_LIBRARY_PATH: tools.pgLib });
-    runningTask = listing; listing.stream.resume();
-    await verifyFile(paths.database, config.key, { ...proofs.database, ...identity, component: 'database' }, LIMITS.database, signal,
-      chunk => new Promise((resolve, reject) => listing.child.stdin.write(chunk, error => error ? reject(error) : resolve())));
-    listing.child.stdin.end(); await listing.finish(); runningTask = undefined;
+    report.phase = 'database_catalog';
+    await verifyDatabaseCatalog(paths.database, (file, onChunk) => verifyFile(file, config.key,
+      { ...proofs.database, ...identity, component: 'database' }, LIMITS.database, signal, onChunk), tools, signal);
 
+    report.phase = 'files_archive';
     paths.files = path.join(staging, 'files.enc');
     runningTask = archiveFiles(tools.files, catalog, signal);
     proofs.files = await encryptFile(runningTask.stream, paths.files, config.key, { ...identity, component: 'files' }, LIMITS.files, signal);
@@ -127,6 +128,7 @@ export async function capture(env, dependencies) {
       { ...proofs.files, ...identity, component: 'files' }, LIMITS.files, signal, onChunk), tools.files, signal);
     compareInventory(catalog, await inventory(tools.files, signal, false));
     const filesFinishedAt = new Date().toISOString();
+    report.phase = 'recovery_capsule';
     paths.recovery = path.join(staging, 'recovery.enc');
     const capsule = Buffer.from(JSON.stringify({ version: 1, identity, keys: config.recoveryKeys, tables,
       catalog, componentProofs: proofs, consistentAt, databaseConsistentAt, filesStartedAt, filesFinishedAt,
@@ -140,6 +142,7 @@ export async function capture(env, dependencies) {
     const totalBytes = Object.values(proofs).reduce((n, proof) => n + proof.bytes, 0);
     if (totalBytes > LIMITS.total || usage.bytes + totalBytes + LIMITS.manifest > LIMITS.bucket) fail('BUCKET_CAPACITY_INSUFFICIENT');
     const components = [];
+    report.phase = 'upload_components';
     for (const component of ['database', 'files', 'recovery']) {
       signal.throwIfAborted();
       const objectKey = prefix + names[component], proof = proofs[component];
@@ -156,11 +159,12 @@ export async function capture(env, dependencies) {
       ...source, fileBytes: catalog.bytes, fileCount: catalog.fileCount, tableCount: tables.length,
       encryptedBytes: totalBytes, components, integrityVerified: true, restorationVerified: false,
       atomicDatabaseAndFiles: false, automatic: false }, config.key);
+    report.phase = 'publish_manifest';
     await r2.putManifest(prefix + 'manifest.json', manifest);
     const published = await r2.getManifest(prefix + 'manifest.json');
     if (!published.equals(manifest) || readManifest(published, config.key).run !== report.id) fail('MANIFEST_READBACK_FAILED');
     Object.assign(report, { state: 'stored_verified', manifestKey: prefix + 'manifest.json', consistentAt,
-      encryptedBytes: totalBytes, fileCount: catalog.fileCount, tableCount: tables.length });
+      encryptedBytes: totalBytes, fileCount: catalog.fileCount, tableCount: tables.length, phase: 'complete' });
   } catch (error) { report.state = 'failed'; report.error = safeError(error); }
   finally {
     if (runningTask) { runningTask.child.kill('SIGKILL'); await runningTask.done; }
@@ -189,6 +193,7 @@ export async function status(env) {
       // Do not forward arbitrary journal properties through a public endpoint.
       const row = records.at(-1);
       if (row) last = Object.fromEntries(['id', 'state', 'startedAt', 'finishedAt', 'consistentAt', 'encryptedBytes', 'componentsVerified', 'error'].filter(k => row[k] !== undefined).map(k => [k, row[k]]));
+      if (last && PHASES.has(row.phase)) last.phase = row.phase;
     } catch { error = 'STATE_UNREADABLE'; configured = false; }
   }
   return { available, configured, error, active, automatic: false, last, attemptsToday, limits: LIMITS };

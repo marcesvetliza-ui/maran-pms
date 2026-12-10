@@ -90,6 +90,27 @@ export async function compareTar(encryptedPath, verify, root, signal) {
     task.child.stdin.end(); await task.finish();
   } finally { task.child.kill('SIGKILL'); await task.done; }
 }
+export async function verifyDatabaseCatalog(encryptedPath, verify, tools = TARGET, signal) {
+  const task = command(path.join(tools.pgBin, 'pg_restore'), ['--list'], signal, { LD_LIBRARY_PATH: tools.pgLib });
+  task.stream.resume();
+  let inputClosed = false;
+  try {
+    await verify(encryptedPath, async chunk => {
+      // --list exits after the TOC, without consuming the archive's data blocks.
+      // Keep authenticating the entire encrypted file after its pipe closes;
+      // success still requires both full verification and a zero tool exit.
+      if (inputClosed || task.child.stdin.destroyed) { inputClosed = true; return; }
+      try {
+        await new Promise((resolve, reject) => task.child.stdin.write(chunk, error => error ? reject(error) : resolve()));
+      } catch (error) {
+        if (!['EPIPE', 'ERR_STREAM_DESTROYED'].includes(error?.code)) throw error;
+        inputClosed = true;
+      }
+    });
+    if (!task.child.stdin.destroyed) task.child.stdin.end();
+    await task.finish();
+  } finally { task.child.kill('SIGKILL'); await task.done; }
+}
 export async function requireDisk(directory, databaseBytes, fileBytes) {
   const fs = await statfs(directory);
   const available = Number(fs.bavail) * Number(fs.bsize);

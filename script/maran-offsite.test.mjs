@@ -9,7 +9,7 @@ import path from 'node:path';
 import { TARGET, LIMITS, readConfig, masterKey, dayInArgentina, canUseOffsite, hash } from '../server/maran-offsite/policy.mjs';
 import { encryptFile, verifyFile, sealManifest, readManifest } from '../server/maran-offsite/crypto.mjs';
 import { sign, createR2, parseList } from '../server/maran-offsite/r2.mjs';
-import { command, inventory, compareInventory, archiveFiles, compareTar } from '../server/maran-offsite/source.mjs';
+import { command, inventory, compareInventory, archiveFiles, compareTar, verifyDatabaseCatalog } from '../server/maran-offsite/source.mjs';
 import { startAttempt, finishAttempt, readState } from '../server/maran-offsite/state.mjs';
 import { checkReady, capture } from '../server/maran-offsite/runner.mjs';
 
@@ -149,6 +149,31 @@ test('file changes and symlinks prevent publishing misleading file coverage', as
   await symlink('/etc', path.join(root, 'outside'));
   await assert.rejects(inventory(root), /FILE_TYPE_REJECTED/);
 }));
+test('catalog early exit still authenticates the entire archive; corrupt tails and failed tools are rejected', async () => directory(async root => {
+  const bin = path.join(root, 'bin'); await mkdir(bin);
+  const tool = path.join(bin, 'pg_restore');
+  // The isolated fixture intentionally mounts /tmp noexec. Use installed
+  // executables through symlinks rather than weakening that protection.
+  await symlink('/bin/true', tool);
+  const key = randomBytes(32), identity = meta(), file = path.join(root, 'large.enc');
+  const payload = randomBytes(4 * 1024 ** 2), limit = payload.length + 4096;
+  const proof = await encryptFile(Readable.from([payload]), file, key, identity, limit);
+  let fullyVerified = false;
+  const verify = async (filename, onChunk) => {
+    const result = await verifyFile(filename, key, { ...proof, ...identity }, limit, undefined, onChunk);
+    fullyVerified = result.plaintextBytes === payload.length;
+  };
+  await verifyDatabaseCatalog(file, verify, { pgBin: bin, pgLib: '' });
+  assert.equal(fullyVerified, true);
+  const original = await readFile(file), altered = Buffer.from(original); altered[altered.length - 20] ^= 1;
+  await writeFile(file, altered); fullyVerified = false;
+  await assert.rejects(verifyDatabaseCatalog(file, verify, { pgBin: bin, pgLib: '' }), /AUTHENTICATION_FAILED/);
+  assert.equal(fullyVerified, false);
+  await writeFile(file, original);
+  await rm(tool); await symlink('/bin/false', tool);
+  await assert.rejects(verifyDatabaseCatalog(file, verify, { pgBin: bin, pgLib: '' }), /SOURCE_COMMAND_FAILED/);
+  key.fill(0);
+}));
 test('S3 list parser counts all objects and rejects malformed or unsafe XML', () => {
   assert.deepEqual(parseList('<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>a&amp;b</NextContinuationToken><Contents><Size>108</Size></Contents><Contents><Size>42</Size></Contents></ListBucketResult>'), { bytes: 150, count: 2, truncated: true, token: 'a&b' });
   for (const xml of ['<ListBucketResult/>', '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>',
@@ -198,11 +223,14 @@ test('complete PG18 capture, private schemas, files and recovery capsule restore
       assert.equal(readiness.ok, true, readiness.error); assert.equal(readiness.automatic, false); assert.equal(mock.objects.size, 0);
       const result = await capture(env, deps);
       assert.equal(result.state, 'stored_verified', result.error); assert.equal(result.componentsVerified, 3);
+      assert.equal(result.phase, 'complete');
       assert.equal(result.restorationVerified, false); assert.equal(result.requests, 9);
       assert.equal(mock.methods.includes('DELETE'), false); assert.equal(mock.objects.size, 4);
       assert.equal(JSON.stringify(result).includes('invented-totp-key'), false);
       const key = masterKey(env.MARAN_BACKUP_ENCRYPTION_KEY);
       const manifest = readManifest(mock.objects.get(result.manifestKey), key);
+      assert.ok(manifest.components.find(component => component.component === 'database').bytes > 1024 ** 2,
+        'Invented database archive must exceed pipe buffering to cover early pg_restore exit');
       assert.equal(manifest.atomicDatabaseAndFiles, false);
       assert.equal(manifest.project, TARGET.project); assert.equal(manifest.restorationVerified, false);
       const recovered = {};
@@ -255,6 +283,7 @@ test('complete PG18 capture, private schemas, files and recovery capsule restore
       const corrupted = mockR2({ corruptComponent: 'database.dump.enc' });
       const failed = await capture(env, { ...deps, fetchImpl: corrupted.fetchImpl });
       assert.equal(failed.state, 'failed'); assert.equal(failed.componentsVerified, 0);
+      assert.equal(failed.phase, 'upload_components');
       assert.equal([...corrupted.objects.keys()].some(k => k.endsWith('manifest.json')), false);
       assert.equal(corrupted.methods.includes('DELETE'), false);
       const full = mockR2({ initialBytes: LIMITS.bucket });
