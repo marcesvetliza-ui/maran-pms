@@ -1,0 +1,23 @@
+name: Maran - preparar un aviso de prueba sin enviar correo
+on:
+  push:
+    branches: [test/maran-notice-preparation-20261210]
+    paths:
+      - 'script/maran-single-notice-test*'
+      - 'config/maran-single-notice-test*'
+      - '.github/workflows/maran-notice-preparation-20261210.yml'
+permissions:
+  contents: read
+jobs:
+  simulated-transport-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Probar destino fijo, limites y rechazos sin claves ni envios reales
+        run: node --test script/maran-single-notice-test.test.mjs
