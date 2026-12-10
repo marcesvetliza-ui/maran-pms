@@ -1,0 +1,37 @@
+name: Maran - comprobar acceso y capacidad sin crear copia
+
+on:
+  push:
+    branches: [test/maran-offsite-live-check-20261209]
+    paths:
+      - 'script/maran-offsite-live-check.mjs'
+      - 'script/maran-offsite-live-check.test.mjs'
+      - '.github/workflows/maran-offsite-live-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  readonly-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Verificar transporte limitado y salida sin secretos
+        run: node --test script/maran-offsite-live-check.test.mjs
+      - name: Comprobar instalación real usando el acceso de verificación existente
+        env:
+          MARAN_LIVE_CHECK_MODE: read-only
+          SMOKE_TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+        run: node script/maran-offsite-live-check.mjs
+      - name: Conservar sólo el informe sanitizado
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: maran-live-readiness-result
+          path: maran-live-readiness-result.json
+          if-no-files-found: ignore
+          retention-days: 7
