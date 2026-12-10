@@ -12,7 +12,7 @@ function fake(options={}){
   if(p.pathname.endsWith('/health'))return Response.json({status:'ok',database:'ok',revision:options.wrongRevision?'b'.repeat(40):'a'.repeat(40)});
   if(p.pathname.endsWith('/login'))return Response.json({id:'invented-id',role:'admin'},{headers:{'set-cookie':'session=invented-session; HttpOnly'}});
   if(p.pathname.endsWith('/logout'))return Response.json({ok:true});
-  if(p.pathname.endsWith('/offsite'))return Response.json({available:true,configured:true,active:false,automatic:false,
+  if(p.pathname.endsWith('/offsite'))return Response.json({available:true,configured:true,active:false,automatic:false,attemptsToday:2,
     limits:{bucket:5*1024**3,attemptsPerDay:3},schedule:{enabled:false,automaticLimits:{total:64*1024**2}}});
   if(p.pathname.endsWith('/check'))return Response.json({ok:!options.badReadiness,automatic:false,restorationVerified:false,databaseBytes:120000000,files:{bytes:1000000},bucketBytes:15000000});
   assert.equal(p.pathname,'/api/admin/backup/config');
@@ -22,7 +22,7 @@ function fake(options={}){
 }
 test('handover makes at most one exact setting change, preserves the old recipient and never requests a copy or email',async()=>{
  const f=fake(),r=await handover(env(),f);assert.equal(r.success,true);assert.equal(r.settingWrites,1);assert.equal(r.legacyEmailPreserved,true);
- assert.equal(r.captureRequests,0);assert.equal(r.messagesSent,0);assert.equal(r.automaticBackupsActivated,false);assert.equal(r.logoutVerified,true);
+ assert.equal(r.captureRequests,0);assert.equal(r.messagesSent,0);assert.equal(r.automaticBackupsActivated,false);assert.equal(r.logoutVerified,true);assert.equal(r.attemptsBeforeActivation,2);
  assert.equal(f.calls.filter(c=>c[0]==='PUT').length,1);assert.ok(f.calls.every(c=>!c[1].includes('capture')&&!c[1].includes('send-now')));
  for(const privateText of ['invented-password','invented-session','private-destination'])assert.equal(JSON.stringify(r).includes(privateText),false);
 });

@@ -45,7 +45,9 @@ export async function handover(env,{fetchImpl=fetch}={}){
     if(auth.response.status!==200||auth.data.role!=='admin'||!auth.data.id||auth.data.pending2FA||!cookie)stop('ADMIN_LOGIN_NOT_CONFIRMED');
     const state=await request('GET','/api/admin/backup/offsite'),s=state.data;
     if(state.response.status!==200||!s.available||!s.configured||s.active||s.automatic!==false||s.schedule?.enabled!==false||
-      s.limits?.bucket!==5*1024**3||s.schedule?.automaticLimits?.total!==64*1024**2||s.limits?.attemptsPerDay!==3)stop('SOURCE_HANDOVER_STATE_REJECTED');
+      s.limits?.bucket!==5*1024**3||s.schedule?.automaticLimits?.total!==64*1024**2||s.limits?.attemptsPerDay!==3||
+      !Number.isSafeInteger(s.attemptsToday)||s.attemptsToday<0||s.attemptsToday>3)stop('SOURCE_HANDOVER_STATE_REJECTED');
+    report.attemptsBeforeActivation=s.attemptsToday;
     const ready=await request('POST','/api/admin/backup/offsite/check',{}),r=ready.data;
     if(ready.response.status!==200||r.ok!==true||r.automatic!==false||r.restorationVerified!==false||
       !Number.isSafeInteger(r.databaseBytes)||r.databaseBytes<0||r.databaseBytes>256*1024**2||
