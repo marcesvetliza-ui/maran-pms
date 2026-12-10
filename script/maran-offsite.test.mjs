@@ -4,7 +4,7 @@ import { userInfo } from 'node:os';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { mkdtemp, writeFile, readFile, rm, mkdir, symlink } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, mkdir, symlink, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { TARGET, LIMITS, readConfig, masterKey, dayInArgentina, canUseOffsite, hash } from '../server/maran-offsite/policy.mjs';
 import { encryptFile, verifyFile, sealManifest, readManifest } from '../server/maran-offsite/crypto.mjs';
@@ -198,6 +198,27 @@ test('bucket and pagination limits stop before file uploads; no automatic retrie
   await assert.rejects(offline.usage(), /R2_NETWORK_FAILED/); assert.equal(offline.requests, 1);
 });
 
+test('empty file archives compare after authentication; corrupt and invalid archives leave no plaintext staging',async()=>directory(async root=>{
+  const files=path.join(root,'empty-files');await mkdir(files);await mkdir(path.join(files,'.maran-offsite-state'));
+  const key=randomBytes(32),identity={...meta(),component:'files'};
+  try{
+    for(let i=0;i<24;i++){
+      const encrypted=path.join(root,'empty-'+i+'.enc'),task=archiveFiles(files,await inventory(files));
+      const proof=await encryptFile(task.stream,encrypted,key,identity,1024**2);await task.finish();
+      const verify=(f,onChunk)=>verifyFile(f,key,{...identity,...proof},1024**2,undefined,onChunk);
+      await compareTar(encrypted,verify,files);
+      assert.equal((await readdir(root)).some(name=>name.startsWith('.maran-tar-')),false);
+      if(i===0){const bad=await readFile(encrypted);bad[bad.length-1]^=1;await writeFile(encrypted,bad);
+        await assert.rejects(compareTar(encrypted,verify,files),/AUTHENTICATION_FAILED/);
+        assert.equal((await readdir(root)).some(name=>name.startsWith('.maran-tar-')),false);
+      }
+    }
+    const badArchive=path.join(root,'invalid.enc'),proof=await encryptFile(Readable.from([Buffer.from('invented invalid gzip')]),badArchive,key,identity,1024**2);
+    await assert.rejects(compareTar(badArchive,(f,onChunk)=>verifyFile(f,key,{...identity,...proof},1024**2,undefined,onChunk),files),/SOURCE_COMMAND_FAILED/);
+    assert.equal((await readdir(root)).some(name=>name.startsWith('.maran-tar-')),false);
+  }finally{key.fill(0);}
+}));
+
 test('complete PG18 capture, private schemas, files and recovery capsule restore in a socket-only fixture',
   { skip: process.env.MARAN_OFFSITE_SYNTHETIC_FIXTURE !== 'owned-socket-only' }, async () => {
     // The launcher owns this newly initialized directory. No ambient DATABASE_URL
@@ -299,7 +320,7 @@ test('complete PG18 capture, private schemas, files and recovery capsule restore
         MARAN_BACKUP_ALERT_RESEND_API_KEY:'re_'+'invented'.repeat(5)};
       const autoMock=mockR2(),autoDeps={...deps,tools:{...tools,files:autoFiles},fetchImpl:autoMock.fetchImpl,
         now:()=>new Date('2026-12-10T06:00:00Z')};
-      const auto=await capture(autoEnv,autoDeps,'2026-12-10@03');assert.equal(auto.state,'stored_verified',auto.error);
+      const auto=await capture(autoEnv,autoDeps,'2026-12-10@03');assert.equal(auto.state,'stored_verified',JSON.stringify({error:auto.error,phase:auto.phase,requests:auto.requests}));
       const autoKey=masterKey(autoEnv.MARAN_BACKUP_ENCRYPTION_KEY);
       const autoManifest=readManifest(autoMock.objects.get(auto.manifestKey),autoKey);autoKey.fill(0);
       assert.equal(autoManifest.automatic,true);assert.equal(autoManifest.scheduledSlot,'2026-12-10@03');
