@@ -55,7 +55,9 @@ export async function assignmentContext(connectionId: string, revisionId: string
   }
   const booking = parseBookingRevision(source.payload, config.channex_property_id);
   if (booking.status === 'cancelled') throw assignmentFailure('La reserva del canal está cancelada.');
-  if (!['ARS', 'USD'].includes(booking.currency!) || booking.currency !== config.currency) {
+  // Selling currency controls outbound rate plans, not the currency an OTA
+  // reports on an individual reservation. Despegar can deliver ARS on a USD feed.
+  if (!['ARS', 'USD'].includes(booking.currency!)) {
     throw assignmentFailure('Revisá la moneda del canal y la configurada para esta conexión.');
   }
   const cursor = (await db.execute(sql`SELECT * FROM channex_inbound_bookings
@@ -101,7 +103,7 @@ export async function assignmentContext(connectionId: string, revisionId: string
       const planMaps = maps.filter(m => m.channex_room_type_id === remote.remoteType && m.channex_rate_plan_id === remote.remotePlan);
       const map = planMaps.length === 1 ? planMaps[0] : undefined;
       const validMap = !!map?.room_type_id && !!map.rate_plan_id && map.remote_present
-        && map.room_type_id === map.plan_room_type && map.plan_currency === booking.currency;
+        && map.room_type_id === map.plan_room_type && map.plan_currency === config.currency;
       const choices: InboundAssignmentRoom[] = physicalRooms.filter(r => Number(r.capacity) >= remote.occupancy).map(r => {
         const categoryChanged = !typeMap?.room_type_id || r.room_type_id !== typeMap.room_type_id;
         const scopeOverride = !validMap || r.room_type_id !== map!.room_type_id
