@@ -4,14 +4,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const auth = vi.hoisted(() => ({ allowed: true }));
 vi.mock("@/App", () => ({
   useAuth: () => ({
+    user: { id: "entry-test", role: "reception" },
     hasPermission: (key: string) =>
-      auth.allowed && key === "sidebar:/reservations",
+      key === "sidebar:/" || key === "sidebar:/check-in" || (auth.allowed && key === "sidebar:/reservations"),
   }),
 }));
 import Dashboard from "./dashboard";
 let client: QueryClient;
 beforeEach(() => {
   auth.allowed = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/dashboard/personal" ? {version:1,cards:[{id:"quick",visible:true},{id:"arrivals",visible:false},{id:"recent",visible:false},{id:"cancelled",visible:false}]} : [])));
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, queryFn: async () => [] } },
   });
@@ -19,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.unstubAllGlobals();
 });
 function mount() {
   render(
@@ -27,19 +30,19 @@ function mount() {
     </QueryClientProvider>,
   );
 }
-it("sends the dashboard creation shortcut to the standard reservations form", () => {
+it("sends the dashboard creation shortcut to the standard reservations form", async () => {
   mount();
-  expect(screen.getByTestId("action-new-reservation")).toHaveAttribute(
+  expect(await screen.findByTestId("action-new-reservation")).toHaveAttribute(
     "href",
     "/reservations?new=1",
   );
   expect(document.querySelector('a[href="/new-reservation"]')).toBeNull();
 });
-it("does not offer that shortcut to roles without reservations permission", () => {
+it("does not offer that shortcut to roles without reservations permission", async () => {
   auth.allowed = false;
   mount();
   expect(
     screen.queryByTestId("action-new-reservation"),
   ).not.toBeInTheDocument();
-  expect(screen.getByTestId("action-check-in")).toBeInTheDocument();
+  expect(await screen.findByTestId("action-check-in")).toBeInTheDocument();
 });

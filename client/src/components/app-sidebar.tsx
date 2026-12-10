@@ -1,3 +1,4 @@
+import { NEWS } from "@shared/internalNews";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isCustomRole } from "@shared/user-roles";
 import { HR_ACCESS } from "@shared/hr";
@@ -169,6 +170,7 @@ const menuSections = [
   {
     titulo: "Experiencia al Huésped",
     items: [
+      { label: "Novedades internas", icon: HandHeart, href: "/hospitality/internal-news", resourceKey: NEWS.view },
       { label: "Hospitalidad", icon: HandHeart, href: "/hospitality", resourceKey: "sidebar:/hospitality" },
       { label: "MARA Chatbot", icon: Bot,       href: "/chatbot",     resourceKey: "sidebar:/chatbot" },
       { label: "Reseñas",      icon: Star,      href: "/reviews",     resourceKey: "sidebar:/reviews" },
