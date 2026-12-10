@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    if: false && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+    if: github.run_attempt == 1 && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: maran-backups
     timeout-minutes: 5
