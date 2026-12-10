@@ -34,7 +34,7 @@ try:
     """
     command('psql','-X','-qAt','-v','ON_ERROR_STOP=1','--dbname=offsite_fixture_source','-c',sql)
     child=dict(env,MARAN_RESTORE_FIXTURE='owned-socket-only',MARAN_RESTORE_FIXTURE_ROOT=str(root))
-    result=subprocess.run(['node','--test','script/maran-restore-prepare.test.mjs','script/maran-restore.pg.test.mjs'],env=child,timeout=180)
+    result=subprocess.run(['node','--test','script/maran-restore-prepare.test.mjs','script/maran-restore-report.test.mjs','script/maran-restore.pg.test.mjs'],env=child,timeout=180)
     if result.returncode:raise SystemExit(result.returncode)
 finally:
     if started:command('pg_ctl','-D',str(data),'-w','-m','fast','stop')
