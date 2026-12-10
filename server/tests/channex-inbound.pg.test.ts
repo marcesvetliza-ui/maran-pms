@@ -431,9 +431,9 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
   expect((await apply(f,revision(f.id,"booking-paid","paid-cancel","cancelled","2026-10-30T01:00:00Z"))).review_code).toBe("LOCAL_FINANCIAL_HISTORY");
   expect((await linked(f))[0].status).toBe("confirmed");
  });
- it("does not create a peso reservation from a USD booking",async()=>{
+ it("does not create a peso reservation from a USD booking without an explicit quote",async()=>{
   const f=await fixture(),r=revision(f.id,"booking-usd","usd");r.attributes.currency="USD";
-  await expect(apply(f,r)).rejects.toMatchObject({code:'ASSIGNMENT_REQUIRES_REVIEW'});expect(await linked(f)).toHaveLength(0);
+  await expect(apply(f,r)).rejects.toMatchObject({code:'SETTLEMENT_RATE_REQUIRED'});expect(await linked(f)).toHaveLength(0);
  });
  it("imports USD with a frozen audited quote, preserves originals and cancels without cash",async()=>{
   const f=await fixture();
