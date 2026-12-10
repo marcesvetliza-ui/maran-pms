@@ -7,8 +7,9 @@ system_settings, con Restaurant y SPA–Justo independientes. Ausencia o
 configuración inválida deshabilita ambos. El editor genérico no puede cambiar
 ni borrar esta clave. Los cambios registran operador e historial de auditoría.
 
-Esta entrega conserva la configuración y permite consultar la conexión y enviar
-pruebas individuales explícitas desde el navegador. El envío automático sigue pendiente.
+Restaurant dispone de cola y conector Windows para el envío automático, descritos
+al final de este documento. Se conservan la consulta local y las pruebas individuales
+del programa legado. SPA–Justo aún no genera pedidos automáticos.
 
 ## Comprobación de conexión local
 
@@ -40,7 +41,7 @@ desde el PMS en la PC de Restaurant. Esto valida el GET desde HTTPS en esa PC;
 el POST de prueba desde el PMS y el arranque tras reiniciar Windows requieren
 comprobación física del usuario.
 
-Requisitos para integrar el futuro conector Windows:
+Requisitos de integración del conector Windows:
 
 - Consultar estos controles en servidor al crear y despachar trabajos.
 - No crear trabajos cuando el origen esté deshabilitado. Nunca recuperar
@@ -82,8 +83,108 @@ el nombre de la cola conserva sus tildes exactas. El formato de 80 mm sigue posp
   El puente no deduplica: no se promete entrega exactamente una vez ni prueba de
   aceptación del spooler. La identidad y el estado de la prueba se conservan en PMS.
 
-La impresión automática y su cola de pedidos siguen pendientes. Las pruebas no
-modifican Restaurant, SPA–Justo, pedidos, pagos, facturas ni los interruptores.
+Las pruebas individuales del puente legado no modifican Restaurant, SPA–Justo,
+pedidos, pagos, facturas ni los interruptores.
 Las colas, puertos y controlador del sistema anterior se conservan. No se expone
-el puente a Internet ni se desactivan protecciones del navegador. Su control de
-acceso y sus errores verificables deben resolverse antes de automatizar pedidos reales.
+el puente a Internet ni se desactivan protecciones del navegador. El conector de Restaurant usa un canal propio autenticado y llamadas RAW verificables,
+sin utilizar ese puente para pedidos reales.
+
+## Automatización de Restaurant — diciembre de 2026
+
+Restaurant usa una cola persistente y un conector Windows propio que recibe trabajos
+por HTTPS desde Maran. El programa legado de localhost:8080 se conserva para el
+sistema anterior y para las pruebas anteriores; no recibe los pedidos automáticos.
+El usuario confirmó nuevamente las tres impresoras desde el PMS el 10/12 y agregó
+el acceso directo del servicio legado a Inicio. El arranque posterior al reinicio
+aún requiere comprobación física.
+
+### Instalación y puesta en marcha
+
+1. En Configuración → Impresión de comandas, descargar el ZIP del conector.
+2. Extraerlo y ejecutar Instalar.cmd en la PC de Restaurant que queda encendida.
+3. Generar el código temporal en el PMS e ingresarlo en el instalador.
+4. Verificar conexión y nombres exactos de las tres colas; realizar una prueba de
+   cada destino con **Probar conector** y confirmar el papel.
+5. Activar Restaurant. La nueva entrega comienza desactivada, incluso si existía
+   una preferencia antigua: la activación requiere un conector reciente y las
+   tres colas. Sólo se imprimen ítems creados después de esa activación.
+
+El instalador requiere Windows PowerShell 5.1 y .NET Framework (ya utilizado por el
+programa anterior), sin permisos de administrador. Copia a LOCALAPPDATA/Maran/Impresoras,
+protege la carpeta para el usuario, SYSTEM y Administradores, cifra la credencial
+mediante DPAPI y agrega un acceso directo propio al Inicio del usuario. La PC debe
+seguir con ese usuario conectado durante el servicio. No abre puertos de red ni
+cambia colas, controladores o impresora predeterminada. La aplicación llama las
+funciones RAW del spooler con el nombre exacto de la cola; no usa la impresora
+predeterminada ni el camino PDF del puente antiguo.
+
+La vinculación consume un código aleatorio de 16 caracteres hexadecimales que
+vence en 10 minutos; en servidor sólo se guarda su hash. El token del dispositivo
+es independiente de la sesión del PMS y sólo autoriza las rutas fijas del conector.
+Existe una sola PC vinculada. Desvincular revoca el token y detiene pendientes;
+para reemplazarla hay que generar una vinculación nueva. El token no se incluye en
+listados, auditoría o descargas. Los sondeos tienen un límite propio y no consumen
+la cuota de cobros de los usuarios que comparten la IP del hotel.
+
+### Pedidos, correcciones y documentos
+
+- **Confirmar comanda** en Restaurant y **Enviar a cocina** en Mozo usan el mismo
+  punto transaccional. Cada ítem se marca enviado una sola vez, con dos trabajos
+  independientes: Fría y Caliente. Bebidas quedan fuera por la clasificación
+  `is_beverage` del catálogo; no se infiere su tipo por el nombre.
+- Nuevos ítems confirmados después generan **AGREGADO**, sólo con lo nuevo.
+  El paso siguiente permanece pendiente hasta su confirmación.
+- Anulaciones requieren motivo. Se detienen los trabajos aún no iniciados;
+  si un destino pudo recibirlos, se genera un aviso para ese destino. Una
+  anulación parcial conserva la cantidad actual del ítem, incluso después de
+  una división comercial. No permite borrar un ítem cobrado por este circuito.
+- Los cambios de paso avisan a los destinos que recibieron el plato. Los cambios
+  de mesa y traslados de porciones ajustan los trabajos no iniciados o envían un
+  **CAMBIO**, indicando que no debe duplicarse una preparación ya enviada.
+- **SALE** se imprime en Caliente, con mesa, sector y hora. Una repetición explícita
+  crea otro aviso numerado; el reintento de la misma solicitud no crea otro.
+- **Enviar precuenta a Barra** toma los ítems pendientes y los importes guardados
+  del pedido. La vista previa manual existente sigue disponible.
+- Los pagos existentes generan un ticket no fiscal en Barra por movimiento,
+  conservando su importe real (también cuando es parcial o mixto). El ticket no
+  emite otra factura ni registra otro cobro. Las pruebas verifican el cierre y
+  su reintento sin duplicar Caja. Los consumos informativos no crean un recibo de pago.
+- SPA–Justo mantiene su configuración pero todavía no genera pedidos automáticos.
+
+### Entrega y recuperación
+
+La cola y sus instantáneas se guardan en la transacción operativa. Las respuestas
+se envían después de confirmar la transacción. Una secuencia en PostgreSQL conserva
+el orden de los trabajos por encima del instante de inicio de transacciones.
+La confirmación, la desactivación y el despacho comparten el bloqueo de impresión;
+las operaciones de cada pedido conservan su propio bloqueo. No se sostiene una
+transacción de Caja durante la comunicación con Windows.
+
+El conector reclama un trabajo, guarda su intención local y solicita comenzar
+antes de llamar a la impresora. Sólo se acepta un comienzo. Un reinicio o una
+respuesta perdida no provoca otro envío: el diario y un registro local duradero
+por identificador impiden repetirlo, incluso si el servidor vuelve a ofrecer ese
+identificador tras una restauración. El diario se cifra mediante DPAPI. Una copia
+explícita tiene otro ID y se rotula COPIA con referencia al original y un motivo.
+
+**Aceptado por la cola de Windows** significa que las funciones de apertura,
+escritura completa y cierre del trabajo devolvieron éxito, con ID de spooler;
+no demuestra salida en papel. El operador puede confirmarla en el PMS.
+Errores, envíos sin resultado por dos minutos y pendientes de más de diez minutos
+quedan para revisión, sin reenvío automático. Si una cola no está instalada, no
+bloquea las otras dos. Desactivar detiene pendientes y reclamados no iniciados;
+lo ya iniciado no puede retirarse de la impresora. No se recuperan trabajos de
+períodos desactivados al reactivar.
+
+Las tablas propias son kitchen_print_control, kitchen_print_pairings,
+kitchen_print_agents y kitchen_print_jobs; entran en el respaldo dinámico existente.
+Las instantáneas no se reescriben: una corrección previa al envío cancela el trabajo
+original y conserva otro con la información corregida. El historial identifica
+copias, estado y destino. La configuración/vinculación requiere administrador;
+consulta, confirmación de papel, SALE y copias tienen el permiso asignable
+`api:restaurant:printing`, inicial para Administración, Gerencia y Restaurant.
+
+Verificación: PostgreSQL real aislado, pruebas de interfaz y de tickets, sintaxis
+PowerShell, compilación del wrapper RAW y nueve escenarios del conector con
+Windows/impresión/red simulados. La aceptación física del nuevo conector y el
+arranque después de reiniciar corresponden a la puesta en marcha en la PC real.

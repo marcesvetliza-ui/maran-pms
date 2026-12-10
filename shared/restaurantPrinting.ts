@@ -1,0 +1,133 @@
+import { z } from "zod";
+export const PRINT_PERMISSION = "api:restaurant:printing";
+export const printRequest = z.object({ requestId: z.string().uuid() }).strict();
+export const printReason = printRequest.extend({
+  reason: z.string().trim().min(3).max(500),
+});
+export type PrintDestination = "cold" | "hot" | "bar";
+export type PrintKind =
+  | "order"
+  | "addition"
+  | "cancel"
+  | "change"
+  | "sale"
+  | "bill"
+  | "payment"
+  | "test";
+export type TicketLine = {
+  id: string;
+  name: string;
+  quantity: number;
+  notes?: string | null;
+  course?: number | null;
+  amount?: string | null;
+};
+export type TicketSnapshot = {
+  number: string;
+  table: string;
+  area: string;
+  waiter: string;
+  at: string;
+  lines: TicketLine[];
+  reason?: string;
+  total?: string;
+  reference?: string;
+  preparationSent?: boolean;
+};
+export function printableText(value: unknown, max = 500) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+export function renderRestaurantTicket(
+  id: string,
+  destination: PrintDestination,
+  kind: PrintKind,
+  s: TicketSnapshot,
+  copyOf?: string | null,
+) {
+  const width = 40,
+    wrap = (v: string) => {
+      const words = printableText(v, 1500).split(" "),
+        lines: string[] = [];
+      let line = "";
+      for (const w of words) {
+        if (line.length + w.length + 1 > width) {
+          if (line) lines.push(line);
+          line = "";
+        }
+        let word = w;
+        while (word.length > width) {
+          lines.push(word.slice(0, width));
+          word = word.slice(width);
+        }
+        line += (line ? " " : "") + word;
+      }
+      if (line) lines.push(line);
+      return lines;
+    };
+  const titles = {
+    order: "COMANDA",
+    addition: "AGREGADO",
+    cancel: "ANULACION - NO PREPARAR",
+    change: "CAMBIO DE COMANDA",
+    sale: "SALE",
+    bill: "PRECUENTA - NO FISCAL",
+    payment: "COMPROBANTE DE PAGO - NO FISCAL",
+    test: "PRUEBA - NO PREPARAR",
+  };
+  const when = new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(new Date(s.at));
+  const rows = [
+    "MARAN - " +
+      { cold: "COCINA FRIA", hot: "COCINA CALIENTE", bar: "BARRA JUSTO" }[
+        destination
+      ],
+    titles[kind],
+    ...(copyOf ? ["*** COPIA ***", "Original: " + copyOf] : []),
+    "Comanda: " + s.number,
+    "Mesa: " + s.table,
+    "Sector: " + s.area,
+    "Mozo: " + s.waiter,
+    "Hora: " + when,
+    "-".repeat(width),
+  ];
+  for (const line of s.lines) {
+    rows.push(
+      ...wrap(
+        `${line.quantity} x ${line.name}${line.course ? " / Paso " + line.course : ""}`,
+      ),
+    );
+    if (line.notes) rows.push(...wrap("  OBS: " + line.notes));
+    if (line.amount)
+      rows.push(
+        ...wrap(
+          "  Importe: $ " +
+            new Intl.NumberFormat("es-AR", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            }).format(Number(line.amount)),
+        ),
+      );
+  }
+  if (s.reason) rows.push("-".repeat(width), ...wrap("Motivo: " + s.reason));
+  if (s.total)
+    rows.push(
+      "TOTAL: $ " +
+        new Intl.NumberFormat("es-AR", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(Number(s.total)),
+    );
+  if (s.reference) rows.push(...wrap(s.reference));
+  rows.push("-".repeat(width), "Trabajo: " + id, "", "", "");
+  // The payload contains ASCII plus trusted ESC/POS initialization/cut only.
+  return "\x1b@" + rows.flatMap(wrap).join("\n") + "\n\n\n\x1dV\x00";
+}

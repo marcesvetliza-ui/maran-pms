@@ -1,3 +1,4 @@
+import { RestaurantPrintMonitor } from '@/components/restaurant-print-monitor';
 import { AreaNewsAccess } from "@/components/area-news-access";
 import {RestaurantLegacyEventPreload} from '@/components/restaurant-legacy-event-preload';
 import {restaurantEventTableAction} from '@shared/restaurant-event-legacy';
@@ -1137,6 +1138,7 @@ export default function RestaurantPage() {
     ? parseFloat((closeOrderTable as any)?.eventAdvanceAmount || "0")
     : 0;
   const sendEventKitchenMutation=useMutation({mutationFn:async()=>{if(!currentOrder)throw new Error('Elegí la cuenta');return apiRequest('POST','/api/restaurant/orders/'+currentOrder.id+'/send-kitchen',{});},onSuccess:()=>{queryClient.invalidateQueries({queryKey:['/api/restaurant/orders']});toast({title:'Pendientes enviados a cocina'});},onError:(e:Error)=>toast({title:'No se pudo enviar',description:parseApiError(e),variant:'destructive'})});
+  const confirmComandaMutation=useMutation({mutationFn:async()=>{if(!currentOrder)throw new Error('Elegí la comanda');return apiRequest('POST','/api/restaurant/orders/'+currentOrder.id+'/send-kitchen',{});},onSuccess:()=>{queryClient.invalidateQueries({queryKey:['/api/restaurant/orders']});queryClient.invalidateQueries({queryKey:['/api/kitchen-printing']});setIsOrderDialogOpen(false);toast({title:'Comanda confirmada',description:'Consultá el resultado en Envíos a impresoras.'});},onError:(e:Error)=>toast({title:'No se pudo confirmar la comanda',description:parseApiError(e),variant:'destructive'})});
   const totalAdvanceCredit = eventOrderContext?Math.min(Number(eventOrderContext.availableCredit),Number(currentOrder?.total||0)):closeDialogTableAdvances
     .filter(a => !a.appliedToOrderId)
     .reduce((s, a) => s + parseFloat(a.amount || "0"), 0) + eventTableAdvance;
@@ -1703,11 +1705,12 @@ export default function RestaurantPage() {
   const cancelOrderMutation = useMutation({
     mutationFn: async ({ orderId, reason }: { orderId: string; reason: string }) => {
       const res = await apiRequest("POST", `/api/restaurant/orders/${orderId}/cancel`, { reason });
-      return res.json();
+      return {...await res.json(),automaticPrinting:res.headers?.get('X-Maran-Automatic-Printing')==='true'};
     },
-    onSuccess: () => {
+    onSuccess: (data:any) => {
       if (cancelledOrderSnapshot && cancelledOrderSnapshot.items.length > 0) {
-        printCancellationComanda(cancelledOrderSnapshot.order, cancelledOrderSnapshot.items, cancelOrderReason);
+        if(!data.automaticPrinting)printCancellationComanda(cancelledOrderSnapshot.order,cancelledOrderSnapshot.items,cancelOrderReason);
+        queryClient.invalidateQueries({queryKey:["/api/kitchen-printing"]});
       }
       setCancelledOrderSnapshot(null);
       queryClient.invalidateQueries({ queryKey: ["/api/restaurant/orders"] });
@@ -1716,7 +1719,7 @@ export default function RestaurantPage() {
       setCancelOrderReason("");
       setIsOrderDialogOpen(false);
       setCurrentOrder(null);
-      toast({ title: "Pedido anulado", description: "La comanda de anulación fue enviada a cocina." });
+      toast({ title: "Pedido anulado", description: "Revisá el estado del aviso a cocina en Envíos a impresoras." });
     },
     onError: (e: any) => toast({ title: e?.message || "Error al anular", variant: "destructive" }),
   });
@@ -1755,13 +1758,14 @@ export default function RestaurantPage() {
 
   const deleteItemMutation = useMutation({
     mutationFn: async (data: { orderId: string; itemId: string }) => {
-      const res = await apiRequest("DELETE", `/api/restaurant/orders/${data.orderId}/items/${data.itemId}`);
-      if (res.status === 204 || res.status === 200) return { success: true };
+      const res = await apiRequest("DELETE", `/api/restaurant/orders/${data.orderId}/items/${data.itemId}`,{reason:itemVoidReason});
+      if (res.status === 204 || res.status === 200) return { success: true,automaticPrinting:res.headers?.get('X-Maran-Automatic-Printing')==='true' };
       return res.json();
     },
-    onSuccess: (_: any, variables: { orderId: string; itemId: string }) => {
+    onSuccess: (data: any, variables: { orderId: string; itemId: string }) => {
       if (itemToVoid) {
-        printCancellationComanda(getUpdatedOrder(), [itemToVoid.item], itemVoidReason || "Anulación de ítem");
+        if(!data.automaticPrinting)printCancellationComanda(getUpdatedOrder(),[itemToVoid.item],itemVoidReason||'Anulación de ítem');
+        queryClient.invalidateQueries({queryKey:["/api/kitchen-printing"]});
       }
       setItemToVoid(null);
       setItemVoidReason("");
@@ -4431,6 +4435,8 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
       </Dialog>
 
       {/* Order Dialog (menu/folio/delete views) */}
+      <RestaurantPrintMonitor />
+
       <Dialog open={isOrderDialogOpen} onOpenChange={(open) => {
         setIsOrderDialogOpen(open);
         if (!open) {
@@ -5156,6 +5162,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
             </div>
           )}
 
+          {currentOrder&&<details className="max-h-[35vh] shrink-0 overflow-y-auto rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Impresoras, SALE y precuenta</summary><RestaurantPrintMonitor orderId={currentOrder.id}/></details>}
           <DialogFooter className="flex-col sm:flex-row gap-2 border-t pt-4">
             {/* Cerrar sin cobrar — atajo para comandas vacías con total $0 */}
             {orderView !== "delete" && !pendingItem && getOrderItems().length === 0 && parseFloat(getUpdatedOrder()?.total || "0") === 0 && (
@@ -5212,11 +5219,12 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                 variant="outline"
                 size="lg"
                 className="w-full sm:w-auto"
-                onClick={() => setIsOrderDialogOpen(false)}
+                disabled={confirmComandaMutation.isPending || addItemMutation.isPending || repeatItemMutation.isPending}
+                onClick={() => {if(getOrderItems().some((i:any)=>!i.sentAt&&i.status==='pending'))confirmComandaMutation.mutate();else setIsOrderDialogOpen(false);}}
                 data-testid="button-done"
               >
                 <CheckCircle2 className="h-4 w-4 mr-1" />
-                Listo / Cerrar
+                {getOrderItems().some((i:any)=>!i.sentAt&&i.status==='pending')?'Confirmar comanda':'Listo / Cerrar'}
               </Button>
             )}
             {/* Cerrar Mesa — visible cuando hay ítems o cuando el total no es cero */}

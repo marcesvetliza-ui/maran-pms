@@ -62,6 +62,10 @@ jobs:
       - name: Verificar tipos
         run: npm run check
 
+      - name: Verificar conector de impresoras sin acceder a Windows ni a impresoras
+        shell: pwsh
+        run: ./script/verify-restaurant-print-connector.ps1
+
       - name: Preparar esquema de PostgreSQL para tests de integración
         run: npm run db:migrate:ci
 

@@ -1,3 +1,4 @@
+import { confirmKitchen, cancelPrintedItems, queueBarDocument, queuePaymentReceipt, notifyPrintedChange, notifyPrintedTransfer, rows as printRows, printLock, printingEnabled } from '../printing/queue';
 import {restaurantEventOrderContext,applyRestaurantEventCredit,prepareRestaurantEventFinalDocument,completeRestaurantEventFinalDocument} from '../restaurantEvents';
 import {validatePhysicalTableCreation,validateLegacyTablePatch,retiredEventPreloadError,retiredEventPreloadMessage} from '../restaurantLegacyEvents';
 import {hasLegacyEventPreload} from '@shared/restaurant-event-legacy';
@@ -9,7 +10,8 @@ import { restaurantCashPosting } from "@shared/restaurant-settlement";
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import type { Express } from "express";
 import { storage } from "../db-storage";
-import { requireAuth } from "../auth";
+import { requireAuth, requirePermission } from "../auth";
+import { PRINT_PERMISSION } from "@shared/restaurantPrinting";
 import { emitirFactura } from "../billing/invoiceService";
 import { restaurantPaymentTransaction, afterRestaurantPaymentCommit } from "../restaurantPaymentTransaction";
 import { requestRestaurantInvoiceReconciliation } from "../billing/restaurantInvoiceReconciliation";
@@ -22,14 +24,16 @@ import { assertFinancialSchemaReady } from "../migrate";
 import { withFinancialScopeLock } from "../nightlyPricingGuard";
 import { getArgentinaOperationalDate, getArgentinaOperationalParts } from "../utils/argentinaDateTime";
 
-async function registerRestaurantCashMovement(...args: Parameters<typeof storage.registerCashMovement>) {
+async function registerRestaurantCashMovement(actor:string,...args: Parameters<typeof storage.registerCashMovement>) {
   const posting = restaurantCashPosting(args[4]);
   const originalMethod = args[4];
   const methodLabel = ({ consumo_interno: "Consumo Interno", pedidos_ya: "Pedidos Ya", room_charge: "Cargo a Habitación", cuenta_habitacion: "Cargo a Habitación", gift_voucher: "Voucher de Regalo" } as Record<string, string>)[originalMethod] || originalMethod;
   args[3] += ` · ${getRestaurantReceiptTypeLabel(args[8])} · ${methodLabel}`;
   args[4] = posting.paymentMethod;
   args[6] = posting.movementType;
-  return storage.registerCashMovement(...args);
+  const movement=await storage.registerCashMovement(...args);
+  if(args[2] && posting.movementType==='income')await queuePaymentReceipt(args[2],movement,actor);
+  return movement;
 }
 
 async function restaurantReceiptTotal(order: { id: string; status: string; total: string | null }) {
@@ -503,14 +507,17 @@ export function registerRestaurantRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/restaurant/orders/:id", async (req, res) => {
-    try {
-      const order = await storage.updateRestaurantOrder(req.params.id, req.body);
-      if (!order) return res.status(404).json({ error: "Order not found" });
-      res.json(order);
-    } catch (error) {
-      res.status(500).json({ error: "Error updating order" });
-    }
+  app.patch("/api/restaurant/orders/:id", requireAuth, async(req,res)=>{
+    try{
+      const updated=await withDatabaseTransaction(async()=>{
+        const [before]=await printRows(sql`SELECT id,table_id,area_id,order_label FROM restaurant_orders WHERE id=${req.params.id} FOR UPDATE`);
+        if(!before)throw Object.assign(Error('Order not found'),{statusCode:404});
+        const items=await storage.getOrderItems(req.params.id);
+        const order=await storage.updateRestaurantOrder(req.params.id,req.body);
+        if((req.body.tableId!==undefined&&req.body.tableId!==before.table_id)||(req.body.areaId!==undefined&&req.body.areaId!==before.area_id)||(req.body.orderLabel!==undefined&&req.body.orderLabel!==before.order_label))await notifyPrintedTransfer(req.params.id,req.params.id,items,req.user!.id);
+        return order;
+      });res.json(updated);
+    }catch(error:any){res.status(error.statusCode||500).json({error:error.statusCode?error.message:'Error updating order'});}
   });
 
   // Close order and optionally charge to room
@@ -674,7 +681,7 @@ export function registerRestaurantRoutes(app: Express) {
           const splitAmt = parseFloat(split.amount || "0");
           if (splitAmt <= 0) continue;
           try {
-            await registerRestaurantCashMovement(
+            await registerRestaurantCashMovement(req.user!.id,
               "restaurant", "restaurant_order", req.params.id,
               `${cashLabel} (${split.method})`,
               split.method, String(splitAmt.toFixed(2)),
@@ -688,7 +695,7 @@ export function registerRestaurantRoutes(app: Express) {
         }
       } else {
         try {
-          await registerRestaurantCashMovement(
+          await registerRestaurantCashMovement(req.user!.id,
             "restaurant", "restaurant_order", req.params.id, cashLabel,
             effectivePaymentMethod,
             String(finalTotal.toFixed(2)),
@@ -1059,36 +1066,41 @@ export function registerRestaurantRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/restaurant/orders/:orderId/items/:itemId", requireAuth, async (req, res) => {
-    try {
-      const { course } = req.body;
-      const updated = await storage.updateOrderItem(req.params.itemId, { course: course !== undefined ? course : undefined });
-      if (!updated) return res.status(404).json({ error: "Item no encontrado" });
-      res.json(updated);
-    } catch (error) {
-      console.error("Error updating order item:", error);
-      res.status(500).json({ error: "Error actualizando ítem" });
-    }
+  app.patch("/api/restaurant/orders/:orderId/items/:itemId", requireAuth, async(req,res)=>{
+    try{
+      const updated=await withDatabaseTransaction(async()=>{
+        await db.execute(sql`SELECT id FROM restaurant_orders WHERE id=${req.params.orderId} FOR UPDATE`);
+        const [before]=await printRows(sql`SELECT id,course FROM order_items WHERE id=${req.params.itemId} AND order_id=${req.params.orderId} FOR UPDATE`);
+        if(!before)throw Object.assign(Error('Ítem no encontrado'),{statusCode:404});
+        const {course}=req.body;
+        if(course!==undefined&&(!Number.isInteger(course)||course<1||course>3))throw Object.assign(Error('Paso de servicio inválido'),{statusCode:400});
+        const result=await storage.updateOrderItem(req.params.itemId,{course:course!==undefined?course:undefined});
+        if(course!==undefined&&course!==before.course)await notifyPrintedChange(req.params.orderId,req.params.itemId,req.user!.id);
+        return result;
+      });res.json(updated);
+    }catch(error:any){res.status(error.statusCode||500).json({error:error.statusCode?error.message:'Error actualizando ítem'});}
   });
 
-  app.delete("/api/restaurant/orders/:orderId/items/:itemId", async (req, res) => {
+  app.delete("/api/restaurant/orders/:orderId/items/:itemId", requireAuth, async (req,res)=>{
     try {
-      await storage.deleteOrderItem(req.params.itemId);
-
-      const orderItems = await storage.getOrderItems(req.params.orderId);
-      const total = orderItems.reduce((sum: number, i: any) => sum + parseFloat(i.subtotal), 0);
-      const neto = parseFloat((total / 1.21).toFixed(2));
-      const tax = parseFloat((total - neto).toFixed(2));
-      await storage.updateRestaurantOrder(req.params.orderId, {
-        subtotal: neto.toFixed(2),
-        tax: tax.toFixed(2),
-        total: total.toFixed(2),
+      const automatic=await withDatabaseTransaction(async()=>{
+        await db.execute(sql`SELECT id FROM restaurant_orders WHERE id=${req.params.orderId} FOR UPDATE`);
+        const [item]=await printRows(sql`SELECT id,paid FROM order_items WHERE id=${req.params.itemId} AND order_id=${req.params.orderId} FOR UPDATE`);
+        if(!item)throw Object.assign(Error('Ítem no encontrado en esta comanda'),{statusCode:404});
+        if(item.paid)throw Object.assign(Error('El ítem ya fue cobrado. Corregilo mediante el circuito de cobros.'),{statusCode:409});
+        const reason=String(req.body?.reason||'').trim();
+        const sent=await printRows(sql`SELECT id FROM kitchen_print_jobs WHERE order_id=${req.params.orderId} AND item_ids ? ${req.params.itemId} LIMIT 1`);
+        if(sent.length&&reason.length<3)throw Object.assign(Error('Indicá el motivo de anulación del ítem enviado a cocina'),{statusCode:400});
+        await cancelPrintedItems(req.params.orderId,[req.params.itemId],reason||'Ítem retirado antes del envío',req.user!.id);
+        await storage.deleteOrderItem(req.params.itemId);
+        const items=await storage.getOrderItems(req.params.orderId);
+        const total=items.reduce((sum:number,i:any)=>sum+parseFloat(i.subtotal),0),neto=Number((total/1.21).toFixed(2));
+        await storage.updateRestaurantOrder(req.params.orderId,{subtotal:neto.toFixed(2),tax:(total-neto).toFixed(2),total:total.toFixed(2)});
+        return printingEnabled();
       });
-
+      res.setHeader('X-Maran-Automatic-Printing',String(automatic));
       res.status(204).send();
-    } catch (error) {
-      res.status(500).json({ error: "Error removing item from order" });
-    }
+    }catch(error:any){res.status(error.statusCode||500).json({error:error.statusCode?error.message:'Error removing item from order'});}
   });
 
   // Table Reservations
@@ -1284,7 +1296,7 @@ export function registerRestaurantRoutes(app: Express) {
       if (req.body.comments !== undefined) await storage.updateRestaurantOrder(req.params.id, { notes: req.body.comments.trim() });
 
       if (method === "cuenta_habitacion") {
-        await registerRestaurantCashMovement("restaurant", "restaurant_split", req.params.id,
+        await registerRestaurantCashMovement(req.user!.id,"restaurant", "restaurant_split", req.params.id,
           `Pedido ${order?.orderNumber || req.params.id} (Parte ${split.splitNumber})`,
           method, split.amount, "informational", (req as any).user?.username, receiptType || undefined);
       }
@@ -1306,7 +1318,7 @@ export function registerRestaurantRoutes(app: Express) {
         // Antes ningún split pagado en efectivo/tarjeta/etc. generaba
         // movimiento de caja — el dinero cobrado quedaba fuera de Caja.
         try {
-          await registerRestaurantCashMovement(
+          await registerRestaurantCashMovement(req.user!.id,
             "restaurant", "restaurant_split", req.params.id,
             `Pedido ${order?.orderNumber || req.params.id} (Parte ${split.splitNumber})`,
             method, split.amount,
@@ -1422,31 +1434,23 @@ export function registerRestaurantRoutes(app: Express) {
   });
 
   // Cancel order
-  app.post("/api/restaurant/orders/:id/cancel", async (req, res) => {
+  app.post("/api/restaurant/orders/:id/cancel", requireAuth, async (req,res)=>{
     try {
-      const order = await storage.getRestaurantOrder(req.params.id);
-      if (!order) return res.status(404).json({ error: "Orden no encontrada" });
-      if (order.status === "closed") return res.status(400).json({ error: "La orden ya está cerrada" });
-      if (order.status === "cancelled") return res.status(400).json({ error: "La orden ya está cancelada" });
-
-      const { reason } = req.body;
-      if (!reason || !reason.trim()) return res.status(400).json({ error: "El motivo de cancelación es requerido" });
-
-      await storage.updateRestaurantOrder(req.params.id, {
-        status: "cancelled",
-        cancellationReason: reason.trim(),
-        closedAt: new Date(),
-      } as any);
-
-      if (order.tableId) {
-        await storage.updateRestaurantTable(order.tableId, { status: "available" });
-      }
-
-      res.json({ ok: true });
-    } catch (error) {
-      console.error("Error cancelling order:", error);
-      res.status(500).json({ error: "Error al cancelar la orden" });
-    }
+      const reason=String(req.body?.reason||'').trim();
+      if(!reason)return res.status(400).json({error:'El motivo de cancelación es requerido'});
+      const automatic=await withDatabaseTransaction(async()=>{
+        await db.execute(sql`SELECT id FROM restaurant_orders WHERE id=${req.params.id} FOR UPDATE`);
+        const order=await storage.getRestaurantOrder(req.params.id);
+        if(!order)throw Object.assign(Error('Orden no encontrada'),{statusCode:404});
+        if(['closed','cancelled'].includes(order.status))throw Object.assign(Error('La orden ya está cerrada o cancelada'),{statusCode:400});
+        await cancelPrintedItems(req.params.id,null,reason,req.user!.id);
+        await storage.updateRestaurantOrder(req.params.id,{status:'cancelled',cancellationReason:reason,closedAt:new Date()});
+        if(order.tableId)await storage.updateRestaurantTable(order.tableId,{status:'available'});
+        return printingEnabled();
+      });
+      res.setHeader('X-Maran-Automatic-Printing',String(automatic));
+      res.json({ok:true});
+    }catch(error:any){res.status(error.statusCode||500).json({error:error.statusCode?error.message:'Error al cancelar la orden'});}
   });
 
   // Pay selected items (partial payment)
@@ -1511,7 +1515,7 @@ export function registerRestaurantRoutes(app: Express) {
       // Every settlement remains visible in caja; room charges are informational.
       {
         try {
-          await registerRestaurantCashMovement(
+          await registerRestaurantCashMovement(req.user!.id,
             "restaurant", "restaurant_partial", req.params.id,
             `Restaurante — Pedido ${order.orderNumber} (ítems ${selectedItems.map(item => item.id).join(",")})`,
             method, amount, "income",
@@ -1718,6 +1722,7 @@ export function registerRestaurantRoutes(app: Express) {
 
       // Move items
       await storage.moveOrderItems(requestedItems.map(item=>item.id), finalTargetOrderId);
+      await notifyPrintedTransfer(req.params.id,finalTargetOrderId,requestedItems,req.user!.id);
 
       // Recalculate source order total — solo ítems pendientes: los ya
       // cobrados (vía pay-items) no deben volver a sumarse al total, o la
@@ -1859,27 +1864,13 @@ export function registerRestaurantRoutes(app: Express) {
   // ── Mozo / Cocina ────────────────────────────────────────────────────────
 
   // Enviar items pendientes a cocina (sentAt = now, status → preparing)
-  app.post("/api/restaurant/orders/:id/send-kitchen", async (req, res) => {
+  app.post("/api/restaurant/orders/:id/send-kitchen", requireAuth, requirePermission(PRINT_PERMISSION), async (req, res) => {
     try {
-      const order = await storage.getRestaurantOrder(req.params.id);
-      if (!order) return res.status(404).json({ error: "Orden no encontrada" });
-      if (order.status === "closed") return res.status(400).json({ error: "La orden está cerrada" });
-
-      const items = await storage.getOrderItems(req.params.id);
-      const unsent = items.filter((i: any) => !i.sentAt && i.status === "pending");
-      if (unsent.length === 0) return res.status(400).json({ error: "No hay ítems pendientes de envío" });
-
-      const now = new Date();
-      await Promise.all(
-        unsent.map((i: any) =>
-          storage.updateOrderItem(i.id, { sentAt: now, status: "preparing" })
-        )
-      );
-
+      const dispatch = await confirmKitchen(req.params.id,req.user!.id);
       const updated = await storage.getRestaurantOrder(req.params.id);
       res.json(updated);
     } catch (error) {
-      res.status(500).json({ error: "Error enviando a cocina" });
+      res.status((error as any)?.statusCode||500).json({ error: (error as any)?.statusCode?(error as Error).message:"Error enviando a cocina" });
     }
   });
 

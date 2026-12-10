@@ -1,0 +1,23 @@
+MARAN - CONECTOR DE IMPRESORAS
+
+1. Extraer todos los archivos del ZIP en una carpeta de esta PC de Restaurant.
+2. En PMS > Configuración > Impresión de comandas, generar el código de vinculación.
+3. Abrir Instalar.cmd e ingresar el código. No requiere administrador de Windows.
+4. Volver al PMS, actualizar el estado y probar cada destino con el conector.
+5. Activar Restaurant cuando las tres pruebas hayan salido correctamente.
+
+La PC debe permanecer encendida y con ese usuario de Windows conectado durante
+el servicio. El conector inicia con esa sesión y recibe trabajos por HTTPS; no
+abre puertos de red. Los pedidos pueden cargarse desde otros equipos.
+
+Se usan exclusivamente las tres colas de Windows ya instaladas. No se cambian
+impresoras, puertos, controladores ni la impresora predeterminada.
+
+"Enviado a cola Windows" confirma aceptación del sistema de impresión, no papel.
+Si un envío queda incierto, comprobar papel y resolverlo desde el PMS; nunca se
+reenvía automáticamente. Las repeticiones explícitas dicen COPIA.
+
+El programa y el registro local están en %LOCALAPPDATA%\Maran\Impresoras.
+El token se cifra para el usuario actual mediante DPAPI. Para desvincular esta PC,
+usar el botón Desvincular del PMS. Luego se puede quitar el acceso directo
+Maran Impresoras de la carpeta Inicio (Windows+R, shell:startup).

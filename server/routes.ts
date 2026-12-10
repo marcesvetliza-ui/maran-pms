@@ -1,3 +1,5 @@
+import { registerPrintAgentRoutes, registerPrintManagementRoutes, updatePrintingControls } from './printing/routes';
+import { printingEnabled } from './printing/queue';
 import { registerBankReconciliation } from './bankReconciliation';
 import { registerMonthlyFinancialClose } from './monthlyFinancialClose';
 import { MONTHLY_CLOSE_PERMISSION } from '@shared/monthlyFinancialClose';
@@ -391,6 +393,7 @@ export async function registerRoutes(
     res.status(401).json({ message: "No autenticado" });
   });
 
+  registerPrintAgentRoutes(app);
   registerChannexInboundWebhook(app,pool);
   app.use(['/api/ota-channels','/api/ota-reservations'],(req,res,next)=>requireChannex(req.method==='GET'?'read':'config')(req,res,next));
   registerAuthBootstrapRoute(app);
@@ -946,12 +949,13 @@ export async function registerRoutes(
   });
 
   registerPrinterTestRoutes(app);
+  registerPrintManagementRoutes(app);
 
   // System Settings
   app.get("/api/kitchen-printing/settings", requireAuth, requireRole(["admin"]), async (_req, res) => {
     try {
       const setting = await storage.getSystemSetting(kitchenPrintingKey);
-      res.json(readKitchenPrinting(setting?.value));
+      res.json({...readKitchenPrinting(setting?.value),restaurant:await printingEnabled()});
     } catch {
       res.status(500).json({ error: "No se pudo consultar la impresión de comandas" });
     }
@@ -960,11 +964,11 @@ export async function registerRoutes(
     const parsed = kitchenPrintingSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Configuración inválida" });
     try {
-      await storage.upsertSystemSetting({ key: kitchenPrintingKey, value: JSON.stringify(parsed.data), category: "printing", updatedBy: req.user!.id, updatedAt: new Date() });
+      await updatePrintingControls(parsed.data,req.user!.id);
       await audit(req, "update", "settings", `Impresión de comandas: ${JSON.stringify(parsed.data)}`);
       res.json(parsed.data);
-    } catch {
-      res.status(500).json({ error: "No se pudo guardar la impresión de comandas" });
+    } catch (error) {
+      res.status((error as any)?.statusCode||500).json({ error: (error as any)?.statusCode?(error as Error).message:"No se pudo guardar la impresión de comandas" });
     }
   });
   app.get("/api/admin/settings", async (req, res) => {

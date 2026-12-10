@@ -206,6 +206,7 @@ app.use((req, res, next) => {
       await (await import("./costingSchema")).ensureCostingSchema();
       await (await import("./bankReconciliationSchema")).ensureBankReconciliationSchema();
       await (await import("./monthlyFinancialCloseSchema")).ensureMonthlyFinancialCloseSchema();
+      await (await import("./printing/schema")).ensureRestaurantPrintingSchema();
       await (await import("./maintenance/equipmentSchema")).ensureMaintenanceEquipmentSchema();
       const { loadRolePermissionsCache } = await import("./permissions");
       await loadRolePermissionsCache();

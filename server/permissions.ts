@@ -210,6 +210,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  "api:restaurant:printing": ["admin", "manager", "restaurant"],
   [COSTINGS.manage]: ['admin', 'manager', 'resp_administracion'],
   [COSTINGS.catalog]: ['admin', 'manager'],
   ...Object.fromEntries(Object.entries(NEWS_DEFAULTS).filter(([key]) => key !== NEWS.view)),
@@ -388,6 +389,7 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
   ...NEWS_CATALOG,
+  "api:restaurant:printing": {label:"Consultar envíos, confirmar papel y repetir comandas como COPIA",section:"Restaurant"},
   "sidebar:/admin/reconciliation": {label: "Conciliación", section: "Administración"},
   "api:bank-reconciliation:manage": {label: "Importar extractos y supervisar conciliaciones sin alterar cobros", section: "API — Administración"},
   "api:reports:monthly-close": {label: "Revisar, aprobar y exportar versiones mensuales sin bloquear operaciones", section: "API — Administración"},
