@@ -38,6 +38,7 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
   [COSTINGS.view]: ['admin', 'manager', 'resp_administracion'],
+  "sidebar:/admin/reconciliation": ["admin", "manager", "resp_administracion"],
   [COMMERCIAL.view]: ["admin", "manager", "comercial", "resp_administracion"],
   [COMMERCIAL.create]: ["admin", "manager", "comercial", "resp_administracion"],
   [COMMERCIAL.manage]: ["admin", "manager", "comercial", "resp_administracion"],
@@ -353,6 +354,8 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   "api:cash:repair-movements": ["admin", "manager"],
   "api:cash:force-anular": ["admin", "manager"],
 
+  "api:reports:monthly-close": ["admin", "manager", "resp_administracion"],
+  "api:bank-reconciliation:manage": ["admin", "manager", "resp_administracion"],
   "api:accounting-accounts:write": ["admin", "resp_administracion"],
 
   // ── Checks de rol sueltos del cliente, migrados a hasPermission() ──────────
@@ -385,6 +388,9 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
   ...NEWS_CATALOG,
+  "sidebar:/admin/reconciliation": {label: "Conciliación", section: "Administración"},
+  "api:bank-reconciliation:manage": {label: "Importar extractos y supervisar conciliaciones sin alterar cobros", section: "API — Administración"},
+  "api:reports:monthly-close": {label: "Revisar, aprobar y exportar versiones mensuales sin bloquear operaciones", section: "API — Administración"},
   [COSTINGS.view]: {label: 'Consultar costeos y sus costos internos', section: 'Costeador'},
   [COSTINGS.manage]: {label: 'Crear, editar y duplicar costeos y plantillas', section: 'Costeador'},
   [COSTINGS.catalog]: {label: 'Configurar categorías e insumos del Costeador', section: 'Costeador'},

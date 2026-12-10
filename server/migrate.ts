@@ -5151,6 +5151,8 @@ WHERE status='limpia_ocupada' AND housekeeping_service_date IS NULL;`);
   await (await import("./receptionHandoverSchema")).ensureReceptionHandoverSchema();
   await (await import("./commercialFollowupSchema")).ensureCommercialFollowupSchema();
   await (await import("./costingSchema")).ensureCostingSchema();
+  await (await import("./bankReconciliationSchema")).ensureBankReconciliationSchema();
+  await (await import("./monthlyFinancialCloseSchema")).ensureMonthlyFinancialCloseSchema();
   await (await import("./maintenance/equipmentSchema")).ensureMaintenanceEquipmentSchema();
   logger.info("Migraciones incrementales completadas.");
 }
