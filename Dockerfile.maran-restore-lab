@@ -1,0 +1,12 @@
+FROM node:20-bookworm-slim AS node-runtime
+FROM maran-restore-check:prepared
+USER root
+COPY --from=node-runtime /usr/local/ /usr/local/
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /fixture
+RUN npm install --ignore-scripts --no-audit --no-fund --package-lock=false pg@8.16.3 saxes@5.0.1
+COPY server/maran-offsite/ ./server/maran-offsite/
+COPY script/maran-restore* ./script/
+USER postgres
+ENTRYPOINT ["python3", "script/maran-restore-fixture.py"]
