@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 export const BASE = 'https://maranpms.com.ar';
-export const EXPECTED = 'a2b2f8a2533ca3aa4bf5f3e060bcd27ca69df256';
+export const EXPECTED = '30558780e10c447445a28089a689e3eb7784a12a';
 const ALLOWED = new Set(['GET /api/health', 'POST /api/auth/login', 'GET /api/admin/backup/offsite',
   'POST /api/admin/backup/offsite/check', 'POST /api/auth/logout']);
 const BACKEND_ERRORS = new Set(['BACKUP_ALREADY_RUNNING','MASTER_KEY_INVALID','SOURCE_INSTALLATION_REJECTED',
@@ -61,6 +61,10 @@ export async function runCheck(env, fetchImpl = fetch) {
       fail('BACKUP_CONFIGURATION_INCOMPLETE');
     }
     if (status.data.active) fail('BACKUP_ALREADY_RUNNING');
+    report.priorCaptureRecorded = status.data.last === null ? false : status.data.last ? true : null;
+    report.attemptsToday = number(status.data.attemptsToday);
+    report.lastCaptureState = ['started','failed','stored_verified','stored_state_unconfirmed'].includes(status.data.last?.state)
+      ? status.data.last.state : null;
     report.configurationVerified = true;
     const check = await request('POST', '/api/admin/backup/offsite/check', {});
     if (check.response.status !== 200 || check.data.ok !== true) {
