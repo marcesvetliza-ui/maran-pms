@@ -6,7 +6,7 @@ import { TARGET } from '../server/maran-offsite/policy.mjs';
 const CODES = new Set(['AccessDenied','InvalidAccessKeyId','SignatureDoesNotMatch','AuthorizationHeaderMalformed',
   'NoSuchBucket','InvalidRequest','InvalidArgument','RequestTimeTooSkewed','ExpiredToken','InvalidToken','AccountProblem']);
 export async function diagnose(env, fetchImpl = fetch) {
-  const report = { kind: 'maran-r2-read-diagnostic', readonly: true, writes: 0, requests: 0, success: false };
+  const report = { kind: 'maran-r2-read-diagnostic', observation: 'after-first-copy-20261210', readonly: true, writes: 0, requests: 0, success: false };
   if (env.MARAN_R2_DIAG_MODE !== 'read-only') return { ...report, error: 'READ_ONLY_MODE_REQUIRED' };
   const credentials = { accessKeyId: env.MARAN_R2_ACCESS_KEY_ID, secretAccessKey: env.MARAN_R2_SECRET_ACCESS_KEY };
   if (typeof credentials.accessKeyId !== 'string' || typeof credentials.secretAccessKey !== 'string') return { ...report, error: 'EXISTING_CREDENTIALS_UNAVAILABLE' };
