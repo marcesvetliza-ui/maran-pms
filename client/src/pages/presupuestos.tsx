@@ -1,3 +1,4 @@
+import { CostingsEntry } from '@/components/costings-entry';
 import { CommercialEntry, CommercialWorkspaceEntry } from '@/components/commercial-entry';
 import { useState, useCallback, useEffect } from "react";
 import { fmtMoney, getArgentinaToday } from "@/lib/utils";
@@ -698,7 +699,7 @@ export default function PresupuestosPage() {
           <h1 className="text-2xl font-bold" data-testid="text-page-title">Presupuestos</h1>
           <Badge variant="secondary">{lista.length} total</Badge>
         </div>
-        <div className="flex flex-wrap gap-2"><CommercialWorkspaceEntry />
+        <div className="flex flex-wrap gap-2"><CostingsEntry/><CommercialWorkspaceEntry />
         <Button onClick={handleNew} data-testid="button-nuevo-presupuesto">
           <Plus className="h-4 w-4 mr-1" /> Nuevo presupuesto
         </Button></div>

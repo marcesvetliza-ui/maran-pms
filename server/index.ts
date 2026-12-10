@@ -203,6 +203,7 @@ app.use((req, res, next) => {
       await ensureRoomPreventiveSchema();
       await (await import("./receptionHandoverSchema")).ensureReceptionHandoverSchema();
       await (await import("./commercialFollowupSchema")).ensureCommercialFollowupSchema();
+      await (await import("./costingSchema")).ensureCostingSchema();
       await (await import("./maintenance/equipmentSchema")).ensureMaintenanceEquipmentSchema();
       const { loadRolePermissionsCache } = await import("./permissions");
       await loadRolePermissionsCache();
