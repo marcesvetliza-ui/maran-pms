@@ -125,13 +125,8 @@ describe("grantPermission / revokePermission", () => {
 });
 
 describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
-  it('separa consulta, carga y gestión comercial sin abrirlo a Recepción o SPA por defecto', () => {
-    for (const key of Object.values(COMMERCIAL)) {
-      expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(['admin', 'manager', 'comercial', 'resp_administracion']);
-    }
-  });
-  it("incluye los recursos de novedades, presentes y seguimiento comercial", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(61);
+  it("conserva los recursos de novedades y presentes sin seguimiento comercial", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(58);
   });
   it("limita presentes a Admin, Gerencia y Comercial sin habilitarlos a otros sectores",()=>{
     const key="sidebar:/hospitality/presents";
@@ -363,4 +358,21 @@ it("restricts purchase stock corrections to the administration lead and respects
  expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(true);
  for(const role of ["admin","manager","resp_deposito","reception"])expect(hasPermission(role,PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
  setRolePermissionsCacheForTests([]);expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
+});
+
+
+describe("seguimiento comercial retirado", () => {
+  const keys = ["sidebar:/presupuestos/seguimiento", "sidebar:/presupuestos/seguimiento/nuevo", "sidebar:/hospitality/commercial", "sidebar:/hospitality/commercial/new", "api:commercial:followup:manage", "api:hospitality:commercial:manage"];
+  it.each(["admin", "comercial", "custom_ventas"])("ignora concesiones anteriores para %s sin quitar otros accesos", role => {
+    setRolePermissionsCacheForTests([...keys.map(resourceKey => ({role:role as any,resourceKey})),{role:role as any,resourceKey:"sidebar:/presupuestos"}]);
+    for (const key of keys) expect(hasPermission(role,key)).toBe(false);
+    expect(permissionsForRole(role)).toEqual(["sidebar:/presupuestos"]);
+  });
+  it("no publica ni vuelve a conceder permisos retirados", async () => {
+    for (const key of keys) {
+      expect(INITIAL_ROLE_PERMISSIONS[key]).toBeUndefined();
+      expect(RESOURCE_KEY_LABELS[key]).toBeUndefined();
+      await expect(grantPermission("admin",key)).rejects.toThrow("desactivado");
+    }
+  });
 });

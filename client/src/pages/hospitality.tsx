@@ -1,5 +1,3 @@
-import { CommercialFollowup } from '@/components/commercial-followup';
-import { COMMERCIAL } from '@shared/commercialFollowup';
 import {InternalNews} from "@/components/internal-news";
 import {HospitalityGifts} from "@/components/hospitality-gifts";
 import {HOSPITALITY_GIFTS_PERMISSION} from "@shared/hospitalityGifts";
@@ -1275,12 +1273,11 @@ export default function HospitalityPage() {
   const {hasPermission,user}=useAuth();
   const search=useSearch();
   const canNews=hasPermission(NEWS.view);
-  const canCommercial=hasPermission(COMMERCIAL.view)||hasPermission(COMMERCIAL.create);
   const canGifts=hasPermission(HOSPITALITY_GIFTS_PERMISSION);
   const fullAccess=hasPermission("sidebar:/hospitality");
-  const requestedTab=()=>{const value=new URLSearchParams(search).get('tab');return value==='commercial'&&canCommercial?'commercial':value==='presents'&&canGifts?'presents':value==='stay-notes'?'stay-notes':['handover','internal-news'].includes(value??'')&&canNews?'internal-news':'dashboard';};
+  const requestedTab=()=>{const value=new URLSearchParams(search).get('tab');return value==='presents'&&canGifts?'presents':value==='stay-notes'?'stay-notes':['handover','internal-news'].includes(value??'')&&canNews?'internal-news':'dashboard';};
   const [tab,setTab]=useState(requestedTab);
-  useEffect(()=>setTab(requestedTab()),[search,canNews,canGifts,canCommercial]);
+  useEffect(()=>setTab(requestedTab()),[search,canNews,canGifts]);
   const canInclusions=!!user&&allowedInclusionAreas(user.role).length>0;
   const canCampaign=hasPermission("api:hospitality:campaigns");
   if(!fullAccess) return canNews ? <div className="hospitality-page min-w-0 p-4 sm:p-6"><InternalNews/></div> : <p className="p-6">No tenés acceso a Hospitalidad.</p>;
@@ -1298,7 +1295,6 @@ export default function HospitalityPage() {
         <TabsList className="flex h-auto flex-wrap justify-start gap-1" data-testid="hospitality-tabs">
           <TabsTrigger value="dashboard" data-testid="tab-dashboard">Dashboard</TabsTrigger>
           {canNews&&<TabsTrigger value="internal-news">Novedades internas</TabsTrigger>}
-          {canCommercial&&<TabsTrigger value="commercial">Seguimiento comercial</TabsTrigger>}
           {canGifts&&<TabsTrigger value="presents">Presentes de Hospitalidad</TabsTrigger>}
           <TabsTrigger value="preferences" data-testid="tab-preferences">Preferencias</TabsTrigger>
           <TabsTrigger value="stay-notes" data-testid="tab-stay-notes">Notas de Estadía</TabsTrigger>
@@ -1313,7 +1309,6 @@ export default function HospitalityPage() {
           <DashboardTab />
         </TabsContent>
         {canNews&&<TabsContent value="internal-news" className="mt-6"><InternalNews/></TabsContent>}
-        {canCommercial&&<TabsContent value="commercial" className="mt-6"><CommercialFollowup/></TabsContent>}
         {canGifts&&<TabsContent value="presents" className="mt-6"><HospitalityGifts/></TabsContent>}
 
         <TabsContent value="preferences" className="mt-6">

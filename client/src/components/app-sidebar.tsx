@@ -1,4 +1,3 @@
-import { COMMERCIAL } from '@shared/commercialFollowup';
 import { NEWS } from "@shared/internalNews";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isCustomRole } from "@shared/user-roles";
@@ -517,7 +516,6 @@ export function AppSidebar() {
             if((item as any).resourceKey!=="sidebar:/hospitality"||hasPermission("sidebar:/hospitality"))return [item];
             return [
               ...(hasPermission(NEWS.view)?[{...item,href:"/hospitality/internal-news",label:"Novedades internas",resourceKey:NEWS.view}]:[]),
-              ...(hasPermission(COMMERCIAL.view)?[{...item,href:"/hospitality/commercial",label:"Seguimiento comercial",resourceKey:COMMERCIAL.view}]:hasPermission(COMMERCIAL.create)?[{...item,href:"/hospitality/commercial/new",label:"Registrar consulta comercial",resourceKey:COMMERCIAL.create}]:[]),
               ...(hasPermission(HOSPITALITY_GIFTS_PERMISSION)?[{...item,href:"/hospitality/presents",label:"Presentes de Hospitalidad",resourceKey:HOSPITALITY_GIFTS_PERMISSION}]:[]),
             ];
           }).filter(item => {

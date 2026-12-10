@@ -1,4 +1,3 @@
-import { CommercialEntry } from '@/components/commercial-entry';
 import { useState, useCallback, useEffect } from "react";
 import { fmtMoney, getArgentinaToday } from "@/lib/utils";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -828,7 +827,6 @@ export default function PresupuestosPage() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
-                        <CommercialEntry type="quote" id={p.id} compact/>
                         <Button size="icon" variant="ghost" className="h-7 w-7" title="Descargar PDF" onClick={() => handleDownloadPdf(p.id)} data-testid={`button-pdf-${p.id}`}>
                           <FileDown className="h-3.5 w-3.5" />
                         </Button>

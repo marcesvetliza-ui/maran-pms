@@ -38,9 +38,6 @@ import { rolePermissions, type SystemUserRole } from "@shared/schema";
 export const PILOT_EXTERNAL_RESOURCE_KEYS = ["sidebar:/", "sidebar:/planning", "sidebar:/reservations", "sidebar:/new-reservation", "sidebar:/check-in", "sidebar:/check-out", "sidebar:/rooms", "sidebar:/guests", "sidebar:/rate-plans", "sidebar:/admin/booking-engine", "sidebar:/ota-channels", "sidebar:/groups", "sidebar:/companies", "sidebar:/agencies", "sidebar:/restaurant", "sidebar:/spa", "sidebar:/spa-clients", "sidebar:/events", "sidebar:/gift-vouchers", "sidebar:/cash-register"] as const;
 
 export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
-  [COMMERCIAL.view]: ["admin","manager","comercial","resp_administracion"],
-  [COMMERCIAL.create]: ["admin","manager","comercial","resp_administracion"],
-  [COMMERCIAL.manage]: ["admin","manager","comercial","resp_administracion"],
   [HOSPITALITY_GIFTS_PERMISSION]: ["admin", "manager", "comercial"],
   [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
@@ -391,9 +388,6 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
   "api:online-payments:manage": { label: "Gestionar enlaces de pago de prueba", section: "API — Facturación" },
-  [COMMERCIAL.view]: {label:"Consultar agenda e historial comercial",section:"Hospitalidad"},
-  [COMMERCIAL.create]: {label:"Registrar consultas e intereses comerciales",section:"Hospitalidad"},
-  [COMMERCIAL.manage]: {label:"Gestionar seguimiento, contactos y resultados comerciales",section:"Hospitalidad"},
   [HOSPITALITY_GIFTS_PERMISSION]: { label: "Gestionar presentes de Hospitalidad", section: "Hospitalidad" },
   [EQUIPMENT_MANAGE]: { label: 'Gestionar equipos e instalaciones', section: 'Mantenimiento' },
   [MAINTENANCE_REQUEST_CREATE]: { label: 'Crear solicitudes de mantenimiento', section: 'Mantenimiento' },
@@ -588,7 +582,11 @@ export const ALL_SYSTEM_ROLES: SystemUserRole[] = [
 
 // Retired modules remain disabled even if historical grants are still stored.
 export function isRetiredResourceKey(resourceKey: string): boolean {
-  return resourceKey === "sidebar:/new-reservation";
+  return resourceKey === "sidebar:/new-reservation"
+    || Object.values(COMMERCIAL).some(key => key === resourceKey)
+    || ["sidebar:/presupuestos/seguimiento", "sidebar:/presupuestos/seguimiento/nuevo",
+        "sidebar:/hospitality/commercial", "sidebar:/hospitality/commercial/new",
+        "api:commercial:followup:manage", "api:hospitality:commercial:manage"].includes(resourceKey);
 }
 
 let cache: Map<SystemUserRole, Set<string>> | null = null;
