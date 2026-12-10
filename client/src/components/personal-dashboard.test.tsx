@@ -162,14 +162,115 @@ it("bounds a stalled save and retains the selection for retry", async () => {
   expect(await screen.findByText("Agenda lista")).toBeInTheDocument();
   vi.useFakeTimers();
   const originalFetch = globalThis.fetch;
-  vi.stubGlobal("fetch", vi.fn((url: string, init: any) => init?.method === "PUT" ? new Promise<Response>((_resolve, reject) => {
-    init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
-  }) : originalFetch(url, init)));
-  fireEvent.click(screen.getByRole("button", { name: "Personalizar mi dashboard" }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: any) =>
+      init?.method === "PUT"
+        ? new Promise<Response>((_resolve, reject) => {
+            init.signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          })
+        : originalFetch(url, init),
+    ),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Personalizar mi dashboard" }),
+  );
   fireEvent.click(screen.getByRole("checkbox", { name: /Agenda de SPA/ }));
   fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(12_100); });
-  expect(screen.getByRole("alert")).toHaveTextContent("Conservamos tus cambios");
-  expect(screen.getByRole("checkbox", { name: /Agenda de SPA/ })).not.toBeChecked();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(12_100);
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Conservamos tus cambios",
+  );
+  expect(
+    screen.getByRole("checkbox", { name: /Agenda de SPA/ }),
+  ).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Guardar" })).toBeEnabled();
+});
+
+it("saves the reordered and toggled cards together and keeps that order when reopened", async () => {
+  auth.grants.add("sidebar:/restaurant");
+  const { calls } = mount({
+    version: 1,
+    cards: [
+      { id: "spa", visible: true },
+      { id: "restaurant", visible: false },
+    ],
+  });
+  const edit = await screen.findByRole("button", {
+    name: "Personalizar mi dashboard",
+  });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  fireEvent.click(screen.getByRole("button", { name: "Bajar Agenda de SPA" }));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: /Reservas de Restaurant/ }),
+  );
+  expect(
+    [...document.querySelectorAll("[data-dashboard-editor-card]")].map((el) =>
+      el.getAttribute("data-dashboard-editor-card"),
+    ),
+  ).toEqual(["restaurant", "spa"]);
+  fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+  expect(calls.filter((c) => c.body).map((c) => c.body)).toEqual([
+    {
+      version: 1,
+      cards: [
+        { id: "restaurant", visible: true },
+        { id: "spa", visible: true },
+      ],
+    },
+  ]);
+  fireEvent.click(edit);
+  expect(
+    [...document.querySelectorAll("[data-dashboard-editor-card]")].map((el) =>
+      el.getAttribute("data-dashboard-editor-card"),
+    ),
+  ).toEqual(["restaurant", "spa"]);
+  expect(
+    screen.getByRole("checkbox", { name: /Reservas de Restaurant/ }),
+  ).toBeChecked();
+});
+
+it("supports keyboard ordering on the move handle, bounds its edges and discards cancelled changes", async () => {
+  auth.grants.add("sidebar:/restaurant");
+  const { calls } = mount({
+    version: 1,
+    cards: [
+      { id: "spa", visible: true },
+      { id: "restaurant", visible: false },
+    ],
+  });
+  const edit = await screen.findByRole("button", {
+    name: "Personalizar mi dashboard",
+  });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  const handle = screen.getByRole("button", {
+    name: "Arrastrar Agenda de SPA",
+  });
+  fireEvent.keyDown(handle, { key: "ArrowUp" });
+  fireEvent.keyDown(handle, { key: "ArrowDown" });
+  fireEvent.keyDown(handle, { key: "ArrowDown" });
+  expect(
+    [...document.querySelectorAll("[data-dashboard-editor-card]")].map((el) =>
+      el.getAttribute("data-dashboard-editor-card"),
+    ),
+  ).toEqual(["restaurant", "spa"]);
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  fireEvent.click(edit);
+  expect(
+    [...document.querySelectorAll("[data-dashboard-editor-card]")].map((el) =>
+      el.getAttribute("data-dashboard-editor-card"),
+    ),
+  ).toEqual(["spa", "restaurant"]);
+  expect(calls.filter((c) => c.body)).toHaveLength(0);
 });

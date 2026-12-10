@@ -6,7 +6,17 @@ import {
   SlidersHorizontal,
   RotateCcw,
   CalendarDays,
+  GripVertical,
 } from "lucide-react";
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
 import { useAuth } from "@/App";
 import {
   DASHBOARD_CARDS,
@@ -70,6 +80,99 @@ async function request<T>(
   }
 }
 const endpoint = "/api/dashboard/personal";
+
+function DashboardEditorRow({
+  card,
+  index,
+  count,
+  disabled,
+  move,
+  toggle,
+}: {
+  card: DashboardLayout["cards"][number];
+  index: number;
+  count: number;
+  disabled: boolean;
+  move: (index: number, delta: number) => void;
+  toggle: (id: DashboardCardId, checked: boolean) => void;
+}) {
+  const info = DASHBOARD_CARDS.find((c) => c.id === card.id)!;
+  const drag = useDraggable({ id: card.id, disabled });
+  const drop = useDroppable({ id: card.id, disabled });
+  return (
+    <div
+      ref={(node) => {
+        drag.setNodeRef(node);
+        drop.setNodeRef(node);
+      }}
+      data-dashboard-editor-card={card.id}
+      className={`relative flex items-center gap-2 rounded-xl border p-3 ${drop.isOver && !drag.isDragging ? "bg-accent" : "bg-muted/20"}`}
+      style={
+        drag.transform
+          ? {
+              transform: `translate3d(${drag.transform.x}px, ${drag.transform.y}px, 0)`,
+              zIndex: 1,
+            }
+          : undefined
+      }
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        disabled={disabled}
+        className="shrink-0 cursor-grab touch-none active:cursor-grabbing"
+        {...drag.listeners}
+        {...drag.attributes}
+        aria-label={`Arrastrar ${info.label}`}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            move(index, event.key === "ArrowUp" ? -1 : 1);
+          }
+        }}
+      >
+        <GripVertical className="h-4 w-4" />
+      </Button>
+      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          checked={card.visible}
+          className="mt-1 h-4 w-4"
+          onChange={(event) => toggle(card.id, event.target.checked)}
+        />
+        <span>
+          <span className="block text-sm font-medium">{info.label}</span>
+          <span className="block text-xs text-muted-foreground">
+            {info.description}
+          </span>
+        </span>
+      </label>
+      <div className="flex shrink-0 gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          disabled={disabled || index === 0}
+          aria-label={`Subir ${info.label}`}
+          onClick={() => move(index, -1)}
+        >
+          <ArrowUp className="h-4 w-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          disabled={disabled || index === count - 1}
+          aria-label={`Bajar ${info.label}`}
+          onClick={() => move(index, 1)}
+        >
+          <ArrowDown className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
 export function usePersonalDashboard() {
   const { user, hasPermission } = useAuth();
   const queryKey = ["personal-dashboard-layout", user?.id, user?.role];
@@ -118,6 +221,9 @@ export function DashboardEditor({
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(personal.layout);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
   const qc = useQueryClient();
   const save = useMutation({
     mutationFn: (body: DashboardLayout | { reset: true }) =>
@@ -137,6 +243,13 @@ export function DashboardEditor({
   }, [allowedIds]);
   const move = (index: number, delta: number) =>
     setDraft((old) => {
+      if (
+        index < 0 ||
+        index + delta < 0 ||
+        index >= old.cards.length ||
+        index + delta >= old.cards.length
+      )
+        return old;
       const cards = [...old.cards];
       [cards[index], cards[index + delta]] = [
         cards[index + delta],
@@ -144,6 +257,13 @@ export function DashboardEditor({
       ];
       return { ...old, cards };
     });
+  const toggle = (id: DashboardCardId, checked: boolean) =>
+    setDraft((old) => ({
+      ...old,
+      cards: old.cards.map((card) =>
+        card.id === id ? { ...card, visible: checked } : card,
+      ),
+    }));
   if (!personal.allowed) return null;
   return (
     <>
@@ -161,77 +281,63 @@ export function DashboardEditor({
         Personalizar mi dashboard
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[92dvh] w-[96vw] max-w-2xl flex-col overflow-hidden rounded-2xl p-0 [&>button:last-child]:hidden">
+        <DialogContent className="flex max-h-[92dvh] w-[96vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0 [&>button:last-child]:hidden">
           <DialogHeader className="shrink-0 border-b p-5 text-left">
             <DialogTitle>Tu dashboard, a tu manera</DialogTitle>
             <DialogDescription>
               Elegí qué ver y en qué orden. Se guarda para tu usuario en todos
-              tus dispositivos.
+              tus dispositivos. Arrastrá desde el control de puntos o usá las
+              flechas para ordenar.
             </DialogDescription>
           </DialogHeader>
-          <fieldset
-            disabled={save.isPending}
-            className="min-h-0 space-y-2 overflow-y-auto p-4"
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            accessibility={{
+              screenReaderInstructions: {
+                draggable:
+                  "Usá las flechas arriba y abajo en el control de puntos o los botones Subir y Bajar de cada bloque.",
+              },
+            }}
+            onDragEnd={({ active, over }) => {
+              if (save.isPending || !over || active.id === over.id) return;
+              setDraft((old) => {
+                const from = old.cards.findIndex((c) => c.id === active.id),
+                  to = old.cards.findIndex((c) => c.id === over.id);
+                if (from < 0 || to < 0) return old;
+                const cards = [...old.cards],
+                  [card] = cards.splice(from, 1);
+                cards.splice(to, 0, card);
+                return { ...old, cards };
+              });
+            }}
           >
-            {draft.cards.map((card, index) => {
-              const info = DASHBOARD_CARDS.find((c) => c.id === card.id)!;
-              return (
-                <div
-                  key={card.id}
-                  className="flex items-center gap-3 rounded-xl border bg-muted/20 p-3"
-                >
-                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={card.visible}
-                      className="mt-1 h-4 w-4"
-                      onChange={(e) =>
-                        setDraft((old) => ({
-                          ...old,
-                          cards: old.cards.map((c) =>
-                            c.id === card.id
-                              ? { ...c, visible: e.target.checked }
-                              : c,
-                          ),
-                        }))
-                      }
-                    />
-                    <span>
-                      <span className="block text-sm font-medium">
-                        {info.label}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        {info.description}
-                      </span>
-                    </span>
-                  </label>
-                  <div className="flex shrink-0 gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={index === 0}
-                      aria-label={`Subir ${info.label}`}
-                      onClick={() => move(index, -1)}
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={index === draft.cards.length - 1}
-                      aria-label={`Bajar ${info.label}`}
-                      onClick={() => move(index, 1)}
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </fieldset>
-          <div className="shrink-0 space-y-3 border-t bg-background p-4">
+            <div
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              data-testid="dashboard-editor-scroll"
+            >
+              <fieldset
+                disabled={save.isPending}
+                className="min-w-0 space-y-2 p-4"
+              >
+                {draft.cards.map((card, index) => (
+                  <DashboardEditorRow
+                    key={card.id}
+                    card={card}
+                    index={index}
+                    count={draft.cards.length}
+                    disabled={save.isPending}
+                    move={move}
+                    toggle={toggle}
+                  />
+                ))}
+              </fieldset>
+            </div>
+          </DndContext>
+          <div
+            className="shrink-0 space-y-3 border-t bg-background p-4"
+            data-testid="dashboard-editor-footer"
+          >
             {save.error && (
               <p role="alert" className="text-sm text-destructive">
                 {save.error.message}
