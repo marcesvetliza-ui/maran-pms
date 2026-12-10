@@ -315,7 +315,7 @@ export function CostingWorksheet({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-auto min-h-9 max-w-full whitespace-normal text-primary"
+                  className="h-auto min-h-9 max-w-full whitespace-normal text-primary dark:text-sky-300"
                   aria-label={"Agregar ítem en " + lines[0].categoryName}
                   onClick={() => add(id)}
                 >
