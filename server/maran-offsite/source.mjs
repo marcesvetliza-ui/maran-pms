@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath, statfs } from 'node:fs/promises';
+import { lstat, open, readdir, realpath, statfs, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { TARGET, LIMITS, fail } from './policy.mjs';
 
@@ -11,11 +12,18 @@ export function command(binary, args, signal, env = {}) {
   const child = spawn(binary, args, { env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...env },
     stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
   let spawnFailed = false;
+  // Attach a bounded consumer immediately: Node drains an exited child's
+  // stdio, which can otherwise discard a short archive while the encrypted
+  // destination is being opened. The intermediate stream survives that exit.
+  const stream = new PassThrough({ highWaterMark: 64 * 1024 });
+  stream.on('error', () => {});
+  child.stdout.on('error', () => { spawnFailed = true; stream.destroy(new Error('SOURCE_COMMAND_FAILED')); });
+  child.stdout.pipe(stream);
   child.on('error', () => { spawnFailed = true; });
   child.stdin.on('error', () => {});
   // Always resolve. The caller observes failure after consuming stdout.
   const done = new Promise(resolve => child.once('close', code => resolve(!spawnFailed && code === 0)));
-  return { child, stream: child.stdout, done, async finish() { if (!(await done)) fail('SOURCE_COMMAND_FAILED'); } };
+  return { child, stream, done, async finish() { if (!(await done)) fail('SOURCE_COMMAND_FAILED'); } };
 }
 export async function versionOf(binary, signal, env) {
   const task = command(binary, ['--version'], signal, env); task.child.stdin.end();
@@ -81,14 +89,24 @@ export function archiveFiles(root, catalog, signal) {
   return task;
 }
 export async function compareTar(encryptedPath, verify, root, signal) {
-  const task = command('/bin/tar', ['--compare', '--gzip', '--file=-', '--directory', root], signal);
-  task.stream.resume();
+  // Authenticate a complete private archive before starting tar. Very small
+  // gzip archives can fail when the comparator consumes the asynchronous pipe;
+  // a regular file also keeps unauthenticated bytes away from the tar parser.
+  const staging=await mkdtemp(path.join(path.dirname(encryptedPath),'.maran-tar-'));
+  const filename=path.join(staging,'authenticated.tar.gz');let file,task,bytes=0;
   try {
+    file=await open(filename,'wx',0o600);
     await verify(encryptedPath, async chunk => {
-      await new Promise((resolve, reject) => task.child.stdin.write(chunk, error => error ? reject(error) : resolve()));
+      bytes+=chunk.length;if(bytes>LIMITS.files)fail('COMPONENT_LIMIT_EXCEEDED');
+      let offset=0;while(offset<chunk.length){const written=await file.write(chunk,offset,chunk.length-offset);if(!written.bytesWritten)fail('TEMPORARY_WRITE_FAILED');offset+=written.bytesWritten;}
     });
-    task.child.stdin.end(); await task.finish();
-  } finally { task.child.kill('SIGKILL'); await task.done; }
+    await file.sync();await file.close();file=undefined;
+    task=command('/bin/tar',['--compare','--gzip','--file',filename,'--directory',root],signal);
+    task.child.stdin.end();task.stream.resume();await task.finish();
+  } finally {
+    if(task){task.child.kill('SIGKILL');await task.done;}
+    await file?.close().catch(()=>{});await rm(staging,{recursive:true,force:true});
+  }
 }
 export async function verifyDatabaseCatalog(encryptedPath, verify, tools = TARGET, signal) {
   const task = command(path.join(tools.pgBin, 'pg_restore'), ['--list'], signal, { LD_LIBRARY_PATH: tools.pgLib });

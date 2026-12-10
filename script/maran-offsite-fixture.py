@@ -62,7 +62,7 @@ try:
     node = shutil.which('node')
     if not node:
         raise RuntimeError('Node is required for the synthetic fixture')
-    result = subprocess.run([node, '--test', 'script/maran-offsite.test.mjs'], cwd=REPO, env=child_env, timeout=120)
+    result = subprocess.run([node, '--test', 'script/maran-offsite.test.mjs','script/maran-schedule.test.mjs'], cwd=REPO, env=child_env, timeout=120)
     if result.returncode:
         raise SystemExit(result.returncode)
 finally:

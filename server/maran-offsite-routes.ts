@@ -25,8 +25,8 @@ export function registerMaranOffsiteRoutes(app: Express) {
     try {
       const current = await status(process.env);
       if (!current.configured || current.active) return res.status(409).json({ error: current.active ? 'BACKUP_ALREADY_RUNNING' : current.error || 'MANUAL_BACKUP_DISABLED' });
-      // No app startup hooks, schedules, retries or restore endpoint. An
-      // interrupted run counts and is never silently resumed after deployment.
+      // This route starts one manual copy. The internal scheduler requires its
+      // own explicit opt-in; interrupted attempts are never silently resumed.
       void capture(process.env).catch(() => {});
       res.status(202).json({ accepted: true, automatic: false });
     } catch { res.status(503).json({ error: 'OFFSITE_START_FAILED' }); }

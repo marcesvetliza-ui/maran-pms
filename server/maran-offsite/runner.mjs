@@ -8,6 +8,7 @@ import { encryptFile, verifyFile, sealManifest, readManifest, publicComponent } 
 import { createR2 } from './r2.mjs';
 import { versionOf, inventory, compareInventory, archiveFiles, compareTar, verifyDatabaseCatalog, requireDisk, dumpDatabase, databaseEnvironment } from './source.mjs';
 import { readState, startAttempt, finishAttempt } from './state.mjs';
+import { SCHEDULE, AUTOMATIC_LIMITS, scheduleConfig, requireScheduledSlot, checkAutomaticSource } from './schedule-policy.mjs';
 
 const ADVISORY_LOCK = '7242829023247851';
 const PHASES = new Set(['prepare','database_dump','database_catalog','files_archive','recovery_capsule','upload_components','publish_manifest','complete']);
@@ -27,12 +28,12 @@ async function inspect(client, tools, signal) {
   if (!Number.isSafeInteger(databaseBytes) || databaseBytes <= 0 || databaseBytes > LIMITS.database) fail('DATABASE_LIMIT_EXCEEDED');
   return { serverVersion: Number(version), dumpVersion, databaseBytes };
 }
-function context(env, dependencies = {}) {
+function context(env, dependencies = {}, requestLimit = LIMITS.requests) {
   const config = readConfig(env);
   try { databaseEnvironment(config.databaseUrl); } catch (error) { config.key.fill(0); throw error; }
   const signal = AbortSignal.timeout(LIMITS.durationMs);
   return { config, signal, tools: dependencies.tools || TARGET,
-    r2: createR2(config.credentials, signal, dependencies.fetchImpl),
+    r2: createR2(config.credentials, signal, dependencies.fetchImpl, requestLimit),
     client: (dependencies.clientFactory || clientFor)(config),
     temporaryRoot: dependencies.temporaryRoot || '/tmp' };
 }
@@ -75,27 +76,33 @@ async function tableCounts(client, signal) {
   }
   return tables;
 }
-export async function capture(env, dependencies) {
+export async function capture(env, dependencies, scheduledSlot) {
   if (active) return { state: 'failed', error: 'BACKUP_ALREADY_RUNNING', restorationVerified: false };
   active = true;
-  const report = { id: randomUUID(), startedAt: new Date().toISOString(), state: 'started', automatic: false,
+  const automatic = scheduledSlot !== undefined, copyLimits = automatic ? AUTOMATIC_LIMITS : LIMITS;
+  const now = dependencies?.now ? dependencies.now() : new Date();
+  const report = { id: randomUUID(), startedAt: now.toISOString(), state: 'started', automatic,
+    ...(automatic ? {scheduledSlot} : {}),
     restorationVerified: false, componentsVerified: 0, requests: 0, phase: 'prepare' };
   let ctx, staging, locked = false, counted = false, transaction = false, runningTask;
   try {
-    ctx = context(env, dependencies); const { config, client, tools, signal, r2 } = ctx;
+    if(automatic)requireScheduledSlot(env,scheduledSlot,now);
+    ctx = context(env, dependencies, copyLimits.requests); const { config, client, tools, signal, r2 } = ctx;
     client.on('error', () => {});
     await client.connect();
     locked = (await client.query('SELECT pg_try_advisory_lock($1::bigint) AS locked', [ADVISORY_LOCK])).rows[0].locked;
     if (!locked) fail('BACKUP_ALREADY_RUNNING');
     const root = await lstat(tools.files);
     if (!root.isDirectory() || root.isSymbolicLink()) fail('FILES_ROOT_INVALID');
-    await startAttempt(report.id, new Date(report.startedAt), tools.files); counted = true;
+    await startAttempt(report.id, new Date(report.startedAt), tools.files, scheduledSlot); counted = true;
     const source = await inspect(client, tools, signal);
     const usage = await r2.usage();
     const filesStartedAt = new Date().toISOString();
     const catalog = await inventory(tools.files, signal);
-    const estimatedBytes = source.databaseBytes * 2 + catalog.bytes + LIMITS.capsule;
-    if (estimatedBytes > LIMITS.total || usage.bytes + estimatedBytes > LIMITS.bucket) fail('BUCKET_CAPACITY_INSUFFICIENT');
+    if(automatic)checkAutomaticSource(source.databaseBytes,catalog.bytes);
+    const estimatedBytes = source.databaseBytes * 2 + catalog.bytes + copyLimits.capsule;
+    const capacityRequired = automatic ? copyLimits.total + LIMITS.manifest : estimatedBytes;
+    if (estimatedBytes > LIMITS.total || usage.bytes + capacityRequired > LIMITS.bucket) fail('BUCKET_CAPACITY_INSUFFICIENT');
     await requireDisk(ctx.temporaryRoot, source.databaseBytes, catalog.bytes);
     staging = await mkdtemp(path.join(ctx.temporaryRoot, 'maran-offsite-'));
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); transaction = true;
@@ -111,21 +118,21 @@ export async function capture(env, dependencies) {
     report.phase = 'database_dump';
     paths.database = path.join(staging, 'database.enc');
     runningTask = dumpDatabase(config, snap.snapshot, signal, tools);
-    proofs.database = await encryptFile(runningTask.stream, paths.database, config.key, { ...identity, component: 'database' }, LIMITS.database, signal);
+    proofs.database = await encryptFile(runningTask.stream, paths.database, config.key, { ...identity, component: 'database' }, copyLimits.database, signal);
     await runningTask.finish(); runningTask = undefined;
     await client.query('ROLLBACK'); transaction = false;
     // Check the archive's TOC with PG18, without a connection or restoration.
     report.phase = 'database_catalog';
     await verifyDatabaseCatalog(paths.database, (file, onChunk) => verifyFile(file, config.key,
-      { ...proofs.database, ...identity, component: 'database' }, LIMITS.database, signal, onChunk), tools, signal);
+      { ...proofs.database, ...identity, component: 'database' }, copyLimits.database, signal, onChunk), tools, signal);
 
     report.phase = 'files_archive';
     paths.files = path.join(staging, 'files.enc');
     runningTask = archiveFiles(tools.files, catalog, signal);
-    proofs.files = await encryptFile(runningTask.stream, paths.files, config.key, { ...identity, component: 'files' }, LIMITS.files, signal);
+    proofs.files = await encryptFile(runningTask.stream, paths.files, config.key, { ...identity, component: 'files' }, copyLimits.files, signal);
     await runningTask.finish(); runningTask = undefined;
     await compareTar(paths.files, (file, onChunk) => verifyFile(file, config.key,
-      { ...proofs.files, ...identity, component: 'files' }, LIMITS.files, signal, onChunk), tools.files, signal);
+      { ...proofs.files, ...identity, component: 'files' }, copyLimits.files, signal, onChunk), tools.files, signal);
     compareInventory(catalog, await inventory(tools.files, signal, false));
     const filesFinishedAt = new Date().toISOString();
     report.phase = 'recovery_capsule';
@@ -136,11 +143,12 @@ export async function capture(env, dependencies) {
       limitations: ['Database and filesystem do not share an atomic snapshot.', 'Runtime provider credentials and infrastructure must be reprovisioned separately.'] }));
     try {
       proofs.recovery = await encryptFile(Readable.from([capsule]), paths.recovery, config.key,
-        { ...identity, component: 'recovery' }, LIMITS.capsule, signal);
+        { ...identity, component: 'recovery' }, copyLimits.capsule, signal);
     } finally { capsule.fill(0); }
     const names = { database: 'database.dump.enc', files: 'files.tar.gz.enc', recovery: 'recovery.json.enc' };
     const totalBytes = Object.values(proofs).reduce((n, proof) => n + proof.bytes, 0);
-    if (totalBytes > LIMITS.total || usage.bytes + totalBytes + LIMITS.manifest > LIMITS.bucket) fail('BUCKET_CAPACITY_INSUFFICIENT');
+    if (totalBytes > copyLimits.total) fail('COPY_LIMIT_EXCEEDED');
+    if (usage.bytes + totalBytes + LIMITS.manifest > LIMITS.bucket) fail('BUCKET_CAPACITY_INSUFFICIENT');
     const components = [];
     report.phase = 'upload_components';
     for (const component of ['database', 'files', 'recovery']) {
@@ -150,7 +158,7 @@ export async function capture(env, dependencies) {
       const downloaded = path.join(staging, `${component}.download.enc`);
       try {
         await r2.getFile(objectKey, downloaded, proof.bytes);
-        await verifyFile(downloaded, config.key, { ...proof, ...identity, component }, LIMITS[component === 'recovery' ? 'capsule' : component], signal);
+        await verifyFile(downloaded, config.key, { ...proof, ...identity, component }, copyLimits[component === 'recovery' ? 'capsule' : component], signal);
       } finally { await rm(downloaded, { force: true }); }
       components.push(publicComponent(component, objectKey, proof)); report.componentsVerified++;
     }
@@ -158,7 +166,7 @@ export async function capture(env, dependencies) {
       environment: TARGET.environment, service: TARGET.service, consistentAt, databaseConsistentAt, filesStartedAt, filesFinishedAt,
       ...source, fileBytes: catalog.bytes, fileCount: catalog.fileCount, tableCount: tables.length,
       encryptedBytes: totalBytes, components, integrityVerified: true, restorationVerified: false,
-      atomicDatabaseAndFiles: false, automatic: false }, config.key);
+      atomicDatabaseAndFiles: false, automatic, ...(automatic ? {scheduledSlot} : {}) }, config.key);
     report.phase = 'publish_manifest';
     await r2.putManifest(prefix + 'manifest.json', manifest);
     const published = await r2.getManifest(prefix + 'manifest.json');
@@ -196,5 +204,9 @@ export async function status(env) {
       if (last && PHASES.has(row.phase)) last.phase = row.phase;
     } catch { error = 'STATE_UNREADABLE'; configured = false; }
   }
-  return { available, configured, error, active, automatic: false, last, attemptsToday, limits: LIMITS };
+  let automatic = false, scheduleError = null;
+  if(available)try{automatic=scheduleConfig(env).enabled;}catch(e){scheduleError=safeError(e);}
+  return { available, configured, error, active, automatic: automatic && configured, last, attemptsToday, limits: LIMITS,
+    schedule:{enabled:automatic&&configured,error:scheduleError,hours:SCHEDULE.hours,zone:SCHEDULE.zone,
+      windowMinutes:SCHEDULE.windowMs/60000,automaticLimits:AUTOMATIC_LIMITS} };
 }
