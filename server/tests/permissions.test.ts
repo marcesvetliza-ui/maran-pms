@@ -128,7 +128,7 @@ describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
     expect(RESOURCE_KEY_LABELS[key]).toEqual({label:"Gestionar presentes de Hospitalidad",section:"Hospitalidad"});
   });
   it("tiene los 60 accesos iniciales, incluido el Costeador independiente", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(60);
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(61);
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);
@@ -338,4 +338,15 @@ it("restricts purchase stock corrections to the administration lead and respects
  expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(true);
  for(const role of ["admin","manager","resp_deposito","reception"])expect(hasPermission(role,PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
  setRolePermissionsCacheForTests([]);expect(hasPermission("resp_administracion",PURCHASE_INVOICE_STOCK_PERMISSION)).toBe(false);
+});
+
+
+describe("Conciliación y cierre mensual — permisos de Maran", () => {
+  it("otorga los nuevos accesos a Administración y Gerencia, con etiquetas asignables", () => {
+    expect(INITIAL_ROLE_PERMISSIONS["sidebar:/admin/reconciliation"]).toEqual(["admin", "manager", "resp_administracion"]);
+    for (const key of ["api:bank-reconciliation:manage", "api:reports:monthly-close"]) {
+      expect(API_RESOURCE_PERMISSIONS[key]).toEqual(["admin", "manager", "resp_administracion"]);
+      expect(RESOURCE_KEY_LABELS[key].label).toBeTruthy();
+    }
+  });
 });

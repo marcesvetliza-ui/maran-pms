@@ -1,3 +1,7 @@
+import { registerBankReconciliation } from './bankReconciliation';
+import { registerMonthlyFinancialClose } from './monthlyFinancialClose';
+import { MONTHLY_CLOSE_PERMISSION } from '@shared/monthlyFinancialClose';
+import { RECONCILIATION_PERMISSION, RECONCILIATION_MENU } from '@shared/bankReconciliation';
 import { registerCostingRoutes } from './costings';
 import { COSTINGS } from '@shared/costings';
 import { registerCommercialFollowup } from "./commercialFollowup";
@@ -1031,13 +1035,13 @@ export async function registerRoutes(
       
       if (module) {
         const logs = await storage.getAuditLogsByModule(module);
-        res.json(visibleHospitalityGiftAudit(logs.filter(log => (log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)) && (log.module !== "costings" || hasPermission(req.user!.role, COSTINGS.view))), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
+        res.json(visibleHospitalityGiftAudit(logs.filter(log => (log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)) && (log.module !== "costings" || hasPermission(req.user!.role, COSTINGS.view)) && (log.module !== "bank_reconciliation" || (hasPermission(req.user!.role, RECONCILIATION_MENU) && hasPermission(req.user!.role, RECONCILIATION_PERMISSION))) && (log.module !== "monthly_financial_close" || hasPermission(req.user!.role, MONTHLY_CLOSE_PERMISSION))), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       } else if (userId) {
         const logs = await storage.getAuditLogsByUser(userId);
-        res.json(visibleHospitalityGiftAudit(logs.filter(log => (log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)) && (log.module !== "costings" || hasPermission(req.user!.role, COSTINGS.view))), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
+        res.json(visibleHospitalityGiftAudit(logs.filter(log => (log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)) && (log.module !== "costings" || hasPermission(req.user!.role, COSTINGS.view)) && (log.module !== "bank_reconciliation" || (hasPermission(req.user!.role, RECONCILIATION_MENU) && hasPermission(req.user!.role, RECONCILIATION_PERMISSION))) && (log.module !== "monthly_financial_close" || hasPermission(req.user!.role, MONTHLY_CLOSE_PERMISSION))), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       } else {
         const logs = await storage.getAuditLogs();
-        res.json(visibleHospitalityGiftAudit(logs.filter(log => (log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)) && (log.module !== "costings" || hasPermission(req.user!.role, COSTINGS.view))), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
+        res.json(visibleHospitalityGiftAudit(logs.filter(log => (log.module !== "commercial_followup" || hasPermission(req.user!.role, COMMERCIAL.view)) && (log.module !== "costings" || hasPermission(req.user!.role, COSTINGS.view)) && (log.module !== "bank_reconciliation" || (hasPermission(req.user!.role, RECONCILIATION_MENU) && hasPermission(req.user!.role, RECONCILIATION_PERMISSION))) && (log.module !== "monthly_financial_close" || hasPermission(req.user!.role, MONTHLY_CLOSE_PERMISSION))), hasPermission(req.user!.role, HOSPITALITY_GIFTS_PERMISSION)));
       }
     } catch (error) {
       res.status(500).json({ error: "Error fetching audit logs" });
@@ -3738,6 +3742,8 @@ export async function registerRoutes(
   registerHospitalityRoutes(app);
   registerCommercialFollowup(app);
   registerCostingRoutes(app);
+  registerBankReconciliation(app);
+  registerMonthlyFinancialClose(app);
   registerPersonalDashboard(app);
   registerOtaRoutes(app);
   registerRateCalendarRoutes(app);

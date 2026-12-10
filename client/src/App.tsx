@@ -84,6 +84,7 @@ const AdminCajaConfigPage = lazy(() =>
   import("@/pages/admin-caja").then((m) => ({ default: m.AdminCajaConfigPage }))
 );
 const BillingPage = lazy(() => import("@/pages/billing"));
+const BankReconciliationPage = lazy(() => import("@/pages/bank-reconciliation"));
 const AdminReportesPage = lazy(() => import("@/pages/admin-reportes"));
 const AdminCuentasPage = lazy(() => import("@/pages/admin-cuentas"));
 const CcHuespedesPage = lazy(() => import("@/pages/cc-huespedes"));
@@ -338,6 +339,7 @@ function Router() {
         <Route path="/admin/caja">{() => <CashAccessRoute component={AdminCajaPage} />}</Route>
         <Route path="/admin/caja/configuracion">{() => <CashAccessRoute component={AdminCajaConfigPage} />}</Route>
         <Route path="/billing" component={BillingPage} />
+        <Route path="/admin/reconciliation">{() => <PermissionRoute component={BankReconciliationPage} resourceKey="sidebar:/admin/reconciliation" />}</Route>
         <Route path="/admin/reportes" component={AdminReportesPage} />
         <Route path="/admin/cuentas" component={AdminCuentasPage} />
         <Route path="/admin/cc-huespedes" component={CcHuespedesPage} />
