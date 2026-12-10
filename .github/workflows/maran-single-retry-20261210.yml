@@ -1,0 +1,43 @@
+name: Maran - unico intento nuevo autorizado 10-12-2026
+
+on:
+  push:
+    branches: [test/maran-offsite-live-check-20261209]
+    paths:
+      - 'script/maran-single-retry-20261210.mjs'
+      - 'script/maran-single-retry-20261210.test.mjs'
+      - '.github/workflows/maran-single-retry-20261210.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maran-single-retry-20261210
+  cancel-in-progress: false
+
+jobs:
+  authorized-single-retry:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Verificar conservacion del intento anterior y un unico POST nuevo
+        run: node --test script/maran-single-retry-20261210.test.mjs
+      - name: Ejecutar el nuevo intento autorizado con los mismos limites
+        env:
+          MARAN_CAPTURE_AUTHORIZATION: maran-single-retry-20261210
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          SMOKE_TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+        run: node script/maran-single-retry-20261210.mjs
+      - name: Conservar unicamente metadatos del resultado
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: maran-single-retry-20261210-result
+          path: maran-single-retry-20261210-result.json
+          if-no-files-found: ignore
+          retention-days: 7
