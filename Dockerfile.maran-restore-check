@@ -1,0 +1,8 @@
+# Offline recovery only. No PMS startup, source connection or provider keys.
+FROM postgres:18.7-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /restore
+COPY script/maran-restore-check.py /restore/maran-restore-check.py
+USER postgres
+ENTRYPOINT ["python3", "/restore/maran-restore-check.py"]

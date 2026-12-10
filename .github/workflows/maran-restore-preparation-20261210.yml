@@ -1,0 +1,27 @@
+name: Maran - preparar recuperacion solo con datos ficticios
+
+on:
+  push:
+    branches: [test/maran-restore-preparation-20261210]
+    paths:
+      - 'script/maran-restore*'
+      - 'Dockerfile.maran-restore*'
+      - '.github/workflows/maran-restore-preparation-20261210.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  invented-data-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Compilar el entorno aislado sin secretos
+        run: |
+          docker build -f Dockerfile.maran-restore-check --tag maran-restore-check:prepared .
+          docker build -f Dockerfile.maran-restore-lab --tag maran-restore-lab:prepared .
+      - name: Probar archivos y rechazo de rutas o enlaces inseguros
+        run: docker run --rm --network none --read-only --memory 256m --cpus 1 --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=128m --entrypoint python3 maran-restore-lab:prepared script/maran-restore-check.test.py
+      - name: Capturar cifrar autenticar y restaurar una copia ficticia grande
+        run: docker run --rm --network none --read-only --memory 1536m --cpus 1 --pids-limit 128 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=1g maran-restore-lab:prepared
