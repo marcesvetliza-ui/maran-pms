@@ -15,7 +15,7 @@
 | Control externo | GitHub Actions, runner estándar Linux, **04:20 y 16:20 de Argentina** (`20 7,19 * * *` UTC) |
 | Qué comprueba | Manifiesto autenticado, ámbito Maran, ventana automática esperada, edad del punto consistente y espacio acumulado; no descarga componentes ni restaura datos |
 | Destinatario propuesto | **Contacto@xeniapms.com**, pendiente de ratificar en esta revisión |
-| Remitente propuesto | `respaldos@avisos.xeniapms.com`; verificar ese dominio y la autorización de envío en Resend antes de habilitar |
+| Remitente propuesto | `respaldos@avisos.xeniapms.com`; dominio, DKIM y SPF **Verified** y envío habilitado en las capturas del titular del 10/12. Falta comprobar el alcance de la clave y la recepción de un correo de prueba |
 | Correos | Sólo ante fallo, copia ausente/antigua o almacenamiento en advertencia. Sin adjuntos, datos de huéspedes, claves ni enlaces privados de descarga |
 
 La base y los archivos conservan la limitación de la implementación verificada: no comparten una instantánea atómica. Dos copias por día apuntan a doce horas entre capturas en condiciones normales; hay que añadir la ventana de demora, la duración y posibles caídas. No es una garantía de pérdida máxima de doce horas ni archivado continuo/PITR.
@@ -57,17 +57,17 @@ Con 60 copias en 30 días al tamaño medido:
 | R2 sin franquicia restante | Por el redondeo del proveedor, el escenario del primer mes puede sumar hasta **USD 4,875**; al tope de 5 GiB, hasta **USD 4,95** a la tarifa actual, o **USD 4,971** con la tarifa de transición. Son escenarios de R2, sin impuestos, no el costo total ni una promesa de facturación |
 | Descarga desde R2 | Sin tarifa de egreso directo de R2; la verificación sí usa solicitudes |
 | GitHub | Runner estándar Linux **sin cargo de cómputo mientras el repositorio observado siga público**. Sólo un JSON de metadatos por control, retención siete días; el uso compartido de artefactos de la cuenta no se auditó |
-| Resend | No se propone contratar otro plan. Hasta 120 avisos/mes, a descontar del cupo existente. El plan, cuota compartida y posible cargo excedente **no están verificados** |
-| Railway | Se utiliza el servicio existente, sin crear otro. El consumo incremental de CPU/RAM y la salida a Internet se factura según tu cuenta; **importe pendiente de cerrar** |
+| Resend | **Free, USD 0/mes**, cupo de 3.000 correos mensuales y 100 diarios; se comprobó disponibilidad en la evidencia privada del titular. Hasta 120 avisos en 30 días caben con ese consumo. Pay-as-you-go apagado; el precio listado de USD 0,90/1.000 corresponde a una función de pago no activada |
+| Railway | Tarifas de la cuenta confirmadas en captura: salida USD 0,05/GB; CPU USD 0,000463/vCPU/minuto; RAM USD 0,000231/GB/minuto, con redondeo de visualización. La subida medida a R2 suma aproximadamente **USD 0,044/30 días**, o **USD 0,201** si todas las copias automáticas llegan al tope. Falta medir CPU/RAM incremental; no se crea otro servicio |
 | OpenAI | No participa en las copias ni en estos avisos |
 
 La tarifa pública Standard del alta existente es USD 0,015/GB-mes hasta el 15/03/2027, luego USD 0,0185 salvo contrato; A USD 4,50/millón y B USD 0,36/millón. R2 redondea las unidades facturables; no corresponde presentar el prorrateo de unas pocas operaciones como importe final. La suma marginal depende de los contadores y franquicias del resto de la cuenta.
 
-**El costo adicional total no está cerrado.** Para cerrarlo hacen falta las tarifas efectivas de Railway, el cupo contratado de Resend y medir CPU/RAM incremental de las primeras ejecuciones. La documentación pública de Railway quedó fuera de los hosts permitidos en este entorno, y no se localizaron comprobantes recientes de ambos servicios en el correo conectado. No se inventaron esos valores ni se presupuestó un plan nuevo. El cálculo reproducible deja esos importes vacíos:
+**Las tarifas de Railway, el plan/cupo de Resend y el dominio de envío ya están comprobados en las capturas del titular.** La factura exacta adicional sigue dependiendo de CPU/RAM incremental y del resto del uso de las cuentas. El abono y la proyección global de Railway corresponden al espacio de trabajo completo; no se deben sumar como costo de las copias. Esas cifras privadas de facturación se conservan fuera del repositorio público. El modelo ya incorpora las tarifas y el correo gratuitos observados; conserva el total exacto como pendiente en lugar de inventar uso de CPU/RAM:
 
 `python3 script/maran-backup-costs.py --days 30`
 
-La fórmula pendiente es: `subida_GB × tarifa_egreso + CPU_extra_h × tarifa_CPU + RAM_extra_GBh × tarifa_RAM + otros incrementos facturables de tráfico DB/volumen`, más cualquier excedente de correo. El tiempo máximo de las 60 copias es diez horas de pared por mes; no equivale a diez horas de una CPU ni a un consumo adicional conocido. No se promete un tope global de USD 5.
+La fórmula con los precios mostrados es: `subida_GB × 0,05 + vCPU_extra_min × 0,000463 + RAM_extra_GBmin × 0,000231 + otros incrementos facturables de tráfico DB/volumen`. Los correos entran sin cargo en el cupo Free observado, mientras el resto de la actividad deje lugar; alcanzar el cupo con pay-as-you-go apagado puede impedir envíos. El tiempo máximo de las 60 copias es diez horas de pared por mes; no equivale a diez horas de una CPU ni a un consumo adicional conocido. No se promete un tope global de USD 5. La evidencia privada de esta tarea conserva los datos de la cuenta sin información de pago ni credenciales en `ACCOUNT-OBSERVATIONS.json`.
 
 ## Preparado y validado
 
@@ -83,9 +83,9 @@ El monitor externo revisa dos veces al día; GitHub puede demorar u omitir cron 
 
 ## Secuencia de activación para una aprobación posterior
 
-1. Ratificar el destinatario y confirmar **Verified** para el remitente en la cuenta correcta de Resend. Preparar una credencial de sólo envío, limitada al dominio si el proveedor lo permite, sin modificar la configuración del correo comercial del hotel.
+1. Ratificar el destinatario. El dominio ya figura **Verified** con DKIM/SPF verificados y envío habilitado. Revisar primero los nombres, permisos y ámbito de las claves existentes; después preparar privadamente una credencial de envío apropiada para ese dominio, sin modificar la configuración del correo comercial del hotel.
 2. Guardar `MARAN_BACKUP_ALERT_RESEND_API_KEY` privadamente en el servicio Maran y en el entorno GitHub `maran-backups`. Los secretos R2 y de cifrado existentes no se regeneran. Aplicar los dos nombres de correo y habilitar sólo los avisos para realizar **un correo de prueba autorizado**, comprobando recepción.
-3. Publicar el código revisado con `MARAN_OFFSITE_AUTOMATIC_ENABLED=false`. Revisar identidad, espacio, clase Standard, recursos disponibles y tarifas/cupos pendientes. Instalar el monitor desde la plantilla, inicialmente con la variable de repositorio `MARAN_BACKUP_MONITOR_ENABLED` apagada.
+3. Publicar el código revisado con `MARAN_OFFSITE_AUTOMATIC_ENABLED=false`. Revisar identidad, espacio, clase Standard y recursos disponibles, y ratificar la estimación con las tarifas/cupos ya observados. Instalar el monitor desde la plantilla, inicialmente con la variable de repositorio `MARAN_BACKUP_MONITOR_ENABLED` apagada.
 4. Registrar el ajuste anterior y **apagar el antiguo «Backup automático» que adjunta SQL por correo** en `/email-config`, clave `backup_auto_enabled`. Sus adjuntos exceden los 40 MB de Resend; no se lo presenta como copia R2 ni se deja duplicando capturas. El respaldo privado de RRHH conserva su programación.
 5. Sólo tras esa revisión, habilitar `MARAN_OFFSITE_AUTOMATIC_ENABLED=true` en Maran y `MARAN_BACKUP_MONITOR_ENABLED=true` en las variables del repositorio. Verificar la primera ventana y su control externo; no forzar una captura extra ni un segundo intento automático si falla.
 6. Revisar el consumo y crecimiento real durante el primer mes y aprobar por separado cualquier retención o limpieza. La preparación no incluye borrar copias al cumplir treinta días.
@@ -96,6 +96,7 @@ Para revertir una activación futura: apagar el programador y el monitor, manten
 
 ## Fuentes
 
+- Capturas aportadas por el titular el 10/12/2026: Railway Billing/Usage del ciclo 24/11–24/12; Resend Billing/Usage y dominio `avisos.xeniapms.com`. Se transcribieron sólo planes, tarifas, cupos y estados; ninguna clave ni información de pago.
 - [R2, precios y redondeos](https://developers.cloudflare.com/r2/pricing/), documentación oficial leída el 10/12/2026 mediante su repositorio; blob `9a0931a13de793b2f77d4d05ee4711f9260a695f`.
 - [GitHub Actions, facturación](https://docs.github.com/en/billing/concepts/product-billing/github-actions), fuente oficial leída el 10/12/2026; blob `8eb24ae7a91e4f7aceff903aae7c069f40f19765`.
 - [Restauración real de Maran](https://github.com/marcesvetliza-ui/maran-pms/actions/runs/48559425114): 281 tablas y 52 archivos verificados; no sustituye ensayos funcionales futuros del PMS.

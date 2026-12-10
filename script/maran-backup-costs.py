@@ -14,6 +14,9 @@ bucket_cap=5*1024**3
 average_peak=initial_bytes+2*copy_bytes*(days+1)/2
 class_a=copies*5+checks # four PUT and one LIST per copy, one LIST per monitor
 class_b=copies*4+checks
+# Displayed account rates confirmed by the owner's screenshots on 2026-12-10.
+# CPU/RAM prices are rounded in the UI; no incremental resource use is assumed.
+railway_rates={'cpu_usd_per_vcpu_minute':0.000463,'memory_usd_per_gb_minute':0.000231,'egress_usd_per_gb':0.05}
 out={
  'status':'PREPARED_NOT_ACTIVATED','days':days,'scheduled_copies':copies,'external_checks':checks,
  'measurement':{'copy_encrypted_plus_manifest_bytes':copy_bytes,'initial_bucket_bytes':initial_bytes,
@@ -40,9 +43,16 @@ out={
    'metadata_artifacts_retention_days':7,'shared_artifact_allowance_not_audited':True},
  'railway_and_email':{'new_service_or_plan_proposed':False,
    'railway_incremental_usd':None,'resend_incremental_usd':None,
-   'reason':'Effective account rates, included allowances and incremental CPU/RAM have not been verified.',
-   'railway_formula':'origin_upload_GB * effective_egress_USD_GB + incremental_CPU_hours * effective_CPU_USD_hour + incremental_RAM_GB_hours * effective_RAM_USD_GB_hour + any billable DB traffic or temporary-volume increment',
-   'email_formula':'Up to 4 notices/day, charged against the existing Resend account allowance; no attachments.'},
+   'account_rates_observed_on':'2026-12-10','railway_displayed_unit_rates':railway_rates,
+   'railway_origin_upload_usd_at_measured_size':copies*copy_bytes/1e9*railway_rates['egress_usd_per_gb'],
+   'railway_origin_upload_usd_at_automatic_cap':copies*(64*1024**2+32768)/1e9*railway_rates['egress_usd_per_gb'],
+   'workspace_totals_are_not_backup_incremental_cost':True,
+   'resend_observed_plan':'Free','resend_monthly_limit':3000,
+   'resend_daily_limit':100,'resend_pay_as_you_go_enabled':False,
+   'resend_incremental_usd_with_observed_available_quota':0,
+   'reason':'Account rates and mail quota are confirmed; incremental CPU/RAM and other future account usage remain unmeasured.',
+   'railway_formula':'origin_upload_GB * 0.05 + incremental_vCPU_minutes * 0.000463 + incremental_RAM_GB_minutes * 0.000231 + any billable DB traffic or temporary-volume increment',
+   'email_formula':'Up to 4 notices/day, within the observed unused 3000/month and 100/day Free allowance if other activity leaves sufficient quota; no attachments.'},
  'total_incremental_usd':None,
  'notes':['Manual copies, restores, baseline hosting and other account workloads are excluded.',
   'The USD 5 R2 account budget alert is a notification, not a global spending cut-off.',
