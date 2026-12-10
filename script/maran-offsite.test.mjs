@@ -152,7 +152,9 @@ test('file changes and symlinks prevent publishing misleading file coverage', as
 test('catalog early exit still authenticates the entire archive; corrupt tails and failed tools are rejected', async () => directory(async root => {
   const bin = path.join(root, 'bin'); await mkdir(bin);
   const tool = path.join(bin, 'pg_restore');
-  await writeFile(tool, '#!/bin/sh\nhead -c 1024 >/dev/null\nexit 0\n', { mode: 0o700 });
+  // The isolated fixture intentionally mounts /tmp noexec. Use installed
+  // executables through symlinks rather than weakening that protection.
+  await symlink('/bin/true', tool);
   const key = randomBytes(32), identity = meta(), file = path.join(root, 'large.enc');
   const payload = randomBytes(4 * 1024 ** 2), limit = payload.length + 4096;
   const proof = await encryptFile(Readable.from([payload]), file, key, identity, limit);
@@ -168,7 +170,7 @@ test('catalog early exit still authenticates the entire archive; corrupt tails a
   await assert.rejects(verifyDatabaseCatalog(file, verify, { pgBin: bin, pgLib: '' }), /AUTHENTICATION_FAILED/);
   assert.equal(fullyVerified, false);
   await writeFile(file, original);
-  await writeFile(tool, '#!/bin/sh\nexit 7\n');
+  await rm(tool); await symlink('/bin/false', tool);
   await assert.rejects(verifyDatabaseCatalog(file, verify, { pgBin: bin, pgLib: '' }), /SOURCE_COMMAND_FAILED/);
   key.fill(0);
 }));
