@@ -110,6 +110,54 @@ suite('Temporary inventory base-unit correction on disposable PostgreSQL',()=>{
   const before=await snapshot();const saved=await request('PATCH',`/api/inventory/items/${id}/metadata`,{name:id,minStock:'2',unit:'kg',conversions:[{fromUnit:'caja',factor:'9999999'}]});
   expect(saved.status).toBe(500);expect(await snapshot()).toEqual(before);
  });
+ it('saves a valid repair even when another source blocks the downstream recipe, then rechecks without touching stock',async()=>{
+  const cream=randomUUID(),parent=randomUUID(),milkIngredient=randomUUID(),dependent=randomUUID();
+  try {
+   await pool.query("UPDATE inventory_items SET name='Leche de prueba',unit='litro',unit_correction_pending=true WHERE id=$1",[id]);
+   await pool.query("INSERT INTO inventory_items(id,name,unit,cost_price,unit_correction_pending) VALUES($1,'Crema de prueba','kg',200,true)",[cream]);
+   await pool.query("INSERT INTO recipes(id,name,is_base,production_unit,production_yield,output_inventory_item_id) VALUES($1,'Salsa panna',true,'kg',1,$2),($3,'Plato con salsa',false,NULL,NULL,NULL)",[id,cream,parent]);
+   await pool.query("INSERT INTO recipe_ingredients(id,recipe_id,inventory_item_id,sub_recipe_id,ingredient_name,quantity,unit,unit_cost) VALUES($1,$2,$2,NULL,'Leche',1,'unidad',777),($3,$4,NULL,$2,'Salsa panna',0.1,'L',888)",[milkIngredient,id,dependent,parent]);
+   const before=await snapshot();
+   const saved=await request('PUT',`/api/inventory/items/${id}/unit-conversions`,{conversions:[{fromUnit:'unidad',factor:'1'}]});
+   expect(saved.status,JSON.stringify(saved.body)).toBe(200);expect(saved.body.unitCorrectionPending).toBe(true);
+   expect(saved.body.unitCorrectionNote).toMatch(/Plato con salsa.*Salsa panna.*L.*kg/);expect(saved.body.unitCorrectionNote).not.toContain(parent);
+   expect(saved.body.recipeUnitIssue).toMatchObject({recipeId:parent,ingredientId:dependent,fromUnit:'L',toUnit:'kg'});
+   const after=await snapshot();expect(after.stock).toEqual(before.stock);expect(after.movements).toEqual(before.movements);
+   expect(after.conversions.map(r=>[r.from_unit,Number(r.factor)])).toEqual([['unidad',1]]);
+   expect(Number((await pool.query('SELECT unit_cost FROM recipe_ingredients WHERE id=$1',[milkIngredient])).rows[0].unit_cost)).toBe(777);
+   expect((await request('PUT',`/api/inventory/items/${cream}/unit-conversions`,{conversions:[{fromUnit:'litro',factor:'1.04'}]})).status).toBe(200);
+   const reviewed=await request('POST',`/api/inventory/items/${id}/recheck-recipe-costs`,{});expect(reviewed.status).toBe(200);expect(reviewed.body.unitCorrectionPending).toBe(false);
+   expect(Number((await pool.query('SELECT unit_cost FROM recipe_ingredients WHERE id=$1',[milkIngredient])).rows[0].unit_cost)).toBe(100);
+   expect((await snapshot()).stock).toEqual(before.stock);expect((await snapshot()).movements).toEqual(before.movements);
+  } finally {
+   await pool.query('DELETE FROM recipe_ingredients WHERE id=$1',[dependent]);await pool.query('DELETE FROM recipes WHERE id=$1',[parent]);
+   await pool.query('UPDATE recipes SET output_inventory_item_id=NULL WHERE id=$1',[id]);await pool.query('DELETE FROM inventory_unit_conversions WHERE item_id=$1',[cream]);await pool.query('DELETE FROM inventory_items WHERE id=$1',[cream]);
+  }
+ });
+ it('corrects only the existing ingredient quantity/unit and refreshes costs without deleting or changing stock',async()=>{
+  await pool.query("UPDATE inventory_items SET unit='litro',unit_correction_pending=true WHERE id=$1",[id]);
+  await pool.query("INSERT INTO recipes(id,name,is_base) VALUES($1,'Salsa panna',false)",[id]);
+  await pool.query("INSERT INTO recipe_ingredients(id,recipe_id,inventory_item_id,ingredient_name,quantity,unit,unit_cost,merma) VALUES($1,$1,$1,'Leche',1,'unidad',777,5)",[id]);
+  const before=await snapshot();
+  const saved=await request('PATCH',`/api/inventory/recipe-ingredients/${id}/unit`,{quantity:'0.250',unit:'litro'});
+  expect(saved.status,JSON.stringify(saved.body)).toBe(200);expect(saved.body.unitCorrectionPending).toBe(false);
+  const ingredient=(await pool.query('SELECT * FROM recipe_ingredients WHERE id=$1',[id])).rows[0];
+  expect(ingredient.recipe_id).toBe(id);expect(ingredient.inventory_item_id).toBe(id);expect(Number(ingredient.quantity)).toBe(.25);expect(ingredient.unit).toBe('litro');expect(Number(ingredient.unit_cost)).toBe(100);expect(Number(ingredient.merma)).toBe(5);
+  const after=await snapshot();expect(after.stock).toEqual(before.stock);expect(after.movements).toEqual(before.movements);expect(after.conversions).toEqual(before.conversions);
+  for(const body of [{unit:'kg',quantity:'1'},{unit:'litro',quantity:'0'},{unit:'litro',quantity:'1',unitCost:'1'}])expect((await request('PATCH',`/api/inventory/recipe-ingredients/${id}/unit`,body)).status).toBe(body.unit==='kg'?409:400);
+  expect((await pool.query('SELECT * FROM recipe_ingredients WHERE id=$1',[id])).rows[0]).toEqual(ingredient);
+ });
+ it('keeps normal equivalence edits strict and never hides SQL errors during a pending repair',async()=>{
+  await pool.query("INSERT INTO recipes(id,name,is_base) VALUES($1,'Receta estricta',false)",[id]);
+  await pool.query("INSERT INTO recipe_ingredients(id,recipe_id,inventory_item_id,ingredient_name,quantity,unit,unit_cost) VALUES($1,$1,$1,'Artículo',1,'caja',600)",[id]);
+  const before=await snapshot();
+  expect((await request('PUT',`/api/inventory/items/${id}/unit-conversions`,{conversions:[]})).status).toBe(409);expect(await snapshot()).toEqual(before);
+  await pool.query('UPDATE inventory_items SET unit_correction_pending=true WHERE id=$1',[id]);const pending=await snapshot();
+  expect((await request('PUT',`/api/inventory/items/${id}/unit-conversions`,{conversions:[{fromUnit:'caja',factor:'9999999'}]})).status).toBe(500);expect(await snapshot()).toEqual(pending);
+  role='reception';
+  expect((await request('POST',`/api/inventory/items/${id}/recheck-recipe-costs`,{})).status).toBe(403);
+  expect((await request('PATCH',`/api/inventory/recipe-ingredients/${id}/unit`,{unit:'unidad',quantity:'1'})).status).toBe(403);
+ });
  it('a failed equivalence rolls back unit, stock and historical conversion deletion',async()=>{
   const before=await snapshot();expect((await request('PATCH',`/api/inventory/items/${id}`,{unit:'kg',conversions:[{fromUnit:'g',factor:99}]})).status).toBe(400);expect(await snapshot()).toEqual(before);
  });
