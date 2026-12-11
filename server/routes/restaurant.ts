@@ -1,3 +1,4 @@
+import {registerRestaurantDirectStock} from "../restaurantDirectStock";
 import { confirmKitchen, cancelPrintedItems, queueBarDocument, queueSettlementReceipt, notifyPrintedChange, notifyPrintedTransfer, rows as printRows, printLock, printingEnabled } from '../printing/queue';
 import {restaurantEventOrderContext,applyRestaurantEventCredit,prepareRestaurantEventFinalDocument,completeRestaurantEventFinalDocument} from '../restaurantEvents';
 import {validatePhysicalTableCreation,validateLegacyTablePatch,retiredEventPreloadError,retiredEventPreloadMessage} from '../restaurantLegacyEvents';
@@ -135,6 +136,7 @@ async function queueRestaurantInvoice(data: Parameters<typeof emitirFactura>[0])
 }
 
 export function registerRestaurantRoutes(app: Express) {
+  registerRestaurantDirectStock(app);
   registerRestaurantLayoutRoutes(app);
   registerRestaurantAreaSettingsRoutes(app);
   // Restaurant Areas
