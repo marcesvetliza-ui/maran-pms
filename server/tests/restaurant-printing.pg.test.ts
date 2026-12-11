@@ -417,6 +417,28 @@ describe.skipIf(!enabled)(
           .every((j) => j.item_ids.length === 1 && j.item_ids[0] === add),
       ).toBe(true);
     });
+    it.each(["Bebidas sin Alcohol", "Cafetería", "Vinos de Ríos"])("excluye %s sin flag en todos los avisos de cocina y conserva la cuenta de barra", async name => {
+      await arm();
+      await pool.query("UPDATE menu_categories SET name=$1,is_beverage=false WHERE id=$2",[name,category+"-drink"]);
+      try {
+        const o=await order();
+        const beverage=randomUUID();
+        await pool.query("INSERT INTO order_items(id,order_id,menu_item_id,quantity,unit_price,subtotal,status) VALUES($1,$2,$3,1,100,100,'pending')",[beverage,o.id,drink]);
+        const {itemSnapshots,enqueuePrint}=await import("../printing/queue");
+        const lines=await itemSnapshots(o.id);
+        for(const kind of ["order","addition","sale","change","cancel"] as const){
+          await enqueuePrint(o.id,'legacy-beverage:'+randomUUID(),kind,{number:o.id,table:'11',area:'Prueba',waiter:'Prueba',at:new Date().toISOString(),lines},actor,["cold","hot","bar"]);
+        }
+        const jobs=await resultRows(o.id);
+        expect(jobs.filter(j=>j.destination!=="bar")).toHaveLength(10);
+        expect(jobs.filter(j=>j.destination!=="bar").every(j=>j.item_ids.length===1&&j.item_ids[0]===o.ids[0])).toBe(true);
+        expect(jobs.filter(j=>j.destination==="bar").every(j=>j.item_ids.includes(beverage)&&j.item_ids.includes(o.ids[0]))).toBe(true);
+        const only=await order(0);
+        await pool.query("INSERT INTO order_items(order_id,menu_item_id,quantity,unit_price,subtotal,status) VALUES($1,$2,1,100,100,'pending')",[only.id,drink]);
+        await confirmKitchen(only.id,actor);
+        expect(await resultRows(only.id)).toHaveLength(0);
+      }finally{await pool.query("UPDATE menu_categories SET name='Bebida sintética',is_beverage=true WHERE id=$1",[category+"-drink"]);}
+    });
     it("serializa confirmaciones concurrentes y conserva el pedido si falla el guardado de cola", async () => {
       await arm();
       const o = await order();

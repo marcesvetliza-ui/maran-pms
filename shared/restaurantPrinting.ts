@@ -21,6 +21,8 @@ export type TicketLine = {
   notes?: string | null;
   course?: number | null;
   amount?: string | null;
+  isBeverage?: boolean;
+  categoryName?: string;
 };
 export type TicketSnapshot = {
   number: string;
