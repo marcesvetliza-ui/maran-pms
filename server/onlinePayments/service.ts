@@ -525,7 +525,11 @@ export async function postApprovedReceipt(
     );
   }
 }
-export async function processProviderPayment(configId: string, id: string) {
+export async function processProviderPayment(
+  configId: string,
+  id: string,
+  expectedLinkId?: string,
+) {
   if (!onlinePaymentsAvailable())
     throw new OnlinePaymentError(
       "Los pagos online no están habilitados en este entorno.",
@@ -536,6 +540,10 @@ export async function processProviderPayment(configId: string, id: string) {
   if (providerId(p.id) !== id || typeof p.external_reference !== "string")
     throw new OnlinePaymentError(
       "Mercado Pago devolvió un pago con otra identidad.",
+    );
+  if (expectedLinkId && p.external_reference !== expectedLinkId)
+    throw new OnlinePaymentError(
+      "Ese pago no corresponde al enlace de esta reserva.",
     );
   const link = (
     await query(
@@ -562,32 +570,82 @@ export async function processProviderPayment(configId: string, id: string) {
     reason =
       "No se pudo vincular el pago con la orden del enlace. Requiere revisión.";
   else {
-    const order = await api.call(`/merchant_orders/${orderId}`);
-    if (
-      !link.preference_id &&
-      order.external_reference === link.id &&
-      String(order.collector?.id) === config.collector_id &&
-      typeof order.preference_id === "string" &&
-      /^[\w-]{1,180}$/.test(order.preference_id)
-    ) {
-      // Financial evidence for an old attempt must remain recoverable even
-      // when its original credential no longer enables a new checkout URL.
-      await savePreferenceIdentity(
-        link,
-        config,
-        await api.call(`/checkout/preferences/${order.preference_id}`),
-      );
-      link.preference_id = order.preference_id;
+    let order;
+    let preferenceVerified = false;
+    try {
+      order = await api.call(`/merchant_orders/${orderId}`);
+    } catch (error) {
+      if (
+        !(error instanceof OnlinePaymentError) ||
+        error.providerStatus !== 403
+      )
+        throw error;
+      // Some real Checkout Pro accounts cannot read the legacy merchant-order
+      // resource. Bind the independently fetched payment to the ORIGINAL saved
+      // preference through the server-generated nonce in both metadata objects.
+      // A forbidden legacy endpoint alone is never evidence of a valid payment.
+      if (
+        !link.preference_id ||
+        p.order?.type !== "mercadopago" ||
+        p.metadata?.maran_link_id !== link.id ||
+        p.metadata?.environment !== "production"
+      ) {
+        reason =
+          "No se pudo verificar el vínculo del pago con el enlace original. Requiere revisión.";
+      } else {
+        const preference = await api.call(
+          `/checkout/preferences/${link.preference_id}`,
+        );
+        try {
+          validatePreferenceIdentity(link, config, preference);
+          if (
+            preference.id !== link.preference_id ||
+            preference.metadata?.maran_link_id !== link.id ||
+            preference.metadata?.environment !== "production"
+          )
+            throw new OnlinePaymentError(
+              "La preferencia no coincide con el enlace original.",
+            );
+          preferenceVerified = true;
+        } catch (validationError) {
+          if (!(validationError instanceof OnlinePaymentError))
+            throw validationError;
+          reason =
+            "Los datos del pago y de la preferencia original no coinciden. Requiere revisión.";
+        }
+      }
     }
-    if (
-      order.preference_id !== link.preference_id ||
-      order.external_reference !== link.id ||
-      String(order.collector?.id) !== config.collector_id ||
-      !Array.isArray(order.payments) ||
-      !order.payments.some((v: any) => providerId(v.id) === id)
-    )
+    if (!order && !preferenceVerified)
       reason =
-        "El pago no corresponde a la orden del enlace. Requiere revisión.";
+        reason ||
+        "No se pudo verificar la orden ni la preferencia original del pago. Requiere revisión.";
+    if (order) {
+      if (
+        !link.preference_id &&
+        order.external_reference === link.id &&
+        String(order.collector?.id) === config.collector_id &&
+        typeof order.preference_id === "string" &&
+        /^[\w-]{1,180}$/.test(order.preference_id)
+      ) {
+        // Financial evidence for an old attempt must remain recoverable even
+        // when its original credential no longer enables a new checkout URL.
+        await savePreferenceIdentity(
+          link,
+          config,
+          await api.call(`/checkout/preferences/${order.preference_id}`),
+        );
+        link.preference_id = order.preference_id;
+      }
+      if (
+        order.preference_id !== link.preference_id ||
+        order.external_reference !== link.id ||
+        String(order.collector?.id) !== config.collector_id ||
+        !Array.isArray(order.payments) ||
+        !order.payments.some((v: any) => providerId(v.id) === id)
+      )
+        reason =
+          "El pago no corresponde a la orden del enlace. Requiere revisión.";
+    }
   }
   const approvedAt =
     typeof p.date_approved === "string" &&
@@ -654,6 +712,15 @@ export async function processProviderPayment(configId: string, id: string) {
   }
   if (!reason && status === "approved")
     await postApprovedReceipt(config.collector_id, id);
+}
+export async function lookupPaymentForLink(id: string, paymentId: string) {
+  const link = await linkRow(id);
+  // Verify using the original wallet. An ID from another link cannot credit
+  // either reservation through this action.
+  await processProviderPayment(link.config_id, paymentId, link.id);
+  return (await readPaymentLinks(link.reservation_id)).find(
+    (l) => l.id === id,
+  )!;
 }
 export async function refreshPaymentLink(id: string) {
   const link = await linkRow(id),

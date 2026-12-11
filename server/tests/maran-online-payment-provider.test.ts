@@ -11,6 +11,23 @@ import {
 } from "../onlinePayments/provider";
 afterEach(() => vi.unstubAllEnvs());
 describe("Maran Mercado Pago production boundary", () => {
+  it("distinguishes an unauthorized payment search from invalid credentials", async () => {
+    const transport = vi.fn(async () => new Response("", { status: 403 }));
+    const api = new MercadoPagoClient("APP_USR-synthetic", transport);
+    await expect(
+      api.call("/v1/payments/search?external_reference=synthetic"),
+    ).rejects.toThrow("no autorizó la búsqueda");
+    await expect(api.call("/merchant_orders/123")).rejects.toMatchObject({
+      providerStatus: 403,
+    });
+    await expect(api.call("/v1/payments/123")).rejects.toThrow(
+      "permisos de la aplicación",
+    );
+    transport.mockImplementation(async () => new Response("", { status: 401 }));
+    await expect(api.call("/users/me")).rejects.toThrow(
+      "rechazó las credenciales",
+    );
+  });
   it("authenticates signatures and rejects tampering, duplicated query/header values and replayed timestamps", () => {
     const secret = "synthetic-signing-secret",
       ts = "1796673600",
@@ -85,17 +102,15 @@ describe("Maran Mercado Pago production boundary", () => {
   ])(
     "accepts only an explicitly verified real Argentine wallet %j",
     async (token, tags, site, valid) => {
-      const transport = vi
-        .fn()
-        .mockResolvedValue(
-          Response.json({
-            id: 123,
-            site_id: site,
-            tags,
-            email: "private@example.invalid",
-            access_token: token,
-          }),
-        );
+      const transport = vi.fn().mockResolvedValue(
+        Response.json({
+          id: 123,
+          site_id: site,
+          tags,
+          email: "private@example.invalid",
+          access_token: token,
+        }),
+      );
       const client = new MercadoPagoClient(token as string, transport);
       if (valid) {
         expect(await client.inspectAccount()).toEqual({

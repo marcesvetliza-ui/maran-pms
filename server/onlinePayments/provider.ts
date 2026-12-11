@@ -12,6 +12,7 @@ export class OnlinePaymentError extends Error {
   constructor(
     message: string,
     readonly status = 409,
+    readonly providerStatus?: number,
   ) {
     super(message);
   }
@@ -150,14 +151,19 @@ export class MercadoPagoClient {
       );
       if (!response.ok)
         throw new OnlinePaymentError(
-          response.status === 401 || response.status === 403
+          response.status === 401
             ? "Mercado Pago rechazó las credenciales. Revisá la cuenta configurada."
-            : "Mercado Pago no pudo completar la consulta. Consultá nuevamente el mismo intento.",
+            : response.status === 403
+              ? path.startsWith("/v1/payments/search")
+                ? "Mercado Pago no autorizó la búsqueda de pagos. Revisá los permisos de la aplicación; conservá el enlace y consultá por el ID del pago ya realizado."
+                : "Mercado Pago no autorizó esta operación con la cuenta configurada. Revisá los permisos de la aplicación."
+              : "Mercado Pago no pudo completar la consulta. Consultá nuevamente el mismo intento.",
           response.status >= 400 &&
-            response.status < 500 &&
-            response.status !== 429
+          response.status < 500 &&
+          response.status !== 429
             ? 422
             : 503,
+          response.status,
         );
       return await response.json();
     } catch (error) {

@@ -127,8 +127,11 @@ describe("INITIAL_ROLE_PERMISSIONS — catálogo inicial del sidebar", () => {
     expect(INITIAL_ROLE_PERMISSIONS[key]).toEqual(["admin","manager","comercial"]);
     expect(RESOURCE_KEY_LABELS[key]).toEqual({label:"Gestionar presentes de Hospitalidad",section:"Hospitalidad"});
   });
-  it("conserva los accesos iniciales y el Costeador sin seguimiento comercial", () => {
-    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(58);
+  it("conserva los accesos iniciales, el Costeador y Pagos online sin seguimiento comercial", () => {
+    expect(Object.keys(INITIAL_ROLE_PERMISSIONS)).toHaveLength(59);
+    expect(INITIAL_ROLE_PERMISSIONS["sidebar:/admin/online-payments"]).toContain("resp_administracion");
+    expect(API_RESOURCE_PERMISSIONS["api:online-payments:read"]).toContain("resp_administracion");
+    expect(API_RESOURCE_PERMISSIONS["api:online-payments:manage"]).not.toContain("resp_administracion");
   });
   it("RRHH se habilita por defecto solo para administración, con claves independientes", () => {
     expect(INITIAL_ROLE_PERMISSIONS[HR_ACCESS.view]).toEqual(["admin"]);

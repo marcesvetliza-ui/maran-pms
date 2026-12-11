@@ -13,6 +13,8 @@ import { pool } from "../db";
 import { storage } from "../db-storage";
 import { setRolePermissionsCacheForTests } from "../permissions";
 import { ONLINE_PAYMENT_PERMISSION } from "@shared/onlinePayments";
+import { ONLINE_PAYMENT_INBOX_PERMISSION } from "@shared/onlinePaymentMovements";
+import { readOnlinePaymentMovements } from "../onlinePayments/movements";
 import {
   encryptPaymentSecret,
   MercadoPagoClient,
@@ -54,6 +56,9 @@ describe.skipIf(!enabled)(
       loseVerification = false,
       accountUnavailable = false,
       accountId = 12345;
+    let merchantOrderStatus: number | null = null,
+      preferenceUnavailable = false,
+      malformedOrder = false;
     const request = (
       path: string,
       method = "GET",
@@ -104,7 +109,7 @@ describe.skipIf(!enabled)(
         transaction_amount_refunded: 0,
         external_reference: link.id,
         date_approved: status === "approved" ? new Date().toISOString() : null,
-        order: { id: Number(order) },
+        order: { id: Number(order), type: "mercadopago" },
         ...changes,
       };
       payments.set(id, value);
@@ -168,10 +173,16 @@ describe.skipIf(!enabled)(
             );
             return { elements: p ? [{ id: p.id }] : [], total: p ? 1 : 0 };
           }
-          if (q.pathname.startsWith("/checkout/preferences/"))
+          if (q.pathname.startsWith("/checkout/preferences/")) {
+            if (preferenceUnavailable)
+              throw new OnlinePaymentError(
+                "Preference temporarily unavailable",
+                503,
+              );
             return [...preferences.values()].find(
               (p) => p.id === q.pathname.split("/").pop(),
             );
+          }
           if (q.pathname === "/v1/payments/search") {
             discoveryCalls++;
             if (pauseDiscovery) await pauseDiscovery();
@@ -194,8 +205,16 @@ describe.skipIf(!enabled)(
           }
           if (q.pathname.startsWith("/v1/payments/"))
             return payments.get(q.pathname.split("/").pop()!);
-          if (q.pathname.startsWith("/merchant_orders/"))
+          if (q.pathname.startsWith("/merchant_orders/")) {
+            if (merchantOrderStatus)
+              throw new OnlinePaymentError(
+                "Provider legacy order policy",
+                merchantOrderStatus === 503 ? 503 : 422,
+                merchantOrderStatus,
+              );
+            if (malformedOrder) return null;
             return orders.get(q.pathname.split("/").pop()!);
+          }
           throw Error("Unexpected provider path " + path);
         },
       );
@@ -216,6 +235,7 @@ describe.skipIf(!enabled)(
       );
       setRolePermissionsCacheForTests([
         { role: "admin", resourceKey: ONLINE_PAYMENT_PERMISSION },
+        { role: "reader", resourceKey: ONLINE_PAYMENT_INBOX_PERMISSION },
       ]);
       const app = express();
       app.use(express.json());
@@ -245,6 +265,9 @@ describe.skipIf(!enabled)(
       testUser = false;
       accountUnavailable = false;
       accountId = 12345;
+      merchantOrderStatus = null;
+      preferenceUnavailable = false;
+      malformedOrder = false;
     });
     afterAll(async () => {
       await new Promise<void>((resolve) => server?.close(() => resolve()));
@@ -852,6 +875,356 @@ describe.skipIf(!enabled)(
         (await service.readPaymentLinks(f.input.reservationId))[0].status,
       ).toBe("review");
     });
+    it("verifies the original preference and both metadata nonces when legacy orders return 403", async () => {
+      const f = await fixture("2.00"),
+        before = await count();
+      const pid = payment(f.link, "approved", {
+        metadata: { maran_link_id: f.link.id, environment: "production" },
+      });
+      merchantOrderStatus = 403;
+      await Promise.all([
+        service.processProviderPayment(configId, pid),
+        service.processProviderPayment(configId, pid),
+      ]);
+      expect(await count()).toBe(before + 1);
+      expect(
+        (await service.readPaymentLinks(f.input.reservationId))[0].status,
+      ).toBe("posted");
+      expect(
+        vi
+          .mocked(MercadoPagoClient.prototype.call)
+          .mock.calls.some(
+            ([path]) =>
+              path === `/checkout/preferences/${preferences.get(f.link.id).id}`,
+          ),
+      ).toBe(true);
+    });
+    it.each([
+      "payment_nonce",
+      "payment_environment",
+      "order_type",
+      "preference_id",
+      "preference_nonce",
+      "preference_environment",
+      "preference_amount",
+      "preference_receiver",
+    ])(
+      "does not credit forbidden-order evidence with an invalid %s",
+      async (change) => {
+        const f = await fixture(),
+          before = await count(),
+          metadata = { maran_link_id: f.link.id, environment: "production" };
+        const pid = payment(f.link, "approved", { metadata });
+        const pref = preferences.get(f.link.id);
+        if (change === "payment_nonce") metadata.maran_link_id = randomUUID();
+        if (change === "payment_environment") metadata.environment = "pilot";
+        if (change === "order_type") payments.get(pid).order.type = "other";
+        if (change === "preference_id") pref.id = "another-preference";
+        if (change === "preference_nonce")
+          pref.metadata = { ...pref.metadata, maran_link_id: randomUUID() };
+        if (change === "preference_environment")
+          pref.metadata = { ...pref.metadata, environment: "pilot" };
+        if (change === "preference_amount") pref.items[0].unit_price = 999;
+        if (change === "preference_receiver") pref.collector_id = 999;
+        merchantOrderStatus = 403;
+        await service.processProviderPayment(configId, pid);
+        expect(await count()).toBe(before);
+        expect(
+          (await service.readPaymentLinks(f.input.reservationId))[0].status,
+        ).toBe("review");
+      },
+    );
+    it.each([401, 503])(
+      "does not use the preference alternative for a legacy-order HTTP %s",
+      async (status) => {
+        const f = await fixture(),
+          before = await count(),
+          pid = payment(f.link, "approved", {
+            metadata: { maran_link_id: f.link.id, environment: "production" },
+          });
+        merchantOrderStatus = status;
+        await expect(
+          service.processProviderPayment(configId, pid),
+        ).rejects.toThrow("legacy order policy");
+        expect(await count()).toBe(before);
+      },
+    );
+    it("retries unavailable preference reads without crediting money and rejects malformed successful orders", async () => {
+      const f = await fixture(),
+        before = await count(),
+        pid = payment(f.link, "approved", {
+          metadata: { maran_link_id: f.link.id, environment: "production" },
+        });
+      merchantOrderStatus = 403;
+      preferenceUnavailable = true;
+      await expect(
+        service.processProviderPayment(configId, pid),
+      ).rejects.toThrow("temporarily unavailable");
+      expect(await count()).toBe(before);
+      preferenceUnavailable = false;
+      await service.processProviderPayment(configId, pid);
+      expect(await count()).toBe(before + 1);
+      const g = await fixture(),
+        other = payment(g.link);
+      merchantOrderStatus = null;
+      malformedOrder = true;
+      await service.processProviderPayment(configId, other);
+      expect(await count()).toBe(before + 1);
+      expect(
+        (await service.readPaymentLinks(g.input.reservationId))[0].status,
+      ).toBe("review");
+    });
+    it("recovers an existing payment by ID without search and refuses an ID from another link", async () => {
+      const a = await fixture(),
+        b = await fixture();
+      const pid = payment(a.link),
+        before = await count(),
+        searches = discoveryCalls;
+      discoveryUnavailable = true;
+      const wrong = await request(
+        `/api/online-payments/links/${b.link.id}/payment`,
+        "POST",
+        { paymentId: pid },
+      );
+      expect(wrong.status).toBe(409);
+      expect(await count()).toBe(before);
+      const result = await request(
+        `/api/online-payments/links/${a.link.id}/payment`,
+        "POST",
+        { paymentId: pid },
+      );
+      expect(result.status).toBe(200);
+      expect((await result.json()).status).toBe("posted");
+      expect(
+        (
+          await request(
+            `/api/online-payments/links/${a.link.id}/payment`,
+            "POST",
+            { paymentId: pid },
+          )
+        ).status,
+      ).toBe(200);
+      expect(await count()).toBe(before + 1);
+      expect(discoveryCalls).toBe(searches);
+      const pending = payment(b.link, "pending");
+      expect(
+        (
+          await request(
+            `/api/online-payments/links/${b.link.id}/payment`,
+            "POST",
+            { paymentId: pending },
+          )
+        ).status,
+      ).toBe(200);
+      expect(await count()).toBe(before + 1);
+      expect(
+        (
+          await request(
+            `/api/online-payments/links/${b.link.id}/payment`,
+            "POST",
+            { paymentId: "not-a-payment" },
+          )
+        ).status,
+      ).toBe(400);
+      role = "reader";
+      expect(
+        (
+          await request(
+            `/api/online-payments/links/${a.link.id}/payment`,
+            "POST",
+            { paymentId: pid },
+          )
+        ).status,
+      ).toBe(403);
+    });
+    it("lists separate provider receipts without duplicating the posted amount or calling the provider", async () => {
+      const f = await fixture();
+      const approved = payment(f.link);
+      await service.processProviderPayment(configId, approved);
+      const pending = payment(f.link, "pending");
+      await service.processProviderPayment(configId, pending);
+      const mismatch = payment(f.link, "approved", { transaction_amount: 999 });
+      await service.processProviderPayment(configId, mismatch);
+      const calls = vi.mocked(MercadoPagoClient.prototype.call).mock.calls
+          .length,
+        before = await count();
+      const result = await readOnlinePaymentMovements({
+        search: f.input.reservationId,
+        pageSize: 1,
+      });
+      expect(result.total).toBe(3);
+      expect(result.rows).toHaveLength(1);
+      expect(result.summary).toMatchObject({
+        registeredAmount: "123.45",
+        registeredCount: 1,
+        review: 1,
+      });
+      const next = await readOnlinePaymentMovements({
+        search: f.input.reservationId,
+        pageSize: 1,
+        page: 2,
+      });
+      expect(next.rows[0].rowId).not.toBe(result.rows[0].rowId);
+      expect(next.summary).toEqual(result.summary);
+      const beyond = await readOnlinePaymentMovements({
+        search: f.input.reservationId,
+        page: 99,
+      });
+      expect(beyond.rows).toEqual([]);
+      expect(beyond.total).toBe(3);
+      expect(beyond.summary).toEqual(result.summary);
+      expect(await count()).toBe(before);
+      expect(
+        vi.mocked(MercadoPagoClient.prototype.call).mock.calls.length,
+      ).toBe(calls);
+      expect(JSON.stringify(result)).not.toMatch(
+        /APP_USR|synthetic-webhook|token_encrypted|signature_encrypted|checkout_url/,
+      );
+      const record = await readOnlinePaymentMovements({
+        search: approved,
+        provider: "approved",
+        registration: "registered",
+      });
+      expect(record.rows[0]).toMatchObject({
+        providerPaymentId: approved,
+        providerStatus: "approved",
+        registration: "registered",
+        registeredAmount: "123.45",
+      });
+      await pool.query("UPDATE payments SET status='anulado' WHERE id=$1", [
+        record.rows[0].paymentId,
+      ]);
+      const annulled = await readOnlinePaymentMovements({ search: approved });
+      expect(annulled.rows[0].registration).toBe("annulled");
+      expect(Number(annulled.summary.registeredAmount)).toBe(0);
+      expect(annulled.summary.review).toBe(1);
+    });
+    it("separates approved but unposted receipts and preserves existing review records", async () => {
+      const f = await fixture();
+      await pool.query(
+        "INSERT INTO maran_online_payment_receipts(collector_id,provider_payment_id,link_id,provider_status,amount_cents,currency,approved_at) VALUES('12345',$1,$2,'approved',12345,'ARS',now())",
+        [String(++counter), f.link.id],
+      );
+      const result = await readOnlinePaymentMovements({
+        search: f.input.reservationId,
+        registration: "approved_pending",
+      });
+      expect(result.summary.approvedPending).toBe(1);
+      expect(result.rows[0].paymentId).toBeNull();
+      expect(Number(result.summary.registeredAmount)).toBe(0);
+      await pool.query(
+        "UPDATE maran_online_payment_receipts SET posting_status='review',review_reason='Synthetic review' WHERE link_id=$1",
+        [f.link.id],
+      );
+      const review = await readOnlinePaymentMovements({
+        search: f.input.reservationId,
+      });
+      expect(review.rows[0]).toMatchObject({
+        registration: "review",
+        message: "Synthetic review",
+      });
+      expect(review.summary.approvedPending).toBe(0);
+    });
+    it("uses inclusive Argentina dates, exact literal searches and guest names even without receipts", async () => {
+      const a = await fixture(),
+        b = await fixture();
+      const guest = "guest-" + a.input.reservationId;
+      await pool.query(
+        "INSERT INTO guests(id,first_name,last_name)VALUES($1,'Nombre%_Literal','Prueba')",
+        [guest],
+      );
+      try {
+        await pool.query(
+          "UPDATE reservations SET reservation_code=$2 WHERE id=ANY($1::varchar[])",
+          [
+            [a.input.reservationId, b.input.reservationId],
+            a.input.reservationId,
+          ],
+        );
+        await pool.query(
+          "UPDATE maran_online_payment_links SET created_at='2031-03-01T02:59:59.999Z' WHERE id=$1",
+          [a.link.id],
+        );
+        await pool.query(
+          "UPDATE maran_online_payment_links SET created_at='2031-03-01T03:00:00Z' WHERE id=$1",
+          [b.link.id],
+        );
+        const feb = await readOnlinePaymentMovements({
+          from: "2031-02-28",
+          to: "2031-02-28",
+          search: a.input.reservationId,
+        });
+        expect(feb.rows).toHaveLength(1);
+        expect(feb.rows[0]).toMatchObject({
+          linkId: a.link.id,
+          registration: "no_payment",
+          guestName: "Nombre%_Literal Prueba",
+        });
+        expect(feb.summary.withoutPayment).toBe(1);
+        const march = await readOnlinePaymentMovements({
+          from: "2031-03-01",
+          to: "2031-03-01",
+          search: a.input.reservationId,
+        });
+        expect(march.rows.map((r) => r.linkId)).toEqual([b.link.id]);
+        const literal = await readOnlinePaymentMovements({
+          search: "Nombre%_Literal",
+        });
+        expect(literal.rows.map((r) => r.linkId)).toEqual([a.link.id]);
+        const empty = await readOnlinePaymentMovements({
+          search: randomUUID(),
+        });
+        expect(empty).toMatchObject({
+          rows: [],
+          total: 0,
+          summary: {
+            registeredCount: 0,
+            approvedPending: 0,
+            review: 0,
+            withoutPayment: 0,
+          },
+        });
+      } finally {
+        await pool.query("DELETE FROM guests WHERE id=$1", [guest]);
+      }
+    });
+    it("protects the inbox separately from configuration and rejects malformed queries", async () => {
+      role = "reader";
+      const result = await request(
+        "/api/online-payments/movements?search=synthetic-no-match",
+      );
+      expect(result.status).toBe(200);
+      expect((await request("/api/online-payments/settings")).status).toBe(403);
+      expect(
+        (await request("/api/online-payments/links", "POST", {})).status,
+      ).toBe(403);
+      for (const query of [
+        "from=2026-02-30",
+        "from=2026-12-11&to=2026-12-01",
+        "page=-1",
+        "pageSize=101",
+        "provider=fake",
+        "search=a&search=b",
+        "extra=1",
+      ]) {
+        expect(
+          (await request("/api/online-payments/movements?" + query)).status,
+        ).toBe(400);
+      }
+      role = "spa";
+      expect((await request("/api/online-payments/movements")).status).toBe(
+        403,
+      );
+      process.env.APP_ENV = "pilot";
+      try {
+        expect((await request("/api/online-payments/movements")).status).toBe(
+          404,
+        );
+      } finally {
+        delete process.env.APP_ENV;
+      }
+    });
+
     it("requires fiscal-area permissions, masks credentials, and reports only connection state to reception", async () => {
       const settings = await (
         await request("/api/online-payments/settings")

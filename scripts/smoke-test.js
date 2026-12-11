@@ -160,6 +160,13 @@ async function runTests() {
     const anonymous = await request("GET", "/api/online-payments/settings", null, false);
     if (anonymous.status === 401) ok("Configuración de Mercado Pago protegida");
     else fail("Configuración de Mercado Pago protegida", `HTTP ${anonymous.status}`);
+    const movements = await request("GET", "/api/online-payments/movements?pageSize=1");
+    if (movements.status === 200 && Array.isArray(movements.json?.rows) && Number.isInteger(movements.json?.total) && typeof movements.json?.summary?.registeredAmount === "string")
+      ok("Bandeja de pagos online disponible");
+    else fail("Bandeja de pagos online", `HTTP ${movements.status}`);
+    const protectedMovements = await request("GET", "/api/online-payments/movements", null, false);
+    if (protectedMovements.status === 401) ok("Movimientos de Mercado Pago protegidos");
+    else fail("Movimientos de Mercado Pago protegidos", `HTTP ${protectedMovements.status}`);
   } catch (e) { fail("Estado de pagos online", e.message); }
 
   // ── Resultado final ──────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ import {
   configurePayments,
   createPaymentLink,
   inspectPaymentAccount,
+  lookupPaymentForLink,
   paymentSettings,
   paymentStatus,
   queuePaymentNotification,
@@ -17,6 +18,11 @@ import {
 } from "./service";
 import { OnlinePaymentError, verifyPaymentSignature } from "./provider";
 import { onlinePaymentsAvailable } from "./runtime";
+import {
+  ONLINE_PAYMENT_INBOX_PERMISSION,
+  onlineMovementFilters,
+} from "@shared/onlinePaymentMovements";
+import { readOnlinePaymentMovements } from "./movements";
 export { onlinePaymentsAvailable } from "./runtime";
 const enabled = (_req: Request, res: Response, next: () => void) =>
   onlinePaymentsAvailable() ? next() : res.sendStatus(404);
@@ -108,6 +114,27 @@ export function registerOnlinePayments(app: Express) {
     next();
   });
   app.get(
+    base + "/movements",
+    requirePermission(ONLINE_PAYMENT_INBOX_PERMISSION),
+    async (req, res) => {
+      const filters = onlineMovementFilters.safeParse(req.query);
+      if (!filters.success)
+        return res
+          .status(400)
+          .json({ error: "Revisá los filtros y el rango de fechas." });
+      try {
+        res.json(await readOnlinePaymentMovements(filters.data));
+      } catch {
+        res
+          .status(503)
+          .json({
+            error:
+              "No se pudieron consultar los movimientos. Reintentá la consulta.",
+          });
+      }
+    },
+  );
+  app.get(
     base + "/status",
     requirePermission(ONLINE_PAYMENT_PERMISSION),
     async (_req, res) => {
@@ -179,6 +206,22 @@ export function registerOnlinePayments(app: Express) {
     async (req, res) => {
       try {
         res.status(201).json(await createPaymentLink(req.body, req.user!.id));
+      } catch (error) {
+        failure(res, error);
+      }
+    },
+  );
+  app.post(
+    base + "/links/:id/payment",
+    requirePermission(ONLINE_PAYMENT_PERMISSION),
+    async (req, res) => {
+      try {
+        const id = uuid.parse(req.params.id);
+        const input = z
+          .object({ paymentId: z.string().regex(/^\d{1,30}$/) })
+          .strict()
+          .parse(req.body);
+        res.json(await lookupPaymentForLink(id, input.paymentId));
       } catch (error) {
         failure(res, error);
       }
