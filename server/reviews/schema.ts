@@ -1,4 +1,5 @@
 import { ensureReviewSectorSchema } from "./sectorSchema";
+import { ensureGoogleReviewsSchema } from "./googleService";
 import { sql } from "drizzle-orm";
 import { db, withDatabaseTransaction } from "../db";
 
@@ -83,6 +84,7 @@ export async function ensureReviewsSchema() {
     `),
     );
     await ensureReviewSectorSchema();
+    await ensureGoogleReviewsSchema();
     await db.execute(
       sql.raw(`
       ALTER TABLE review_areas ADD COLUMN IF NOT EXISTS required boolean NOT NULL DEFAULT false;
