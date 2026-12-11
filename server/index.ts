@@ -121,7 +121,7 @@ app.use((req, res, next) => {
 
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    if (!/^\/api\/(?:hr|web-checkin|public\/web-checkin)(?:\/|$)/i.test(path)) capturedJsonResponse = bodyJson;
+    if (!/^\/api\/(?:hr|web-checkin|public\/web-checkin|reviews\/google)(?:\/|$)/i.test(path)) capturedJsonResponse = bodyJson;
     return originalResJson.apply(res, [bodyJson, ...args]);
   };
 
