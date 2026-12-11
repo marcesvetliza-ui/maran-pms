@@ -1817,7 +1817,7 @@ export default function RecetasCostosPage() {
                   <FormItem className="flex items-center justify-between rounded-md border p-3 gap-4">
                     <div className="flex-1">
                       <FormLabel className="text-sm font-medium">Categoría de Bebidas</FormLabel>
-                      <p className="text-xs text-muted-foreground mt-0.5">Activa para calcular Beverage Cost separado del Food Cost</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">Separa el Beverage Cost y excluye esta categoría de las comandas de cocina fría y caliente.</p>
                     </div>
                     <FormControl>
                       <Switch checked={!!field.value} onCheckedChange={field.onChange} data-testid="switch-category-beverage" />
