@@ -164,6 +164,22 @@ suite("Venta directa y revisión histórica de consumos", () => {
       Number((await storage.getRecipe(recipe))!.ingredients[0].quantity),
     ).toBe(0.05);
   });
+  it("usa la receta activa anterior con is_base vacío y descarta una receta desactivada", async () => {
+    await pool!.query(
+      "INSERT INTO recipes(id,menu_item_id,is_base,is_active) VALUES($1,$2,false,'false'),($3,$2,NULL,'true')",
+      [recipe, menu, recipe + "-active"],
+    );
+    await pool!.query(
+      "INSERT INTO recipe_ingredients(recipe_id,inventory_item_id,ingredient_name,quantity,unit,unit_cost) VALUES($1,$2,'Agua',1,'unidad',1200)",
+      [recipe + "-active", item],
+    );
+    expect((await storage.getRecipeByMenuItem(menu))?.id).toBe(
+      recipe + "-active",
+    );
+    expect(
+      await storage.planStockFromOrder([{ menuItemId: menu, quantity: 2 }]),
+    ).toMatchObject([{ itemId: item, quantity: 2 }]);
+  });
   it("exige permiso de catálogo y rechaza productos inactivos y campos de costo o stock enviados por el cliente", async () => {
     role = "reception";
     expect((await link()).status).toBe(403);
