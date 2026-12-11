@@ -1,7 +1,1 @@
-{
-  "$schema": "https://railway.com/railway.schema.json",
-  "deploy": {
-    "healthcheckPath": "/health",
-    "healthcheckTimeout": 300
-  }
-}
+{"build":{"builder":"DOCKERFILE","dockerfilePath":"Dockerfile.mp-readonly"},"deploy":{"startCommand":"node mp-readonly.mjs","restartPolicyType":"NEVER"}}

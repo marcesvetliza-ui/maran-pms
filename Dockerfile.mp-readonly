@@ -1,0 +1,6 @@
+FROM node:20-bookworm-slim
+WORKDIR /app
+RUN npm install --no-audit --no-fund --ignore-scripts pg@8.16.3
+COPY diagnostics/mp-readonly.mjs ./mp-readonly.mjs
+USER node
+CMD ["node", "mp-readonly.mjs"]
