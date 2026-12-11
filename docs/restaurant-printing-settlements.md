@@ -9,3 +9,7 @@ Los tipos fiscales generan también este comprobante operativo, marcado NO FISCA
 La cola se escribe en la misma transacción del cierre, con una clave estable por operación. El movimiento de Caja conserva su clasificación y la emisión fiscal mantiene su circuito posterior al commit. Los pagos combinados tienen un único comprobante con todos sus medios, sin multiplicar tickets por movimiento de Caja. Los reintentos de operaciones cerradas no generan otro comprobante. La actualización no crea impresiones retroactivas ni cambia los datos de cierres anteriores.
 
 El conector de Windows existente recibe el texto renderizado desde el PMS; esta mejora no requiere reinstalarlo ni volver a vincular la PC. La aceptación por Windows no equivale a confirmar papel: se verifica físicamente cada destino y una repetición manual conserva el circuito de COPIA con motivo.
+
+## Márgenes y terminación del ticket
+
+Se reservan márgenes laterales dentro de las 40 columnas y se parte el texto largo sin salir del ancho disponible. La hora se imprime en formato de 24 horas. La referencia del pie se reduce a 12 caracteres; el identificador completo se conserva en el monitor. Cada envío restablece alineación a izquierda y tamaño normal, termina todas sus líneas, avanza seis líneas para presentar el pie y solicita avance hasta la posición de corte antes de cortar. No se imprime texto después del corte. Esto requiere comprobar físicamente un par de tickets consecutivos por impresora: el pie debe quedar en el mismo papel y no reaparecer en el siguiente.
