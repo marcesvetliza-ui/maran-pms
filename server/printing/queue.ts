@@ -273,6 +273,66 @@ export async function queuePaymentReceipt(
     ["bar"],
   );
 }
+/** Called inside the operation's transaction, independently of its cash classification. */
+export async function queueSettlementReceipt(
+  orderId: string,
+  operation: {
+    key: string;
+    scope: string;
+    document: string;
+    amount: string;
+    methods: { method: string; amount: string }[];
+    itemIds?: string[];
+    unpaidOnly?: boolean;
+    discount?: string;
+    advance?: string;
+    comments?: string | null;
+    customer?: string;
+    itemDescriptions?: Record<string, unknown>;
+  },
+  actor: string,
+) {
+  await printLock();
+  if (!(await printingEnabled())) return [];
+  const snapshot = await orderSnapshot(orderId);
+  snapshot.lines = (await itemSnapshots(orderId, operation.itemIds))
+    .filter((line: any) => !operation.unpaidOnly || !line.paid)
+    .map((line) => {
+      const override = operation.itemDescriptions?.[line.id];
+      const custom = line.notes?.match(/^\[(.+?)\]/)?.[1];
+      return {
+        ...line,
+        name:
+          typeof override === "string" && override.trim()
+            ? override.trim()
+            : custom || line.name,
+      };
+    });
+  snapshot.total = operation.amount;
+  snapshot.settlement = {
+    scope: operation.scope,
+    document: operation.document,
+    methods: operation.methods,
+    subtotal: (
+      snapshot.lines.reduce(
+        (sum, line) => sum + Math.round(Number(line.amount || 0) * 100),
+        0,
+      ) / 100
+    ).toFixed(2),
+    discount: operation.discount,
+    advance: operation.advance,
+    comments: operation.comments || undefined,
+    customer: operation.customer,
+  };
+  return enqueuePrint(
+    orderId,
+    "settlement:" + operation.key,
+    "payment",
+    snapshot,
+    actor,
+    ["bar"],
+  );
+}
 export async function notifyPrintedChange(
   orderId: string,
   itemId: string,

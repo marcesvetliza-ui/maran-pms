@@ -33,6 +33,16 @@ export type TicketSnapshot = {
   total?: string;
   reference?: string;
   preparationSent?: boolean;
+  settlement?: {
+    scope: string;
+    document: string;
+    methods: { method: string; amount: string }[];
+    subtotal: string;
+    discount?: string;
+    advance?: string;
+    comments?: string;
+    customer?: string;
+  };
 };
 export function printableText(value: unknown, max = 500) {
   return String(value ?? "")
@@ -50,7 +60,8 @@ export function renderRestaurantTicket(
   s: TicketSnapshot,
   copyOf?: string | null,
 ) {
-  const width = 40,
+  // Reserve one column on either side of the 40-column printable area.
+  const width = 38,
     wrap = (v: string) => {
       const words = printableText(v, 1500).split(" "),
         lines: string[] = [];
@@ -84,14 +95,17 @@ export function renderRestaurantTicket(
     timeZone: "America/Argentina/Buenos_Aires",
     dateStyle: "short",
     timeStyle: "short",
+    hourCycle: "h23",
   }).format(new Date(s.at));
   const rows = [
     "MARAN - " +
       { cold: "COCINA FRIA", hot: "COCINA CALIENTE", bar: "BARRA JUSTO" }[
         destination
       ],
-    titles[kind],
-    ...(copyOf ? ["*** COPIA ***", "Original: " + copyOf] : []),
+    s.settlement ? "COMPROBANTE DE CIERRE - NO FISCAL" : titles[kind],
+    ...(copyOf
+      ? ["*** COPIA ***", "Original: " + ticketReference(copyOf)]
+      : []),
     "Comanda: " + s.number,
     "Mesa: " + s.table,
     "Sector: " + s.area,
@@ -99,6 +113,14 @@ export function renderRestaurantTicket(
     "Hora: " + when,
     "-".repeat(width),
   ];
+  if (s.settlement) {
+    rows.push(
+      ...wrap(s.settlement.scope),
+      ...wrap("Tipo de cierre: " + s.settlement.document),
+    );
+    if (s.settlement.customer)
+      rows.push(...wrap("Cliente: " + s.settlement.customer));
+  }
   for (const line of s.lines) {
     rows.push(
       ...wrap(
@@ -118,16 +140,49 @@ export function renderRestaurantTicket(
       );
   }
   if (s.reason) rows.push("-".repeat(width), ...wrap("Motivo: " + s.reason));
+  const money = (value: string) =>
+    new Intl.NumberFormat("es-AR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(Number(value));
+  if (s.settlement) {
+    rows.push(
+      "-".repeat(width),
+      "Subtotal detalle: $ " + money(s.settlement.subtotal),
+    );
+    if (s.settlement.discount && Number(s.settlement.discount))
+      rows.push("Descuento: $ " + money(s.settlement.discount));
+    if (s.settlement.advance && Number(s.settlement.advance))
+      rows.push("Anticipos aplicados: $ " + money(s.settlement.advance));
+  }
   if (s.total)
     rows.push(
-      "TOTAL: $ " +
+      (s.settlement ? "TOTAL DE ESTA OPERACION: $ " : "TOTAL: $ ") +
         new Intl.NumberFormat("es-AR", {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         }).format(Number(s.total)),
     );
+  if (s.settlement) {
+    for (const method of s.settlement.methods)
+      rows.push(...wrap(method.method + ": $ " + money(method.amount)));
+    if (s.settlement.comments)
+      rows.push(...wrap("Observaciones: " + s.settlement.comments));
+    rows.push(
+      ...wrap("NO VALIDO COMO FACTURA. No reemplaza el comprobante fiscal."),
+    );
+  }
   if (s.reference) rows.push(...wrap(s.reference));
-  rows.push("-".repeat(width), "Trabajo: " + id, "", "", "");
-  // The payload contains ASCII plus trusted ESC/POS initialization/cut only.
-  return "\x1b@" + rows.flatMap(wrap).join("\n") + "\n\n\n\x1dV\x00";
+  rows.push("-".repeat(width), "Ref: " + ticketReference(id));
+  const text = rows
+    .flatMap(wrap)
+    .map((line) => " " + line)
+    .join("\n");
+  // Present the footer on manual-tear models too, then feed to the cutter
+  // before cutting. Three trailing line feeds did not clear the TM-U220 edge.
+  // All control bytes are constant; user text is normalized by wrap().
+  return "\x1b@\x1ba\x00\x1b!\x00" + text + "\n\x1bd\x06\x1dVB\x00";
+}
+function ticketReference(value: string) {
+  return printableText(value, 100).replace(/-/g, "").slice(0, 12);
 }

@@ -29,8 +29,8 @@ describe("Tickets de Restaurant", () => {
     expect(ticket).toContain("Mesa: 5");
     expect(ticket).toContain("Mozo: Jose");
     expect(ticket.startsWith("\x1b@")).toBe(true);
-    expect(ticket.endsWith("\x1dV\x00")).toBe(true);
-    expect(ticket.slice(2, -3)).not.toMatch(/[^\x20-\x7e\n]/);
+    expect(ticket.endsWith("\n\x1bd\x06\x1dVB\x00")).toBe(true);
+    expect(ticket.slice(8, -7)).not.toMatch(/[^\x20-\x7e\n]/);
   });
   it("identifica copias y anulaciones sin confundirlas con preparaciones nuevas", () => {
     expect(
@@ -51,11 +51,93 @@ describe("Tickets de Restaurant", () => {
     });
     expect(
       ticket
-        .slice(2, -3)
+        .slice(8, -7)
         .split("\n")
         .every((l) => l.length <= 40),
     ).toBe(true);
   });
+  it("el comprobante del cierre es no fiscal y conserva detalle, ajustes, todos los medios y observaciones", () => {
+    const ticket = renderRestaurantTicket("receipt", "bar", "payment", {
+      ...snapshot,
+      lines: [{ ...snapshot.lines[0], amount: "1000.00" }],
+      total: "700.00",
+      settlement: {
+        scope: "Cierre de mesa",
+        document: "Factura A",
+        methods: [
+          { method: "Efectivo", amount: "200.00" },
+          { method: "Cargo a habitación", amount: "500.00" },
+        ],
+        subtotal: "1000.00",
+        discount: "100.00",
+        advance: "200.00",
+        comments: "Cena especial",
+        customer: "Cliente sintético",
+      },
+    });
+    for (const text of [
+      "NO FISCAL",
+      "2 x Milanesa napolitana",
+      "Tipo de cierre: Factura A",
+      "Cliente: Cliente sintetico",
+      "Subtotal detalle: $ 1.000,00",
+      "Descuento: $ 100,00",
+      "Anticipos aplicados: $ 200,00",
+      "TOTAL DE ESTA OPERACION: $ 700,00",
+      "Efectivo: $ 200,00",
+      "Cargo a habitacion: $ 500,00",
+      "Observaciones: Cena especial",
+      "NO VALIDO COMO FACTURA",
+    ])
+      expect(ticket).toContain(text);
+    expect(
+      ticket
+        .slice(8, -7)
+        .split("\n")
+        .every((line) => line.length <= 40),
+    ).toBe(true);
+  });
+  it.each(["cold", "hot", "bar"] as const)(
+    "el destino %s conserva el pie antes del avance y del único corte, con márgenes y referencia corta",
+    (destination) => {
+      const id = "8a41f449-a8d3-4a53-bb67-894e2191da98";
+      const ticket = renderRestaurantTicket(id, destination, "order", {
+        ...snapshot,
+        lines: [
+          {
+            id: "1",
+            name: "DDM - Hojaldrado de vegetales con salsa bechamel",
+            quantity: 1,
+            course: 1,
+          },
+        ],
+      });
+      expect(ticket.startsWith("\x1b@\x1ba\x00\x1b!\x00")).toBe(true);
+      expect(ticket.endsWith(" Ref: 8a41f449a8d3\n\x1bd\x06\x1dVB\x00")).toBe(
+        true,
+      );
+      expect(ticket.match(/\x1dV/g)).toHaveLength(1);
+      expect(ticket).not.toContain(id);
+      expect(ticket).not.toMatch(/a\. m\.|p\. m\./);
+      const body = ticket.slice(8, -7);
+      expect(
+        body
+          .split("\n")
+          .filter(Boolean)
+          .every((line) => line.startsWith(" ") && line.length <= 39),
+      ).toBe(true);
+      expect(body).toContain("salsa bechamel");
+      expect(body).toContain("10/12/26, 12:30");
+      // Joining consecutive jobs never places user content after the prior cut.
+      const next = renderRestaurantTicket(
+        "next",
+        destination,
+        "sale",
+        snapshot,
+      );
+      expect((ticket + next).split("\x1dVB\x00")[1]).toBe(next.slice(0, -4));
+    },
+  );
   it("requiere una intención y un motivo para repetir; normaliza tildes sin ejecutar comandos", () => {
     expect(
       printReason.safeParse({ requestId: "bad", reason: "x" }).success,
