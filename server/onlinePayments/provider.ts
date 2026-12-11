@@ -12,6 +12,7 @@ export class OnlinePaymentError extends Error {
   constructor(
     message: string,
     readonly status = 409,
+    readonly providerStatus?: number,
   ) {
     super(message);
   }
@@ -162,6 +163,7 @@ export class MercadoPagoClient {
           response.status !== 429
             ? 422
             : 503,
+          response.status,
         );
       return await response.json();
     } catch (error) {

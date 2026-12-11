@@ -17,3 +17,9 @@ Esta acción consulta el pago con la configuración original del enlace y exige 
 Un HTTP 403 al buscar pagos se informa como falta de autorización de esa consulta, separado de un HTTP 401 de credenciales. La consulta individual puede usarse con el ID del comprobante; también está sujeta a la autorización del proveedor y no evita sus controles.
 
 La verificación local usa Mercado Pago simulado y PostgreSQL descartable. El smoke productivo consulta la bandeja y verifica el rechazo de acceso anónimo sin imprimir datos de pagos, modificar credenciales ni crear cobros. La aceptación con el proveedor real requiere comprobar su respuesta y el registro único del pago existente.
+
+## Cuentas que no pueden consultar la orden antigua
+
+Mercado Pago puede responder 403 en `/merchant_orders/:id` aun cuando el pago y la preferencia de Checkout Pro sean consultables. Sólo ante ese 403 se admite validar la preferencia original ya guardada. Se exige tipo de orden `mercadopago`, el identificador aleatorio del enlace y el ambiente productivo en los metadatos del pago y de la preferencia, además de receptor, referencia, ítem, cantidad, ARS, importe y vencimiento originales. Se conservan las comprobaciones de cuenta real, aprobación, fechas, revisión previa y reserva.
+
+El rechazo de la orden por sí solo nunca valida dinero. Un 401, una indisponibilidad, una orden malformada o una preferencia no consultable no habilitan esa alternativa. Los datos que no coinciden quedan en revisión; los fallos de lectura se reintentan sin crear cobros. La aceptación exige el registro único mediante el escritor habitual de pagos, Caja y folio.

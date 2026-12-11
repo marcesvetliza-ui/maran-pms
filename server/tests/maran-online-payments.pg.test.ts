@@ -56,6 +56,9 @@ describe.skipIf(!enabled)(
       loseVerification = false,
       accountUnavailable = false,
       accountId = 12345;
+    let merchantOrderStatus: number | null = null,
+      preferenceUnavailable = false,
+      malformedOrder = false;
     const request = (
       path: string,
       method = "GET",
@@ -106,7 +109,7 @@ describe.skipIf(!enabled)(
         transaction_amount_refunded: 0,
         external_reference: link.id,
         date_approved: status === "approved" ? new Date().toISOString() : null,
-        order: { id: Number(order) },
+        order: { id: Number(order), type: "mercadopago" },
         ...changes,
       };
       payments.set(id, value);
@@ -170,10 +173,16 @@ describe.skipIf(!enabled)(
             );
             return { elements: p ? [{ id: p.id }] : [], total: p ? 1 : 0 };
           }
-          if (q.pathname.startsWith("/checkout/preferences/"))
+          if (q.pathname.startsWith("/checkout/preferences/")) {
+            if (preferenceUnavailable)
+              throw new OnlinePaymentError(
+                "Preference temporarily unavailable",
+                503,
+              );
             return [...preferences.values()].find(
               (p) => p.id === q.pathname.split("/").pop(),
             );
+          }
           if (q.pathname === "/v1/payments/search") {
             discoveryCalls++;
             if (pauseDiscovery) await pauseDiscovery();
@@ -196,8 +205,16 @@ describe.skipIf(!enabled)(
           }
           if (q.pathname.startsWith("/v1/payments/"))
             return payments.get(q.pathname.split("/").pop()!);
-          if (q.pathname.startsWith("/merchant_orders/"))
+          if (q.pathname.startsWith("/merchant_orders/")) {
+            if (merchantOrderStatus)
+              throw new OnlinePaymentError(
+                "Provider legacy order policy",
+                merchantOrderStatus === 503 ? 503 : 422,
+                merchantOrderStatus,
+              );
+            if (malformedOrder) return null;
             return orders.get(q.pathname.split("/").pop()!);
+          }
           throw Error("Unexpected provider path " + path);
         },
       );
@@ -248,6 +265,9 @@ describe.skipIf(!enabled)(
       testUser = false;
       accountUnavailable = false;
       accountId = 12345;
+      merchantOrderStatus = null;
+      preferenceUnavailable = false;
+      malformedOrder = false;
     });
     afterAll(async () => {
       await new Promise<void>((resolve) => server?.close(() => resolve()));
@@ -853,6 +873,105 @@ describe.skipIf(!enabled)(
       expect(await count()).toBe(before);
       expect(
         (await service.readPaymentLinks(f.input.reservationId))[0].status,
+      ).toBe("review");
+    });
+    it("verifies the original preference and both metadata nonces when legacy orders return 403", async () => {
+      const f = await fixture("2.00"),
+        before = await count();
+      const pid = payment(f.link, "approved", {
+        metadata: { maran_link_id: f.link.id, environment: "production" },
+      });
+      merchantOrderStatus = 403;
+      await Promise.all([
+        service.processProviderPayment(configId, pid),
+        service.processProviderPayment(configId, pid),
+      ]);
+      expect(await count()).toBe(before + 1);
+      expect(
+        (await service.readPaymentLinks(f.input.reservationId))[0].status,
+      ).toBe("posted");
+      expect(
+        vi
+          .mocked(MercadoPagoClient.prototype.call)
+          .mock.calls.some(
+            ([path]) =>
+              path === `/checkout/preferences/${preferences.get(f.link.id).id}`,
+          ),
+      ).toBe(true);
+    });
+    it.each([
+      "payment_nonce",
+      "payment_environment",
+      "order_type",
+      "preference_id",
+      "preference_nonce",
+      "preference_environment",
+      "preference_amount",
+      "preference_receiver",
+    ])(
+      "does not credit forbidden-order evidence with an invalid %s",
+      async (change) => {
+        const f = await fixture(),
+          before = await count(),
+          metadata = { maran_link_id: f.link.id, environment: "production" };
+        const pid = payment(f.link, "approved", { metadata });
+        const pref = preferences.get(f.link.id);
+        if (change === "payment_nonce") metadata.maran_link_id = randomUUID();
+        if (change === "payment_environment") metadata.environment = "pilot";
+        if (change === "order_type") payments.get(pid).order.type = "other";
+        if (change === "preference_id") pref.id = "another-preference";
+        if (change === "preference_nonce")
+          pref.metadata = { ...pref.metadata, maran_link_id: randomUUID() };
+        if (change === "preference_environment")
+          pref.metadata = { ...pref.metadata, environment: "pilot" };
+        if (change === "preference_amount") pref.items[0].unit_price = 999;
+        if (change === "preference_receiver") pref.collector_id = 999;
+        merchantOrderStatus = 403;
+        await service.processProviderPayment(configId, pid);
+        expect(await count()).toBe(before);
+        expect(
+          (await service.readPaymentLinks(f.input.reservationId))[0].status,
+        ).toBe("review");
+      },
+    );
+    it.each([401, 503])(
+      "does not use the preference alternative for a legacy-order HTTP %s",
+      async (status) => {
+        const f = await fixture(),
+          before = await count(),
+          pid = payment(f.link, "approved", {
+            metadata: { maran_link_id: f.link.id, environment: "production" },
+          });
+        merchantOrderStatus = status;
+        await expect(
+          service.processProviderPayment(configId, pid),
+        ).rejects.toThrow("legacy order policy");
+        expect(await count()).toBe(before);
+      },
+    );
+    it("retries unavailable preference reads without crediting money and rejects malformed successful orders", async () => {
+      const f = await fixture(),
+        before = await count(),
+        pid = payment(f.link, "approved", {
+          metadata: { maran_link_id: f.link.id, environment: "production" },
+        });
+      merchantOrderStatus = 403;
+      preferenceUnavailable = true;
+      await expect(
+        service.processProviderPayment(configId, pid),
+      ).rejects.toThrow("temporarily unavailable");
+      expect(await count()).toBe(before);
+      preferenceUnavailable = false;
+      await service.processProviderPayment(configId, pid);
+      expect(await count()).toBe(before + 1);
+      const g = await fixture(),
+        other = payment(g.link);
+      merchantOrderStatus = null;
+      malformedOrder = true;
+      await service.processProviderPayment(configId, other);
+      expect(await count()).toBe(before + 1);
+      expect(
+        (await service.readPaymentLinks(g.input.reservationId))[0].status,
       ).toBe("review");
     });
     it("recovers an existing payment by ID without search and refuses an ID from another link", async () => {

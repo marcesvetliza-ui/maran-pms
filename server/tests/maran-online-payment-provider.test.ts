@@ -17,6 +17,9 @@ describe("Maran Mercado Pago production boundary", () => {
     await expect(
       api.call("/v1/payments/search?external_reference=synthetic"),
     ).rejects.toThrow("no autorizó la búsqueda");
+    await expect(api.call("/merchant_orders/123")).rejects.toMatchObject({
+      providerStatus: 403,
+    });
     await expect(api.call("/v1/payments/123")).rejects.toThrow(
       "permisos de la aplicación",
     );
