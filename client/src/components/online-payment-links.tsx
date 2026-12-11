@@ -10,7 +10,7 @@ import { Badge } from "./ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import { apiRequest, parseApiError, parseApiErrorPayload } from "@/lib/queryClient";
 import { formatDisplayDateTime } from "@shared/date-display";
-import { ONLINE_PAYMENT_PERMISSION, onlineLinkInput, onlineStatusLabels, type OnlineLink, type OnlineLinkInput } from "@shared/onlinePayments";
+import { ONLINE_PAYMENT_PERMISSION, onlineLinkInput, onlineLinkAttemptResolved, onlineStatusLabels, type OnlineLink, type OnlineLinkInput } from "@shared/onlinePayments";
 
 const localInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,16);
 const paymentShareMessage = (url: string) => `[PRUEBA] Maran Suites & Towers te envía el siguiente enlace de pago:\n\n${url}\n\nUsá únicamente cuentas y medios de pago de prueba de Mercado Pago.`;
@@ -29,11 +29,14 @@ export function OnlinePaymentLinks({ reservationId, suggestedAmount, onRecorded 
     queryFn:async()=>{const r=await apiRequest("GET",`/api/online-payments/links?reservationId=${encodeURIComponent(reservationId)}`);return r.json();},
   });
   useEffect(()=>{
+    if (pending && links.data?.some(link => link.id === pending.id && onlineLinkAttemptResolved(link))) {
+      sessionStorage.removeItem(key);setPending(null);
+    }
     for(const link of links.data??[])for(const receipt of link.receipts)if(receipt.paymentId&&!seen.current.has(receipt.paymentId)){
       seen.current.add(receipt.paymentId);onRecorded();
       void qc.invalidateQueries({predicate:q=>["/api/payments","/api/folios","/api/cash"].some(prefix=>String(q.queryKey[0]).startsWith(prefix))});
     }
-  },[links.data]);
+  },[links.data,pending,key]);
   const create=useMutation({
     mutationFn:async()=>{
       if(!pending&&!Number.isFinite(Date.parse(expires)))throw new Error("Elegí un vencimiento válido.");
@@ -44,7 +47,7 @@ export function OnlinePaymentLinks({ reservationId, suggestedAmount, onRecorded 
       const response=await apiRequest("POST","/api/online-payments/links",body);return await response.json() as OnlineLink;
     },
     onSuccess:async link=>{
-      setError("");if(link.checkoutUrl||link.status==="failed"){sessionStorage.removeItem(key);setPending(null);}
+      setError("");if(onlineLinkAttemptResolved(link)){sessionStorage.removeItem(key);setPending(null);}
       await links.refetch();
     },onError:e=>{
       setError(parseApiError(e));
@@ -56,7 +59,7 @@ export function OnlinePaymentLinks({ reservationId, suggestedAmount, onRecorded 
   });
   const refresh=useMutation({mutationFn:async(id:string)=>{
     const response=await apiRequest("POST",`/api/online-payments/links/${id}/refresh`);return await response.json() as OnlineLink;
-  },onSuccess:async link=>{setError("");if(pending?.id===link.id&&link.checkoutUrl){sessionStorage.removeItem(key);setPending(null);}await links.refetch();},onError:e=>setError(parseApiError(e))});
+  },onSuccess:async link=>{setError("");if(pending?.id===link.id&&onlineLinkAttemptResolved(link)){sessionStorage.removeItem(key);setPending(null);}await links.refetch();},onError:e=>setError(parseApiError(e))});
   if(!allowed)return null;
   return <>
     <Button size="sm" variant="outline" className="gap-2" onClick={()=>setOpen(true)}><Link2 className="h-4 w-4"/>Enlace de pago · Prueba</Button>

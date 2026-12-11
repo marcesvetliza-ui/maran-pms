@@ -18,6 +18,13 @@ export async function ensureOnlinePaymentsSchema() {
       status text NOT NULL DEFAULT 'creating' CHECK(status IN ('creating','uncertain','ready','failed')),
       last_error text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS online_payment_links_reservation ON online_payment_links(reservation_id,created_at);
+    ALTER TABLE online_payment_links ADD COLUMN IF NOT EXISTS reconcile_next_at timestamptz NOT NULL DEFAULT now();
+    ALTER TABLE online_payment_links ADD COLUMN IF NOT EXISTS reconcile_leased_until timestamptz NOT NULL DEFAULT '-infinity';
+    ALTER TABLE online_payment_links ADD COLUMN IF NOT EXISTS reconcile_claim_id uuid;
+    ALTER TABLE online_payment_links ADD COLUMN IF NOT EXISTS reconcile_failures integer NOT NULL DEFAULT 0;
+    ALTER TABLE online_payment_links ADD COLUMN IF NOT EXISTS reconcile_checked_at timestamptz;
+    CREATE INDEX IF NOT EXISTS online_payment_links_reconcile ON online_payment_links(reconcile_next_at)
+      WHERE status IN ('creating','uncertain','ready');
     CREATE TABLE IF NOT EXISTS online_payment_receipts(
       collector_id text NOT NULL, provider_payment_id text NOT NULL, link_id uuid NOT NULL REFERENCES online_payment_links(id),
       provider_status text NOT NULL, amount_cents bigint, currency text, approved_at timestamptz,
