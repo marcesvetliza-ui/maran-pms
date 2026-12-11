@@ -12,6 +12,8 @@ const modules: Array<{
   write?: string[];
   fine?: boolean;
 }> = [
+  { view: "sidebar:/administration", prefixes: ["/api/web-checkin/terms"], fine: true },
+  { view: "sidebar:/check-in", prefixes: ["/api/web-checkin"], fine: true },
   { view: NEWS.view, prefixes: ["/api/internal-news"], fine: true },
   { view: "sidebar:/rrhh", prefixes: ["/api/hr"], fine: true },
   {
@@ -107,6 +109,7 @@ export const customRoleAccess: RequestHandler = (req, res, next) => {
   )
     return next();
   if (under(pathname, "/api/auth")) return next();
+  if (read && pathname === "/api/reservations/check-in" && hasPermission(role, "sidebar:/check-in")) return next();
   if (read && under(pathname, "/api/manuals")) return next();
   if (req.method === 'POST' && /^\/api\/maintenance\/work-orders\/?$/.test(pathname)
       && hasPermission(role, MAINTENANCE_VIEW) && hasPermission(role, MAINTENANCE_REQUEST_CREATE)) return next();

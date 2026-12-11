@@ -1,3 +1,4 @@
+import { completedWebCheckinSummaries } from "../lib/webCheckinRecords";
 import {registerSelectedChargeTransferRoutes} from "./selected-charge-transfer";
 import {repriceHospitalityCharge} from "../roomChargeHospitalityActions";
 import { createHospitalityRoomCharge } from "../roomChargeHospitality";
@@ -173,7 +174,10 @@ export function registerReservationsRoutes(app: Express) {
   app.get("/api/reservations/check-in", async (req, res) => {
     try {
       const reservationList = await storage.getReservationsForCheckIn();
-      res.json(reservationList);
+      const completed = await completedWebCheckinSummaries(reservationList.map(reservation => reservation.id));
+      res.json(reservationList.map(reservation => ({
+        ...reservation, webCheckInCompleted: completed.get(reservation.id) ?? null,
+      })));
     } catch (error) {
       res.status(500).json({ error: "Error fetching check-in reservations" });
     }
