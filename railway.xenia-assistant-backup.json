@@ -1,0 +1,12 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "services/programming-assistant/backup/Dockerfile"
+  },
+  "deploy": {
+    "startCommand": "timeout -k 5s 120s node backup.mjs once",
+    "cronSchedule": "0 6,18 * * *",
+    "restartPolicyType": "NEVER"
+  }
+}

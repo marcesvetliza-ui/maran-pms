@@ -1,0 +1,50 @@
+name: Respaldo cifrado del asistente (datos ficticios)
+on:
+  pull_request:
+    branches: [feature/xenia-support-approval-foundation]
+    paths:
+      - "services/programming-assistant/**"
+      - "railway.xenia-assistant-backup.json"
+      - ".github/workflows/assistant-backup-review.yml"
+permissions:
+  contents: read
+jobs:
+  isolated-pg18:
+    runs-on: ubuntu-22.04
+    container: postgres:18-bookworm
+    timeout-minutes: 15
+    env:
+      NPM_CONFIG_UPDATE_NOTIFIER: "false"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant/backup --no-audit --no-fund
+      - name: Verificar tipos y compilar el ejecutor separado
+        run: |
+          npm run check --prefix services/programming-assistant/backup
+          npm run build --prefix services/programming-assistant/backup
+      - name: Probar copias, almacenamiento simulado y recuperación retenida
+        # The fixture creates its own Unix-socket-only cluster; no operational URL or provider secret is supplied.
+        run: |
+          runuser -u postgres -- env PATH="$PATH" ASSISTANT_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm test --prefix services/programming-assistant/backup
+      - name: Comprobar el servicio existente con PostgreSQL sintético
+        run: |
+          runuser -u postgres -- env PATH="$PATH" ASSISTANT_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm run test:assistant:postgres
+  image-disabled:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compilar imagen independiente sin secretos
+        run: docker build -f services/programming-assistant/backup/Dockerfile -t assistant-backup:review .
+      - name: Verificar clientes 18 y arranque deshabilitado sin red
+        run: |
+          docker run --rm --network none --read-only --entrypoint pg_dump assistant-backup:review --version
+          docker run --rm --network none --read-only --entrypoint pg_restore assistant-backup:review --version
+          docker run --rm --network none --read-only assistant-backup:review > /tmp/assistant-backup-disabled.json
+          node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-disabled.json","utf8"));if(v.status!=="disabled")process.exit(1)'
