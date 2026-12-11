@@ -1,7 +1,7 @@
 import { BOARD_ROOT, boardBucket, type BoardItem } from "@shared/boardItems";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { MessageSquare, X } from "lucide-react";
+import { ChevronRight, MessageSquare, X } from "lucide-react";
 import { useAuth } from "@/App";
 import {
   NEWS,
@@ -138,6 +138,8 @@ export function AreaNewsAccess({
 }
 
 export function DashboardNewsCard() {
+  const [expanded, setExpanded] = useState(false);
+  const contentId = useId();
   const { user, hasPermission } = useAuth();
   const summary = useSummary();
   const boards = useQuery<BoardItem[]>({
@@ -175,38 +177,51 @@ export function DashboardNewsCard() {
           <p className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
             Tu equipo · Hoy
           </p>
-          <h2 className="mt-1 text-xl font-semibold">Pizarra y novedades</h2>
+          <h2 className="mt-1 text-xl font-semibold">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={contentId}
+              onClick={() => setExpanded(value => !value)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            >
+              Pizarra y novedades
+              <ChevronRight aria-hidden="true" className={`h-5 w-5 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
+            </button>
+          </h2>
         </div>
         <AreaNewsAccess />
       </div>
-      {summary.isError || boards.isError ? (
-        <p role="alert" className="mt-3 text-sm">
-          No se pudieron consultar las novedades. Podés volver a abrirlas desde
-          el botón.
-        </p>
-      ) : active.length ? (
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
-          {active.map((b) => (
-            <article
-              key={b.id}
-              className="rounded-xl border border-blue-100 bg-background p-4 shadow-sm dark:border-blue-900"
-            >
-              <p className="mb-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
-                {NEWS_AREAS[b.area]}
-              </p>
-              <p className="line-clamp-5 whitespace-pre-wrap text-sm leading-relaxed">
-                {"○ " + b.text}
-              </p>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <p className="mt-3 text-sm text-muted-foreground">
-          {summary.isPending
-            ? "Consultando la pizarra…"
-            : "No hay indicaciones vigentes en la pizarra de tus áreas."}
-        </p>
-      )}
+      <div id={contentId} hidden={!expanded}>
+        {summary.isError || boards.isError ? (
+          <p role="alert" className="mt-3 text-sm">
+            No se pudieron consultar las novedades. Podés volver a abrirlas desde
+            el botón.
+          </p>
+        ) : active.length ? (
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {active.map((b) => (
+              <article
+                key={b.id}
+                className="rounded-xl border border-blue-100 bg-background p-4 shadow-sm dark:border-blue-900"
+              >
+                <p className="mb-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                  {NEWS_AREAS[b.area]}
+                </p>
+                <p className="line-clamp-5 whitespace-pre-wrap text-sm leading-relaxed">
+                  {"○ " + b.text}
+                </p>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {summary.isPending
+              ? "Consultando la pizarra…"
+              : "No hay indicaciones vigentes en la pizarra de tus áreas."}
+          </p>
+        )}
+      </div>
     </section>
   );
 }
