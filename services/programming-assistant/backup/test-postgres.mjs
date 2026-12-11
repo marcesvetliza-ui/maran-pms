@@ -22,7 +22,10 @@ export async function createFixture() {
   try {
     run("initdb", ["-D", data, "--auth-local=trust", "--auth-host=reject", "--no-locale", "--encoding=UTF8"]);
     run("pg_ctl", ["-D", data, "-l", path.join(base, "postgres.log"), "-o", `-k ${socket} -p 55487 -c listen_addresses='' -c unix_socket_permissions=0700`, "-w", "start"]);
-    started = true; admin = new pg.Pool({ connectionString: url("postgres"), max: 1 });
+    // Client.end waits for its socket to finish; Pool.end can resolve while that
+    // client's Terminate is still queued, racing the synchronous server stop.
+    started = true; admin = new pg.Client({ connectionString: url("postgres") });
+    await admin.connect();
     let next = 0;
     return { bin, base, close, async database() {
       const name = "assistant_fixture_" + (++next); await admin.query("CREATE DATABASE " + name);
