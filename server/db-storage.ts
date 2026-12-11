@@ -1,3 +1,4 @@
+import { generateShortReservationCode } from "./reservationCodes";
 import { summarizeGroupBlocks } from "@shared/groupBlockAssignments";
 import { assertGroupRestoreReviewed } from "./groupReservationRestoreGuard";
 import { normalizeGroupPaymentRows, groupRetentionSummary, splitGroupRetentions, type GroupRetention, type GroupRetentionSummary } from "@shared/groupRetentions";
@@ -1551,10 +1552,8 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  generateReservationCode(): string {
-    const now = Date.now();
-    const random = Math.floor(Math.random() * 1000);
-    return `RES-${now}-${random}`;
+  generateReservationCode(): Promise<string> {
+    return generateShortReservationCode();
   }
 
   async getCharges(reservationId: string): Promise<Charge[]> {
@@ -2696,7 +2695,7 @@ export class DatabaseStorage implements IStorage {
 
     const reservation = await this.createReservation({
       _inventoryOverrideTentativeGroupWarning: overrideTentativeGroupWarning,
-      reservationCode: this.generateReservationCode(),
+      reservationCode: await this.generateReservationCode(),
       guestId: guest.id,
       roomTypeId: roomType.id,
       roomId: availableRoom.id,

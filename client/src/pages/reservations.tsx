@@ -610,10 +610,6 @@ export function ReservationFormDialog({
     enabled: !!selectedGuestIdForPrefs,
   });
 
-  const { data: generatedCode } = useQuery<{ code: string }>({
-    queryKey: ["/api/reservations/generate-code"],
-    enabled: !isEditing && !formData.reservationCode,
-  });
 
   const packageGuestCount = isEditing ? Number(formData.numberOfGuests) : guestCountAfterCompanionChange(Number(formData.numberOfGuests)||1, 0, pendingCompanions.length + stayDraft.value.selection.family.length);
 
@@ -862,7 +858,7 @@ export function ReservationFormDialog({
       }
       const res = await apiRequestWithGroupInventoryWarning("POST", "/api/reservations", {
         ...data,
-        reservationCode: data.reservationCode || generatedCode?.code || `RES-${Date.now()}`,
+        reservationCode: undefined, // The server assigns a fresh reference when saving.
         stayDetailsInput: stayDraft.request,
       });
       const created = await res.json();
@@ -1069,11 +1065,7 @@ export function ReservationFormDialog({
           <DialogTitle>{isEditing ? "Editar Reserva" : "Nueva Reserva"}</DialogTitle>
           <DialogDescription>
             {isEditing ? "Modifica los detalles de la reserva." : "Ingresa los datos para crear una nueva reserva."}
-            {!isEditing && generatedCode && (
-              <Badge variant="outline" className="ml-2">
-                Código: {generatedCode.code}
-              </Badge>
-            )}
+            {!isEditing && <span className="block text-xs text-muted-foreground">El código de reserva se asigna al guardar.</span>}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="operational-form">

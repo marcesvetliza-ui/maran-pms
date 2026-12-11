@@ -191,9 +191,8 @@ export function registerPublicBookingRoutes(app: Express) {
         guest = newGuest;
       }
 
-      // Same generator as Reception, without relying on an optional sequence
-      // whose failure would abort the surrounding transaction.
-      const reservationCode = storage.generateReservationCode();
+      // Share the atomic reference counter with Reception and OTA assignments.
+      const reservationCode = await storage.generateReservationCode();
 
       // 5) Create reservation — status "pending" until staff assigns room in admin
       const newReservation = await withInitialNightlyQuote(quote.nightlyPricing, () => storage.createReservation({

@@ -203,7 +203,8 @@ export function registerReservationsRoutes(app: Express) {
 
   app.get("/api/reservations/generate-code", async (req, res) => {
     try {
-      const code = storage.generateReservationCode();
+      const code = await storage.generateReservationCode();
+      res.setHeader("Cache-Control", "private, no-store");
       res.json({ code });
     } catch (error) {
       res.status(500).json({ error: "Error generating reservation code" });
@@ -326,9 +327,12 @@ export function registerReservationsRoutes(app: Express) {
         }
       }
 
+      const requestedCode = typeof req.body.reservationCode === "string" ? req.body.reservationCode.trim() : "";
+      // Refresh generated references from old clients; preserve explicit import references.
+      const useAutomaticCode = !requestedCode || /^RES-\d+(?:-\d+)?$/.test(requestedCode);
       const data = {
         ...req.body,
-        reservationCode: req.body.reservationCode || storage.generateReservationCode(),
+        reservationCode: useAutomaticCode ? await storage.generateReservationCode() : requestedCode,
         createdAt: new Date(),
         lastModifiedBy: (req.user as any)?.id || null,
       };
@@ -806,7 +810,7 @@ export function registerReservationsRoutes(app: Express) {
         hasSpecificRoom: !!finalRoomId,
       });
 
-      const newCode = storage.generateReservationCode();
+      const newCode = await storage.generateReservationCode();
 
       const duplicated = await storage.createReservation({
         reservationCode: newCode,
