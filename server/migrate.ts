@@ -1633,6 +1633,7 @@ export async function runMigrations() {
   // Incremental schema additions — each wrapped in an 8s timeout so a hung
   // DDL lock in Railway/PgBouncer never prevents the app from starting.
   const T = 8_000;
+  await withTimeout("reservation_short_code_seq", T, () => db.execute(sql.raw(createSequenceWithoutRerunNotice("reservation_short_code_seq"))));
   await withTimeout("charges.billing_transfers", T, () => db.execute(sql.raw(addColumnWithoutRerunNotice("charges", "billing_transfers", "jsonb NOT NULL DEFAULT '[]'::jsonb"))));
   // The pre check-in form notifies reception after saving the guest data.
   // Keep fresh databases consistent with the existing notification schema.

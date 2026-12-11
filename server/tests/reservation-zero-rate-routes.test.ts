@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
 }));
 
 const storage = {
-  generateReservationCode: vi.fn(() => "RES-ZERO"),
+  generateReservationCode: vi.fn(async () => "RES-ZERO"),
   checkOverbooking: vi.fn(async () => false),
   evaluateReservationInventory: vi.fn(async () => null),
   createReservation: vi.fn(async (data: any, beforeCommit?: (r: any) => Promise<void>) => { const created = { id: "reservation-zero", ...data }; await beforeCommit?.(created); return created; }),
@@ -244,9 +244,12 @@ describe("reservation zero-rate API guard", () => {
         specialRateReason: "  Cortesía gerencia  ",
         notes: "[Tarifa $0: Anterior] Observación",
         status: "pending",
+        reservationCode: "RES-1796994588655-588",
       });
       expect(post.status).toBe(201);
+      expect(post.body.reservationCode).toBe("RES-ZERO");
       expect(storage.createReservation).toHaveBeenCalledWith(expect.objectContaining({
+        reservationCode: "RES-ZERO",
         specialRateReason: "Cortesía gerencia",
         notes: "[Tarifa $0: Cortesía gerencia] Observación",
       }), expect.any(Function));

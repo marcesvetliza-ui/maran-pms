@@ -203,7 +203,8 @@ export function registerReservationsRoutes(app: Express) {
 
   app.get("/api/reservations/generate-code", async (req, res) => {
     try {
-      const code = storage.generateReservationCode();
+      const code = await storage.generateReservationCode();
+      res.setHeader("Cache-Control", "private, no-store");
       res.json({ code });
     } catch (error) {
       res.status(500).json({ error: "Error generating reservation code" });
@@ -328,7 +329,7 @@ export function registerReservationsRoutes(app: Express) {
 
       const data = {
         ...req.body,
-        reservationCode: req.body.reservationCode || storage.generateReservationCode(),
+        reservationCode: await storage.generateReservationCode(),
         createdAt: new Date(),
         lastModifiedBy: (req.user as any)?.id || null,
       };
@@ -806,7 +807,7 @@ export function registerReservationsRoutes(app: Express) {
         hasSpecificRoom: !!finalRoomId,
       });
 
-      const newCode = storage.generateReservationCode();
+      const newCode = await storage.generateReservationCode();
 
       const duplicated = await storage.createReservation({
         reservationCode: newCode,
