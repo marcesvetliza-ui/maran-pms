@@ -296,6 +296,46 @@ export async function requeuePendingPaymentReceipts() {
       OR (e.posting_status='review' AND e.review_reason=$1)) ORDER BY e.updated_at LIMIT 5`, [legacyPaymentModeReview]);
   for (const row of pending) await queuePaymentNotification(row.config_id,row.provider_payment_id);
 }
+
+/** A lost first webhook cannot enter the payment-ID queue. Discover payment
+ * IDs with one bounded GET, then let the existing queue verify and post them.
+ * No preference or payment is created at the provider by this recovery. */
+export async function discoverUnnotifiedPayment() {
+  if (!["pilot", "test"].includes(getAppEnv())) return false;
+  const claim = randomUUID();
+  const rows = await query(`UPDATE online_payment_links SET reconcile_claim_id=$1,
+    reconcile_leased_until=now()+interval '2 minutes'
+    WHERE id=(SELECT l.id FROM online_payment_links l
+      WHERE l.status IN ('creating','uncertain','ready')
+        AND l.reconcile_next_at<=now() AND l.reconcile_leased_until<now()
+        AND l.expires_at>=now()-interval '7 days'
+        AND NOT EXISTS(SELECT 1 FROM online_payment_receipts e WHERE e.link_id=l.id
+          AND (e.payment_id IS NOT NULL OR e.posting_status='review'))
+      ORDER BY l.reconcile_next_at,l.created_at,l.id LIMIT 1 FOR UPDATE SKIP LOCKED)
+    RETURNING id,config_id`, [claim]);
+  if (!rows.length) return false;
+  const link = rows[0];
+  try {
+    const api = client(await accountConfig(link.config_id));
+    const result = await api.call(`/v1/payments/search?external_reference=${link.id}&limit=20&sort=date_created&criteria=desc`);
+    if (!Array.isArray(result?.results) || !Number.isSafeInteger(result.paging?.total) ||
+      result.paging.total < 0 || result.paging.total > 20 || result.paging.total !== result.results.length ||
+      result.results.some((p: any) => !providerId(p?.id) || p.external_reference !== link.id) ||
+      new Set(result.results.map((p: any) => providerId(p.id))).size !== result.results.length)
+      throw new OnlinePaymentError("La búsqueda del proveedor necesita revisión.");
+    for (const payment of result.results) await queuePaymentNotification(link.config_id, providerId(payment.id)!);
+    await query(`UPDATE online_payment_links SET reconcile_checked_at=now(),reconcile_failures=0,
+      reconcile_next_at=now()+interval '5 minutes',reconcile_leased_until='-infinity',reconcile_claim_id=NULL
+      WHERE id=$1 AND reconcile_claim_id=$2`, [link.id,claim]);
+  } catch {
+    // Failure of one old account must not stop processing other signed jobs.
+    // A stale worker cannot release or reschedule a newer worker's lease.
+    await query(`UPDATE online_payment_links SET reconcile_failures=reconcile_failures+1,
+      reconcile_next_at=now()+LEAST(60,power(2,LEAST(reconcile_failures+1,6))) * interval '1 minute',
+      reconcile_leased_until='-infinity',reconcile_claim_id=NULL WHERE id=$1 AND reconcile_claim_id=$2`, [link.id,claim]);
+  }
+  return true;
+}
 export function startOnlinePaymentWorker() {
   let busy = false;
   const timer = setInterval(async () => {
@@ -304,6 +344,7 @@ export function startOnlinePaymentWorker() {
       // A closed shift or another temporary local failure must not lose an
       // approved payment. Refetch the provider before retrying the posting.
       await requeuePendingPaymentReceipts();
+      await discoverUnnotifiedPayment();
       for (let n=0;n<5;n++) if (!await consumePaymentNotification()) break;
     } catch { /* Readiness or provider failures leave durable jobs for the next pass. */ }
     finally { busy = false; }

@@ -17,6 +17,8 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
  const ids:string[]=[],configs:string[]=[];
  const actor="mp-test-"+randomUUID(),shift="mp-shift-"+randomUUID(),signatureSecret="synthetic-webhook-secret-never-live";
  const preferences=new Map<string,any>(),payments=new Map<string,any>(),orders=new Map<string,any>();
+ let discoveryCalls=0,discoveryUnavailable=false,invalidDiscovery=false;
+ let pauseDiscovery:(()=>Promise<void>)|null=null;
  let createCalls=0,lost=false,testUser=true,loseVerification=false,accountUnavailable=false,accountId=12345;
  const request=(path:string,method="GET",body?:unknown,headers:Record<string,string>={})=>fetch(endpoint+path,{method,headers:{"Content-Type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body)});
  const count=async()=>Number((await pool.query("SELECT count(*) FROM payments WHERE reservation_id=ANY($1::varchar[])",[ids])).rows[0].count);
@@ -48,7 +50,7 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
    const q=new URL("https://local"+path);
    if(q.pathname==="/checkout/preferences/search"){const p=preferences.get(q.searchParams.get("external_reference")!);return {elements:p?[{id:p.id}]:[],total:p?1:0};}
    if(q.pathname.startsWith("/checkout/preferences/"))return [...preferences.values()].find(p=>p.id===q.pathname.split("/").pop());
-   if(q.pathname==="/v1/payments/search"){const results=[...payments.values()].filter(p=>p.external_reference===q.searchParams.get("external_reference"));return {results,paging:{total:results.length}};}
+   if(q.pathname==="/v1/payments/search"){discoveryCalls++;if(pauseDiscovery)await pauseDiscovery();if(discoveryUnavailable)throw new OnlinePaymentError("Synthetic provider unavailable",503);if(invalidDiscovery)return {results:[{id:999,external_reference:"unrelated"}],paging:{total:1}};const results=[...payments.values()].filter(p=>p.external_reference===q.searchParams.get("external_reference"));return {results,paging:{total:results.length}};}
    if(q.pathname.startsWith("/v1/payments/"))return payments.get(q.pathname.split("/").pop()!);
    if(q.pathname.startsWith("/merchant_orders/"))return orders.get(q.pathname.split("/").pop()!);
    throw Error("Unexpected provider path "+path);
@@ -61,7 +63,7 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   registerOnlinePaymentWebhook(app);registerOnlinePayments(app);
   server=await new Promise<any>(resolve=>{const s=app.listen(0,"127.0.0.1",()=>resolve(s));});endpoint="http://127.0.0.1:"+server.address().port;
  });
- afterEach(()=>{role="admin";testUser=true;accountUnavailable=false;accountId=12345;});
+ afterEach(()=>{pauseDiscovery=null;discoveryUnavailable=false;invalidDiscovery=false;role="admin";testUser=true;accountUnavailable=false;accountId=12345;});
  afterAll(async()=>{
   await new Promise<void>(resolve=>server?.close(()=>resolve()));
   const pids=(await pool.query("SELECT id FROM payments WHERE reservation_id=ANY($1::varchar[])",[ids])).rows.map(p=>p.id);
@@ -232,6 +234,83 @@ describe.skipIf(!enabled)("Mercado Pago: durable evidence and the existing reser
   const before=await count();expect((await request(path,"POST",body,headers)).status).toBe(200);expect(await count()).toBe(before);
   expect((await pool.query("SELECT requested,processed FROM online_payment_notifications WHERE config_id=$1 AND provider_payment_id=$2",[configId,pid])).rows[0]).toEqual({requested:"1",processed:"0"});
   await service.consumePaymentNotification();expect(await count()).toBe(before);
+ });
+
+ async function discoveryFixture(){
+  await pool.query("UPDATE online_payment_links SET reconcile_next_at=now()+interval '1 day' WHERE reservation_id=ANY($1::varchar[])",[ids]);
+  return fixture();
+ }
+ it("finds and posts an approval when neither the first nor the subsequent webhook arrives",async()=>{
+  const f=await discoveryFixture(),pid=payment(f.link,"pending"),before=await count(),beforeCreate=createCalls;
+  expect(await service.discoverUnnotifiedPayment()).toBe(true);
+  expect(await count()).toBe(before); // Discovery queues IDs, not money.
+  await service.consumePaymentNotification();expect(await count()).toBe(before);
+  payments.get(pid).status="approved";payments.get(pid).date_approved=new Date().toISOString();
+  await pool.query("UPDATE online_payment_links SET reconcile_next_at=now()-interval '1 second' WHERE id=$1",[f.link.id]);
+  expect(await service.discoverUnnotifiedPayment()).toBe(true);await service.consumePaymentNotification();
+  expect(await count()).toBe(before+1);expect(createCalls).toBe(beforeCreate);
+  const receipt=(await pool.query("SELECT * FROM online_payment_receipts WHERE provider_payment_id=$1",[pid])).rows[0];
+  expect(receipt.posting_status).toBe("posted");
+  expect((await pool.query("SELECT amount FROM cash_movements WHERE payment_id=$1",[receipt.payment_id])).rows).toEqual([{amount:"123.45"}]);
+  expect((await pool.query("SELECT amount FROM folio_movements WHERE source_type='payment' AND source_id=$1",[receipt.payment_id])).rows).toEqual([{amount:"123.45"}]);
+  await service.queuePaymentNotification(configId,pid);await service.consumePaymentNotification();expect(await count()).toBe(before+1);
+  await pool.query("UPDATE online_payment_links SET reconcile_next_at=now()-interval '1 second' WHERE id=$1",[f.link.id]);
+  expect(await service.discoverUnnotifiedPayment()).toBe(false);
+ });
+ it("claims a silent checkout once across workers and backs off an unavailable provider",async()=>{
+  const f=await discoveryFixture(),beforeSearch=discoveryCalls,beforeCreate=createCalls;
+  discoveryUnavailable=true;
+  const result=await Promise.all([service.discoverUnnotifiedPayment(),service.discoverUnnotifiedPayment()]);
+  expect(result.filter(Boolean)).toHaveLength(1);expect(discoveryCalls-beforeSearch).toBe(1);expect(createCalls).toBe(beforeCreate);
+  const failed=(await pool.query("SELECT reconcile_failures,reconcile_next_at>now()+interval '1 minute' AS delayed,reconcile_claim_id FROM online_payment_links WHERE id=$1",[f.link.id])).rows[0];
+  expect(failed).toEqual({reconcile_failures:1,delayed:true,reconcile_claim_id:null});
+  expect(await service.discoverUnnotifiedPayment()).toBe(false);
+  discoveryUnavailable=false;await pool.query("UPDATE online_payment_links SET reconcile_next_at=now()-interval '1 second' WHERE id=$1",[f.link.id]);
+  expect(await service.discoverUnnotifiedPayment()).toBe(true);
+  const recovered=(await pool.query("SELECT reconcile_failures,reconcile_checked_at IS NOT NULL AS checked,reconcile_next_at>now()+interval '4 minutes' AS delayed FROM online_payment_links WHERE id=$1",[f.link.id])).rows[0];
+  expect(recovered).toEqual({reconcile_failures:0,checked:true,delayed:true});
+ });
+ it("rejects an unrelated discovery result without queuing it or blocking other durable jobs",async()=>{
+  const f=await discoveryFixture(),pid=payment(f.link),before=await count();
+  invalidDiscovery=true;await service.discoverUnnotifiedPayment();invalidDiscovery=false;
+  expect((await pool.query("SELECT * FROM online_payment_notifications WHERE provider_payment_id='999'")).rows).toHaveLength(0);expect(await count()).toBe(before);
+  await service.queuePaymentNotification(configId,pid);await service.consumePaymentNotification();expect(await count()).toBe(before+1);
+ });
+ it("discovers a payment approved before expiry during the seven-day grace window",async()=>{
+  const f=await discoveryFixture();
+  const expiration=new Date(Date.now()-3600000),created=new Date(Date.now()-7200000);
+  await pool.query("UPDATE online_payment_links SET expires_at=$2,created_at=$3 WHERE id=$1",[f.link.id,expiration,created]);
+  const pid=payment(f.link,"approved",{date_approved:new Date(expiration.getTime()-60000).toISOString()}),before=await count();
+  await service.discoverUnnotifiedPayment();await service.consumePaymentNotification();expect(await count()).toBe(before+1);
+  expect((await pool.query("SELECT payment_id FROM online_payment_receipts WHERE provider_payment_id=$1",[pid])).rows[0].payment_id).toBeTruthy();
+ });
+ it("keeps historical, reviewed and definitely failed links outside automatic discovery",async()=>{
+  const f=await discoveryFixture(),before=discoveryCalls;
+  await pool.query("UPDATE online_payment_links SET expires_at=now()-interval '8 days' WHERE id=$1",[f.link.id]);
+  expect(await service.discoverUnnotifiedPayment()).toBe(false);
+  await pool.query("UPDATE online_payment_links SET expires_at=now()+interval '1 day',status='failed' WHERE id=$1",[f.link.id]);
+  expect(await service.discoverUnnotifiedPayment()).toBe(false);
+  await pool.query("UPDATE online_payment_links SET status='ready' WHERE id=$1",[f.link.id]);
+  const pid=payment(f.link,"approved",{transaction_amount:999});await service.processProviderPayment(configId,pid);
+  expect(await service.discoverUnnotifiedPayment()).toBe(false);expect(discoveryCalls).toBe(before);
+ });
+ it("does not let a late discovery response release a newer worker claim",async()=>{
+  const f=await discoveryFixture();let release!:()=>void,entered!:()=>void;
+  const paused=new Promise<void>(resolve=>release=resolve),started=new Promise<void>(resolve=>entered=resolve);
+  pauseDiscovery=async()=>{entered();await paused;};
+  const old=service.discoverUnnotifiedPayment();await started;
+  const nextClaim=randomUUID();
+  await pool.query("UPDATE online_payment_links SET reconcile_claim_id=$2,reconcile_leased_until=now()+interval '2 minutes' WHERE id=$1",[f.link.id,nextClaim]);
+  release();await old;pauseDiscovery=null;
+  const row=(await pool.query("SELECT reconcile_claim_id,reconcile_leased_until>now() AS leased FROM online_payment_links WHERE id=$1",[f.link.id])).rows[0];
+  expect(row).toEqual({reconcile_claim_id:nextClaim,leased:true});
+  await pool.query("UPDATE online_payment_links SET reconcile_leased_until='-infinity',reconcile_claim_id=NULL WHERE id=$1",[f.link.id]);
+ });
+ it("does not search for payment links on the real-data production environment",async()=>{
+  await discoveryFixture();const before=discoveryCalls;
+  initAppEnv({APP_ENV:"production",NODE_ENV:"production"});
+  try{expect(await service.discoverUnnotifiedPayment()).toBe(false);expect(discoveryCalls).toBe(before);}
+  finally{initAppEnv({APP_ENV:"test",NODE_ENV:"test"});}
  });
  it("does not expose credentials, requires permissions, and disables the entire entry point on Maran production",async()=>{
   const settings=await(await request('/api/online-payments/settings')).json();expect(JSON.stringify(settings)).not.toContain('APP_USR-synthetic');

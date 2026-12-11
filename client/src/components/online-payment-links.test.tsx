@@ -77,3 +77,17 @@ it("inspects the saved account without resending secrets or creating a payment l
  expect(screen.getByLabelText("Access Token de prueba")).toHaveValue("");
  expect(sessionStorage.length).toBe(0);
 });
+
+it("releases a lost creation attempt when an already posted payment has no reusable checkout URL",async()=>{
+ const pending={id:"12345678-1234-4234-8234-123456789012",reservationId:"res-1",amount:"100.00",expiresAt:new Date(Date.now()+3600000).toISOString()};
+ sessionStorage.setItem("mp-test-link:online-user:res-1",JSON.stringify(pending));
+ const record={...link(pending),status:"posted",checkoutUrl:null,receipts:[{id:"123",status:"approved",posting:"posted",paymentId:"local-payment",message:null}]};
+ const fetch=vi.fn(async()=>Response.json([record]));vi.stubGlobal("fetch",fetch);const onRecorded=vi.fn();
+ mount(<OnlinePaymentLinks reservationId="res-1" suggestedAmount={100} onRecorded={onRecorded}/>);
+ await userEvent.click(screen.getByRole("button",{name:/Enlace de pago/}));
+ expect(await screen.findByText("Anticipo registrado")).toBeVisible();
+ await waitFor(()=>expect(sessionStorage.length).toBe(0));expect(screen.getByLabelText("Importe de la seña (ARS)")).toBeEnabled();
+ expect(screen.queryByRole("button",{name:"Consultar mismo intento"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Copiar mensaje"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.every((call:any[])=>!call[1]?.method||call[1].method==='GET')).toBe(true);expect(onRecorded).toHaveBeenCalledTimes(1);
+});

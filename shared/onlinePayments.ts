@@ -12,6 +12,12 @@ export type OnlineLink = {
   status: string; checkoutUrl: string | null; message: string | null;
   createdAt: string; receipts: Array<{ id: string; status: string; posting: string; paymentId: string | null; message: string | null }>;
 };
+// A payment already found by the server also resolves a lost creation response,
+// even when its historical checkout URL is unavailable. It must not pin the
+// reservation form to "Consultar mismo intento" forever.
+export function onlineLinkAttemptResolved(link: OnlineLink): boolean {
+  return !!link.checkoutUrl || link.status === "failed" || link.receipts.length > 0;
+}
 export const onlineStatusLabels: Record<string, string> = {
   creating: "Preparando enlace", uncertain: "Consultar resultado", ready: "Enlace listo · Sin pago informado",
   failed: "No se pudo crear", expired: "Vencido", pending: "Pago pendiente", in_process: "Pago en proceso",
