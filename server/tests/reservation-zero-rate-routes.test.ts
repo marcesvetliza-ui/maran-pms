@@ -234,6 +234,15 @@ describe("reservation zero-rate API guard", () => {
     });
   });
 
+  it("preserves an explicit custom import reference", async () => {
+    await withServer(async (baseUrl) => {
+      const post = await request(baseUrl, "POST", { ...baseReservation, id: undefined, status: "pending", reservationCode: "IMPORT-2026-ABC" });
+      expect(post.status).toBe(201);
+      expect(post.body.reservationCode).toBe("IMPORT-2026-ABC");
+      expect(storage.generateReservationCode).not.toHaveBeenCalled();
+    });
+  });
+
   it("persists a trimmed reason and one visible tag for POST and PATCH", async () => {
     await withServer(async (baseUrl) => {
       const post = await request(baseUrl, "POST", {

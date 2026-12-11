@@ -327,9 +327,12 @@ export function registerReservationsRoutes(app: Express) {
         }
       }
 
+      const requestedCode = typeof req.body.reservationCode === "string" ? req.body.reservationCode.trim() : "";
+      // Refresh generated references from old clients; preserve explicit import references.
+      const useAutomaticCode = !requestedCode || /^RES-\d+(?:-\d+)?$/.test(requestedCode);
       const data = {
         ...req.body,
-        reservationCode: await storage.generateReservationCode(),
+        reservationCode: useAutomaticCode ? await storage.generateReservationCode() : requestedCode,
         createdAt: new Date(),
         lastModifiedBy: (req.user as any)?.id || null,
       };
