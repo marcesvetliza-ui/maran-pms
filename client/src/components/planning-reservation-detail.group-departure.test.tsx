@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 
 vi.mock("@/App", () => ({
-  useAuth: () => ({ user: { id: "reception-test", role: "reception" } }),
+  useAuth: () => ({
+    user: { id: "reception-test", role: "reception" },
+    hasPermission: () => true,
+  }),
 }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/lib/utils", async (original) => ({
@@ -54,6 +57,7 @@ describe("Planning checkout through the real shared reservation detail", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === "/api/online-payments/status") return Response.json({ configured: false, mode: "production" });
       if (url === `/api/reservations/${reservation.id}`) return Response.json(reservation);
       if (url.endsWith("/group-account")) return Response.json({
         groupId: reservation.groupId, reservationId: reservation.id, charges: 300000, paid: 0,
