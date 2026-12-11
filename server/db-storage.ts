@@ -5516,7 +5516,7 @@ export class DatabaseStorage implements IStorage {
 
   async getRecipeByMenuItem(menuItemId: string): Promise<RecipeWithIngredients | undefined> {
     const [recipe] = await db.select().from(recipes).where(
-      and(eq(recipes.menuItemId, menuItemId), eq(recipes.isBase as any, false))
+      and(eq(recipes.menuItemId, menuItemId), or(eq(recipes.isBase as any, false), isNull(recipes.isBase)), eq(recipes.isActive, "true"))
     );
     if (!recipe) return undefined;
     const ingredients = await db.select().from(recipeIngredients).where(eq(recipeIngredients.recipeId, recipe.id));

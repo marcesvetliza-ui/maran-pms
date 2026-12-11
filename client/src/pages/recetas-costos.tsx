@@ -1,3 +1,6 @@
+import {RestaurantDirectStock} from "@/components/restaurant-direct-stock";
+import {isDirectStockRecipe} from "@shared/directStockRecipe";
+import { recipeCostStatus } from "@shared/recipeCostStatus";
 import {InventoryRecipeCostWarning} from "@/components/inventory-recipe-cost-warning";
 import { InlineSearch } from "@/components/inline-search";
 import {RecipeIngredientPicker} from "@/components/recipe-ingredient-picker";
@@ -298,7 +301,7 @@ export default function RecetasCostosPage() {
       isEditable: (item as any).isEditable || "false",
       defaultCourse: (item as any).defaultCourse ?? undefined,
     });
-    const existing = recipes.find(r => r.menuItemId === item.id);
+    const existing = recipes.find(r => r.menuItemId === item.id && r.isActive !== "false");
     if (!existing) {
       await createRecipeMutation.mutateAsync(item.id);
     }
@@ -413,7 +416,7 @@ export default function RecetasCostosPage() {
   };
 
   const currentRecipe = selectedRecipeItem
-    ? recipes.find(r => r.menuItemId === selectedRecipeItem.id)
+    ? recipes.find(r => r.menuItemId === selectedRecipeItem.id && r.isActive !== "false")
     : null;
 
   // Elaboraciones base = recipes where isBase=true
@@ -492,10 +495,11 @@ export default function RecetasCostosPage() {
     setIsBaseRecipeDialogOpen(true);
   };
 
-  const currentCostReady = !!currentRecipe?.ingredients.length && currentRecipe.ingredients.every(i=>Number(i.unitCost)>0 && (i.inventoryItemId || i.subRecipeId));
-  const recipeCost = currentRecipe?.ingredients.reduce((sum, ing) => {
-    return sum + ingCostWithMerma(ing);
-  }, 0) || 0;
+  const reviewCostIds = new Set(inventoryItems.filter(item=>item.unitCorrectionPending).map(item=>String(item.id)));
+  const costRecipeIndex = new Map(recipes.filter(r=>r.isActive!=="false").map(r=>[r.id,r]));
+  const currentCost = recipeCostStatus(currentRecipe, reviewCostIds, costRecipeIndex);
+  const currentCostReady = currentCost.ready;
+  const recipeCost = currentCost.knownSubtotal;
 
   const filteredItems = menuItems.filter((item) => {
     const matchSearch = !recipeSearch || item.name.toLowerCase().includes(recipeSearch.toLowerCase());
@@ -634,13 +638,10 @@ export default function RecetasCostosPage() {
               </TableHeader>
               <TableBody>
                 {filteredItems.map((item) => {
-                  const recipe = recipes.find(r => r.menuItemId === item.id);
-                  const costReady = !!recipe?.ingredients.length && recipe.ingredients.every(i=>Number(i.unitCost)>0 && (i.inventoryItemId || i.subRecipeId));
-                  const cost = recipe?.ingredients.reduce((sum, ing) => {
-                    const merma = parseFloat(ing.merma || "0");
-                    const grossQty = merma > 0 ? parseFloat(ing.quantity) / (1 - merma / 100) : parseFloat(ing.quantity);
-                    return sum + grossQty * parseFloat(ing.unitCost || "0");
-                  }, 0) || 0;
+                  const recipe = recipes.find(r => r.menuItemId === item.id && r.isActive !== "false");
+                  const costStatus = recipeCostStatus(recipe, reviewCostIds, costRecipeIndex);
+                  const costReady = costStatus.ready;
+                  const cost = costStatus.knownSubtotal;
                   const price = parseFloat(item.price);
                   const margin = price - cost;
                   const marginPct = price > 0 ? (margin / price) * 100 : 0;
@@ -668,7 +669,7 @@ export default function RecetasCostosPage() {
                         ${price.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="text-right">
-                        {costReady ? `$${cost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Costo pendiente"}
+                        {costReady ? `$${cost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : <div><span>Costo pendiente</span>{costStatus.knownSubtotal>0 && <p className="text-xs text-muted-foreground">Subtotal conocido: ${costStatus.knownSubtotal.toLocaleString("es-AR", {minimumFractionDigits:2})}</p>}<p className="mt-1 max-w-64 text-xs text-amber-700 dark:text-amber-400" title={costStatus.issues.join("; ")}>{costStatus.issues.slice(0,2).join("; ")}{costStatus.issues.length>2?` y ${costStatus.issues.length-2} más`:''}</p></div>}
                       </TableCell>
                       <TableCell className="text-right">
                         {costReady ? (
@@ -686,6 +687,7 @@ export default function RecetasCostosPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-1">
+                          {(!recipe?.ingredients.length || isDirectStockRecipe(recipe)) && !isInactive && <RestaurantDirectStock item={item} inventoryItems={inventoryItems} linkedItemId={isDirectStockRecipe(recipe)?recipe?.ingredients[0]?.inventoryItemId:null}/>}
                           <Button
                             variant="outline"
                             size="sm"
@@ -1470,7 +1472,7 @@ export default function RecetasCostosPage() {
                     );
                   })}
                   <TableRow className="font-bold">
-                    <TableCell colSpan={6} className="text-right">Costo Total:</TableCell>
+                    <TableCell colSpan={6} className="text-right">{currentCostReady ? "Costo Total:" : "Subtotal conocido:"}</TableCell>
                     <TableCell className="text-right">
                       ${recipeCost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
                     </TableCell>
@@ -1481,7 +1483,8 @@ export default function RecetasCostosPage() {
               </Table>
             )}
 
-            {selectedRecipeItem && currentRecipe && !currentCostReady && <p className="rounded-md border p-3 text-sm text-muted-foreground">Costo pendiente: completá los ingredientes y sus costos para calcular el margen.</p>}
+            {selectedRecipeItem && currentRecipe && !currentCostReady && <div role="status" className="rounded-md border border-amber-300 p-3 text-sm"><p className="font-medium">Costo pendiente</p><ul className="mt-1 list-disc pl-5">{currentCost.issues.map(issue=><li key={issue}>{issue}</li>)}</ul><p className="mt-2 text-muted-foreground">El subtotal suma los costos conocidos. El margen estará disponible al completar el costo.</p></div>}
+            {selectedRecipeItem && currentCost.unlinked.length>0 && <p className="rounded-md border p-3 text-sm text-muted-foreground">Para descontar stock, falta vincular con Inventario: {currentCost.unlinked.join(', ')}.</p>}
             {selectedRecipeItem && currentRecipe && currentCostReady && (
               <div className="flex flex-wrap items-center gap-4 p-3 bg-muted rounded-md text-sm">
                 <div>Costo: <strong>${recipeCost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</strong></div>

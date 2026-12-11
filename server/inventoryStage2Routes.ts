@@ -1,3 +1,4 @@
+import {refreshPendingRestaurantStock} from "./refreshPendingRestaurantStock";
 import {validateInventoryConversions} from "./inventoryConversionValidation";
 import {inventoryWritePermission} from "./inventoryAccess";
 import {reverseInventorySource} from "./inventorySourceReversal";
@@ -33,12 +34,18 @@ export function registerInventoryStage2Routes(app:Express){
    await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','unit_conversion',${req.params.id},'Equivalencias de unidades actualizadas',${JSON.stringify({before:before.rows,after:lines})},now())`);
   });res.json({ok:true});
  }catch(e:any){res.status(e.statusCode||500).json({error:e.message});}});
- app.get('/api/inventory/pending-consumptions',requireAuth,async(req,res)=>{try{const area=req.query.area;if(area && !['restaurant','spa'].includes(String(area)))return res.status(400).json({error:'Área inválida'});const filter=area==='restaurant'?sql`source_type='restaurant_order'`:area==='spa'?sql`source_type IN ('spa_account','spa_account_item')`:sql`true`;const r=await db.execute(sql`SELECT * FROM inventory_consumption_jobs WHERE status='pending' AND ${filter} ORDER BY created_at,id LIMIT 500`);res.json(r.rows);}catch{res.status(500).json({error:'No se pudieron consultar los consumos pendientes'});}});
+ app.get('/api/inventory/pending-consumptions',requireAuth,async(req,res)=>{try{const area=req.query.area;if(area && !['restaurant','spa'].includes(String(area)))return res.status(400).json({error:'Área inválida'});const filter=area==='restaurant'?sql`source_type='restaurant_order'`:area==='spa'?sql`source_type IN ('spa_account','spa_account_item')`:sql`true`;const r=await db.execute(sql`SELECT * FROM inventory_consumption_jobs WHERE status='pending' AND ${filter} ORDER BY created_at,id LIMIT 500`);const orderIds=r.rows.filter((j:any)=>j.source_type==='restaurant_order').map((j:any)=>String(j.source_id));
+ const current=orderIds.length?(await db.execute(sql`SELECT DISTINCT oi.order_id,mi.id AS "menuItemId",mi.name,
+ EXISTS(SELECT 1 FROM recipes r JOIN recipe_ingredients ri ON ri.recipe_id=r.id WHERE r.menu_item_id=mi.id AND COALESCE(r.is_base,false)=false AND r.is_active='true') AS "hasRecipe"
+ FROM order_items oi JOIN menu_items mi ON mi.id=oi.menu_item_id WHERE oi.order_id IN (${sql.join(orderIds.map(id=>sql`${id}`),sql`,`)}) AND oi.status<>'cancelled' ORDER BY oi.order_id,mi.name`)).rows:[];
+ res.json(r.rows.map((job:any)=>({...job,currentMenuItems:job.source_type==='restaurant_order'?current.filter((i:any)=>i.order_id===job.source_id).map(({order_id,...i}:any)=>i):undefined})));}catch{res.status(500).json({error:'No se pudieron consultar los consumos pendientes'});}});
  app.post('/api/inventory/pending-consumptions/:id/retry',requireAuth,inventoryWritePermission,async(req,res)=>{try{
   const result=await withDatabaseTransaction(async()=>{const r=await db.execute(sql`SELECT * FROM inventory_consumption_jobs WHERE id=${req.params.id} FOR UPDATE`);if(!r.rows.length)throw Object.assign(new Error('Consumo no encontrado'),{statusCode:404});const job:any=r.rows[0];
     if(job.status==='pending' && req.body.refreshRecipe===true){
       if(job.source_type!=='restaurant_order')throw Object.assign(new Error('Esta actualización solo corresponde a recetas de Restaurant'),{statusCode:400});
-      const lines=await storage.planStockFromOrder(await storage.getOrderItems(job.source_id));
+      const orderItems=await storage.getOrderItems(job.source_id);
+      const menus=await Promise.all([...new Set(orderItems.map(i=>i.menuItemId))].map(id=>storage.getMenuItem(id)));
+      const lines=await refreshPendingRestaurantStock(job.lines,orderItems,menus.filter((m):m is NonNullable<typeof m>=>!!m),items=>storage.planStockFromOrder(items));
       if(!lines.length)throw Object.assign(new Error('El pedido no conserva sus renglones; revisalo antes de consumir'),{statusCode:409});
       await db.execute(sql`UPDATE inventory_consumption_jobs SET lines=${JSON.stringify(lines)} WHERE id=${job.id}`);
       await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','pending_consumption',${job.id},'Consumo pendiente recalculado con la receta actual',${JSON.stringify({before:job.lines,after:lines})},now())`);
