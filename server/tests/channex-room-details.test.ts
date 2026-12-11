@@ -36,3 +36,12 @@ it('never changes bed notes behind an existing housekeeping preparation',()=>{
  const result=withChannelBedNotes(details,{bedTypeNotes:null,housekeepingBedPreparation:{bedConfig:'MAT'}});
  expect(result).not.toHaveProperty('bedTypeNotes');expect(result.otaRoomDetails.bedRequest?.scope).toBe('booking');
 });
+it('recognizes explicitly labelled Spanish camaje without importing surrounding private notes',()=>{
+ const raw=payload();raw.attributes.rooms[0].meta.room_remarks=['Factura para cliente privado\nCamaje: 2 camas individuales\nTeléfono personal'];raw.attributes.rooms[1].meta.room_remarks=[];
+ expect(channelRoomDetails(raw,'one').bedRequest).toEqual({text:'Camaje: 2 camas individuales',scope:'room'});
+ expect(channelRoomDetails(raw,'two').bedRequest).toBeNull();
+});
+it('reads a string remark and explicit bed preference fields while excluding payment or multiline values',()=>{
+ const raw:any=payload();raw.attributes.rooms[0].meta={room_remarks:'Tipo de cama: Matrimonial',bed_preference:'Twin'};raw.attributes.rooms[1].meta={bed_type:'card 4111111111111111',bed_preference:'Twin\nPrivate invoice'};
+ expect(channelRoomDetails(raw,'one').bedRequest?.text).toBe('Tipo de cama: Matrimonial\nBED PREFERENCE: Twin');expect(channelRoomDetails(raw,'two').bedRequest).toBeNull();
+});

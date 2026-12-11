@@ -122,3 +122,8 @@ describe("pre-assignment OTA request projection", () => {
     }
   });
 });
+it('conserva la descripción original y el plan de comida explícito, sin deducirlo del nombre de la tarifa',()=>{
+ const raw=payload([{...room('room-a'),room_type_name:'Executive double',rate_plan_name:'Flexible',meta:{meal_plan:'breakfast'}}]);
+ expect(channelBookingRequest(raw,new Map([['double','Ejecutiva doble PMS']])).rooms[0]).toMatchObject({category:'Ejecutiva doble PMS',channelCategory:'Executive double',ratePlan:'Flexible',mealPlan:'breakfast'});
+ expect(channelBookingRequest(payload([{...room('room-b'),rate_plan_name:'Desayuno incluido',meta:{}}])).rooms[0].mealPlan).toBeNull();
+});

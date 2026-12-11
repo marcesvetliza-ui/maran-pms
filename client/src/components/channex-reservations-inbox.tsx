@@ -1,3 +1,4 @@
+import {OtaChannelInfoSummary} from './ota-channel-info';
 import { OtaRequestedRooms } from './ota-requested-rooms';
 import { OtaAgencyOriginSummary } from './ota-agency-origin';
 import { displayOtaOccupancy } from '@shared/otaBookingRequest';
@@ -26,7 +27,7 @@ type Revision = {
  amount: string | null; currency: string | null;
 };
 type Booking = Revision & { revision_count: number; inbox_view: View; reservations: {
- id: string; code: string; guestName: string; otaRoomDetails?: import("@shared/otaRoomDetails").OtaRoomDetails | null; roomNumber: string; category: string;
+ id: string; remoteRoomId?:string; code: string; guestName: string; otaRoomDetails?: import("@shared/otaRoomDetails").OtaRoomDetails | null; roomNumber: string; category: string;
  checkInDate: string; checkOutDate: string; status: string;
 }[] };
 type Inbox = { channels?:string[]; counts: Record<View, number>; bookings: Booking[]; page: number; pageSize: number };
@@ -59,9 +60,15 @@ const emptyFilters:Filters={search:'',channel:'',dateType:'received',from:'',to:
 const guest=(r:Booking)=>r.guest_name || r.reservations[0]?.guestName || 'Huésped no informado';
 const canAssign=(r:Booking)=>!r.reservations.length&&r.booking_status!=='cancelled'&&['pending','review'].includes(r.status)&&!['INVALID_REVISION','WRONG_PROPERTY','REVISION_ID_COLLISION','MASKED_GUEST_DATA'].includes(r.review_code||'');
 const pmsLink=(id:string)=>`/reservations?view=${encodeURIComponent(id)}&returnTo=%2Fota-channels`;
-type Detail={agencyOrigin?:import('@shared/otaAgencyOrigin').OtaAgencyOrigin|null;request?:OtaBookingRequest|null;notes:string|null;notesStatus:string;settlements:{reservation_id:string;source_currency:string;source_total:string;exchange_rate:string;settlement_currency:string;settlement_total:string;created_at:string}[]};
+type Detail={channelInfo?:import('@shared/otaChannelInfo').OtaChannelInfo|null;agencyOrigin?:import('@shared/otaAgencyOrigin').OtaAgencyOrigin|null;request?:OtaBookingRequest|null;notes:string|null;notesStatus:string;settlements:{reservation_id:string;source_currency:string;source_total:string;exchange_rate:string;settlement_currency:string;settlement_total:string;created_at:string}[]};
 const stayLabels:Record<string,string>={confirmed:'Reservada',checked_in:'Alojada',checked_out:'Finalizada',cancelled:'Cancelada',no_show:'No se presentó',web_checkin:'Pre check-in'};
 function stayLabel(status:string){return stayLabels[status]||'Estado no informado';}
+function receivedRoomDetails(local:Booking['reservations'][number],request:OtaBookingRequest|null|undefined){
+ const fresh=local.remoteRoomId?request?.rooms.find(room=>room.key===local.remoteRoomId)?.details:null;
+ // Refresh the channel's bed request for already assigned bookings, preserving
+ // reception's stored guest/status information and every local preparation.
+ return fresh?{...(local.otaRoomDetails||fresh),bedRequest:fresh.bedRequest}:local.otaRoomDetails;
+}
 function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOpen,onAssigned}:{connectionId:string;booking:Booking;canRetry:boolean;pending:boolean;onRetry:(id:string)=>void;assignOpen:boolean;onAssigned:()=>void}){
  const [assigning,setAssigning]=useState(assignOpen);
  const [technicalOpen,setTechnicalOpen]=useState(false);
@@ -86,6 +93,8 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
      </dl>
    </section>
 
+   <OtaChannelInfoSummary information={q.data?.channelInfo} channel={r.channel}/>
+
    {requiresReview&&<section role="status" aria-label="Atención requerida" className="rounded-lg border border-amber-400 bg-amber-50/50 dark:bg-amber-950/20 p-4 space-y-2">
      <h3 className="font-semibold">Esta reserva requiere atención</h3>
      <p>{reasons[r.review_code||'']||'Revisá la reserva y su configuración antes de continuar.'}</p>
@@ -93,7 +102,7 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
    </section>}
 
    {!r.reservations.length&&<OtaAgencyOriginSummary origin={q.data?.agencyOrigin}/>}
-   {!r.reservations.length&&q.data?.request&&<OtaRequestedRooms request={q.data.request}/>}
+   {q.data?.request&&<OtaRequestedRooms request={q.data.request} pricing={q.data.channelInfo?.pricing}/>}
    {q.data&&<section className="space-y-3 md:col-span-2" aria-labelledby="ota-notes-heading"><h3 id="ota-notes-heading" className="font-semibold">Observaciones del canal</h3><p className="text-xs text-muted-foreground">Observaciones recibidas junto con la reserva. El chat de Booking u otros canales no forma parte de estas observaciones.</p>{q.data.notesStatus==='available'?<p className="whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-4 leading-relaxed">{q.data.notes}</p>:<p className="text-muted-foreground">{q.data.notesStatus==='payment_omitted'?'Se omitió una observación que contenía información de pago.':q.data.notesStatus==='unavailable'?'Las observaciones guardadas no están disponibles en este momento.':'El canal no incluyó observaciones consultables en los datos guardados de esta reserva.'}</p>}</section>}
 
    <div className="grid gap-6 md:grid-cols-2">
@@ -102,7 +111,7 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
      {r.reservations.length?<div className="grid gap-3">{r.reservations.map(local=><div key={local.id} className="rounded-lg border p-4 space-y-3 min-w-0">
        <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs text-muted-foreground">Habitación</p><p className="text-xl font-semibold text-primary">{local.roomNumber||'Sin asignar'}</p><p className="font-medium">{local.category||'Categoría no informada'}</p></div><Badge variant="outline">{stayLabel(local.status)}</Badge></div>
        <p className="text-sm">Huésped: {local.guestName||"No informado"}</p>
-       <OtaRoomDetailsSummary details={local.otaRoomDetails}/>
+       <OtaRoomDetailsSummary details={receivedRoomDetails(local,q.data?.request)}/>
        <p className="text-xs text-muted-foreground">{formatDisplayDate(local.checkInDate)} → {formatDisplayDate(local.checkOutDate)}</p>
        <a className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4" href={pmsLink(local.id)}>Ver reserva en PMS<ArrowUpRight className="h-4 w-4"/></a>
      </div>)}</div>:<div className="rounded-lg border border-dashed p-4 space-y-3"><p className="text-muted-foreground">Todavía no hay una reserva vinculada en el PMS.</p>{canAssign(r)&&<p>La habitación la asigna recepción.</p>}

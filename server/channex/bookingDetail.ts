@@ -1,7 +1,8 @@
+import { channelInfo } from "./channelInfo";
 import type { Pool } from "pg";
 import { readBookingNotes } from "./bookingPrivate";
 import { channelBookingRequest } from "./bookingRequest";
-import { resolveOtaAgencyOrigin } from './agencyOrigin';
+import { resolveOtaAgencyOrigin } from "./agencyOrigin";
 /** A separately authorized single-booking view. Audit before releasing notes;
  * never copy notes, contact fields, payloads or ciphertext into access logs. */
 export async function inboundBookingDetail(
@@ -52,6 +53,43 @@ export async function inboundBookingDetail(
         notesStatus = "unavailable";
       }
     }
+    const context =
+      anchor.payload?.attributes?.status !== "cancelled" ||
+      ["WRONG_PROPERTY", "INVALID_REVISION"].includes(anchor.review_code)
+        ? null
+        : (
+            await c.query(
+              `SELECT payload FROM channex_inbound_revisions
+        WHERE connection_id=$1 AND booking_id=$2 AND payload#>>'{attributes,status}' IN('new','modified') AND status<>'stale'
+        AND payload#>>'{attributes,property_id}'=$4 AND (review_code IS NULL OR review_code NOT IN('WRONG_PROPERTY','INVALID_REVISION'))
+        AND COALESCE(inserted_at,created_at)<=$3::timestamptz
+        ORDER BY COALESCE(inserted_at,created_at) DESC,created_at DESC,revision_id DESC LIMIT 1`,
+              [
+                connectionId,
+                anchor.booking_id,
+                anchor.notes_cutoff,
+                anchor.payload?.attributes?.property_id,
+              ],
+            )
+          ).rows[0]?.payload;
+    const source =
+      anchor.payload?.attributes?.status === "cancelled" && context
+        ? context
+        : anchor.payload;
+    const currentInfo = channelInfo(anchor.payload),
+      priorInfo = channelInfo(context);
+    const information = ["WRONG_PROPERTY", "INVALID_REVISION"].includes(
+      anchor.review_code,
+    )
+      ? null
+      : {
+          ...channelInfo(source),
+          reference: currentInfo.reference ?? priorInfo.reference,
+          pnr: currentInfo.pnr ?? priorInfo.pnr,
+          paymentCollect:
+            currentInfo.paymentCollect ?? priorInfo.paymentCollect,
+          paymentType: currentInfo.paymentType ?? priorInfo.paymentType,
+        };
     const mappings = (
       await c.query(
         "SELECT channex_room_type_id,channex_room_type_title FROM channex_room_type_mappings WHERE connection_id=$1",
@@ -63,7 +101,7 @@ export async function inboundBookingDetail(
     )
       ? null
       : channelBookingRequest(
-          anchor.payload,
+          source,
           new Map(
             mappings.map((m) => [
               m.channex_room_type_id,
@@ -72,11 +110,21 @@ export async function inboundBookingDetail(
           ),
           notes,
         );
-    const savedOrigin = (await c.query(`SELECT r.ota_room_details->'agencyOrigin' AS origin
+    const savedOrigin = (
+      await c.query(
+        `SELECT r.ota_room_details->'agencyOrigin' AS origin
       FROM channex_inbound_rooms link JOIN reservations r ON r.id=link.reservation_id
       WHERE link.connection_id=$1 AND link.booking_id=$2 AND r.ota_room_details->'agencyOrigin' IS NOT NULL
-      ORDER BY link.remote_room_id LIMIT 1`, [connectionId, anchor.booking_id])).rows[0]?.origin;
-    const agencyOrigin = savedOrigin ?? await resolveOtaAgencyOrigin(connectionId, anchor.payload?.attributes?.ota_name);
+      ORDER BY link.remote_room_id LIMIT 1`,
+        [connectionId, anchor.booking_id],
+      )
+    ).rows[0]?.origin;
+    const agencyOrigin =
+      savedOrigin ??
+      (await resolveOtaAgencyOrigin(
+        connectionId,
+        anchor.payload?.attributes?.ota_name,
+      ));
     const settlements = (
       await c.query(
         `SELECT DISTINCT ON(s.reservation_id) s.reservation_id,s.source_currency,s.source_total,s.exchange_rate,s.settlement_currency,s.settlement_total,s.created_at,s.revision_id
@@ -101,7 +149,14 @@ export async function inboundBookingDetail(
       ],
     );
     await c.query("COMMIT");
-    return { notes, notesStatus, settlements, request, agencyOrigin };
+    return {
+      notes,
+      notesStatus,
+      settlements,
+      request,
+      agencyOrigin,
+      channelInfo: information,
+    };
   } catch (e) {
     await c.query("ROLLBACK");
     throw e;
