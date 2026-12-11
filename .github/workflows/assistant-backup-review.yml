@@ -54,5 +54,15 @@ jobs:
           node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-disabled.json","utf8"));if(v.status!=="disabled")process.exit(1)'
       - name: Verificar claves incompletas sin red ni valores en los registros
         run: |
-          docker run --rm --network none --read-only assistant-backup:review timeout -k 5s 15s node backup.mjs check-secrets > /tmp/assistant-backup-check.json && exit 1 || test "$?" -eq 1
+          if docker run --rm --network none --read-only assistant-backup:review timeout -k 5s 15s node backup.mjs check-secrets > /tmp/assistant-backup-check.json; then
+            exit 1
+          else
+            xenia_check_status=$?
+            test "$xenia_check_status" -eq 1
+          fi
           node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-check.json","utf8"));if(v.status!=="secrets_need_attention"||v.verification!=="format_only")process.exit(1)'
+      - name: Comprobar formato válido con claves ficticias y sin red
+        run: |
+          node -e 'const fs=require("node:fs"),c=require("node:crypto"),p="XENIA_ASSISTANT_BACKUP_";fs.writeFileSync("/tmp/assistant-check-fixture.env",Object.entries({[p+"ENABLED"]:"false",[p+"ACCESS_KEY_ID"]:c.randomBytes(16).toString("hex"),[p+"SECRET_ACCESS_KEY"]:c.randomBytes(32).toString("hex"),[p+"ENCRYPTION_KEY"]:c.randomBytes(32).toString("base64")}).map(([k,v])=>k+"="+v).join("\n"),{mode:0o600})'
+          docker run --rm --network none --read-only --env-file /tmp/assistant-check-fixture.env -e ASSISTANT_DATABASE_URL=invalid -e XENIA_ASSISTANT_BACKUP_ENDPOINT=invalid assistant-backup:review timeout -k 5s 15s node backup.mjs check-secrets > /tmp/assistant-check-fixture.json
+          node -e 'const fs=require("node:fs"),raw=fs.readFileSync("/tmp/assistant-check-fixture.json","utf8"),v=JSON.parse(raw),values=fs.readFileSync("/tmp/assistant-check-fixture.env","utf8").split("\n").map(line=>line.slice(line.indexOf("=")+1)).filter(value=>value!=="false");if(v.status!=="secrets_format_valid"||v.verification!=="format_only"||values.some(value=>raw.includes(value)))process.exit(1);fs.rmSync("/tmp/assistant-check-fixture.env")'
