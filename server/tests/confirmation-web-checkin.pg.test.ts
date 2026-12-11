@@ -40,6 +40,7 @@ let getPublic: typeof import("../lib/webCheckinAccess").getPublicWebCheckin;
 let confirm: typeof import("../email-service").sendConfirmationEmail;
 let remind: typeof import("../email-service").runReminderScheduler;
 const ids: string[] = [];
+const termsVersions: number[] = [];
 const current = new Date("2026-11-18T12:00:00Z");
 async function fixture(arrival = "2027-04-20") {
   const id = `confirmation-checkin-test-${randomUUID()}`;
@@ -96,7 +97,19 @@ describe.skipIf(!enabled)(
         .where(eq(emailConfig.id, 1));
       if (!savedConfig) await db.insert(emailConfig).values({ id: 1 });
       const app = express();
-      app.use(express.json());
+      app.use(express.json({ limit: "5mb" }));
+      await (await import("../permissions")).loadRolePermissionsCache();
+      app.use((req, _res, next) => {
+        const role = req.get("x-test-role");
+        Object.defineProperty(req, "isAuthenticated", { value: () => !!role });
+        Object.defineProperty(req, "session", { value: {} });
+        if (role) req.user = {
+          id: "web-checkin-test-user", role, username: "synthetic",
+          fullName: "Persona de prueba", email: "synthetic@example.invalid",
+          department: null, phone: null, isActive: "true", totpEnabled: "false",
+        };
+        next();
+      });
       (await import("../routes/web-checkin")).registerWebCheckinRoutes(app);
       server = app.listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -142,6 +155,7 @@ describe.skipIf(!enabled)(
         );
         await pool.query("DELETE FROM audit_logs WHERE entity_id=$1", [id]);
       }
+      for (const version of termsVersions) await pool.query("DELETE FROM web_checkin_terms WHERE version=$1", [version]);
       if (savedConfig)
         await db
           .update(emailConfig)
@@ -194,7 +208,7 @@ describe.skipIf(!enabled)(
       const messages = smtp.sendMail.mock.calls.map((call) => call[0]);
       expect(messages).toHaveLength(2);
       const manual = await fetch(`${base}/api/web-checkin/generate/${id}`, {
-        method: "POST",
+        method: "POST", headers: { "x-test-role": "reception" },
       });
       expect(((await manual.json()) as any).token).toBe(records[0].token);
       const lookup = await fetch(
@@ -367,9 +381,9 @@ describe.skipIf(!enabled)(
       const id = await fixture();
       await confirm(id);
       const record = await getOrCreate(id);
-      expect(
-        (await fetch(`${base}/api/public/web-checkin/${record.token}`)).status,
-      ).toBe(200);
+      const opened = await fetch(`${base}/api/public/web-checkin/${record.token}`);
+      expect(opened.status).toBe(200);
+      const { terms } = await opened.json();
       const submit = () =>
         fetch(`${base}/api/public/web-checkin/${record.token}`, {
           method: "POST",
@@ -378,6 +392,7 @@ describe.skipIf(!enabled)(
             termsAccepted: true,
             confirmedFirstName: "Invitada",
             confirmedLastName: "Sintética",
+            termsVersion: terms.version,
             confirmedPhone: "12345",
           }),
         });
@@ -403,6 +418,115 @@ describe.skipIf(!enabled)(
         `${base}/api/public/web-checkin/${record.token}`,
       );
       expect(response.status).toBe(409);
+    });
+
+    it("versions terms, rejects stale consent without saving it, and serves a private immutable ficha", async () => {
+      const id = await fixture();
+      const control = await fixture();
+      await pool.query("UPDATE reservations SET status='web_checkin', guest_id=$2 WHERE id=$1", [control, id]);
+      await pool.query("UPDATE reservations SET reservation_code='RES-000123' WHERE id=$1", [id]);
+      const record = await getOrCreate(id);
+      const publicUrl = base + "/api/public/web-checkin/" + record.token;
+      const initial = await (await fetch(publicUrl)).json();
+      const termsUrl = base + "/api/web-checkin/terms";
+      const save = (role: string, text: string) => fetch(termsUrl, {
+        method: "POST", headers: { "content-type": "application/json", "x-test-role": role },
+        body: JSON.stringify({ text }),
+      });
+      expect((await save("reception", "No autorizado")).status).toBe(403);
+      expect((await save("admin", "   ")).status).toBe(400);
+      const exact = "Términos sintéticos\n\n" + "Párrafo de prueba para garantizar saltos de página. ".repeat(300);
+      const saved = await save("admin", exact);
+      expect(saved.status).toBe(201);
+      const updated = await saved.json();
+      termsVersions.push(updated.version);
+      expect(updated).toMatchObject({ savedBy: "Persona de prueba", text: exact });
+
+      const image = "data:image/png;base64," + fs.readFileSync("server/assets/hotel-logo.png").toString("base64");
+      const submit = (termsVersion: number) => fetch(publicUrl, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          termsAccepted: true, termsVersion, confirmedFirstName: "Nombre de prueba ".repeat(20),
+          confirmedLastName: "Ejemplo", companions: [{ firstName: "Persona", lastName: "Sintética" }],
+          documentPhotoUrl: image, signatureImage: image, requestFacturaA: true,
+        }),
+      });
+      const stale = await submit(initial.terms.version);
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ code: "web_checkin_terms_changed", terms: { version: updated.version, text: exact } });
+      expect((await pool.query("SELECT status FROM web_checkins WHERE id=$1", [record.id])).rows[0].status).toBe("pending");
+      expect((await submit(updated.version)).status).toBe(200);
+
+      const next = await (await save("admin", "Versión posterior al envío")).json();
+      termsVersions.push(next.version);
+      await (await import("../lib/webCheckinTerms")).ensureWebCheckinTermsSchema();
+      expect((await (await fetch(termsUrl, { headers: { "x-test-role": "admin" } })).json()).version).toBe(next.version);
+
+      const { completedWebCheckinSummaries } = await import("../lib/webCheckinRecords");
+      expect([...(await completedWebCheckinSummaries([id, control])).keys()]).toEqual([id]);
+      await pool.query("UPDATE reservations SET status='checked_out',reservation_code='RES-99' WHERE id=$1", [id]);
+      await pool.query("UPDATE guests SET first_name='Dato editado después' WHERE id=$1", [id]);
+      await pool.query("DELETE FROM reservation_companions WHERE reservation_id=$1", [id]);
+
+      const row = (await pool.query("SELECT terms_version,terms_text,stay_snapshot FROM web_checkins WHERE id=$1", [record.id])).rows[0];
+      expect(row).toMatchObject({
+        terms_version: updated.version, terms_text: exact,
+        stay_snapshot: { code: "RES-000123", companions: [{ firstName: "Persona", lastName: "Sintética" }] },
+      });
+
+      const financialSnapshot = async () => (await pool.query(`
+        SELECT (SELECT count(*) FROM payments WHERE reservation_id=$1) AS payments,
+               (SELECT count(*) FROM sales_invoices WHERE reserva_id=$1) AS invoices
+      `, [id])).rows[0];
+      const before = await financialSnapshot();
+      const pdfUrl = base + "/api/web-checkin/" + id + "/ficha.pdf";
+      expect((await fetch(pdfUrl)).status).toBe(401);
+      expect((await fetch(pdfUrl, { headers: { "x-test-role": "housekeeping" } })).status).toBe(403);
+      const headers = { "x-test-role": "reception" };
+      const list = await (await fetch(base + "/api/web-checkin/list", { headers })).json();
+      expect(list.find((item: any) => item.reservationId === id)).toMatchObject({ status: "completed", code: "RES-99" });
+      expect(list.find((item: any) => item.reservationId === control)).toMatchObject({ status: "not_generated" });
+      expect(JSON.stringify(list)).not.toContain(record.token);
+      expect(JSON.stringify(list)).not.toContain("data:image");
+      const pdf = await fetch(pdfUrl + "?download=1", { headers });
+      expect(pdf.status).toBe(200);
+      expect(pdf.headers.get("content-disposition")).toContain("Ficha-WebCheckin-RES-000123.pdf");
+      expect(pdf.headers.get("cache-control")).toContain("no-store");
+      const bytes = Buffer.from(await pdf.arrayBuffer()).toString("latin1");
+      expect(bytes.startsWith("%PDF")).toBe(true);
+      expect(bytes.match(/\/Type \/Page\b/g)?.length).toBeGreaterThan(4);
+      expect(smtp.sendMail).not.toHaveBeenCalled();
+      expect(await financialSnapshot()).toEqual(before);
+      expect((await pool.query("SELECT status FROM reservations WHERE id=$1", [id])).rows[0].status).toBe("checked_out");
+      expect((await pool.query("SELECT first_name FROM guests WHERE id=$1", [id])).rows[0].first_name).toBe("Dato editado después");
+      expect((await pool.query("SELECT id FROM system_notifications WHERE related_entity_id=$1", [id])).rows).toHaveLength(1);
+    });
+
+    it("retains historical completions and reflects real access expiry at midnight in Argentina", async () => {
+      const id = await fixture("2026-11-18");
+      const pending = await fixture("2026-11-18");
+      const legacy = await getOrCreate(id);
+      await getOrCreate(pending);
+      await pool.query("UPDATE web_checkins SET status='completed',terms_accepted=true WHERE id=$1", [legacy.id]);
+      await pool.query("UPDATE reservations SET status='checked_out',reservation_code='RES-LONG-ARCHIVE-001' WHERE id=$1", [id]);
+      const headers = { "x-test-role": "reception" };
+      const getList = async () => (await (await fetch(base + "/api/web-checkin/list", { headers })).json()) as any[];
+      vi.setSystemTime(new Date("2026-11-19T02:59:59Z"));
+      expect((await getList()).find(row => row.reservationId === pending)?.status).toBe("pending");
+      vi.setSystemTime(new Date("2026-11-19T03:00:00Z"));
+      const records = await getList();
+      expect(records.find(row => row.reservationId === pending)?.status).toBe("expired");
+      expect(records.find(row => row.reservationId === id)).toMatchObject({ status: "completed", completedAt: null });
+      const duplicate = (await pool.query(`INSERT INTO web_checkins (reservation_id, token, status)
+        VALUES ($1, $2, 'completed') RETURNING id`, [id, randomUUID()])).rows[0].id;
+      expect((await getList()).filter(row => row.reservationId === id).map(row => row.formId))
+        .toEqual(expect.arrayContaining([legacy.id, duplicate]));
+      const pdf = await fetch(base + "/api/web-checkin/" + id + "/ficha.pdf?form=" + legacy.id, { headers });
+      expect((await fetch(base + "/api/web-checkin/" + pending + "/ficha.pdf?form=" + legacy.id, { headers })).status).toBe(404);
+      expect(pdf.status).toBe(200);
+      expect(pdf.headers.get("content-disposition")).toContain("inline");
+      expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 4).toString()).toBe("%PDF");
+      expect((await pool.query("SELECT terms_accepted, terms_version, terms_text FROM web_checkins WHERE id=$1", [legacy.id])).rows[0])
+        .toEqual({ terms_accepted: true, terms_version: null, terms_text: null });
     });
 
     it("uses the reserved category after a physical-room change and omits the assigned number from mail and PDF", async () => {

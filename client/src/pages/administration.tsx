@@ -1,3 +1,4 @@
+import { WebCheckinTermsSettings } from "@/components/web-checkin-terms-settings";
 import { SYSTEM_ROLE_LABELS, type RoleOption } from "@shared/user-roles";
 import { formatDisplayDate } from "@shared/date-display";
 import { useState } from "react";
@@ -1165,7 +1166,9 @@ export default function AdministrationPage() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="flex-wrap">
+          {hasPermission("sidebar:/administration") && <TabsTrigger value="web-checkin">Web Check-in</TabsTrigger>}
           {isAdminOnly && <TabsTrigger value="kitchen-printing">Impresión de comandas</TabsTrigger>}
+          {isAdminOnly && <TabsTrigger value="online-payments">Pagos online</TabsTrigger>}
           {isAdminOnly && (
             <TabsTrigger value="dashboard" data-testid="tab-admin-dashboard">
               <Activity className="w-4 h-4 mr-2" />
@@ -1207,7 +1210,9 @@ export default function AdministrationPage() {
           )}
         </TabsList>
 
+        {hasPermission("sidebar:/administration") && <TabsContent value="web-checkin"><WebCheckinTermsSettings /></TabsContent>}
         {isAdminOnly && <TabsContent value="kitchen-printing"><KitchenPrintingSettingsPanel /></TabsContent>}
+        {isAdminOnly && <TabsContent value="online-payments"><Card><CardHeader><CardTitle>Pagos online</CardTitle><CardDescription>Los movimientos y la configuración de Mercado Pago están en Administración → Pagos online.</CardDescription></CardHeader><CardContent><Button asChild><a href="/admin/online-payments?tab=configuration">Abrir Pagos online</a></Button></CardContent></Card></TabsContent>}
         <TabsContent value="dashboard" className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             <Card>

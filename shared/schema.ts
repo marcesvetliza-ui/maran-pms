@@ -1,3 +1,4 @@
+import type { WebCheckinStaySnapshot } from "./webCheckin";
 import type { PackageOccupancyPrices } from "./packagePricing";
 import { DEFAULT_CONFIRMATION_BODY } from "./confirmationEmail";
 import type {InventoryAreaKey} from "./inventoryAreas";
@@ -384,9 +385,10 @@ export const charges = pgTable("charges", {
   hospitalityCreationSnapshot: jsonb("hospitality_creation_snapshot"),
   isRecurring: boolean("is_recurring").notNull().default(false),
   unitAmount: decimal("unit_amount", { precision: 10, scale: 2 }),
+  billingTransfers: jsonb("billing_transfers").$type<import('./chargeUnits').ChargeBillingTransfer[]>().notNull().default([]),
 });
 
-export const insertChargeSchema = createInsertSchema(charges).omit({ id: true });
+export const insertChargeSchema = createInsertSchema(charges).omit({ id: true, billingTransfers: true });
 export type InsertCharge = z.infer<typeof insertChargeSchema>;
 export type Charge = typeof charges.$inferSelect;
 
@@ -2433,6 +2435,9 @@ export const webCheckins = pgTable("web_checkins", {
   requestEarlyCheckIn: boolean("request_early_check_in").default(false),
   earlyCheckInTime: text("early_check_in_time"),
   termsAccepted: boolean("terms_accepted").default(false),
+  termsVersion: integer("terms_version"),
+  termsText: text("terms_text"),
+  staySnapshot: jsonb("stay_snapshot").$type<WebCheckinStaySnapshot>(),
   termsAcceptedAt: timestamp("terms_accepted_at"),
   requestFacturaA: boolean("request_factura_a").default(false),
   ipAddress: text("ip_address"),

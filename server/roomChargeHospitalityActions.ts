@@ -107,6 +107,7 @@ export async function repriceHospitalityCharge(
     const mirror = mirrors.rows[0];
     if (
       conflict ||
+      (Array.isArray(charge.billing_transfers) && charge.billing_transfers.length>0) ||
       mirrors.rows.length !== 1 ||
       mirror.status !== "open" ||
       mirror.closed_at ||

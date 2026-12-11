@@ -315,7 +315,7 @@ export interface IStorage {
   }): Promise<GroupInventoryConflict | null>;
   validateGroupInventory(groupId: string, proposedStatus?: string, blockOverride?: { id?: string; roomTypeId?: string; quantity?: number; blockCheckInDate?: string | null; blockCheckOutDate?: string | null }, proposedDates?: { checkInDate?: string; checkOutDate?: string }): Promise<GroupInventoryConflict | null>;
   deleteReservation(id: string): Promise<boolean>;
-  generateReservationCode(): string;
+  generateReservationCode(): Promise<string>;
 
   // Charges
   getCharges(reservationId: string): Promise<Charge[]>;

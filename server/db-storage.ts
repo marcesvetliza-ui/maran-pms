@@ -1,3 +1,4 @@
+import { generateShortReservationCode } from "./reservationCodes";
 import { summarizeGroupBlocks } from "@shared/groupBlockAssignments";
 import { assertGroupRestoreReviewed } from "./groupReservationRestoreGuard";
 import { normalizeGroupPaymentRows, groupRetentionSummary, splitGroupRetentions, type GroupRetention, type GroupRetentionSummary } from "@shared/groupRetentions";
@@ -1551,10 +1552,8 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  generateReservationCode(): string {
-    const now = Date.now();
-    const random = Math.floor(Math.random() * 1000);
-    return `RES-${now}-${random}`;
+  generateReservationCode(): Promise<string> {
+    return generateShortReservationCode();
   }
 
   async getCharges(reservationId: string): Promise<Charge[]> {
@@ -1573,15 +1572,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createCharge(charge: InsertCharge): Promise<Charge> {
+    const {billingTransfers: _billingTransfers, billing_transfers: _billingTransfersSql, ...safeCharge}=charge as any;
     return withDatabaseTransaction(async () => {
       await lockGroupAssignmentFinancialWriter(charge.reservationId);
-      const [created] = await db.insert(charges).values(charge as any).returning();
+      const [created] = await db.insert(charges).values(safeCharge).returning();
       return created;
     });
   }
 
   async updateCharge(id: string, charge: Partial<InsertCharge>): Promise<Charge | undefined> {
-    const [updated] = await db.update(charges).set(charge as any).where(eq(charges.id, id)).returning();
+    const {billingTransfers: _billingTransfers, billing_transfers: _billingTransfersSql, ...safeCharge}=charge as any;
+    const [updated] = await db.update(charges).set(safeCharge).where(eq(charges.id, id)).returning();
     return updated;
   }
 
@@ -2694,7 +2695,7 @@ export class DatabaseStorage implements IStorage {
 
     const reservation = await this.createReservation({
       _inventoryOverrideTentativeGroupWarning: overrideTentativeGroupWarning,
-      reservationCode: this.generateReservationCode(),
+      reservationCode: await this.generateReservationCode(),
       guestId: guest.id,
       roomTypeId: roomType.id,
       roomId: availableRoom.id,
@@ -4175,6 +4176,9 @@ export class DatabaseStorage implements IStorage {
   async transferChargeToGroup(chargeId: string, groupId: string): Promise<GroupCharge> {
     const [srcCharge] = await db.select().from(charges).where(eq(charges.id, chargeId));
     if (!srcCharge) throw new Error("Cargo no encontrado");
+    if (srcCharge.billingTransfers?.length || srcCharge.description.includes("[selected-transfer:")) {
+      throw Object.assign(new Error("El cargo tiene unidades transferidas. Revisá su distribución desde Prefactura."), { statusCode: 409 });
+    }
     const [created] = await db.insert(groupCharges).values({
       groupId,
       description: `[Transferido] ${srcCharge.description}`,
@@ -5512,7 +5516,7 @@ export class DatabaseStorage implements IStorage {
 
   async getRecipeByMenuItem(menuItemId: string): Promise<RecipeWithIngredients | undefined> {
     const [recipe] = await db.select().from(recipes).where(
-      and(eq(recipes.menuItemId, menuItemId), eq(recipes.isBase as any, false))
+      and(eq(recipes.menuItemId, menuItemId), or(eq(recipes.isBase as any, false), isNull(recipes.isBase)), eq(recipes.isActive, "true"))
     );
     if (!recipe) return undefined;
     const ingredients = await db.select().from(recipeIngredients).where(eq(recipeIngredients.recipeId, recipe.id));

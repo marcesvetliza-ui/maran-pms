@@ -1,3 +1,4 @@
+import type { WebCheckinTerms } from "@shared/webCheckin";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { format, parseISO } from "date-fns";
 import { useRoute } from "wouter";
@@ -55,37 +56,7 @@ const emptyCompanion = (): Companion => ({
   nationality: "Argentina",
 });
 
-const TERMS_TEXT = `TÉRMINOS Y CONDICIONES — MARAN SUITES & TOWERS
 
-1. HORARIOS
-   • Check-in: desde las 15:00 hs.
-   • Check-out: hasta las 11:00 hs.
-   • Early check-in y late check-out sujetos a disponibilidad y pueden tener cargo adicional.
-
-2. POLÍTICA DE CANCELACIÓN
-   • Cancelaciones con más de 48 hs. de antelación: sin cargo.
-   • Cancelaciones con menos de 48 hs.: se cobra la primera noche.
-   • No show: se cobra el 100 % de la reserva.
-
-3. REGLAMENTO INTERNO
-   • No se permiten visitas externas en las habitaciones fuera del horario de recepción.
-   • Está prohibido fumar en habitaciones y áreas comunes.
-   • El hotel no se responsabiliza por objetos de valor no depositados en la caja fuerte.
-   • El huésped es responsable por daños causados a las instalaciones.
-   • Mascotas no admitidas (salvo política especial escrita).
-
-4. DATOS PERSONALES
-   Conforme a la Ley 25.326 de Protección de Datos Personales, los datos provistos son utilizados exclusivamente para:
-   • Cumplimentar el registro exigido por autoridades de seguridad (Libro de Policía / RENAPER).
-   • Gestión interna de la reserva y comunicaciones vinculadas al alojamiento.
-
-5. REGISTRO POLICIAL
-   El titular y todos los acompañantes mayores de 16 años quedan registrados en el Libro de Policía del establecimiento, conforme normativa vigente.
-
-6. RESPONSABILIDAD
-   El establecimiento no se hace responsable por pérdidas, robos u otros eventos ajenos a su control directo en áreas públicas.
-
-Al confirmar este Pre-Ingreso, el titular declara haber leído y aceptado en su totalidad los presentes términos y condiciones, como así también el reglamento interno del hotel.`;
 
 function SignaturePad({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -263,6 +234,8 @@ export default function WebCheckinPublicPage() {
   const [requestEarlyCheckIn, setRequestEarlyCheckIn] = useState(false);
   const [earlyCheckInTime, setEarlyCheckInTime] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [shownTerms, setShownTerms] = useState<Pick<WebCheckinTerms, "version" | "text"> | null>(null);
+  const [termsChanged, setTermsChanged] = useState(false);
   const [requestFacturaA, setRequestFacturaA] = useState(false);
 
   const { data, isLoading, error } = useQuery({
@@ -276,6 +249,8 @@ export default function WebCheckinPublicPage() {
       return res.json();
     },
     enabled: !!token,
+    staleTime: Infinity,
+    gcTime: 0,
   });
 
   const normalizeDocType = (raw: string | null | undefined): string => {
@@ -290,6 +265,9 @@ export default function WebCheckinPublicPage() {
 
   useEffect(() => {
     if (data) {
+      setShownTerms(data.terms);
+      setTermsAccepted(false);
+      setTermsChanged(false);
       const wc = data.webCheckin;
       const g = data.guest;
       setFirstName(wc?.confirmedFirstName || g?.firstName || "");
@@ -330,12 +308,18 @@ export default function WebCheckinPublicPage() {
           requestEarlyCheckIn,
           earlyCheckInTime: requestEarlyCheckIn ? earlyCheckInTime : null,
           termsAccepted,
+          termsVersion: shownTerms?.version,
           requestFacturaA,
           companions: companions.filter(c => c.firstName.trim() && c.lastName.trim()),
         }),
       });
       if (!res.ok) {
         const err = await res.json();
+        if (err.code === "web_checkin_terms_changed" && err.terms) {
+          setShownTerms(err.terms);
+          setTermsAccepted(false);
+          setTermsChanged(true);
+        }
         throw new Error(err.error || "Error al enviar");
       }
       return res.json();
@@ -371,7 +355,7 @@ export default function WebCheckinPublicPage() {
     if (s === 2) return true;
     if (s === 3) return true;
     if (s === 4) return !!signatureImage;
-    if (s === 5) return termsAccepted;
+    if (s === 5) return termsAccepted && !!shownTerms;
     return false;
   };
 
@@ -779,21 +763,25 @@ export default function WebCheckinPublicPage() {
                   <h2 className="text-lg font-bold">Términos y Condiciones</h2>
                 </div>
                 <div
-                  className="bg-muted/40 border rounded-lg p-4 h-56 overflow-y-auto text-xs text-muted-foreground leading-relaxed whitespace-pre-line font-mono"
+                  className="bg-muted/40 border rounded-lg p-4 h-56 overflow-y-auto text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap break-words font-mono"
+                  key={shownTerms?.version}
                   data-testid="text-terms-content"
                 >
-                  {TERMS_TEXT}
+                  {shownTerms?.text}
                 </div>
+                {termsChanged && <p role="alert" className="text-sm text-destructive">
+                  Los términos cambiaron. Revisá y aceptá la nueva versión para continuar. Tus datos siguen en el formulario.
+                </p>}
                 <div className="flex items-start space-x-3 p-3 bg-primary/5 border border-primary/20 rounded-lg">
                   <Checkbox
                     id="terms"
                     checked={termsAccepted}
-                    onCheckedChange={c => setTermsAccepted(!!c)}
+                    onCheckedChange={c => { setTermsAccepted(!!c); if (c) submitMutation.reset(); }}
                     data-testid="checkbox-terms"
                     className="mt-0.5"
                   />
                   <Label htmlFor="terms" className="text-sm cursor-pointer leading-relaxed">
-                    He leído y acepto en su totalidad los Términos y Condiciones y el Reglamento Interno del hotel Maran Suites & Towers, incluyendo la política de cancelación y el tratamiento de mis datos personales.
+                    He leído y acepto los términos y condiciones que se muestran arriba.
                   </Label>
                 </div>
               </CardContent>

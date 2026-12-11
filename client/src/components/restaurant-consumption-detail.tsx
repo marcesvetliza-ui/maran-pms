@@ -1,3 +1,4 @@
+import { formatDisplayDateTime } from "@shared/date-display";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +31,7 @@ export function restaurantOrderNumberForCharge(charge: {
 type RestaurantConsumption = {
   orderNumber: string;
   waiterName?: string | null;
+  closedAt?: string | null;
   total: string | number;
   items: Array<{
     id: string | number;
@@ -83,6 +85,11 @@ export function RestaurantConsumptionDetail({
             Pedido #{data?.orderNumber || orderNumber}
             {data?.waiterName ? ` · Mozo: ${data.waiterName}` : ""}
           </DialogDescription>
+          {data?.closedAt && formatDisplayDateTime(data.closedAt) !== "—" && (
+            <p className="text-xs text-muted-foreground">
+              Ticket cerrado: {formatDisplayDateTime(data.closedAt)}
+            </p>
+          )}
         </DialogHeader>
         {isLoading ? (
           <div

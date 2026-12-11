@@ -83,6 +83,11 @@ jobs:
       - name: Verificar bandeja Channex agrupada y de solo lectura
         run: npx vitest run --config vitest.server.pg.config.ts server/tests/channex-inbound.pg.test.ts -t "groups the inbox"
 
+      - name: Verificar refacturación de reservas cerradas sin modificar Caja
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/maran_test
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/closed-reservation-correction.pg.test.ts
+
       - name: Verificar corrección de imputaciones CC sin modificar Caja
         run: npx vitest run --config vitest.server.pg.config.ts server/tests/cc-receipt-allocations.pg.test.ts
 

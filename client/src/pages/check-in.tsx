@@ -1,3 +1,7 @@
+import { useAuth } from "@/App";
+import { WebCheckinFicha, WebCheckinInbox, type WebCheckinFichaSelection } from "@/components/web-checkin-inbox";
+import { formatDisplayDateTime } from "@shared/date-display";
+import type { WebCheckinInboxItem } from "@shared/webCheckin";
 import { ReservationInternalNews } from "@/components/internal-news";
 import { useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -17,13 +21,9 @@ import {
   UserPlus,
   CalendarDays,
   Smartphone,
-  Link2,
   Copy,
   ExternalLink,
   CheckCircle2,
-  Send,
-  FileText,
-  Image,
   AlertCircle,
   Heart,
   Loader2,
@@ -60,21 +60,14 @@ import { queryClient, apiRequest, apiRequestWithGroupInventoryWarning } from "@/
 import { getBedConfigLabel } from "@/lib/planning-utils";
 import { GuestSelector, CompanySelector } from "@/components/entity-selector";
 import { PrefacturaDialog } from "@/components/PrefacturaDialog";
-import type { ReservationWithDetails, Guest, Company, RoomType, RoomWithType, RatePlan, InsertGuest, InsertCompany, WebCheckin, GuestPreference } from "@shared/schema";
+import type { ReservationWithDetails, Guest, Company, RoomType, RoomWithType, RatePlan, InsertGuest, InsertCompany, GuestPreference } from "@shared/schema";
 
-interface WebCheckinListItem extends WebCheckin {
-  reservation?: {
-    reservationCode: string;
-    guestName: string;
-    roomNumber: string;
-    checkInDate: string;
-    checkOutDate: string;
-    status: string;
-  } | null;
-}
+type ArrivalReservation = ReservationWithDetails & { webCheckInCompleted?: { completedAt: string | null } | null };
 
 export default function CheckInPage() {
   const { toast } = useToast();
+  const { hasPermission } = useAuth();
+  const canViewFicha = hasPermission("sidebar:/check-in") && hasPermission("sidebar:/reservations");
   const [activeTab, setActiveTab] = useState<"reservations" | "walkin" | "webcheckin" | "history">("reservations");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedReservation, setSelectedReservation] = useState<ReservationWithDetails | null>(null);
@@ -105,12 +98,12 @@ export default function CheckInPage() {
   });
 
   const [webCheckinDialogOpen, setWebCheckinDialogOpen] = useState(false);
-  const [webCheckinReservation, setWebCheckinReservation] = useState<ReservationWithDetails | null>(null);
+  const [webCheckinReservation, setWebCheckinReservation] = useState<WebCheckinInboxItem | null>(null);
+  const [shareContact, setShareContact] = useState<{ firstName: string; phone: string | null } | null>(null);
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
-  const [webCheckinDetailId, setWebCheckinDetailId] = useState<string | null>(null);
-  const [webCheckinDateFrom, setWebCheckinDateFrom] = useState<string>(() => getLocalToday());
+  const [webCheckinDetail, setWebCheckinDetail] = useState<WebCheckinFichaSelection | null>(null);
 
-  const { data: reservations, isLoading } = useQuery<ReservationWithDetails[]>({
+  const { data: reservations, isLoading } = useQuery<ArrivalReservation[]>({
     queryKey: ["/api/reservations/check-in"],
   });
 
@@ -137,29 +130,17 @@ export default function CheckInPage() {
 
   const { data: allReservations } = useQuery<ReservationWithDetails[]>({
     queryKey: ["/api/reservations"],
-    enabled: activeTab === "webcheckin" || activeTab === "walkin",
+    enabled: activeTab === "walkin",
   });
 
-  const webCheckinReservations = allReservations
-    ?.filter(
-      (r) =>
-        (r.status === "confirmed" || r.status === "pending" || r.status === "web_checkin") &&
-        r.checkInDate >= webCheckinDateFrom
-    )
-    .sort((a, b) => {
-      // web_checkin primero (ya completaron el pre-ingreso)
-      if (a.status === "web_checkin" && b.status !== "web_checkin") return -1;
-      if (b.status === "web_checkin" && a.status !== "web_checkin") return 1;
-      return a.checkInDate.localeCompare(b.checkInDate);
-    });
-
-  const { data: webCheckinList } = useQuery<WebCheckinListItem[]>({
+  const { data: webCheckinList, isLoading: isLoadingWebCheckin, isError: webCheckinError } = useQuery<WebCheckinInboxItem[]>({
     queryKey: ["/api/web-checkin/list"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/web-checkin/list");
       return res.json();
     },
     enabled: activeTab === "webcheckin",
+    refetchInterval: 60_000,
   });
 
   const generateLinkMutation = useMutation({
@@ -169,6 +150,7 @@ export default function CheckInPage() {
     },
     onSuccess: (data) => {
       setGeneratedLink(data.link);
+      setShareContact(data.contact);
       queryClient.invalidateQueries({ queryKey: ["/api/web-checkin/list"] });
       toast({
         title: "Link generado",
@@ -634,6 +616,20 @@ export default function CheckInPage() {
                         <span>Salida: {formatDateAR(reservation.checkOutDate)}</span>
                       </div>
                     </div>
+                    {reservation.webCheckInCompleted && (canViewFicha ? (
+                      <Button type="button" variant="outline" size="sm"
+                        className="h-auto flex-wrap justify-start whitespace-normal text-left"
+                        onClick={() => setWebCheckinDetail({ reservationId: reservation.id })}>
+                        <CheckCircle2 className="mr-2 h-4 w-4 shrink-0" />
+                        Web check-in completado
+                        {reservation.webCheckInCompleted.completedAt && <span className="ml-2 text-xs text-muted-foreground">
+                          {formatDisplayDateTime(reservation.webCheckInCompleted.completedAt)}
+                        </span>}
+                      </Button>
+                    ) : <Badge variant="secondary" className="whitespace-normal">
+                      Web check-in completado
+                      {reservation.webCheckInCompleted.completedAt && " · " + formatDisplayDateTime(reservation.webCheckInCompleted.completedAt)}
+                    </Badge>)}
                     <div className="pt-2">
                       <Button
                         className="w-full"
@@ -934,288 +930,14 @@ export default function CheckInPage() {
         </TabsContent>
 
         <TabsContent value="webcheckin" className="space-y-6 mt-6">
-          <Card className="bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800">
-            <CardContent className="flex items-center gap-4 p-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-900">
-                <Smartphone className="h-6 w-6 text-green-600 dark:text-green-400" />
-              </div>
-              <div>
-                <h3 className="font-semibold">Web Check-in</h3>
-                <p className="text-sm text-muted-foreground">
-                  Genera links para que los huéspedes completen su check-in desde el celular
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <CardTitle className="text-lg">Generar Link de Web Check-in</CardTitle>
-                  <CardDescription>Reservas confirmadas o pendientes desde la fecha seleccionada</CardDescription>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Label className="text-xs text-muted-foreground whitespace-nowrap">Desde</Label>
-                  <Input
-                    type="date"
-                    value={webCheckinDateFrom}
-                    onChange={(e) => setWebCheckinDateFrom(e.target.value)}
-                    className="h-8 text-sm w-36"
-                    data-testid="input-webcheckin-date-from"
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-xs"
-                    onClick={() => setWebCheckinDateFrom(getLocalToday())}
-                    data-testid="button-webcheckin-today"
-                  >
-                    Hoy
-                  </Button>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {webCheckinReservations && webCheckinReservations.length > 0 ? (() => {
-                // Mapa rápido: reservationId → webCheckin generado
-                const wcByReservation = new Map(
-                  (webCheckinList ?? []).map(wc => [wc.reservationId, wc])
-                );
-                return (
-                <div className="space-y-2">
-                  {webCheckinReservations.map((res) => {
-                    const existingWc = wcByReservation.get(res.id);
-                    const isCompleted = res.status === "web_checkin" || existingWc?.status === "completed";
-                    const isPending = !isCompleted && existingWc?.status === "pending";
-
-                    return (
-                    <div
-                      key={res.id}
-                      className={`flex items-center justify-between p-3 border rounded-lg transition-colors ${
-                        isCompleted
-                          ? "bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800"
-                          : isPending
-                          ? "bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800"
-                          : "hover:bg-muted/50"
-                      }`}
-                      data-testid={`webcheckin-res-${res.id}`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold ${
-                          isCompleted ? "bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300"
-                          : isPending ? "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
-                          : "bg-primary/10 text-primary"
-                        }`}>
-                          {res.guest?.lastName?.[0]}{res.guest?.firstName?.[0]}
-                        </div>
-                        <div>
-                          <p className="font-medium text-sm">{res.guest?.lastName} {res.guest?.firstName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            Hab. {res.room?.roomNumber} | {formatDateAR(res.checkInDate)} - {formatDateAR(res.checkOutDate)}
-                          </p>
-                          {isPending && (
-                            <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1 mt-0.5">
-                              <AlertTriangle className="h-3 w-3" />
-                              Link ya generado — pendiente de completar
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {isCompleted ? (
-                          <Badge className="text-xs bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 border-green-300 dark:border-green-700 flex items-center gap-1">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Pre-ingreso completado
-                          </Badge>
-                        ) : (
-                          <>
-                            <Badge variant={res.status === "confirmed" ? "default" : "secondary"} className="text-xs">
-                              {res.status === "confirmed" ? "Confirmada" : "Pendiente"}
-                            </Badge>
-                            {isPending ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="border-amber-400 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30"
-                                onClick={() => {
-                                  setWebCheckinReservation(res);
-                                  setGeneratedLink(null);
-                                  setWebCheckinDialogOpen(true);
-                                  generateLinkMutation.mutate(res.id);
-                                }}
-                                disabled={generateLinkMutation.isPending}
-                                data-testid={`button-generate-link-${res.id}`}
-                                title="El link ya fue generado. Podés regenerarlo si es necesario."
-                              >
-                                <Send className="h-4 w-4 mr-1" />
-                                Reenviar Link
-                              </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                  setWebCheckinReservation(res);
-                                  setGeneratedLink(null);
-                                  setWebCheckinDialogOpen(true);
-                                  generateLinkMutation.mutate(res.id);
-                                }}
-                                disabled={generateLinkMutation.isPending}
-                                data-testid={`button-generate-link-${res.id}`}
-                              >
-                                <Link2 className="h-4 w-4 mr-1" />
-                                Generar Link
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    );
-                  })}
-                </div>
-                );
-              })() : (
-                <p className="text-sm text-muted-foreground text-center py-6">
-                  No hay reservas pendientes o confirmadas para generar web check-in
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Web Check-ins Enviados</CardTitle>
-              <CardDescription>Estado de los web check-ins generados</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {webCheckinList && webCheckinList.length > 0 ? (
-                <div className="space-y-2">
-                  {webCheckinList.map((wc) => (
-                    <div
-                      key={wc.id}
-                      className="flex items-center justify-between p-3 border rounded-lg"
-                      data-testid={`webcheckin-item-${wc.id}`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className={`h-9 w-9 rounded-full flex items-center justify-center ${
-                          wc.status === "completed" ? "bg-green-100 dark:bg-green-900" :
-                          wc.status === "expired" ? "bg-red-100 dark:bg-red-900" :
-                          "bg-amber-100 dark:bg-amber-900"
-                        }`}>
-                          {wc.status === "completed" ? (
-                            <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
-                          ) : wc.status === "expired" ? (
-                            <Clock className="h-4 w-4 text-red-600 dark:text-red-400" />
-                          ) : (
-                            <Send className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                          )}
-                        </div>
-                        <div>
-                          <p className="font-medium text-sm">{wc.reservation?.guestName || "Huésped"}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {wc.reservation?.roomNumber ? `Hab. ${wc.reservation.roomNumber} | ` : ""}
-                            {formatDateAR(wc.reservation?.checkInDate) || ""} - {formatDateAR(wc.reservation?.checkOutDate) || ""}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant={
-                          wc.status === "completed" ? "default" :
-                          wc.status === "expired" ? "destructive" :
-                          "secondary"
-                        } data-testid={`badge-wc-status-${wc.id}`}>
-                          {wc.status === "completed" ? "Completado" :
-                           wc.status === "expired" ? "Expirado" :
-                           "Pendiente"}
-                        </Badge>
-                        {wc.status === "completed" && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setWebCheckinDetailId(webCheckinDetailId === String(wc.id) ? null : String(wc.id))}
-                            data-testid={`button-wc-detail-${wc.id}`}
-                          >
-                            <FileText className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  {webCheckinList.filter(wc => wc.status === "completed" && webCheckinDetailId === String(wc.id)).map((wc) => (
-                    <Card key={`detail-${wc.id}`} className="border-green-200 dark:border-green-800 bg-green-50/50 dark:bg-green-950/20">
-                      <CardContent className="p-4 space-y-3">
-                        <h4 className="font-semibold text-sm flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 text-green-600" />
-                          Datos confirmados por el huésped
-                        </h4>
-                        <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                          <div><span className="text-muted-foreground">Nombre:</span> {wc.confirmedFirstName} {wc.confirmedLastName}</div>
-                          <div><span className="text-muted-foreground">Documento:</span> {wc.confirmedDocumentType} {wc.confirmedDocumentNumber}</div>
-                          <div><span className="text-muted-foreground">Nacionalidad:</span> {wc.confirmedNationality || "—"}</div>
-                          <div><span className="text-muted-foreground">Teléfono:</span> {wc.confirmedPhone || "—"}</div>
-                          <div><span className="text-muted-foreground">Email:</span> {wc.confirmedEmail || "—"}</div>
-                          <div><span className="text-muted-foreground">Llegada:</span> {wc.estimatedArrivalTime || "No especificada"}</div>
-                          {wc.requestEarlyCheckIn && (
-                            <div className="col-span-2">
-                              <Badge variant="outline" className="text-amber-600 border-amber-300">
-                                Early check-in solicitado{wc.earlyCheckInTime ? `: ${wc.earlyCheckInTime}` : ""}
-                              </Badge>
-                            </div>
-                          )}
-                          {(wc as any).requestFacturaA && (
-                            <div className="col-span-2">
-                              <Badge className="bg-red-100 text-red-700 border border-red-300 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800 gap-1.5">
-                                <AlertTriangle className="h-3 w-3" />
-                                Solicita Factura A — consultar datos fiscales al check-in
-                              </Badge>
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-4">
-                          {wc.documentPhotoUrl && (
-                            <div>
-                              <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1">
-                                <Image className="h-3 w-3" /> Foto del documento
-                              </p>
-                              <img src={wc.documentPhotoUrl} alt="Documento" className="max-w-xs rounded border" data-testid={`img-wc-doc-${wc.id}`} />
-                            </div>
-                          )}
-                          {(wc as any).signatureImage && (
-                            <div>
-                              <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1">
-                                <FileText className="h-3 w-3" /> Firma electrónica (Ley 25.506)
-                              </p>
-                              <img src={(wc as any).signatureImage} alt="Firma" className="max-h-24 rounded border bg-white" data-testid={`img-wc-sig-${wc.id}`} />
-                            </div>
-                          )}
-                        </div>
-                        {wc.reservationId && (
-                          <div className="pt-2 border-t">
-                            <Button
-                              size="sm"
-                              className="w-full bg-green-600 hover:bg-green-700 text-white"
-                              data-testid={`button-wc-checkin-${wc.id}`}
-                              onClick={() => checkInMutation.mutate({ id: wc.reservationId })}
-                              disabled={checkInMutation.isPending}
-                            >
-                              <LogIn className="h-4 w-4 mr-2" />
-                              Identidad verificada — Hacer Check-in
-                            </Button>
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground text-center py-6">
-                  No se han generado web check-ins aún
-                </p>
-              )}
-            </CardContent>
-          </Card>
+          <WebCheckinInbox items={webCheckinList ?? []} loading={isLoadingWebCheckin} error={webCheckinError}
+            view={canViewFicha ? setWebCheckinDetail : undefined} busy={generateLinkMutation.isPending} generate={row => {
+              setWebCheckinReservation(row);
+              setGeneratedLink(null);
+              setShareContact(null);
+              setWebCheckinDialogOpen(true);
+              generateLinkMutation.mutate(row.reservationId);
+            }} />
         </TabsContent>
 
         <TabsContent value="history" className="space-y-6 mt-6">
@@ -1323,6 +1045,8 @@ export default function CheckInPage() {
         </TabsContent>
       </Tabs>
 
+      <WebCheckinFicha selection={canViewFicha ? webCheckinDetail : null} close={() => setWebCheckinDetail(null)} />
+
       <Dialog open={webCheckinDialogOpen} onOpenChange={setWebCheckinDialogOpen}>
         <DialogContent>
           <DialogHeader>
@@ -1334,9 +1058,9 @@ export default function CheckInPage() {
           {webCheckinReservation && (
             <div className="space-y-4">
               <div className="bg-muted/50 rounded-lg p-3 text-sm">
-                <p className="font-medium">{webCheckinReservation.guest?.lastName} {webCheckinReservation.guest?.firstName}</p>
+                <p className="font-medium">{webCheckinReservation.lastName} {webCheckinReservation.firstName}</p>
                 <p className="text-muted-foreground">
-                  Hab. {webCheckinReservation.room?.roomNumber} | {formatDateAR(webCheckinReservation.checkInDate)} - {formatDateAR(webCheckinReservation.checkOutDate)}
+                  Hab. {webCheckinReservation.roomNumber ?? "sin asignar"} | {formatDateAR(webCheckinReservation.checkInDate)} - {formatDateAR(webCheckinReservation.checkOutDate)}
                 </p>
               </div>
               {generateLinkMutation.isError ? (
@@ -1345,7 +1069,7 @@ export default function CheckInPage() {
                   <p className="text-sm text-destructive">No se pudo generar el enlace</p>
                   <Button
                     variant="outline"
-                    onClick={() => generateLinkMutation.mutate(webCheckinReservation!.id)}
+                    onClick={() => generateLinkMutation.mutate(webCheckinReservation.reservationId)}
                     data-testid="button-retry-generate"
                   >
                     Reintentar
@@ -1369,13 +1093,13 @@ export default function CheckInPage() {
                     </Button>
                   </div>
                   <div className="flex gap-2">
-                    {webCheckinReservation.guest?.phone && (
+                    {shareContact?.phone && (
                       <Button
                         className="flex-1 bg-green-600 hover:bg-green-700 text-white"
                         onClick={() => {
-                          const phone = webCheckinReservation.guest?.phone?.replace(/\D/g, "") || "";
+                          const phone = shareContact?.phone?.replace(/\D/g, "") || "";
                           const msg = encodeURIComponent(
-                            `Hola ${webCheckinReservation.guest?.firstName}! Desde Maran Suites & Towers te invitamos a completar tu web check-in antes de tu llegada: ${generatedLink}`
+                            `Hola ${shareContact?.firstName || webCheckinReservation.firstName}! Desde Maran Suites & Towers te invitamos a completar tu web check-in antes de tu llegada: ${generatedLink}`
                           );
                           window.open(`https://wa.me/${phone}?text=${msg}`, "_blank");
                         }}

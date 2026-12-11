@@ -1,8 +1,23 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
+import JSZip from "jszip";
 import type { Server } from "node:http";
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
+import {
+  beforeAll,
+  afterAll,
+  beforeEach,
+  describe,
+  it,
+  expect,
+  vi,
+} from "vitest";
 import { printerDestinations } from "@shared/printer-tests";
+vi.mock("../billing/invoiceService", () => ({
+  emitirFactura: vi.fn(async () => ({ id: 987654321 })),
+}));
+vi.mock("../billing/restaurantInvoiceReconciliation", () => ({
+  requestRestaurantInvoiceReconciliation: vi.fn(),
+}));
 const enabled =
   !!process.env.DATABASE_URL &&
   process.env.ALLOW_DESTRUCTIVE_PG_TESTS === "true";
@@ -18,6 +33,12 @@ let pool: typeof import("../db").pool,
   drink: string,
   category: string,
   area: string;
+let roomFixture: {
+  reservation: string;
+  room: string;
+  type: string;
+  guest: string;
+};
 let confirmKitchen: typeof import("../printing/queue").confirmKitchen,
   cancelPrintedItems: typeof import("../printing/queue").cancelPrintedItems,
   updatePrintingControls: typeof import("../printing/routes").updatePrintingControls,
@@ -145,6 +166,36 @@ describe.skipIf(!enabled)(
         "INSERT INTO restaurant_areas(id,name)VALUES($1,'Sector de prueba')",
         [area],
       );
+      const { storage } = await import("../db-storage");
+      const guest = (
+        await storage.createGuest({ firstName: "Impresión", lastName: prefix })
+      ).id;
+      const type = (
+        await storage.createRoomType({
+          code: randomUUID().slice(0, 8),
+          name: prefix,
+        })
+      ).id;
+      const room = (
+        await storage.createRoom({
+          roomNumber: randomUUID().slice(0, 8),
+          roomTypeId: type,
+          status: "occupied",
+        })
+      ).id;
+      const reservation = (
+        await storage.createReservation({
+          reservationCode: prefix,
+          guestId: guest,
+          roomTypeId: type,
+          roomId: room,
+          checkInDate: "2026-12-11",
+          checkOutDate: "2026-12-12",
+          status: "checked_in",
+          createdAt: new Date(),
+        })
+      ).id;
+      roomFixture = { reservation, room, type, guest };
       const app = express();
       app.use(express.json());
       app.use((req: any, _res, next) => {
@@ -249,6 +300,27 @@ describe.skipIf(!enabled)(
         actor,
         staff,
       ]);
+      if (roomFixture) {
+        await pool.query("DELETE FROM charges WHERE reservation_id=$1", [
+          roomFixture.reservation,
+        ]);
+        await pool.query(
+          "DELETE FROM folio_movements WHERE folio_id IN(SELECT id FROM folios WHERE entity_type='reservation' AND entity_id=$1)",
+          [roomFixture.reservation],
+        );
+        await pool.query(
+          "DELETE FROM folios WHERE entity_type='reservation' AND entity_id=$1",
+          [roomFixture.reservation],
+        );
+        await pool.query("DELETE FROM reservations WHERE id=$1", [
+          roomFixture.reservation,
+        ]);
+        await pool.query("DELETE FROM rooms WHERE id=$1", [roomFixture.room]);
+        await pool.query("DELETE FROM room_types WHERE id=$1", [
+          roomFixture.type,
+        ]);
+        await pool.query("DELETE FROM guests WHERE id=$1", [roomFixture.guest]);
+      }
       await pool.end();
     });
     it("protege configuración, trabajos, descarga y credenciales del conector", async () => {
@@ -280,6 +352,19 @@ describe.skipIf(!enabled)(
       const zip = await call(root + "/connector.zip");
       expect(zip.status).toBe(200);
       expect(zip.headers.get("content-type")).toContain("application/zip");
+      const bundle = await JSZip.loadAsync(await zip.arrayBuffer());
+      expect(Object.keys(bundle.files).sort()).toEqual(
+        [
+          "Actualizar.cmd",
+          "Actualizar.ps1",
+          "Conector.ps1",
+          "Instalar.cmd",
+          "LEEME.txt",
+        ].sort(),
+      );
+      expect(await bundle.file("Actualizar.ps1")!.async("string")).toContain(
+        "Se conservaron la vinculacion y el historial",
+      );
     });
     it("empieza desactivado y confirmar sin habilitar no crea trabajos", async () => {
       const o = await order();
@@ -331,6 +416,28 @@ describe.skipIf(!enabled)(
           .filter((j) => j.kind === "addition")
           .every((j) => j.item_ids.length === 1 && j.item_ids[0] === add),
       ).toBe(true);
+    });
+    it.each(["Bebidas sin Alcohol", "Cafetería", "Vinos de Ríos"])("excluye %s sin flag en todos los avisos de cocina y conserva la cuenta de barra", async name => {
+      await arm();
+      await pool.query("UPDATE menu_categories SET name=$1,is_beverage=false WHERE id=$2",[name,category+"-drink"]);
+      try {
+        const o=await order();
+        const beverage=randomUUID();
+        await pool.query("INSERT INTO order_items(id,order_id,menu_item_id,quantity,unit_price,subtotal,status) VALUES($1,$2,$3,1,100,100,'pending')",[beverage,o.id,drink]);
+        const {itemSnapshots,enqueuePrint}=await import("../printing/queue");
+        const lines=await itemSnapshots(o.id);
+        for(const kind of ["order","addition","sale","change","cancel"] as const){
+          await enqueuePrint(o.id,'legacy-beverage:'+randomUUID(),kind,{number:o.id,table:'11',area:'Prueba',waiter:'Prueba',at:new Date().toISOString(),lines},actor,["cold","hot","bar"]);
+        }
+        const jobs=await resultRows(o.id);
+        expect(jobs.filter(j=>j.destination!=="bar")).toHaveLength(10);
+        expect(jobs.filter(j=>j.destination!=="bar").every(j=>j.item_ids.length===1&&j.item_ids[0]===o.ids[0])).toBe(true);
+        expect(jobs.filter(j=>j.destination==="bar").every(j=>j.item_ids.includes(beverage)&&j.item_ids.includes(o.ids[0]))).toBe(true);
+        const only=await order(0);
+        await pool.query("INSERT INTO order_items(order_id,menu_item_id,quantity,unit_price,subtotal,status) VALUES($1,$2,1,100,100,'pending')",[only.id,drink]);
+        await confirmKitchen(only.id,actor);
+        expect(await resultRows(only.id)).toHaveLength(0);
+      }finally{await pool.query("UPDATE menu_categories SET name='Bebida sintética',is_beverage=true WHERE id=$1",[category+"-drink"]);}
     });
     it("serializa confirmaciones concurrentes y conserva el pedido si falla el guardado de cola", async () => {
       await arm();
@@ -541,6 +648,319 @@ describe.skipIf(!enabled)(
           )
         ).rows[0],
       ).toEqual(before);
+    });
+    it.each([
+      ["ticket", "efectivo", "Efectivo", "income"],
+      ["voucher", "consumo_interno", "Consumo interno", "informational"],
+      ["voucher_pedidos_ya", "pedidos_ya", "Pedidos Ya", "informational"],
+      ["voucher", "gift_voucher", "Voucher de regalo", "informational"],
+      ["factura_a", "cuenta_corriente", "Cuenta corriente", "income"],
+    ])(
+      "el cierre %s / %s imprime el detalle sin cambiar su clasificación en Caja",
+      async (receiptType, paymentMethod, label, movementType) => {
+        await arm();
+        const o = await order();
+        const result = await ok(
+          `/api/restaurant/orders/${o.id}/close`,
+          "POST",
+          { receiptType, paymentMethod, comments: "Mesa de prueba" },
+        );
+        expect(result.status).toBe("closed");
+        const jobs = await resultRows(o.id);
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0]).toMatchObject({
+          destination: "bar",
+          kind: "payment",
+          event_key: "settlement:close:" + o.id,
+        });
+        expect(jobs[0].snapshot).toMatchObject({
+          total: "300.00",
+          settlement: {
+            methods: [{ method: label, amount: "300.00" }],
+            comments: "Mesa de prueba",
+            subtotal: "300.00",
+          },
+        });
+        expect(jobs[0].snapshot.lines).toMatchObject([
+          { name: "Plato sintético", quantity: 2, amount: "300.00" },
+        ]);
+        const cash = (
+          await pool.query(
+            "SELECT movement_type,amount FROM cash_movements WHERE source_id=$1",
+            [o.id],
+          )
+        ).rows;
+        expect(cash).toEqual([
+          { movement_type: movementType, amount: "300.00" },
+        ]);
+        const retry = await call(
+          `/api/restaurant/orders/${o.id}/close`,
+          "POST",
+          { receiptType, paymentMethod },
+        );
+        expect(retry.status).toBe(409);
+        expect(await resultRows(o.id)).toHaveLength(1);
+        const { job } = await claim(randomUUID(), [
+          printerDestinations.find((d) => d.id === "bar")!.windowsName,
+        ]);
+        expect(job.id).toBe(jobs[0].id);
+        await begin(job);
+        await finish(job);
+      },
+    );
+    it.each(["factura_a", "factura_b", "factura_c"])(
+      "el cierre con %s emite además un comprobante NO FISCAL con detalle",
+      async (receiptType) => {
+        await arm();
+        const o = await order();
+        const result = await ok(
+          `/api/restaurant/orders/${o.id}/close`,
+          "POST",
+          {
+            receiptType,
+            paymentMethod: "efectivo",
+            emitInvoice: true,
+            customerCuit: "20301234567",
+            customerRazonSocial: "Cliente sintético",
+            discount: 10,
+            discountType: "percent",
+            comments: "Observación de cierre",
+          },
+        );
+        expect(result.invoiceId).toBe(987654321);
+        const jobs = await resultRows(o.id);
+        expect(jobs).toHaveLength(1);
+        const snapshot = jobs[0].snapshot;
+        expect(snapshot.settlement).toMatchObject({
+          document: "Factura " + receiptType.slice(-1).toUpperCase(),
+          subtotal: "300.00",
+          discount: "30.00",
+          customer: "Cliente sintético",
+        });
+        expect(snapshot.total).toBe("270.00");
+        const { renderRestaurantTicket } =
+          await import("../../shared/restaurantPrinting");
+        const text = renderRestaurantTicket(
+          jobs[0].id,
+          "bar",
+          "payment",
+          snapshot,
+        );
+        expect(text).toContain("COMPROBANTE DE CIERRE - NO FISCAL");
+        expect(text).toContain("2 x Plato sintetico");
+        expect(text).toContain("Efectivo: $ 270,00");
+        expect(text).toContain("NO VALIDO COMO FACTURA");
+      },
+    );
+    it.each(["close", "split", "items"])(
+      "el cargo a habitación por %s imprime sin convertirlo en ingreso de dinero",
+      async (path) => {
+        await arm();
+        const o = await order();
+        const body = {
+          method: "cuenta_habitacion",
+          paymentMethod: "cuenta_habitacion",
+          receiptType: "voucher_room_service",
+          roomReservationId: roomFixture.reservation,
+        };
+        if (path === "close")
+          await ok(`/api/restaurant/orders/${o.id}/close`, "POST", body);
+        else if (path === "items")
+          await ok(`/api/restaurant/orders/${o.id}/pay-items`, "POST", {
+            ...body,
+            itemIds: o.ids,
+          });
+        else {
+          const response = await call(
+            `/api/restaurant/orders/${o.id}/split`,
+            "POST",
+            { parts: 2 },
+          );
+          expect(response.status).toBe(201);
+          for (const part of await response.json())
+            await ok(
+              `/api/restaurant/orders/${o.id}/split/${part.id}`,
+              "PATCH",
+              body,
+            );
+        }
+        const jobs = await resultRows(o.id);
+        expect(jobs).toHaveLength(path === "split" ? 2 : 1);
+        expect(
+          jobs.every(
+            (j) =>
+              j.destination === "bar" &&
+              j.snapshot.settlement.methods[0].method === "Cargo a habitación",
+          ),
+        ).toBe(true);
+        const movements = (
+          await pool.query(
+            "SELECT payment_method,movement_type,amount FROM cash_movements WHERE source_id=$1",
+            [o.id],
+          )
+        ).rows;
+        expect(
+          movements.every(
+            (m) =>
+              m.payment_method === "room_charge" &&
+              m.movement_type === "informational",
+          ),
+        ).toBe(true);
+        expect(movements.reduce((sum, m) => sum + Number(m.amount), 0)).toBe(
+          300,
+        );
+      },
+    );
+    it("un cierre combinado imprime una operación con todos los medios y no un ticket por medio", async () => {
+      await arm();
+      const o = await order();
+      await ok(`/api/restaurant/orders/${o.id}/close`, "POST", {
+        receiptType: "ticket",
+        paymentSplits: [
+          { method: "efectivo", amount: 100 },
+          { method: "consumo_interno", amount: 200 },
+        ],
+      });
+      const jobs = await resultRows(o.id);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0].snapshot.settlement.methods).toEqual([
+        { method: "Efectivo", amount: "100.00" },
+        { method: "Consumo interno", amount: "200.00" },
+      ]);
+      expect(
+        (
+          await pool.query(
+            "SELECT movement_type,amount FROM cash_movements WHERE source_id=$1 ORDER BY amount",
+            [o.id],
+          )
+        ).rows,
+      ).toEqual([
+        { movement_type: "income", amount: "100.00" },
+        { movement_type: "informational", amount: "200.00" },
+      ]);
+    });
+    it("un cierre con descuento total también genera comprobante y la concurrencia no duplica", async () => {
+      await arm();
+      const o = await order();
+      const body = {
+        receiptType: "voucher",
+        paymentMethod: "consumo_interno",
+        discount: 100,
+        discountType: "percent",
+      };
+      const responses = await Promise.all([
+        call(`/api/restaurant/orders/${o.id}/close`, "POST", body),
+        call(`/api/restaurant/orders/${o.id}/close`, "POST", body),
+      ]);
+      expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+      const jobs = await resultRows(o.id);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0].snapshot).toMatchObject({
+        total: "0.00",
+        settlement: { discount: "300.00", subtotal: "300.00" },
+      });
+    });
+    it("cada parte genera su comprobante no fiscal con importe propio y detalle de referencia", async () => {
+      await arm();
+      const o = await order();
+      const response = await call(
+        `/api/restaurant/orders/${o.id}/split`,
+        "POST",
+        { parts: 2 },
+      );
+      expect(response.status).toBe(201);
+      const parts = await response.json();
+      for (const part of parts)
+        await ok(`/api/restaurant/orders/${o.id}/split/${part.id}`, "PATCH", {
+          method: "consumo_interno",
+          receiptType: "voucher",
+        });
+      const jobs = await resultRows(o.id);
+      expect(jobs).toHaveLength(2);
+      expect(
+        jobs.every(
+          (j) =>
+            j.destination === "bar" &&
+            j.snapshot.total === "150.00" &&
+            j.snapshot.lines.length === 1,
+        ),
+      ).toBe(true);
+      expect(
+        jobs.every((j) =>
+          j.snapshot.settlement.scope.includes("sin prorratear"),
+        ),
+      ).toBe(true);
+      expect(new Set(jobs.map((j) => j.event_key)).size).toBe(2);
+    });
+    it("el cierre por artículos imprime sólo lo seleccionado, incluso al cerrar la última parte", async () => {
+      await arm();
+      const o = await order(2);
+      await pool.query("UPDATE restaurant_orders SET total=600 WHERE id=$1", [
+        o.id,
+      ]);
+      for (const id of o.ids)
+        await ok(`/api/restaurant/orders/${o.id}/pay-items`, "POST", {
+          itemIds: [id],
+          method: "consumo_interno",
+          receiptType: "voucher",
+          itemDescriptions: { [id]: "Nombre en el comprobante" },
+        });
+      const jobs = await resultRows(o.id);
+      expect(jobs).toHaveLength(2);
+      expect(
+        jobs.every(
+          (j) =>
+            j.snapshot.total === "300.00" &&
+            j.snapshot.lines.length === 1 &&
+            j.snapshot.lines[0].name === "Nombre en el comprobante",
+        ),
+      ).toBe(true);
+      expect(new Set(jobs.map((j) => j.snapshot.lines[0].id))).toEqual(
+        new Set(o.ids),
+      );
+      expect(
+        jobs.some((j) => j.snapshot.settlement.scope.includes("última")),
+      ).toBe(true);
+    });
+    it("si falla la cola se revierten juntos el cierre y sus movimientos, y reintentar imprime una vez", async () => {
+      await arm();
+      const o = await order();
+      const queue = await import("../printing/queue");
+      const mocked = vi
+        .spyOn(queue, "queueSettlementReceipt")
+        .mockRejectedValueOnce(new Error("Fallo sintético de cola"));
+      try {
+        const response = await call(
+          `/api/restaurant/orders/${o.id}/close`,
+          "POST",
+          { receiptType: "voucher", paymentMethod: "consumo_interno" },
+        );
+        expect(response.status).toBe(500);
+        expect(
+          (
+            await pool.query(
+              "SELECT status FROM restaurant_orders WHERE id=$1",
+              [o.id],
+            )
+          ).rows[0].status,
+        ).toBe("open");
+        expect(
+          (
+            await pool.query(
+              "SELECT id FROM cash_movements WHERE source_id=$1",
+              [o.id],
+            )
+          ).rows,
+        ).toEqual([]);
+        expect(await resultRows(o.id)).toEqual([]);
+      } finally {
+        mocked.mockRestore();
+      }
+      await ok(`/api/restaurant/orders/${o.id}/close`, "POST", {
+        receiptType: "voucher",
+        paymentMethod: "consumo_interno",
+      });
+      expect(await resultRows(o.id)).toHaveLength(1);
     });
     it("conserva el envío operativo autorizado sin exigir el permiso nuevo de supervisión", async () => {
       await arm();

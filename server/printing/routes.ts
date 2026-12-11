@@ -440,7 +440,13 @@ export function registerPrintManagementRoutes(app: Express) {
     ...admin,
     handler(async (_req, res) => {
       const zip = new JSZip();
-      for (const file of ["Instalar.cmd", "Conector.ps1", "LEEME.txt"])
+      for (const file of [
+        "Instalar.cmd",
+        "Actualizar.cmd",
+        "Actualizar.ps1",
+        "Conector.ps1",
+        "LEEME.txt",
+      ])
         zip.file(
           file,
           await readFile(

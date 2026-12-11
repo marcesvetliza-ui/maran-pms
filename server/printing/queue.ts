@@ -1,3 +1,4 @@
+import { isBeverageCategory } from "@shared/menuBeverages";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db, withDatabaseTransaction } from "../db";
@@ -46,7 +47,7 @@ export async function itemSnapshots(
   ids?: string[],
 ): Promise<TicketLine[]> {
   const found = await rows(
-    sql`SELECT i.id,i.quantity,i.notes,i.course,i.paid,i.subtotal::text AS amount,m.name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.order_id=${orderId} AND i.status<>'cancelled' ${
+    sql`SELECT i.id,i.quantity,i.notes,i.course,i.paid,i.subtotal::text AS amount,m.name,c.name AS category_name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.order_id=${orderId} AND i.status<>'cancelled' ${
       ids
         ? sql`AND i.id IN (${sql.join(
             ids.map((id) => sql`${id}`),
@@ -55,7 +56,19 @@ export async function itemSnapshots(
         : sql``
     } ORDER BY i.created_at,i.id`,
   );
-  return found.map((r) => ({ ...r, name: r.name }));
+  return found.map((r) => {
+    const isBeverage = isBeverageCategory({
+      name: r.category_name,
+      isBeverage: r.is_beverage,
+    });
+    return {
+      ...r,
+      name: r.name,
+      categoryName: r.category_name,
+      isBeverage,
+      is_beverage: isBeverage,
+    };
+  });
 }
 export async function enqueuePrint(
   orderId: string,
@@ -68,10 +81,48 @@ export async function enqueuePrint(
 ) {
   if (kind !== "test" && !(await printingEnabled())) return [];
   const result = [];
+  let kitchenLines = snapshot.lines;
+  if (
+    kind !== "test" &&
+    destinations.some((destination) => destination !== "bar") &&
+    snapshot.lines.length
+  ) {
+    const categories = await rows(
+      sql`SELECT i.id,c.name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.id IN (${sql.join(
+        snapshot.lines.map((line) => sql`${line.id}`),
+        sql`,`,
+      )})`,
+    );
+    const current = new Map(
+      categories.map((category) => [
+        category.id,
+        isBeverageCategory({
+          name: category.name,
+          isBeverage: category.is_beverage,
+        }),
+      ]),
+    );
+    kitchenLines = snapshot.lines.filter(
+      (line) =>
+        !(
+          current.get(line.id) ??
+          isBeverageCategory({
+            name: line.categoryName,
+            isBeverage: line.isBeverage,
+          })
+        ),
+    );
+  }
   for (const destination of destinations) {
+    const ticket =
+      destination === "bar" || kind === "test"
+        ? snapshot
+        : { ...snapshot, lines: kitchenLines };
+    if (kind !== "test" && destination !== "bar" && !ticket.lines.length)
+      continue;
     const id = randomUUID();
     const [job] = await rows(
-      sql`INSERT INTO kitchen_print_jobs(id,order_id,event_key,destination,kind,snapshot,item_ids,created_by,copy_of)VALUES(${id},${orderId},${eventKey},${destination},${kind},${JSON.stringify(snapshot)}::jsonb,${JSON.stringify(snapshot.lines.map((l) => l.id))}::jsonb,${actor},${copyOf || null}::uuid) ON CONFLICT(event_key,destination) DO NOTHING RETURNING id`,
+      sql`INSERT INTO kitchen_print_jobs(id,order_id,event_key,destination,kind,snapshot,item_ids,created_by,copy_of)VALUES(${id},${orderId},${eventKey},${destination},${kind},${JSON.stringify(ticket)}::jsonb,${JSON.stringify(ticket.lines.map((l) => l.id))}::jsonb,${actor},${copyOf || null}::uuid) ON CONFLICT(event_key,destination) DO NOTHING RETURNING id`,
     );
     if (job) result.push(job.id);
   }
@@ -267,6 +318,66 @@ export async function queuePaymentReceipt(
   await enqueuePrint(
     orderId,
     "payment:" + payment.id,
+    "payment",
+    snapshot,
+    actor,
+    ["bar"],
+  );
+}
+/** Called inside the operation's transaction, independently of its cash classification. */
+export async function queueSettlementReceipt(
+  orderId: string,
+  operation: {
+    key: string;
+    scope: string;
+    document: string;
+    amount: string;
+    methods: { method: string; amount: string }[];
+    itemIds?: string[];
+    unpaidOnly?: boolean;
+    discount?: string;
+    advance?: string;
+    comments?: string | null;
+    customer?: string;
+    itemDescriptions?: Record<string, unknown>;
+  },
+  actor: string,
+) {
+  await printLock();
+  if (!(await printingEnabled())) return [];
+  const snapshot = await orderSnapshot(orderId);
+  snapshot.lines = (await itemSnapshots(orderId, operation.itemIds))
+    .filter((line: any) => !operation.unpaidOnly || !line.paid)
+    .map((line) => {
+      const override = operation.itemDescriptions?.[line.id];
+      const custom = line.notes?.match(/^\[(.+?)\]/)?.[1];
+      return {
+        ...line,
+        name:
+          typeof override === "string" && override.trim()
+            ? override.trim()
+            : custom || line.name,
+      };
+    });
+  snapshot.total = operation.amount;
+  snapshot.settlement = {
+    scope: operation.scope,
+    document: operation.document,
+    methods: operation.methods,
+    subtotal: (
+      snapshot.lines.reduce(
+        (sum, line) => sum + Math.round(Number(line.amount || 0) * 100),
+        0,
+      ) / 100
+    ).toFixed(2),
+    discount: operation.discount,
+    advance: operation.advance,
+    comments: operation.comments || undefined,
+    customer: operation.customer,
+  };
+  return enqueuePrint(
+    orderId,
+    "settlement:" + operation.key,
     "payment",
     snapshot,
     actor,

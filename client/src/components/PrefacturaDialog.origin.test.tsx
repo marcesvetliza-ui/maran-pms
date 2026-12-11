@@ -9,7 +9,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
-vi.mock("@/App", () => ({ useAuth: () => ({ user: { role: "reception" } }) }));
+vi.mock("@/App", () => ({
+  useAuth: () => ({
+    user: { id: "origin-reception", role: "reception" },
+    hasPermission: () => true,
+  }),
+}));
 vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast: vi.fn(), toasts: [], dismiss: vi.fn() }),
 }));
@@ -55,6 +60,7 @@ const detail = {
   orderNumber,
   total: "39000.00",
   waiterName: "Mozo de prueba",
+  closedAt: "2026-11-20T01:45:00.000Z",
   items: [
     {
       id: "item-1",
@@ -81,6 +87,7 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       requests.push({ url, method: init?.method || "GET" });
+      if (url === "/api/online-payments/status") return Response.json({ configured: false, mode: "production" });
       const json = (body: unknown, status = 200) =>
         new Response(JSON.stringify(body), {
           status,
@@ -193,6 +200,7 @@ it.each(["checkout", "billing"] as const)(
     });
     expect(await within(dialog).findByText("Menú del día")).toBeInTheDocument();
     expect(within(dialog).getByText("Sin sal")).toBeInTheDocument();
+    expect(within(dialog).getByText("Ticket cerrado: 19/11/2026 22:45")).toBeInTheDocument();
     expect(
       within(dialog).getByText(/Pedido #ORD-20261119-2516/),
     ).toBeInTheDocument();

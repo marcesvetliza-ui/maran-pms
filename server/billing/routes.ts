@@ -1790,8 +1790,12 @@ export function registerBillingRoutes(app: Express) {
               (requiredAdvanceByMethod.get(normalizedMethod) || 0) + allocation.amount,
             );
           }
+          // Only the server-prepared correction can declare a new instrument
+          // while keeping the receipt and its proven allocation unchanged.
+          const correctionDeclaresMethod = correctionId &&
+            res.locals.closedCorrectionPaymentChoice?.condition === 'contado';
           for (const [method, amount] of requiredAdvanceByMethod) {
-            if ((paymentDetailByMethod.get(method) || 0) + 0.009 < amount) {
+            if (!correctionDeclaresMethod && (paymentDetailByMethod.get(method) || 0) + 0.009 < amount) {
               throw new FolioInvoiceValidationError(
                 `La forma de pago ${method} no refleja los anticipos aplicados`,
                 409,
@@ -1863,7 +1867,7 @@ export function registerBillingRoutes(app: Express) {
             ...(closedStayDocumentationOnly ? { closedStayDocumentationOnly: true } : {}),
             ...(groupDocumentationOnly?{groupDocumentationOnly:true,...(req.body.groupRoomInvoiceBatchId?{groupRoomInvoiceBatchId:req.body.groupRoomInvoiceBatchId}:{})}:{}),
             ...(individualGroupPayments&&!groupDocumentationOnly?{individualGroupSettlement:{groupId:individualGroupId,payments:individualGroupPayments,acknowledgeUnassignedAdvance:req.body.acknowledgeUnassignedAdvance===true}}:{}),
-            ...(req.body.correctionOriginalInvoiceId ? {correctionOriginalInvoiceId:Number(req.body.correctionOriginalInvoiceId)} : {}),
+            ...(req.body.correctionOriginalInvoiceId ? {correctionOriginalInvoiceId:Number(req.body.correctionOriginalInvoiceId), ...(res.locals.closedCorrectionPaymentChoice ? {correctionPaymentChoice:res.locals.closedCorrectionPaymentChoice} : {})} : {}),
             operationId: creditOperationId,
             ...immutableSnapshot,
             status: "pending",
@@ -1934,7 +1938,7 @@ export function registerBillingRoutes(app: Express) {
             const units=chargeUnits(charge);
             const selectedUnits=normalizedSourceChargeIds.some(id=>unitParent(id)===String(charge.id));
             if(selectedUnits && normalizedSourceChargeIds.includes(String(charge.id))) throw new FolioInvoiceValidationError('No mezcles un cargo agrupado con sus unidades; actualizá la prefactura',409);
-            for(const source of selectedUnits ? units : [charge]) originalAmounts[String(source.id)] = Number(source.amount) || 0;
+            for(const source of selectedUnits ? units : [{...charge, amount: charge.billingTransfers?.length ? units.reduce((sum,unit)=>sum+Number(unit.amount),0) : charge.amount}]) originalAmounts[String(source.id)] = Number(source.amount) || 0;
           }
         }
 
@@ -2185,9 +2189,13 @@ export function registerBillingRoutes(app: Express) {
         // No las sometemos a la validación estricta de esa ficha (líneas
         // arriba): ccEntityId ya se usa para generar el cargo real en Cta.
         // Cte., así que confiamos en que identifica la cuenta correcta.
-        const fallbackRecipientEntity = (!verifiedRecipientEntity && ccEntityType && ccEntityType !== "guest" && ccEntityId)
+        const correctionAccount = res.locals.closedCorrectionAccount;
+        const correctionRecipient = correctionAccount && ['company','agency'].includes(correctionAccount.ccEntityType)
+          ? {type:correctionAccount.ccEntityType as 'company'|'agency',id:String(correctionAccount.ccEntityId)}
+          : undefined;
+        const fallbackRecipientEntity = correctionRecipient || ((!verifiedRecipientEntity && ccEntityType && ccEntityType !== "guest" && ccEntityId)
           ? { type: ccEntityType as "company" | "agency", id: String(ccEntityId) }
-          : verifiedRecipientEntity;
+          : verifiedRecipientEntity);
 
         const user = (req as any).user;
         const emitted = await emitirFactura({
@@ -2208,7 +2216,9 @@ export function registerBillingRoutes(app: Express) {
           folioId,
           operador: user?.fullName || user?.username,
           puntoVentaOverride: (puntoVentaOverride ?? pvBody) ? Number(puntoVentaOverride ?? pvBody) : undefined,
-          cashFormaPago: cashFormaPago || undefined,
+          // A closed correction declares its new invoice condition without
+          // requesting a collection or changing any existing receipt.
+          cashFormaPago: correctionId ? (normalizedCashFormaPagoDetalle?.length === 1 ? normalizedCashFormaPagoDetalle[0].method : "pago_dividido") : cashFormaPago || undefined,
           cashFormaPagoDetalle: normalizedCashFormaPagoDetalle?.length
             ? normalizedCashFormaPagoDetalle
             : undefined,
@@ -2574,7 +2584,7 @@ export function registerBillingRoutes(app: Express) {
       await withReservationInvoiceLock(req.params.reservationId,async()=>{
         const prepared=await correctionInvoiceBody(req.params.reservationId,Number(req.params.invoiceId),req.body);
         if(prepared.existing){res.json(prepared.existing);return;}
-        req.body=prepared.body;res.locals.closedCorrectionAccount=prepared.accountSettlement;res.locals.closedCorrectionId=Number(req.params.invoiceId);await emitInvoiceHandler(req,res);
+        req.body=prepared.body;res.locals.closedCorrectionPaymentChoice=prepared.paymentChoice;res.locals.closedCorrectionAccount=prepared.accountSettlement;res.locals.closedCorrectionId=Number(req.params.invoiceId);await emitInvoiceHandler(req,res);
       });
     }catch(e:any){res.status(e.statusCode||500).json({error:e.message});}
   });

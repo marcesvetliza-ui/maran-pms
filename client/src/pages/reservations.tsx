@@ -1,3 +1,4 @@
+import { OnlinePaymentLinks } from "@/components/online-payment-links";
 import { ReservationInternalNews } from "@/components/internal-news";
 import { resolvePackagePrice } from "@shared/packagePricing";
 import { guestCountAfterCompanionChange } from "@shared/reservationGuestCount";
@@ -609,10 +610,6 @@ export function ReservationFormDialog({
     enabled: !!selectedGuestIdForPrefs,
   });
 
-  const { data: generatedCode } = useQuery<{ code: string }>({
-    queryKey: ["/api/reservations/generate-code"],
-    enabled: !isEditing && !formData.reservationCode,
-  });
 
   const packageGuestCount = isEditing ? Number(formData.numberOfGuests) : guestCountAfterCompanionChange(Number(formData.numberOfGuests)||1, 0, pendingCompanions.length + stayDraft.value.selection.family.length);
 
@@ -861,7 +858,7 @@ export function ReservationFormDialog({
       }
       const res = await apiRequestWithGroupInventoryWarning("POST", "/api/reservations", {
         ...data,
-        reservationCode: data.reservationCode || generatedCode?.code || `RES-${Date.now()}`,
+        reservationCode: undefined, // The server assigns a fresh reference when saving.
         stayDetailsInput: stayDraft.request,
       });
       const created = await res.json();
@@ -1068,11 +1065,7 @@ export function ReservationFormDialog({
           <DialogTitle>{isEditing ? "Editar Reserva" : "Nueva Reserva"}</DialogTitle>
           <DialogDescription>
             {isEditing ? "Modifica los detalles de la reserva." : "Ingresa los datos para crear una nueva reserva."}
-            {!isEditing && generatedCode && (
-              <Badge variant="outline" className="ml-2">
-                Código: {generatedCode.code}
-              </Badge>
-            )}
+            {!isEditing && <span className="block text-xs text-muted-foreground">El código de reserva se asigna al guardar.</span>}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="operational-form">
@@ -3332,7 +3325,7 @@ export function ReservationDetailDialog({
           <div className="flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-md text-sm text-amber-700 dark:text-amber-300" data-testid="banner-locked-reservation">
             <Lock className="h-4 w-4 shrink-0" />
             <span>Reserva cerrada — datos de estadía en sólo lectura.</span>
-            <ClosedReservationBilling reservation={reservation} />
+            <ClosedReservationBilling reservation={reservation} invoices={folioInvoices || []} />
           </div>
         )}
 
@@ -4168,6 +4161,7 @@ export function ReservationDetailDialog({
               <div className="wf-panel-heading compact">
                 <div><p className="wf-section-kicker">COBROS</p><h3>{isGroupReservation ? "Pagos aplicados" : "Pagos registrados"}</h3></div>
                 <div className="wf-heading-end"><span className="wf-paid-tag">${fmtMoney(totalPayments)} recibidos</span>
+                {!isGroupReservation && !isLocked && <OnlinePaymentLinks key={reservation.id} reservationId={String(reservation.id)} suggestedAmount={balance} onRecorded={()=>{void refetchPayments();}}/>}
                 {!isLocked && (
                 <Button size="sm" variant="outline" onClick={() => {
                   if(isGroupReservation){setShowFacturarMode('billing');setShowFacturar(true);return;}

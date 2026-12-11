@@ -1,3 +1,4 @@
+import {SelectedChargeTransferDialog,type SelectedTransferSource} from "./selected-charge-transfer";
 import { OperationalCheckoutConfirmation } from './operational-checkout-confirmation';
 import { RoomChargeHospitalityPreview,useRoomChargeHospitality } from "@/components/room-charge-hospitality";
 import type { ChargeType } from "@shared/schema";
@@ -7,7 +8,7 @@ import { compareReservationsByRoom } from "@/lib/reservation-list-order";
 import { prefacturaCollectionDifference,reservationCollectionReceiptPath } from '@shared/prefacturaCollection';
 import { isPostCheckoutCharge } from "@shared/postCheckout";
 import {GroupRoomAccount} from './group-room-account';
-import { chargeUnits, expandChargeUnitCoverage, unitParent } from '@shared/chargeUnits';
+import { chargeUnits, chargeUnitsForDisplay, expandChargeUnitCoverage, unitParent } from '@shared/chargeUnits';
 import { expandAccommodationCoverage, isAccommodationSource, type AccommodationNight } from '@shared/accommodationNights';
 import { PrefacturaNightEdit } from './prefactura-night-edit';
 import { billingPointOptions, billingPointError } from "@shared/billing-point-of-sale";
@@ -663,6 +664,7 @@ export function PrefacturaDialog({
 
   // Bulk transfer dialog
   const [showBulkTransfer, setShowBulkTransfer] = useState(false);
+  const [transferSelection,setTransferSelection]=useState<SelectedTransferSource[]>([]);
 
   // Partial payment warning
   const [showPartialWarning, setShowPartialWarning] = useState(false);
@@ -2845,10 +2847,10 @@ export function PrefacturaDialog({
                         const m = c.description?.match(/\[rev:([^\]]+)\]/);
                         if (m) reversedIds.add(m[1]);
                       });
-                      return (folio.charges || []).filter((charge: any) => !isReservationCreditNoteAdjustment(charge)).flatMap(chargeUnits).map((charge: any) => {
+                      return (folio.charges || []).filter((charge: any) => !isReservationCreditNoteAdjustment(charge)).flatMap(chargeUnitsForDisplay).map((charge: any) => {
                         const isUnit = !!unitParent(String(charge.id));
                         const restaurantOrderNum = restaurantOrderNumberForCharge(charge);
-                        const isTransfer = charge.category === "transfer_out" || charge.category === "transfer_in";
+                        const isTransfer = charge.category === "transfer_out" || charge.category === "transfer_in" || charge.billingTransferred;
                         const isReversal = charge.description?.includes("[rev:") ?? false;
                         const alreadyReversed = reversedIds.has(String(charge.id));
                         return (
@@ -2872,9 +2874,9 @@ export function PrefacturaDialog({
                             onSaveEdit={saveEdit}
                             onCancelEdit={() => setEditingId(null)}
                             onTransfer={readOnlyStay || isTransfer || isUnit ? undefined : () => { setTransferCharge({ id: String(charge.id), description: charge.description, maxAmount: transferRemaining?.charges?.[String(charge.id)] ?? parseFloat(charge.amount), originalAmount: parseFloat(charge.amount) }); setTransferDialogOpen(true); }}
-                            onRevert={(!closedStayOnly && isTransfer && !isReversal && !alreadyReversed) ? () => { setRevertCharge({ id: String(charge.id), description: charge.description, amount: Math.abs(parseFloat(charge.amount)), category: charge.category }); setRevertDialogOpen(true); } : undefined}
+                            onRevert={(!closedStayOnly && isTransfer && !charge.billingTransferred && !charge.description?.includes('[selected-transfer:') && !isReversal && !alreadyReversed) ? () => { setRevertCharge({ id: String(charge.id), description: charge.description, amount: Math.abs(parseFloat(charge.amount)), category: charge.category }); setRevertDialogOpen(true); } : undefined}
                             alreadyReversed={alreadyReversed}
-                            category={charge.category}
+                            category={charge.billingTransferred ? 'transfer_out' : charge.category}
                           />
                         );
                       });
@@ -3171,7 +3173,16 @@ export function PrefacturaDialog({
               <Button variant="outline" size="sm" onClick={() => window.open(`/api/reservations/${reservationId}/folio/pdf`, "_blank")}>
                 <Printer className="h-4 w-4 mr-1" />Imprimir resumen
               </Button>
-              {!readOnlyStay && <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" onClick={() => setShowBulkTransfer(true)} disabled={folioLoading || !folio || totalSelected <= 0.01}>
+              {!readOnlyStay && <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" onClick={() => {
+                const selection = getSelectedFolioItems(selectedIds, folio!, itemDescriptions, remainingAmountsByCharge);
+                setTransferSelection(selection.map(item => ({
+                  id: item.id,
+                  description: item.description,
+                  amountCents: Math.round(item.amount * 100),
+                  category: folio!.charges?.find(charge => String(charge.id) === (unitParent(item.id) || item.id))?.category,
+                })));
+                setShowBulkTransfer(true);
+              }} disabled={folioLoading || !folio || totalSelected <= 0.01}>
                 <ArrowRightLeft className="h-4 w-4 mr-1" />Transferir a otra hab.
               </Button>}
               {canCheckoutWithoutCollection && <Button onClick={()=>{if(reservation?.checkOutDate && reservation.checkOutDate>getLocalToday()){forceOperationalDepartureReview.current=true;void requestBalanceCheckout();}else checkoutOnly.mutate();}} disabled={checkoutOnly.isPending || isSubmitting || folioLoading} data-testid="button-checkout-without-issuance">{checkoutOnly.isPending ? "Cerrando estadía…" : <><LogOut className="h-4 w-4 mr-1" />Dar check-out</>}</Button>}
@@ -3382,7 +3393,20 @@ export function PrefacturaDialog({
       />
 
       {/* Bulk transfer sub-dialog */}
-      <BulkTransferDialog
+      {!transferSelection.some(item => isAccommodationSource(item.id)) && transferSelection.every(item => ["otros", "minibar"].includes(item.category || "")) ? (
+        <SelectedChargeTransferDialog
+          open={showBulkTransfer}
+          onClose={() => { setShowBulkTransfer(false); refetchFolio(); refetchTransferRemaining(); }}
+          reservationId={String(reservationId)}
+          sources={transferSelection}
+          onSuccess={() => {
+            setShowBulkTransfer(false);
+            for (const key of ['/api/reservations', '/api/folios']) queryClient.invalidateQueries({ queryKey: [key] });
+            queryClient.invalidateQueries({ queryKey: ["/api/reservations", String(reservationId)] });
+            refetchFolio(); refetchTransferRemaining();
+          }}
+        />
+      ) : <BulkTransferDialog
         open={showBulkTransfer}
         onClose={() => setShowBulkTransfer(false)}
         reservationId={reservationId}
@@ -3397,7 +3421,7 @@ export function PrefacturaDialog({
           refetchFolio();
           refetchTransferRemaining();
         }}
-      />
+      />}
 
       <Dialog open={showAccountCheckoutWarning} onOpenChange={open=>{setShowAccountCheckoutWarning(open);if(!open)setStandaloneAccountCheckout(false);}}>
         <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
@@ -4206,6 +4230,7 @@ function ChargeRow({
   // Strip machine-readable tags from visible description
   const cleanDescription = description
     .replace(/\s*\[xfer:[^\]]+\]/g, "")
+    .replace(/\s*\[selected-transfer:[^\]]+\]/g, "")
     .replace(/\s*\[corr:[^\]]+\]/g, "")
     .replace(/\s*\[rev:[^\]]+\]/g, "")
     .replace(/\s*\[res:[^\]]+\]/g, "")
@@ -4372,6 +4397,7 @@ export function RevertTransferDialog({
   const isOut = charge.category === "transfer_out";
   const cleanDesc = charge.description
     .replace(/\s*\[xfer:[^\]]+\]/g, "")
+    .replace(/\s*\[selected-transfer:[^\]]+\]/g, "")
     .replace(/\s*\[corr:[^\]]+\]/g, "")
     .replace(/\s*\[rev:[^\]]+\]/g, "")
     .trim();

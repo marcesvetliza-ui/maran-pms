@@ -60,3 +60,4 @@ foreach($scenario in $tests){
  } $scenario $body
 }
 Write-Output 'Connector syntax, C# RAW wrapper and nine recovery scenarios passed. No printer or network accessed.'
+& (Join-Path $PSScriptRoot 'test-restaurant-print-journal.ps1')

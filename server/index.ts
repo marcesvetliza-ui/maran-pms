@@ -121,14 +121,15 @@ app.use((req, res, next) => {
 
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    if (!/^\/api\/hr(?:\/|$)/i.test(path)) capturedJsonResponse = bodyJson;
+    if (!/^\/api\/(?:hr|web-checkin|public\/web-checkin)(?:\/|$)/i.test(path)) capturedJsonResponse = bodyJson;
     return originalResJson.apply(res, [bodyJson, ...args]);
   };
 
   res.on("finish", () => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
+      const loggedPath = path.replace(/^\/api\/public\/web-checkin\/[^/]+/i, "/api/public/web-checkin/:token");
+      let logLine = `${req.method} ${loggedPath} ${res.statusCode} in ${duration}ms`;
       if (capturedJsonResponse) {
         logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
       }
@@ -250,6 +251,14 @@ app.use((req, res, next) => {
       const {setChannexPrepared}=await import('./channex/runtimeState');
       setChannexPrepared();
     } catch (error:any) { logger.warn('[channex] Integración inactiva: '+(error?.message||'No se pudo preparar su configuración.')); }
+    try {
+      const { onlinePaymentsAvailable } = await import("./onlinePayments/routes");
+      if (onlinePaymentsAvailable()) {
+        await (await import("./onlinePayments/schema")).ensureOnlinePaymentsSchema();
+        httpServer.once("close", (await import("./onlinePayments/service")).startOnlinePaymentWorker());
+      }
+    } catch { logger.warn("[online-payments] No se pudo preparar Mercado Pago. La operatoria habitual sigue disponible."); }
+
 
     const { seedDatabase, refreshRealData } = await import("./seed");
     await mig("seedDatabase", seedDatabase);

@@ -39,6 +39,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
   [NEWS.view]: NEWS_DEFAULTS[NEWS.view],
   [COSTINGS.view]: ['admin', 'manager', 'resp_administracion'],
   "sidebar:/admin/reconciliation": ["admin", "manager", "resp_administracion"],
+  "sidebar:/admin/online-payments": ["admin", "manager", "resp_administracion", "reception", "jefe_recepcion", "comercial"],
   [HOSPITALITY_GIFTS_PERMISSION]: ["admin", "manager", "comercial"],
   // ── MÓDULO 1: PMS Core ──────────────────────────────────────────────────
   "sidebar:/": [
@@ -207,6 +208,8 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * que cualquier resourceKey agregado después del seed inicial.
  */
 export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
+  "api:online-payments:manage": ["admin", "manager", "reception", "jefe_recepcion", "comercial"],
+  "api:online-payments:read": ["admin", "manager", "resp_administracion", "reception", "jefe_recepcion", "comercial"],
   "api:restaurant:printing": ["admin", "manager", "restaurant"],
   [COSTINGS.manage]: ['admin', 'manager', 'resp_administracion'],
   [COSTINGS.catalog]: ['admin', 'manager'],
@@ -385,6 +388,9 @@ export const API_RESOURCE_PERMISSIONS: Record<string, SystemUserRole[]> = {
  * detectar faltantes.
  */
 export const RESOURCE_KEY_LABELS: Record<string, { label: string; section: string }> = {
+  "api:online-payments:manage": {label:"Gestionar enlaces de seña con Mercado Pago",section:"API — Facturación"},
+  "api:online-payments:read": {label:"Consultar movimientos de pagos online",section:"API — Facturación"},
+  "sidebar:/admin/online-payments": {label:"Pagos online",section:"Administración"},
   ...NEWS_CATALOG,
   "api:restaurant:printing": {label:"Consultar envíos, confirmar papel y repetir comandas como COPIA",section:"Restaurant"},
   "sidebar:/admin/reconciliation": {label: "Conciliación", section: "Administración"},
