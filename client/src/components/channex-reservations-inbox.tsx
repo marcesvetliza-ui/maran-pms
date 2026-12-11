@@ -102,7 +102,7 @@ function BookingDetail({connectionId,booking:r,canRetry,pending,onRetry,assignOp
    </section>}
 
    {!r.reservations.length&&<OtaAgencyOriginSummary origin={q.data?.agencyOrigin}/>}
-   {!r.reservations.length&&q.data?.request&&<OtaRequestedRooms request={q.data.request}/>}
+   {q.data?.request&&<OtaRequestedRooms request={q.data.request} pricing={q.data.channelInfo?.pricing}/>}
    {q.data&&<section className="space-y-3 md:col-span-2" aria-labelledby="ota-notes-heading"><h3 id="ota-notes-heading" className="font-semibold">Observaciones del canal</h3><p className="text-xs text-muted-foreground">Observaciones recibidas junto con la reserva. El chat de Booking u otros canales no forma parte de estas observaciones.</p>{q.data.notesStatus==='available'?<p className="whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-4 leading-relaxed">{q.data.notes}</p>:<p className="text-muted-foreground">{q.data.notesStatus==='payment_omitted'?'Se omitió una observación que contenía información de pago.':q.data.notesStatus==='unavailable'?'Las observaciones guardadas no están disponibles en este momento.':'El canal no incluyó observaciones consultables en los datos guardados de esta reserva.'}</p>}</section>}
 
    <div className="grid gap-6 md:grid-cols-2">

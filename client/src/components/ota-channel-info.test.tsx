@@ -52,3 +52,32 @@ it("explicitly distinguishes unavailable data from declared property collection"
   expect(screen.getByText("El alojamiento")).toBeInTheDocument();
   expect(screen.getByText("Efectivo")).toBeInTheDocument();
 });
+it("separa Prepago de Cuenta corriente y muestra neto e impuestos en moneda de origen", () => {
+  render(
+    <OtaChannelInfoSummary
+      information={{
+        reference: "OTA-SYNTHETIC",
+        pnr: "PNR-SYNTHETIC",
+        paymentCollect: "ota",
+        paymentType: "credit_card",
+        bookingPayment: "prepaid",
+        hotelPayment: "current_account",
+        pricing: {
+          currency: "USD",
+          totalCents: 8240,
+          netCents: 6810,
+          taxCents: 1430,
+          status: "reported",
+          rooms: [],
+        },
+      }}
+      channel="Despegar"
+    />,
+  );
+  expect(screen.getByText("Prepago")).toBeInTheDocument();
+  expect(screen.getByText("Cuenta corriente")).toBeInTheDocument();
+  expect(screen.getByText("Tarjeta de crédito")).toBeInTheDocument();
+  expect(screen.getByText("USD 68,10")).toBeInTheDocument();
+  expect(screen.getByText("USD 14,30")).toBeInTheDocument();
+  expect(screen.getByText("USD 82,40")).toBeInTheDocument();
+});

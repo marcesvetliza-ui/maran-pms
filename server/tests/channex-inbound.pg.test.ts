@@ -73,15 +73,17 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
  });
  it('shows explicit channel references and collection before and after assignment without writing payments or replacing reception beds',async()=>{
   const f=await fixture(2),raw:any=revision(f.id,'channel-info-'+f.id,randomUUID(),'new','2026-12-01T12:00:00.000001Z',2);
-  Object.assign(raw.attributes,{ota_name:'Despegar',ota_reservation_code:'OTA-EXAMPLE-123',meta:{pnr:'SYNTHETIC-PNR'},payment_collect:'ota',payment_type:'credit_card',guarantee:{number:'4111111111111111',cvv:'123'}});
-  raw.attributes.rooms[0].meta={room_remarks:['Camaje: 2 camas individuales']};raw.attributes.rooms[1].meta={room_remarks:['Tipo de cama: Matrimonial']};
+  Object.assign(raw.attributes,{ota_name:'Despegar',ota_reservation_code:'OTA-EXAMPLE-123',meta:{pnr:'SYNTHETIC-PNR',payment_type:'Prepago',payment_to_hotel:'Cuenta corriente'},payment_collect:'ota',payment_type:'credit_card',guarantee:{number:'4111111111111111',cvv:'123'}});
+  raw.attributes.rooms[0].meta={room_remarks:['Camaje: 2 camas individuales'],meal_plan:'breakfast'};raw.attributes.rooms[0].room_type_name='Executive double original';raw.attributes.rooms[1].meta={room_remarks:['Tipo de cama: Matrimonial']};
   const money=async()=>(await pool.query(`SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM account_movements) AS accounts,(SELECT count(*) FROM sales_invoices) AS invoices`)).rows;
   const initialMoney=await money();
   await service.persistInboundRevision(pool,f.id,raw);
   const source=async()=>(await pool.query('SELECT payload,payload_hash,status,acked_at FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2',[f.id,raw.id])).rows;
   const saved=await source(),detail=await inboundBookingDetail(pool,f.id,raw.id,{name:'Synthetic Reception'});
-  expect(detail?.channelInfo).toEqual({reference:'OTA-EXAMPLE-123',pnr:'SYNTHETIC-PNR',paymentCollect:'ota',paymentType:'credit_card'});
+  expect(detail?.channelInfo).toMatchObject({reference:'OTA-EXAMPLE-123',pnr:'SYNTHETIC-PNR',paymentCollect:'ota',paymentType:'credit_card'});
   expect(detail?.request?.rooms.map(r=>r.details?.bedRequest?.text)).toEqual(['Camaje: 2 camas individuales','Tipo de cama: Matrimonial']);
+  expect(detail?.channelInfo).toMatchObject({bookingPayment:'prepaid',hotelPayment:'current_account',pricing:{currency:'ARS',totalCents:50000,netCents:null,taxCents:null,status:'incomplete'}});
+  expect(detail?.request?.rooms[0]).toMatchObject({mealPlan:'breakfast',channelCategory:'Executive double original'});
   expect(JSON.stringify(detail)).not.toMatch(/4111111111111111|guarantee|cvv/);expect(await source()).toEqual(saved);expect(await money()).toEqual(initialMoney);
   await apply(f,raw);const rows=await linked(f);
   expect(rows).toHaveLength(2);
@@ -97,7 +99,7 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
   const cancelled={id:randomUUID(),attributes:{property_id:f.id,booking_id:raw.attributes.booking_id,status:'cancelled',inserted_at:'2026-12-01T12:00:00.000002Z'}};
   await service.persistInboundRevision(pool,f.id,cancelled);
   const future={...raw,id:randomUUID(),attributes:{...raw.attributes,inserted_at:'2026-12-01T12:00:00.000003Z',meta:{pnr:'PNR-FUTURE'}}};await service.persistInboundRevision(pool,f.id,future);
-  expect((await inboundBookingDetail(pool,f.id,cancelled.id,{name:'Synthetic Reception'}))?.channelInfo).toEqual({reference:'OTA-OLD',pnr:'PNR-OLD',paymentCollect:'property',paymentType:'cash'});
+  expect((await inboundBookingDetail(pool,f.id,cancelled.id,{name:'Synthetic Reception'}))?.channelInfo).toMatchObject({reference:'OTA-OLD',pnr:'PNR-OLD',paymentCollect:'property',paymentType:'cash'});
   const other=await fixture(1);expect(await inboundBookingDetail(pool,other.id,cancelled.id,{name:'Synthetic Reception'})).toBeNull();
  });
  it('records the origin agency without changing the payer, prices, cash or OTA identity and retains the snapshot',async()=>{

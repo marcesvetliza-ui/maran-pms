@@ -47,6 +47,9 @@ export function channelBookingRequest(
     return {
       key: identifiable ? key : `unidentified-${index}`,
       category: title(titles.get(r?.room_type_id)) || title(r?.room_type_name),
+      channelCategory: title(r?.room_type_name),
+      mealPlan: title(r?.meal_plan) || title(r?.meta?.meal_plan),
+      ratePlan: title(r?.rate_plan_name) || title(r?.meta?.rate_plan_name),
       occupancy: occupancy(r?.occupancy),
       details: identifiable
         ? channelRoomDetails(payload, key, privateNotes)

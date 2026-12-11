@@ -83,6 +83,7 @@ export async function inboundBookingDetail(
     )
       ? null
       : {
+          ...channelInfo(source),
           reference: currentInfo.reference ?? priorInfo.reference,
           pnr: currentInfo.pnr ?? priorInfo.pnr,
           paymentCollect:

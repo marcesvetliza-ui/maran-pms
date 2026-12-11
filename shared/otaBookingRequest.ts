@@ -8,6 +8,9 @@ export type OtaOccupancy = {
 export type OtaRequestedRoom = {
   key: string;
   category: string | null;
+  channelCategory?: string | null;
+  mealPlan?: string | null;
+  ratePlan?: string | null;
   occupancy: OtaOccupancy | null;
   details: OtaRoomDetails | null;
 };
