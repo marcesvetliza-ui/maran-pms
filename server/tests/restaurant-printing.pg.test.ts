@@ -1,5 +1,6 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
+import JSZip from "jszip";
 import type { Server } from "node:http";
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
 import { printerDestinations } from "@shared/printer-tests";
@@ -280,6 +281,19 @@ describe.skipIf(!enabled)(
       const zip = await call(root + "/connector.zip");
       expect(zip.status).toBe(200);
       expect(zip.headers.get("content-type")).toContain("application/zip");
+      const bundle = await JSZip.loadAsync(await zip.arrayBuffer());
+      expect(Object.keys(bundle.files).sort()).toEqual(
+        [
+          "Actualizar.cmd",
+          "Actualizar.ps1",
+          "Conector.ps1",
+          "Instalar.cmd",
+          "LEEME.txt",
+        ].sort(),
+      );
+      expect(await bundle.file("Actualizar.ps1")!.async("string")).toContain(
+        "Se conservaron la vinculacion y el historial",
+      );
     });
     it("empieza desactivado y confirmar sin habilitar no crea trabajos", async () => {
       const o = await order();

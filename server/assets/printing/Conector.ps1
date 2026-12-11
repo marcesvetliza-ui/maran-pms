@@ -28,7 +28,7 @@ if($Install){
  $credential=New-Object Management.Automation.PSCredential($pair.id,$secret)
  $newCredential=$credentialFile+'.new'
  $credential|Export-Clixml -LiteralPath $newCredential
- if(Test-Path -LiteralPath $credentialFile){[IO.File]::Replace($newCredential,$credentialFile,$null)}else{[IO.File]::Move($newCredential,$credentialFile)}
+ if(Test-Path -LiteralPath $credentialFile){[IO.File]::Replace($newCredential,$credentialFile,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($newCredential,$credentialFile)}
  $shell=New-Object -ComObject WScript.Shell
  $shortcut=$shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'Maran Impresoras.lnk'))
  $shortcut.TargetPath=Join-Path $PSHOME 'powershell.exe'
@@ -51,7 +51,7 @@ function Save-Journal($value){
  $bytes=[Text.Encoding]::UTF8.GetBytes($encrypted)
  $temp=$journalFile+'.new';$fs=New-Object IO.FileStream($temp,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
  try{$fs.Write($bytes,0,$bytes.Length);$fs.Flush($true)}finally{$fs.Dispose()}
- if(Test-Path -LiteralPath $journalFile){[IO.File]::Replace($temp,$journalFile,$null)}else{[IO.File]::Move($temp,$journalFile)}
+ if(Test-Path -LiteralPath $journalFile){[IO.File]::Replace($temp,$journalFile,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($temp,$journalFile)}
 }
 function Load-Journal {
  if(!(Test-Path -LiteralPath $journalFile)){return $null}
