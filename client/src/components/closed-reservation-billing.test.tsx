@@ -8,7 +8,7 @@ vi.mock('@/lib/queryClient',async()=>({...await vi.importActual('@/lib/queryClie
 import {ClosedReservationBilling} from './closed-reservation-billing';
 let client:QueryClient,proof:any;
 const base=()=>({original:{id:1,tipo_comprobante:'FB',punto_venta:1,numero:10,monto_total:'121',cliente_razon_social:'Original',cliente_condicion_iva:'Consumidor Final'},stage:'credit',sourceIds:['accommodation'],sourceAmounts:{accommodation:121},items:[{sourceId:'accommodation',descripcion:'Estadía original',precioUnitario:121}],blocked:null});
-beforeEach(()=>{vi.clearAllMocks();proof=base();client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({invoices:[proof]}),{status:200})));apiRequest.mockImplementation(async(_method,path)=>{if(path.endsWith('nota-credito'))proof={...proof,stage:'reissue',nc:{id:2,tipo_comprobante:'NCB',punto_venta:1,numero:1}};else proof={...proof,stage:'completed',replacement:{id:3,tipo_comprobante:'FB',punto_venta:1,numero:11,estado:'emitida'}};return new Response(JSON.stringify({id:2}),{status:200});});});
+beforeEach(()=>{vi.clearAllMocks();proof=base();client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:async({queryKey})=>{const r=await fetch(String(queryKey[0]));return r.json();}}}});vi.stubGlobal('fetch',vi.fn(async(path)=>new Response(JSON.stringify(String(path).endsWith('/api/companies')?client.getQueryData(['/api/companies'])||[]:String(path).endsWith('/api/agencies')?[]:{invoices:[proof]}),{status:200})));apiRequest.mockImplementation(async(_method,path)=>{if(path.endsWith('nota-credito'))proof={...proof,stage:'reissue',nc:{id:2,tipo_comprobante:'NCB',punto_venta:1,numero:1}};else proof={...proof,stage:'completed',replacement:{id:3,tipo_comprobante:'FB',punto_venta:1,numero:11,estado:'emitida'}};return new Response(JSON.stringify({id:2}),{status:200});});});
 afterEach(()=>{cleanup();client.clear();vi.unstubAllGlobals();});
 async function mount(){render(<QueryClientProvider client={client}><ClosedReservationBilling reservation={{id:"closed",status:"checked_out",guest:{lastName:"Prueba",firstName:"Huésped"},room:{roomNumber:"802"}} as any}/></QueryClientProvider>);const user=userEvent.setup();await user.click(screen.getByRole('button',{name:'Cuenta y facturación'}));await user.click(screen.getByRole('button',{name:/^Corregir facturación/}));await user.click(await screen.findByRole('button',{name:'Elegir'}));return user;}
 it('requires a total NC before enabling a prefilled replacement and never submits a new payment',async()=>{
@@ -38,4 +38,175 @@ it('shows the CC credit and requires confirmation of the replacement account',as
  expect(screen.getByLabelText('Motivo de corrección')).toHaveValue('Cambiar razón social');
  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirmar nueva factura'})).toBeEnabled());await user.click(screen.getByRole('button',{name:'Confirmar nueva factura'}));
  expect(apiRequest).toHaveBeenLastCalledWith('POST','/api/reservations/closed/billing-corrections/1/reissue',expect.objectContaining({accountTarget:{entityType:'company',entityId:'company2'},confirmAccountTarget:true}));
+});
+
+it("lets a cash original be reissued on CC with an explicit destination", async () => {
+  proof = {
+    ...base(),
+    stage: "reissue",
+    totalCents: 12100,
+    original: { ...base().original, cash_forma_pago: "efectivo" },
+  };
+  client.setQueryData(
+    ["/api/companies"],
+    [{ id: "company2", razonSocial: "Empresa nueva", cuilCuit: "30700000002" }],
+  );
+  const user = await mount();
+  expect(screen.getByLabelText("Condición de venta")).toHaveValue("contado");
+  await user.selectOptions(
+    screen.getByLabelText("Forma de pago del comprobante"),
+    "transferencia",
+  );
+  expect(screen.getByLabelText("Forma de pago del comprobante")).toHaveValue(
+    "transferencia",
+  );
+  await user.selectOptions(
+    screen.getByLabelText("Condición de venta"),
+    "cuenta_corriente",
+  );
+  await user.selectOptions(
+    screen.getByLabelText("Cuenta corriente destinataria"),
+    "company2",
+  );
+  await user.clear(screen.getByLabelText("CUIT"));
+  await user.type(screen.getByLabelText("CUIT"), "30700000002");
+  await user.type(
+    screen.getByLabelText("Motivo de corrección"),
+    "Pasar factura a cuenta corriente",
+  );
+  expect(
+    screen.getByRole("button", { name: "Confirmar nueva factura" }),
+  ).toBeDisabled();
+  await user.click(screen.getByRole("checkbox"));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Confirmar nueva factura" }),
+    ).toBeEnabled(),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Confirmar nueva factura" }),
+  );
+  expect(apiRequest).toHaveBeenLastCalledWith(
+    "POST",
+    "/api/reservations/closed/billing-corrections/1/reissue",
+    expect.objectContaining({
+      paymentChoice: { condition: "cuenta_corriente" },
+      accountTarget: { entityType: "company", entityId: "company2" },
+      confirmAccountTarget: true,
+    }),
+  );
+});
+it("opens Volver a facturar on the most recent fully credited invoice directly from the reservation", async () => {
+  proof = {
+    ...base(),
+    stage: "reissue",
+    original: { ...base().original, id: 3 },
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <ClosedReservationBilling
+        reservation={{ id: "closed", status: "checked_out" } as any}
+        invoices={[
+          {
+            id: 1,
+            tipo_comprobante: "FA",
+            estado: "anulada",
+            monto_total: 121,
+            monto_acreditado: 121,
+          },
+          {
+            id: 3,
+            tipo_comprobante: "FA",
+            estado: "anulada",
+            monto_total: 121,
+            monto_acreditado: 121,
+            credit_reapplication_intent: { correctionOriginalInvoiceId: 1 },
+          },
+        ]}
+      />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Volver a facturar" }));
+  expect(
+    await screen.findByRole("button", { name: "Confirmar nueva factura" }),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText("Condición de venta")).toBeInTheDocument();
+  expect(apiRequest).not.toHaveBeenCalled();
+});
+it("allows changing CC to Contado without requiring a destination or registering a new receipt", async () => {
+  proof = {
+    ...base(),
+    stage: "reissue",
+    totalCents: 12100,
+    account: {
+      entityType: "company",
+      entityId: "company1",
+      name: "Empresa original",
+      amount: 121,
+    },
+  };
+  client.setQueryData(
+    ["/api/companies"],
+    [
+      {
+        id: "company1",
+        razonSocial: "Empresa original",
+        cuilCuit: "30700000001",
+      },
+    ],
+  );
+  const user = await mount();
+  await user.selectOptions(
+    screen.getByLabelText("Condición de venta"),
+    "contado",
+  );
+  await user.selectOptions(
+    screen.getByLabelText("Forma de pago del comprobante"),
+    "tarjeta_debito",
+  );
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  await user.type(
+    screen.getByLabelText("Motivo de corrección"),
+    "Cambiar forma del comprobante",
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Confirmar nueva factura" }),
+    ).toBeEnabled(),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Confirmar nueva factura" }),
+  );
+  expect(apiRequest).toHaveBeenLastCalledWith(
+    "POST",
+    "/api/reservations/closed/billing-corrections/1/reissue",
+    expect.objectContaining({
+      paymentChoice: { condition: "contado", method: "tarjeta_debito" },
+    }),
+  );
+});
+it("freezes the recorded condition and recipient while resuming an authorized attempt", async () => {
+  proof = {
+    ...base(),
+    stage: "pending",
+    replacement: {
+      ...base().original,
+      id: 3,
+      cash_forma_pago_detalle: [{ method: "transferencia", amount: 121 }],
+      credit_reapplication_intent: {
+        correctionPaymentChoice: {
+          condition: "contado",
+          method: "transferencia",
+        },
+      },
+    },
+  };
+  await mount();
+  expect(screen.getByLabelText("Condición de venta")).toBeDisabled();
+  expect(screen.getByLabelText("Forma de pago del comprobante")).toHaveValue(
+    "transferencia",
+  );
+  expect(screen.getByLabelText("Forma de pago del comprobante")).toBeDisabled();
+  expect(screen.getByLabelText("Razón social")).toBeDisabled();
 });
