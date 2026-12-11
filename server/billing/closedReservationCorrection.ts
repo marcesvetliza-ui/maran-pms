@@ -9,6 +9,7 @@ import { db } from '../db';
 import { activeSalesRecord } from '../salesArchive';
 import { getAvailableReservationAdvancePayments,parseReservationInvoiceRef,reservationPaymentReleasedCents } from '@shared/reservationFolio';
 import { normalizeToSpanishPaymentMethod } from '../payment-method';
+import { validCorrectionPaymentChoice, type CorrectionPaymentChoice } from '@shared/closedCorrectionPayment';
 const parse=(value:any)=>typeof value==='string'?JSON.parse(value):value;
 export function correctionError(message:string,statusCode=409):never {throw Object.assign(new Error(message),{statusCode});}
 export function closedCorrectionProof(reservation:any,original:any,all:any[]) {
@@ -63,47 +64,211 @@ export async function loadClosedCorrection(reservationId:string,invoiceId?:numbe
  if(invoiceId)return closedCorrectionProof(reservation,all.find(i=>Number(i.id)===invoiceId),all);
  return {reservation,all};
 }
-export async function correctionInvoiceBody(reservationId:string,invoiceId:number,input:any) {
- const proof=await loadClosedCorrection(reservationId,invoiceId) as ReturnType<typeof closedCorrectionProof>;
- if(['credit','pending_credit'].includes(proof.stage))correctionError('Primero debe emitirse y conciliarse la NC total.');
- if(proof.stage==='completed')return {existing:proof.replacement};
- if(proof.stage==='pending') {
-  const row=proof.replacement,intent=row.credit_reapplication_intent;
-  return {accountSettlement:intent.settlement?.destination==='closed_correction_cc'?intent.settlement:undefined,body:{tipoComprobante:row.tipo_comprobante,cliente:{razonSocial:row.cliente_razon_social,cuit:row.cliente_cuit||undefined,dni:row.cliente_dni||undefined,condicionIva:row.cliente_condicion_iva,domicilio:row.cliente_domicilio||undefined},items:row.items,reservaId:reservationId,
-   sourceChargeIds:row.source_charge_ids,sourceChargeAmounts:row.source_charge_amounts,creditReapplications:intent.payments||[],creditOperationId:intent.operationId,
-   cashFormaPagoDetalle:row.cash_forma_pago_detalle,puntoVenta:row.punto_venta,correctionOriginalInvoiceId:invoiceId,observaciones:row.observaciones}};
- }
- if(!['FA','FB','FC'].includes(input.tipoComprobante)||String(input.reason||'').trim().length<3||String(input.reason||'').length>1000||!input.cliente?.razonSocial?.trim())correctionError('Completá el receptor, el tipo de factura y el motivo.',400);
- const payments=(await db.execute(sql`SELECT * FROM payments WHERE reservation_id=${reservationId}`)).rows as any[];
- const all=(await db.execute(sql`SELECT * FROM sales_invoices WHERE reserva_id=${reservationId}`)).rows as any[];
- const available=getAvailableReservationAdvancePayments(payments,all).flatMap(p=>{
-  if(!p.releasedFromCreditedInvoice)return [];
-  const ref=parseReservationInvoiceRef(p.invoice_ref);if(!ref)return [];
-  const originalRef=String(ref.id)===String(invoiceId);
-  const application=originalRef?Number(p.amount):Number(ref.reapplications?.find((a:any)=>String(a.invoiceId)===String(invoiceId))?.amount||0);
-  if(application<=0)return [];
-  const released=reservationPaymentReleasedCents(ref,invoiceId,Math.round(application*100),1);
-  const eligibleCents=Math.min(Math.round(p.availableAdvanceAmount*100),released);
-  return eligibleCents>0?[{...p,availableAdvanceAmount:eligibleCents/100}]:[];
- });
- let accountSettlement:any;
- if(proof.account){
-  const target=input.accountTarget;
-  if(!target?.entityType||!target?.entityId||input.confirmAccountTarget!==true)correctionError('Seleccioná y confirmá la cuenta corriente de la nueva factura.',400);
-  const owner=await correctionAccountOwner(String(target.entityType),String(target.entityId));
-  const document=String(input.cliente.cuit||input.cliente.dni||'').replace(/\D/g,'');
-  if(!owner.document||document!==owner.document)correctionError('El documento del receptor debe coincidir con la cuenta corriente seleccionada.',400);
-  accountSettlement={destination:'closed_correction_cc',amount:proof.account.amount,ccEntityType:owner.entityType,ccEntityId:owner.entityId,accountArea:proof.account.area,label:`Refacturación de ${proof.original.tipo_comprobante}-${proof.original.numero} — ${owner.name}`,status:'pending'};
- }
- let left=proof.totalCents-(proof.account?Math.round(proof.account.amount*100):0);const allocations:any[]=[],methods=new Map<string,number>();
- for(const p of available){const cents=Math.min(left,Math.round(p.availableAdvanceAmount*100));if(cents>0){allocations.push({paymentId:String(p.id),amount:cents/100});const method=normalizeToSpanishPaymentMethod(p.method);methods.set(method,(methods.get(method)||0)+cents/100);left-=cents;}}
- // Unpaid fiscal value stays unpaid. It is not a new collection or debt transfer.
- if(proof.account&&left>0)correctionError('Los cobros originales no cubren la parte de contado. Revisá la conciliación antes de refacturar.');
- if(proof.account)methods.set('cuenta_corriente',proof.account.amount);
- else if(left>0)methods.set('cuenta_corriente',(methods.get('cuenta_corriente')||0)+left/100);
- return {accountSettlement,body:{tipoComprobante:input.tipoComprobante,cliente:input.cliente,
-  items:proof.items.map(i=>({descripcion:i.descripcion,cantidad:1,precioUnitario:i.precioUnitario,subtotal:i.precioUnitario,subtotalNeto:input.tipoComprobante==='FC'||['exento','no_gravado'].includes(i.alicuotaIva)?i.precioUnitario:Number((i.precioUnitario/(1+Number(i.alicuotaIva||21)/100)).toFixed(2)),alicuotaIva:input.tipoComprobante==='FC'?'no_gravado':i.alicuotaIva||'21'})),
-  reservaId:reservationId,sourceChargeIds:proof.sourceIds,sourceChargeAmounts:proof.sourceAmounts,creditReapplications:allocations,creditOperationId:randomUUID(),
-  cashFormaPagoDetalle:[...methods].map(([method,amount])=>({method,amount})),correctionOriginalInvoiceId:invoiceId,
-  observaciones:`Refacturación de factura ${proof.original.tipo_comprobante} ${proof.original.punto_venta}-${proof.original.numero}, NC ${proof.nc.id}. Motivo: ${String(input.reason).trim()}`}};
+export async function correctionInvoiceBody(
+  reservationId: string,
+  invoiceId: number,
+  input: any,
+) {
+  const proof = (await loadClosedCorrection(
+    reservationId,
+    invoiceId,
+  )) as ReturnType<typeof closedCorrectionProof>;
+  if (["credit", "pending_credit"].includes(proof.stage))
+    correctionError("Primero debe emitirse y conciliarse la NC total.");
+  if (proof.stage === "completed") return { existing: proof.replacement };
+  if (proof.stage === "pending") {
+    const row = proof.replacement,
+      intent = row.credit_reapplication_intent;
+    return {
+      paymentChoice: intent.correctionPaymentChoice as
+        CorrectionPaymentChoice | undefined,
+      accountSettlement:
+        intent.settlement?.destination === "closed_correction_cc"
+          ? intent.settlement
+          : undefined,
+      body: {
+        tipoComprobante: row.tipo_comprobante,
+        cliente: {
+          razonSocial: row.cliente_razon_social,
+          cuit: row.cliente_cuit || undefined,
+          dni: row.cliente_dni || undefined,
+          condicionIva: row.cliente_condicion_iva,
+          domicilio: row.cliente_domicilio || undefined,
+        },
+        items: row.items,
+        reservaId: reservationId,
+        sourceChargeIds: row.source_charge_ids,
+        sourceChargeAmounts: row.source_charge_amounts,
+        creditReapplications: intent.payments || [],
+        creditOperationId: intent.operationId,
+        cashFormaPagoDetalle: row.cash_forma_pago_detalle,
+        puntoVenta: row.punto_venta,
+        correctionOriginalInvoiceId: invoiceId,
+        observaciones: row.observaciones,
+      },
+    };
+  }
+  if (
+    !["FA", "FB", "FC"].includes(input.tipoComprobante) ||
+    String(input.reason || "").trim().length < 3 ||
+    String(input.reason || "").length > 1000 ||
+    !input.cliente?.razonSocial?.trim()
+  )
+    correctionError(
+      "Completá el receptor, el tipo de factura y el motivo.",
+      400,
+    );
+  const paymentChoice: CorrectionPaymentChoice = input.paymentChoice ?? {
+    condition: "original",
+  };
+  if (!validCorrectionPaymentChoice(paymentChoice))
+    correctionError(
+      "Seleccioná una condición de venta y una forma de pago válidas para la nueva factura.",
+      400,
+    );
+  const payments = (
+    await db.execute(
+      sql`SELECT * FROM payments WHERE reservation_id=${reservationId}`,
+    )
+  ).rows as any[];
+  const all = (
+    await db.execute(
+      sql`SELECT * FROM sales_invoices WHERE reserva_id=${reservationId}`,
+    )
+  ).rows as any[];
+  const available = getAvailableReservationAdvancePayments(
+    payments,
+    all,
+  ).flatMap((p) => {
+    if (!p.releasedFromCreditedInvoice) return [];
+    const ref = parseReservationInvoiceRef(p.invoice_ref);
+    if (!ref) return [];
+    const originalRef = String(ref.id) === String(invoiceId);
+    const application = originalRef
+      ? Number(p.amount)
+      : Number(
+          ref.reapplications?.find(
+            (a: any) => String(a.invoiceId) === String(invoiceId),
+          )?.amount || 0,
+        );
+    if (application <= 0) return [];
+    const released = reservationPaymentReleasedCents(
+      ref,
+      invoiceId,
+      Math.round(application * 100),
+      1,
+    );
+    const eligibleCents = Math.min(
+      Math.round(p.availableAdvanceAmount * 100),
+      released,
+    );
+    return eligibleCents > 0
+      ? [{ ...p, availableAdvanceAmount: eligibleCents / 100 }]
+      : [];
+  });
+  let accountSettlement: any;
+  const accountAmount =
+    paymentChoice.condition === "cuenta_corriente"
+      ? proof.totalCents / 100
+      : paymentChoice.condition === "original"
+        ? Number(proof.account?.amount || 0)
+        : 0;
+  if (accountAmount > 0) {
+    const target = input.accountTarget;
+    if (
+      !target?.entityType ||
+      !target?.entityId ||
+      input.confirmAccountTarget !== true
+    )
+      correctionError(
+        "Seleccioná y confirmá la cuenta corriente de la nueva factura.",
+        400,
+      );
+    const owner = await correctionAccountOwner(
+      String(target.entityType),
+      String(target.entityId),
+    );
+    const document = String(
+      input.cliente.cuit || input.cliente.dni || "",
+    ).replace(/\D/g, "");
+    if (!owner.document || document !== owner.document)
+      correctionError(
+        "El documento del receptor debe coincidir con la cuenta corriente seleccionada.",
+        400,
+      );
+    accountSettlement = {
+      destination: "closed_correction_cc",
+      amount: accountAmount,
+      ccEntityType: owner.entityType,
+      ccEntityId: owner.entityId,
+      accountArea: proof.account?.area || "recepcion",
+      label: `Refacturación de ${proof.original.tipo_comprobante}-${proof.original.numero} — ${owner.name}`,
+      status: "pending",
+    };
+  }
+  let left = proof.totalCents - Math.round(accountAmount * 100);
+  const allocations: any[] = [],
+    methods = new Map<string, number>();
+  for (const p of available) {
+    const cents = Math.min(left, Math.round(p.availableAdvanceAmount * 100));
+    if (cents > 0) {
+      allocations.push({ paymentId: String(p.id), amount: cents / 100 });
+      const method = normalizeToSpanishPaymentMethod(p.method);
+      methods.set(method, (methods.get(method) || 0) + cents / 100);
+      left -= cents;
+    }
+  }
+  // Unpaid fiscal value stays unpaid. It is not a new collection or debt transfer.
+  if (paymentChoice.condition === "original" && proof.account && left > 0)
+    correctionError(
+      "Los cobros originales no cubren la parte de contado. Revisá la conciliación antes de refacturar.",
+    );
+  if (paymentChoice.condition === "contado") {
+    // The fiscal declaration is chosen explicitly; allocations still retain the
+    // original receipt identity. No receipt or Cash entry is reclassified here.
+    methods.clear();
+    methods.set(paymentChoice.method, proof.totalCents / 100);
+  } else if (accountAmount > 0) methods.set("cuenta_corriente", accountAmount);
+  else if (left > 0)
+    methods.set(
+      "cuenta_corriente",
+      (methods.get("cuenta_corriente") || 0) + left / 100,
+    );
+  return {
+    paymentChoice,
+    accountSettlement,
+    body: {
+      tipoComprobante: input.tipoComprobante,
+      cliente: input.cliente,
+      items: proof.items.map((i) => ({
+        descripcion: i.descripcion,
+        cantidad: 1,
+        precioUnitario: i.precioUnitario,
+        subtotal: i.precioUnitario,
+        subtotalNeto:
+          input.tipoComprobante === "FC" ||
+          ["exento", "no_gravado"].includes(i.alicuotaIva)
+            ? i.precioUnitario
+            : Number(
+                (
+                  i.precioUnitario /
+                  (1 + Number(i.alicuotaIva || 21) / 100)
+                ).toFixed(2),
+              ),
+        alicuotaIva:
+          input.tipoComprobante === "FC" ? "no_gravado" : i.alicuotaIva || "21",
+      })),
+      reservaId: reservationId,
+      sourceChargeIds: proof.sourceIds,
+      sourceChargeAmounts: proof.sourceAmounts,
+      creditReapplications: allocations,
+      creditOperationId: randomUUID(),
+      cashFormaPagoDetalle: [...methods].map(([method, amount]) => ({
+        method,
+        amount,
+      })),
+      correctionOriginalInvoiceId: invoiceId,
+      observaciones: `Refacturación de factura ${proof.original.tipo_comprobante} ${proof.original.punto_venta}-${proof.original.numero}, NC ${proof.nc.id}. Motivo: ${String(input.reason).trim()}`,
+    },
+  };
 }

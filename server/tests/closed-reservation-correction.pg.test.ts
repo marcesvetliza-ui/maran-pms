@@ -112,4 +112,273 @@ suite('Closed reservation fiscal correction · real billing routes and disposabl
   expect((await pool.query("SELECT id FROM cash_movements WHERE source_id=$1 AND movement_type='income'",[String(first.body.id)])).rows).toHaveLength(0);
  });
 
-});
+  it("chooses CC after two NCs, links the company, and preserves Cash even across concurrent retries", async () => {
+      const f = await fixture(),
+        target = f.id + "target";
+      await pool.query(
+        "INSERT INTO companies(id,razon_social,cuil_cuit) VALUES($1,'Synthetic CC recipient','30700000002')",
+        [target],
+      );
+      const paymentsBefore = (
+        await pool.query(
+          "SELECT * FROM payments WHERE reservation_id=$1 ORDER BY id",
+          [f.id],
+        )
+      ).rows;
+      const cashBefore = (
+        await pool.query(
+          "SELECT * FROM cash_movements WHERE movement_type <> 'informational' AND source_id IN (SELECT id::text FROM sales_invoices WHERE reserva_id=$1) ORDER BY id",
+          [f.id],
+        )
+      ).rows;
+      const reservationBefore = (
+        await pool.query("SELECT * FROM reservations WHERE id=$1", [f.id])
+      ).rows;
+      const path = `/api/reservations/${f.id}/billing-corrections`;
+      const credit = async (id: number) =>
+        request(`/api/billing/invoices/${id}/nota-credito`, {
+          closedReservationCorrection: f.id,
+          motivo: "Corrección del comprobante",
+          items: [{ sourceId: f.source, amount: 121 }],
+        });
+      expect((await credit(f.invoice)).status).toBeLessThan(300);
+      const input = {
+        tipoComprobante: "FB",
+        cliente: {
+          razonSocial: "Synthetic corrected cash",
+          condicionIva: "Consumidor Final",
+        },
+        reason: "Primer reemplazo",
+      };
+      const second = await request(`${path}/${f.invoice}/reissue`, input);
+      expect(second.status, JSON.stringify(second.body)).toBeLessThan(300);
+      expect((await credit(second.body.id)).status).toBeLessThan(300);
+      const beforeChoice = (
+        await pool.query(
+          "SELECT * FROM payments WHERE reservation_id=$1 ORDER BY id",
+          [f.id],
+        )
+      ).rows;
+      const ccInput = {
+        ...input,
+        cliente: {
+          razonSocial: "Synthetic CC recipient",
+          cuit: "30700000002",
+          condicionIva: "Exento",
+        },
+        paymentChoice: { condition: "cuenta_corriente" },
+        accountTarget: { entityType: "company", entityId: target },
+        confirmAccountTarget: true,
+      };
+      expect(
+        (
+          await request(`${path}/${second.body.id}/reissue`, {
+            ...ccInput,
+            confirmAccountTarget: false,
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await request(`${path}/${second.body.id}/reissue`, {
+            ...ccInput,
+            cliente: { ...ccInput.cliente, cuit: "30700000001" },
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await request(`${path}/${second.body.id}/reissue`, {
+            ...ccInput,
+            paymentChoice: { condition: "contado", method: "inventado" },
+          })
+        ).status,
+      ).toBe(400);
+      const [first, retry] = await Promise.all([
+        request(`${path}/${second.body.id}/reissue`, ccInput),
+        request(`${path}/${second.body.id}/reissue`, ccInput),
+      ]);
+      expect(first.status, JSON.stringify(first.body)).toBeLessThan(300);
+      expect(retry.body.id).toBe(first.body.id);
+      const invoice = (
+        await pool.query("SELECT * FROM sales_invoices WHERE id=$1", [
+          first.body.id,
+        ])
+      ).rows[0];
+      expect(invoice.cash_forma_pago_detalle).toEqual([
+        { method: "cuenta_corriente", amount: 121 },
+      ]);
+      expect(invoice.cash_forma_pago).toBe("cuenta_corriente");
+      const tracking = await (
+        await import("../ccInvoiceTracking")
+      ).getCcInvoiceTrackingList({ entityId: target });
+      expect(tracking).toContainEqual(
+        expect.objectContaining({
+          salesInvoiceId: Number(first.body.id),
+          entityId: target,
+          saldoPendiente: 121,
+        }),
+      );
+      expect(invoice.recipient_entity_type).toBe("company");
+      expect(invoice.recipient_entity_id).toBe(target);
+      expect(invoice.credit_reapplication_intent.payments).toEqual([]);
+      expect(
+        invoice.credit_reapplication_intent.correctionPaymentChoice,
+      ).toEqual({ condition: "cuenta_corriente" });
+      expect(
+        (
+          await pool.query(
+            "SELECT * FROM payments WHERE reservation_id=$1 ORDER BY id",
+            [f.id],
+          )
+        ).rows,
+      ).toEqual(beforeChoice);
+      expect(
+        (
+          await pool.query(
+            "SELECT amount,method,date,status FROM payments WHERE id=$1",
+            [f.payment],
+          )
+        ).rows[0],
+      ).toEqual(
+        expect.objectContaining({
+          amount: paymentsBefore[0].amount,
+          method: paymentsBefore[0].method,
+          date: paymentsBefore[0].date,
+          status: paymentsBefore[0].status,
+        }),
+      );
+      expect(
+        (await pool.query("SELECT * FROM reservations WHERE id=$1", [f.id]))
+          .rows,
+      ).toEqual(reservationBefore);
+      expect(
+        (
+          await pool.query(
+            "SELECT * FROM cash_movements WHERE movement_type <> 'informational' AND source_id IN (SELECT id::text FROM sales_invoices WHERE reserva_id=$1) ORDER BY id",
+            [f.id],
+          )
+        ).rows,
+      ).toEqual(cashBefore);
+      expect(
+        (
+          await pool.query(
+            "SELECT amount FROM account_movements WHERE entity_id=$1 AND type='cargo'",
+            [target],
+          )
+        ).rows,
+      ).toEqual([{ amount: "121.00" }]);
+      // Recovery uses the frozen condition and target, even if the browser now sends another choice.
+      await pool.query(
+        "UPDATE sales_invoices SET credit_reapplication_intent=jsonb_set(credit_reapplication_intent,'{settlement,status}','\"pending\"') WHERE id=$1",
+        [first.body.id],
+      );
+      const resumed = await request(`${path}/${second.body.id}/reissue`, {
+        ...ccInput,
+        paymentChoice: { condition: "contado", method: "efectivo" },
+      });
+      expect(resumed.body.id).toBe(first.body.id);
+      expect(
+        (
+          await pool.query(
+            "SELECT amount FROM account_movements WHERE entity_id=$1 AND type='cargo'",
+            [target],
+          )
+        ).rows,
+      ).toEqual([{ amount: "121.00" }]);
+      // A subsequent NC releases that company's cargo and permits choosing Contado.
+      expect((await credit(first.body.id)).status).toBeLessThan(300);
+      const cashAgain = await request(`${path}/${first.body.id}/reissue`, {
+        ...input,
+        paymentChoice: { condition: "contado", method: "transferencia" },
+      });
+      expect(cashAgain.status, JSON.stringify(cashAgain.body)).toBeLessThan(
+        300,
+      );
+      const last = (
+        await pool.query("SELECT * FROM sales_invoices WHERE id=$1", [
+          cashAgain.body.id,
+        ])
+      ).rows[0];
+      expect(last.cash_forma_pago_detalle).toEqual([
+        { method: "transferencia", amount: 121 },
+      ]);
+      expect(last.cash_forma_pago).toBe("transferencia");
+      expect(last.credit_reapplication_intent.settlement.destination).toBe(
+        "none",
+      );
+      expect(
+        Number(
+          (
+            await pool.query(
+              "SELECT sum(amount) total FROM account_movements WHERE entity_id=$1",
+              [target],
+            )
+          ).rows[0].total,
+        ),
+      ).toBe(0);
+      expect(
+        (
+          await pool.query(
+            "SELECT * FROM cash_movements WHERE movement_type <> 'informational' AND source_id IN (SELECT id::text FROM sales_invoices WHERE reserva_id=$1) ORDER BY id",
+            [f.id],
+          )
+        ).rows,
+      ).toEqual(cashBefore);
+    });
+    it("changes the new invoice method while retaining the original receipt and exact allocation", async () => {
+      const f = await fixture();
+      const nc = await request(
+        `/api/billing/invoices/${f.invoice}/nota-credito`,
+        {
+          closedReservationCorrection: f.id,
+          motivo: "Forma declarada incorrecta",
+          items: [{ sourceId: f.source, amount: 121 }],
+        },
+      );
+      expect(nc.status, JSON.stringify(nc.body)).toBeLessThan(300);
+      const result = await request(
+        `/api/reservations/${f.id}/billing-corrections/${f.invoice}/reissue`,
+        {
+          tipoComprobante: "FB",
+          cliente: {
+            razonSocial: "New declaration",
+            condicionIva: "Consumidor Final",
+          },
+          reason: "Cambiar forma del comprobante",
+          paymentChoice: { condition: "contado", method: "tarjeta_credito" },
+        },
+      );
+      expect(result.status, JSON.stringify(result.body)).toBeLessThan(300);
+      const invoice = (
+        await pool.query("SELECT * FROM sales_invoices WHERE id=$1", [
+          result.body.id,
+        ])
+      ).rows[0];
+      expect(invoice.cash_forma_pago_detalle).toEqual([
+        { method: "tarjeta_credito", amount: 121 },
+      ]);
+      expect(invoice.credit_reapplication_intent.payments).toEqual([
+        { paymentId: f.payment, amount: 121 },
+      ]);
+      const p = (
+        await pool.query("SELECT * FROM payments WHERE id=$1", [f.payment])
+      ).rows[0];
+      expect(p.method).toBe("efectivo");
+      expect(JSON.parse(p.invoice_ref).id).toBe(f.invoice);
+      expect(JSON.parse(p.invoice_ref).reapplications).toContainEqual(
+        expect.objectContaining({ invoiceId: result.body.id, amount: 121 }),
+      );
+      // A normal invoice caller cannot opt into the correction-only method separation.
+      const other = await fixture();
+      const rejected = await request("/api/billing/invoices", {
+        correctionOriginalInvoiceId: other.invoice,
+        correctionPaymentChoice: {
+          condition: "contado",
+          method: "tarjeta_credito",
+        },
+      });
+      expect(rejected.status).toBe(400);
+    });
+  },
+);

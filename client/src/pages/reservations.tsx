@@ -3332,7 +3332,7 @@ export function ReservationDetailDialog({
           <div className="flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-md text-sm text-amber-700 dark:text-amber-300" data-testid="banner-locked-reservation">
             <Lock className="h-4 w-4 shrink-0" />
             <span>Reserva cerrada — datos de estadía en sólo lectura.</span>
-            <ClosedReservationBilling reservation={reservation} />
+            <ClosedReservationBilling reservation={reservation} invoices={folioInvoices || []} />
           </div>
         )}
 
