@@ -9,5 +9,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["archive.ts", "config.ts", "postgres.ts", "offsite.ts", "cli.ts", "../recovery-hold.ts"]
+  "include": ["archive.ts", "config.ts", "postgres.ts", "offsite.ts", "cli.ts", "secret-check.ts", "../recovery-hold.ts"]
 }

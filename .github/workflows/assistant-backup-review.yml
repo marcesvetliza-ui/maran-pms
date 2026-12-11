@@ -5,6 +5,7 @@ on:
     paths:
       - "services/programming-assistant/**"
       - "railway.xenia-assistant-backup.json"
+      - "railway.xenia-assistant-backup-check.json"
       - ".github/workflows/assistant-backup-review.yml"
 permissions:
   contents: read
@@ -51,3 +52,7 @@ jobs:
           docker run --rm --network none --read-only --entrypoint pg_restore assistant-backup:review --version
           docker run --rm --network none --read-only assistant-backup:review > /tmp/assistant-backup-disabled.json
           node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-disabled.json","utf8"));if(v.status!=="disabled")process.exit(1)'
+      - name: Verificar claves incompletas sin red ni valores en los registros
+        run: |
+          docker run --rm --network none --read-only assistant-backup:review timeout -k 5s 15s node backup.mjs check-secrets > /tmp/assistant-backup-check.json && exit 1 || test "$?" -eq 1
+          node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-check.json","utf8"));if(v.status!=="secrets_need_attention"||v.verification!=="format_only")process.exit(1)'

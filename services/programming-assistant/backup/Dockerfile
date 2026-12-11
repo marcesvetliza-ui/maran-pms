@@ -3,6 +3,7 @@ WORKDIR /app/services/programming-assistant/backup
 COPY services/programming-assistant/backup/package.json services/programming-assistant/backup/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY services/programming-assistant/backup/archive.ts services/programming-assistant/backup/config.ts services/programming-assistant/backup/postgres.ts services/programming-assistant/backup/offsite.ts services/programming-assistant/backup/cli.ts services/programming-assistant/backup/build.mjs ./
+COPY services/programming-assistant/backup/secret-check.ts ./
 COPY services/programming-assistant/recovery-hold.ts ../recovery-hold.ts
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 

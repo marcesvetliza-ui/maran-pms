@@ -1,9 +1,16 @@
 import { readConfig, identity, encryptionKey, BackupError } from "./config";
 import { capture, publishArchive, readArchive, unseal, restoreReview } from "./archive";
 import { runOnce, downloadVerified } from "./offsite";
+import { checkSecrets } from "./secret-check";
 
 async function main() {
   const [command = "once", ...args] = process.argv.slice(2);
+  if (command === "check-secrets") {
+    if (args.length) throw new BackupError("BACKUP_COMMAND_INVALID");
+    const report = checkSecrets(process.env);
+    if (report.status !== "secrets_format_valid") process.exitCode = 1;
+    return report;
+  }
   if (command === "once") {
     if (args.length) throw new BackupError("BACKUP_COMMAND_INVALID");
     const config = readConfig();

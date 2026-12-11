@@ -90,6 +90,16 @@ manual en otro entorno usa una conexión destino explícita y no tiene esa restr
 
 ## Configuración para revisar
 
+Para revisar credenciales antes de configurar la base, `node backup.mjs check-secrets` exige
+`XENIA_ASSISTANT_BACKUP_ENABLED=false` y comprueba exclusivamente el formato local de las
+dos credenciales permanentes de R2 y de la clave AES. Identifica campos ausentes, recortados,
+con puntos suspensivos o formato inválido mediante nombres/estados fijos. No muestra valores,
+no abre conexiones y no crea copias. Un formato válido no acredita autenticación en R2,
+custodia correcta, conexión a la base ni una recuperación. El resultado indica `format_only`.
+La configuración separada `railway.xenia-assistant-backup-check.json` usa la imagen dedicada,
+una réplica, cierre a los 15 s más 5 s de gracia, sin cron y sin reinicio automático. Es la
+configuración de la comprobación inicial; el archivo de horario candidato se revisa por separado.
+
 Usar `.env.example` como lista, con `XENIA_ASSISTANT_BACKUP_ENABLED=false`. No cargarla en el
 servicio del asistente, en la central, en la demo ni en Maran. El ejecutor separado se construye
 con este Dockerfile; `railway.xenia-assistant-backup.json` es una propuesta, no una activación.
