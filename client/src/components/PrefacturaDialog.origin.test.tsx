@@ -60,6 +60,7 @@ const detail = {
   orderNumber,
   total: "39000.00",
   waiterName: "Mozo de prueba",
+  closedAt: "2026-11-20T01:45:00.000Z",
   items: [
     {
       id: "item-1",
@@ -199,6 +200,7 @@ it.each(["checkout", "billing"] as const)(
     });
     expect(await within(dialog).findByText("Menú del día")).toBeInTheDocument();
     expect(within(dialog).getByText("Sin sal")).toBeInTheDocument();
+    expect(within(dialog).getByText("Ticket cerrado: 19/11/2026 22:45")).toBeInTheDocument();
     expect(
       within(dialog).getByText(/Pedido #ORD-20261119-2516/),
     ).toBeInTheDocument();
