@@ -56,6 +56,47 @@ describe("Tickets de Restaurant", () => {
         .every((l) => l.length <= 40),
     ).toBe(true);
   });
+  it("el comprobante del cierre es no fiscal y conserva detalle, ajustes, todos los medios y observaciones", () => {
+    const ticket = renderRestaurantTicket("receipt", "bar", "payment", {
+      ...snapshot,
+      lines: [{ ...snapshot.lines[0], amount: "1000.00" }],
+      total: "700.00",
+      settlement: {
+        scope: "Cierre de mesa",
+        document: "Factura A",
+        methods: [
+          { method: "Efectivo", amount: "200.00" },
+          { method: "Cargo a habitación", amount: "500.00" },
+        ],
+        subtotal: "1000.00",
+        discount: "100.00",
+        advance: "200.00",
+        comments: "Cena especial",
+        customer: "Cliente sintético",
+      },
+    });
+    for (const text of [
+      "NO FISCAL",
+      "2 x Milanesa napolitana",
+      "Tipo de cierre: Factura A",
+      "Cliente: Cliente sintetico",
+      "Subtotal detalle: $ 1.000,00",
+      "Descuento: $ 100,00",
+      "Anticipos aplicados: $ 200,00",
+      "TOTAL DE ESTA OPERACION: $ 700,00",
+      "Efectivo: $ 200,00",
+      "Cargo a habitacion: $ 500,00",
+      "Observaciones: Cena especial",
+      "NO VALIDO COMO FACTURA",
+    ])
+      expect(ticket).toContain(text);
+    expect(
+      ticket
+        .slice(2, -3)
+        .split("\n")
+        .every((line) => line.length <= 40),
+    ).toBe(true);
+  });
   it("requiere una intención y un motivo para repetir; normaliza tildes sin ejecutar comandos", () => {
     expect(
       printReason.safeParse({ requestId: "bad", reason: "x" }).success,

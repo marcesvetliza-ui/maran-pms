@@ -22,7 +22,7 @@ const kinds: Record<string, string> = {
   change: "Cambio",
   sale: "SALE",
   bill: "Precuenta",
-  payment: "Pago",
+  payment: "Comprobante no fiscal",
   test: "Prueba",
 };
 const destinations: Record<string, string> = {
