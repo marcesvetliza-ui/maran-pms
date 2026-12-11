@@ -205,6 +205,12 @@ test("the two one-hour windows skip all other times without database or storage 
   assert.deepEqual(await runOnce({...c,databaseUrl:"invalid"},new Date("2026-12-11T07:00:00Z")),{status:"outside_window"});
   assert.equal(requests.length,start);
 });
+test("scheduled jobs refuse public database traffic before health, database or object storage requests",async()=>{
+  const c=settings(),start=requests.length,checks=healthCalls;
+  await assert.rejects(()=>runOnce({...c,testMode:false,databaseUrl:"postgresql://synthetic:fake@public.example.invalid/source"},origin),/BACKUP_PRIVATE_DATABASE_REQUIRED/);
+  await assert.rejects(()=>runOnce({...c,testMode:false,databaseUrl:sourceUrl},origin),/BACKUP_PRIVATE_DATABASE_REQUIRED/);
+  assert.equal(requests.length,start);assert.equal(healthCalls,checks);
+});
 test("corrupt remote read-back cannot create a success receipt and the failed slot cannot retry",async()=>{
   const c=settings();corruptReadback=true;
   try{await assert.rejects(()=>runOnce(c,origin),/REMOTE_READBACK_MISMATCH/);}finally{corruptReadback=false;}

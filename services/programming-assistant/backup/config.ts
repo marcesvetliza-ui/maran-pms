@@ -35,11 +35,21 @@ export function encryptionKey(env: NodeJS.ProcessEnv) {
 export type Storage = {
   endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string;
 };
+export function requirePrivateDatabase(url: string, testMode: boolean) {
+  if (!url) return;
+  let u: URL;
+  try { u = new URL(url); } catch { throw new BackupError("BACKUP_DATABASE_CONFIGURATION"); }
+  const host = u.searchParams.get("host") || u.hostname;
+  const privateDns = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.railway\.internal$/i.test(host);
+  const localTest = testMode && (host.startsWith("/") || ["localhost", "127.0.0.1", "[::1]"].includes(host));
+  if (!privateDns && !localTest) throw new BackupError("BACKUP_PRIVATE_DATABASE_REQUIRED");
+}
 /** Disabled is evaluated before identity, keys, database or network setup. */
 export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   if (env.XENIA_ASSISTANT_BACKUP_ENABLED === undefined || env.XENIA_ASSISTANT_BACKUP_ENABLED === "false") return;
   if (env.XENIA_ASSISTANT_BACKUP_ENABLED !== "true") throw new BackupError("BACKUP_ENABLED_CONFIGURATION");
   const id = identity(env), key = encryptionKey(env);
+  requirePrivateDatabase(env.ASSISTANT_DATABASE_URL || "", env.NODE_ENV === "test");
   let endpoint: URL;
   try { endpoint = new URL(env.XENIA_ASSISTANT_BACKUP_ENDPOINT || ""); }
   catch { throw new BackupError("BACKUP_STORAGE_CONFIGURATION"); }
@@ -60,6 +70,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     env.NODE_ENV === "test" && ["localhost", "127.0.0.1", "[::1]"].includes(health.hostname));
   if ((health.protocol !== "https:" && !privateHttp) || health.username || health.password || health.search || health.hash || health.pathname !== "/health")
     throw new BackupError("BACKUP_HEALTH_CONFIGURATION");
-  return { id, key, databaseUrl: env.ASSISTANT_DATABASE_URL || "", healthUrl: health.href, pgBin: env.XENIA_ASSISTANT_BACKUP_PG_BIN,
+  return { id, key, testMode: env.NODE_ENV === "test", databaseUrl: env.ASSISTANT_DATABASE_URL || "", healthUrl: health.href, pgBin: env.XENIA_ASSISTANT_BACKUP_PG_BIN,
     storage: { endpoint: endpoint.origin, bucket, region, accessKeyId, secretAccessKey } satisfies Storage };
 }

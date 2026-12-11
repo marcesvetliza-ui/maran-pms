@@ -56,7 +56,7 @@ requiere otra revisión, credenciales nuevas y conciliación de trabajos/avisos/
 | Inventario remoto | Hasta 10 páginas de 1.000 objetos; rechaza listados incompletos o tamaños inválidos |
 | Conservación | Bloqueo de bucket propuesto de 14 días en R2; esta versión no borra objetos automáticamente |
 | Al alcanzar el tope | Detiene nuevas escrituras de copias; conserva las existentes y devuelve un error |
-| Recursos a fijar antes de activar | Hasta 1 vCPU y 512 MiB de RAM; sin volumen persistente |
+| Recursos a fijar antes de activar | Una réplica, hasta 1 vCPU y 512 MiB de RAM; sin volumen persistente |
 
 La falta de borrado automático implica que el almacenamiento crece: hay que revisar y archivar
 historia antes de llegar al tope. No se promete una retención rotativa de 14 días. El tope del
@@ -83,6 +83,10 @@ Antes/después de la captura y después de la lectura remota se verifica `/healt
 contra la revisión esperada, sin redirecciones. Se admiten HTTPS o HTTP en DNS privado
 `*.railway.internal`; HTTP en loopback se permite sólo en pruebas. La asociación privada real
 entre aplicación y base debe verificarse antes de aplicar la configuración.
+El trabajo programado exige además una URL de base por DNS privado `*.railway.internal`.
+Rechaza URLs públicas antes de conectar, para evitar transferencia pública de los datos sin
+comprimir. En las pruebas se permiten exclusivamente loopback o socket Unix. La recuperación
+manual en otro entorno usa una conexión destino explícita y no tiene esa restricción de origen.
 
 ## Configuración para revisar
 
@@ -123,7 +127,7 @@ El costo adicional depende de la cuenta y no se configura por código. Para un m
 | RAM Railway | Se presupuesta conservadoramente 1 GB durante 129,17 min a US$0,000231: aproximadamente US$0,030 |
 | CPU Railway | Hasta 129,17 vCPU-min a US$0,000463: aproximadamente US$0,060 |
 | Transferencia saliente Railway | Hasta aproximadamente 1,05 GB a US$0,05/GB: aproximadamente US$0,053 |
-| Subtotal de ejecución/transferencia | Aproximadamente US$0,15; excluye arranque, compilaciones y otros servicios |
+| Subtotal del ejecutor y su transferencia | Aproximadamente US$0,15; excluye arranque, compilaciones, carga adicional del servidor PostgreSQL y otros servicios |
 | R2 Standard | Hasta 1 GiB del bucket; comparte la cuota gratuita de la cuenta |
 | Operaciones R2 rutinarias | Hasta 1.428 clase A y 187 clase B; no incluyen ensayos/manuales/monitor adicionales |
 | Modelos y correo | No hace llamadas a IA ni envía correos; no agrega consumo de Resend |
@@ -132,7 +136,8 @@ Las tarifas Railway anteriores deben confirmarse en la cuenta. El plan ya contra
 US$20 de uso incluido y el consumo de los otros servicios se contabilizan por separado.
 No se suma otra suscripción Pro por crear esta propuesta, ni se promete mantener la factura
 total en US$20. Fijar los límites de CPU/RAM y comprobar el comportamiento de terminación del
-servicio antes de habilitar el horario; el cómputo de arranque/compilación queda por medir.
+servicio antes de habilitar el horario; el cómputo de arranque/compilación y el incremento de
+CPU/RAM en el servicio PostgreSQL durante la lectura quedan por medir en el ensayo real.
 
 La documentación oficial de R2 indica 10 GB-mes, 1 millón de operaciones A y 10 millones B
 gratis para Standard, compartidos por cuenta. Fuera de esa cuota, los bloques se redondean:

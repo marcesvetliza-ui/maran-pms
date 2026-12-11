@@ -2,7 +2,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } fr
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type pg from "pg";
-import { BackupError, LIMITS, type readConfig } from "./config";
+import { BackupError, LIMITS, requirePrivateDatabase, type readConfig } from "./config";
 import { capture, sha256, sourceIdentity, unseal } from "./archive";
 import { connection } from "./postgres";
 
@@ -110,6 +110,7 @@ async function requireHealth(c: Config, signal: AbortSignal) {
 export async function runOnce(c: Config, now = new Date()) {
   const slot = slotAt(now); if (!slot) return { status: "outside_window" as const };
   if (!c.databaseUrl) throw new BackupError("BACKUP_DATABASE_CONFIGURATION");
+  requirePrivateDatabase(c.databaseUrl, c.testMode);
   const signal = AbortSignal.timeout(LIMITS.jobMs), pool = connection(c.databaseUrl, true).pool(), s3 = client(c);
   let lock: pg.PoolClient | undefined;
   try {
