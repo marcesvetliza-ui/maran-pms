@@ -218,6 +218,22 @@ it("keeps a failed query distinct from zero payments and permits a read-only ret
     .click(screen.getByRole("button", { name: "Reintentar" }));
   await screen.findByTestId("online-payment-summary");
 });
+it("does not present the requested amount as received when provider evidence has no valid amount", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        ...data(),
+        rows: [{ ...movement, providerAmount: null, registration: "review" }],
+      }),
+    ),
+  );
+  mount();
+  const row = await screen.findByTestId("online-payment-movement");
+  expect(within(row).getByText("Importe no verificable")).toBeInTheDocument();
+  expect(within(row).getByText("Solicitado: ARS 1.200,00")).toBeInTheDocument();
+  expect(within(row).queryByText("ARS 1.200,00")).not.toBeInTheDocument();
+});
 it("does not query payment movements without the read permission", () => {
   auth.allowed = false;
   mount();

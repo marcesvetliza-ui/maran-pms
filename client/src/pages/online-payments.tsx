@@ -90,15 +90,18 @@ function MovementRow({
           <p className="font-semibold">
             {row.providerAmount
               ? `${row.providerCurrency || "Moneda no informada"} ${fmtMoney(row.providerAmount)}`
-              : `ARS ${fmtMoney(row.expectedAmount)}`}
+              : row.providerPaymentId
+                ? "Importe no verificable"
+                : `ARS ${fmtMoney(row.expectedAmount)}`}
           </p>
           <p className="text-xs text-muted-foreground">
             {row.providerPaymentId
               ? "Informado por Mercado Pago"
               : "Solicitado en el enlace"}
           </p>
-          {row.providerAmount &&
-            (Number(row.providerAmount) !== Number(row.expectedAmount) ||
+          {row.providerPaymentId &&
+            (!row.providerAmount ||
+              Number(row.providerAmount) !== Number(row.expectedAmount) ||
               row.providerCurrency !== "ARS") && (
               <p className="text-xs mt-1">
                 Solicitado: ARS {fmtMoney(row.expectedAmount)}
