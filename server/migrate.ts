@@ -1282,6 +1282,7 @@ export const FINANCIAL_SCHEMA_REQUIREMENTS = {
       "concepts",
     ],
     payments: ["id", "reservation_id", "amount", "method", "date", "reference", "status", "group_payment_id"],
+    charges: ["id", "billing_transfers"],
     billing_operations: ["operation_id", "owner_type", "owner_id", "payload_hash", "request_snapshot", "fiscal_identity", "stage", "invoice_id", "error_code"],
     invoice_counters: [],
     purchase_invoices: ["subtipo_retencion", "descuento", "envio", "special_details"],
@@ -1632,6 +1633,7 @@ export async function runMigrations() {
   // Incremental schema additions — each wrapped in an 8s timeout so a hung
   // DDL lock in Railway/PgBouncer never prevents the app from starting.
   const T = 8_000;
+  await withTimeout("charges.billing_transfers", T, () => db.execute(sql.raw(addColumnWithoutRerunNotice("charges", "billing_transfers", "jsonb NOT NULL DEFAULT '[]'::jsonb"))));
   // The pre check-in form notifies reception after saving the guest data.
   // Keep fresh databases consistent with the existing notification schema.
   await withTimeout("system_notifications.workflow", T, () => db.execute(sql.raw([

@@ -1938,7 +1938,7 @@ export function registerBillingRoutes(app: Express) {
             const units=chargeUnits(charge);
             const selectedUnits=normalizedSourceChargeIds.some(id=>unitParent(id)===String(charge.id));
             if(selectedUnits && normalizedSourceChargeIds.includes(String(charge.id))) throw new FolioInvoiceValidationError('No mezcles un cargo agrupado con sus unidades; actualizá la prefactura',409);
-            for(const source of selectedUnits ? units : [charge]) originalAmounts[String(source.id)] = Number(source.amount) || 0;
+            for(const source of selectedUnits ? units : [{...charge, amount: charge.billingTransfers?.length ? units.reduce((sum,unit)=>sum+Number(unit.amount),0) : charge.amount}]) originalAmounts[String(source.id)] = Number(source.amount) || 0;
           }
         }
 

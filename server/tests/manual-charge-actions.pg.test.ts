@@ -527,6 +527,7 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
         hospitality_rules_snapshot jsonb,
         hospitality_request_id varchar,
         hospitality_creation_snapshot jsonb,
+        billing_transfers jsonb NOT NULL DEFAULT '[]'::jsonb,
         anulado_por text,
         motivo_anulacion text,
         anulado_at timestamp

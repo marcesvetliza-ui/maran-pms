@@ -384,9 +384,10 @@ export const charges = pgTable("charges", {
   hospitalityCreationSnapshot: jsonb("hospitality_creation_snapshot"),
   isRecurring: boolean("is_recurring").notNull().default(false),
   unitAmount: decimal("unit_amount", { precision: 10, scale: 2 }),
+  billingTransfers: jsonb("billing_transfers").$type<import('./chargeUnits').ChargeBillingTransfer[]>().notNull().default([]),
 });
 
-export const insertChargeSchema = createInsertSchema(charges).omit({ id: true });
+export const insertChargeSchema = createInsertSchema(charges).omit({ id: true, billingTransfers: true });
 export type InsertCharge = z.infer<typeof insertChargeSchema>;
 export type Charge = typeof charges.$inferSelect;
 
