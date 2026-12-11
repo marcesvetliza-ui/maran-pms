@@ -1,3 +1,4 @@
+import { registerOnlinePaymentWebhook, registerOnlinePayments } from "./onlinePayments/routes";
 import { registerPrintAgentRoutes, registerPrintManagementRoutes, updatePrintingControls } from './printing/routes';
 import { printingEnabled } from './printing/queue';
 import { registerBankReconciliation } from './bankReconciliation';
@@ -395,6 +396,7 @@ export async function registerRoutes(
 
   registerPrintAgentRoutes(app);
   registerChannexInboundWebhook(app,pool);
+  registerOnlinePaymentWebhook(app);
   app.use(['/api/ota-channels','/api/ota-reservations'],(req,res,next)=>requireChannex(req.method==='GET'?'read':'config')(req,res,next));
   registerAuthBootstrapRoute(app);
   // Registrado antes del gate: /2fa/verify-login necesita ser alcanzable con
@@ -3749,6 +3751,7 @@ export async function registerRoutes(
   registerBankReconciliation(app);
   registerMonthlyFinancialClose(app);
   registerPersonalDashboard(app);
+  registerOnlinePayments(app);
   registerOtaRoutes(app);
   registerRateCalendarRoutes(app);
   registerChannexRoutes(app);
