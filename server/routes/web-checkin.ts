@@ -1,60 +1,114 @@
+import { roomTypes, webCheckins } from "@shared/schema";
+import { WEB_CHECKIN_TERMS_LIMIT, type WebCheckinStaySnapshot } from "@shared/webCheckin";
+import { requirePermission } from "../auth";
+import { latestWebCheckinTerms, saveWebCheckinTerms } from "../lib/webCheckinTerms";
+import { webCheckinInbox } from "../lib/webCheckinRecords";
+import { renderWebCheckinPdf } from "../webCheckinPdf";
 import type { Express } from "express";
-import { sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db, withDatabaseTransaction } from "../db";
 import { storage } from "../db-storage";
 import { withLodgingInventoryMutationLock } from "../inventoryMutationLock";
 import { getOrCreateWebCheckin, getPublicWebCheckin, publicHotelBaseUrl, WebCheckinAccessError } from "../lib/webCheckinAccess";
 
+async function staySnapshot(
+  reservation: NonNullable<Awaited<ReturnType<typeof storage.getReservation>>>,
+  companions: WebCheckinStaySnapshot["companions"],
+): Promise<WebCheckinStaySnapshot> {
+  const [reservedType] = await db.select({ name: roomTypes.name }).from(roomTypes)
+    .where(eq(roomTypes.id, reservation.roomTypeId)).limit(1);
+  return {
+    code: reservation.reservationCode,
+    checkInDate: reservation.checkInDate,
+    checkOutDate: reservation.checkOutDate,
+    roomType: reservedType?.name ?? reservation.room?.roomType?.name ?? null,
+    roomNumber: reservation.room?.roomNumber ?? null,
+    companions,
+  };
+}
+
 export function registerWebCheckinRoutes(app: Express) {
-  app.post("/api/web-checkin/generate/:reservationId", async (req, res) => {
+  const configPermission = requirePermission("sidebar:/administration");
+  const checkinPermission = requirePermission("sidebar:/check-in");
+
+  app.get("/api/web-checkin/terms", configPermission, async (_req, res) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await latestWebCheckinTerms());
+    } catch {
+      res.status(500).json({ error: "No se pudieron consultar los términos." });
+    }
+  });
+
+  app.post("/api/web-checkin/terms", configPermission, async (req, res) => {
+    const text = req.body?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > WEB_CHECKIN_TERMS_LIMIT) {
+      return res.status(400).json({ error: "Ingresá un texto de hasta 20.000 caracteres." });
+    }
+    try {
+      res.status(201).json(await saveWebCheckinTerms(text, req.user!));
+    } catch {
+      res.status(500).json({ error: "No se pudo guardar la nueva versión." });
+    }
+  });
+
+  app.get("/api/web-checkin/list", checkinPermission, async (_req, res) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await webCheckinInbox());
+    } catch {
+      res.status(500).json({ error: "No se pudo cargar la bandeja de web check-in." });
+    }
+  });
+
+  app.post("/api/web-checkin/generate/:reservationId", checkinPermission, async (req, res) => {
     try {
       const reservation = await storage.getReservation(req.params.reservationId);
-      if (!reservation) {
-        return res.status(404).json({ error: "Reservation not found" });
-      }
+      if (!reservation) return res.status(404).json({ error: "Reserva no encontrada." });
 
       const webCheckin = await getOrCreateWebCheckin(req.params.reservationId);
+      if (webCheckin.status === "completed") return res.status(409).json({ error: "El web check-in ya está completado." });
       const link = `${publicHotelBaseUrl(`${req.protocol}://${req.get("host")}`)}/web-checkin/${webCheckin.token}`;
-      res.json({ token: webCheckin.token, link, webCheckin });
+      res.set("Cache-Control", "private, no-store").json({
+        token: webCheckin.token, link,
+        contact: { firstName: reservation.guest?.firstName ?? "", phone: reservation.guest?.phone ?? null },
+      });
     } catch (error) {
       if (error instanceof WebCheckinAccessError) return res.status(error.status).json({ error: error.message });
-      res.status(500).json({ error: "Error generating web check-in" });
+      res.status(500).json({ error: "No se pudo generar el enlace." });
     }
   });
 
-  app.get("/api/web-checkin/list", async (req, res) => {
+  app.get("/api/web-checkin/:reservationId/status", checkinPermission, requirePermission("sidebar:/reservations"), async (req, res) => {
     try {
-      const webCheckins = await storage.listWebCheckins();
-      const enriched = [];
-      for (const wc of webCheckins) {
-        const reservation = await storage.getReservation(wc.reservationId);
-        enriched.push({
-          ...wc,
-          reservation: reservation ? {
-            reservationCode: reservation.reservationCode,
-            guestName: `${reservation.guest?.firstName} ${reservation.guest?.lastName}`,
-            roomNumber: reservation.room?.roomNumber,
-            checkInDate: reservation.checkInDate,
-            checkOutDate: reservation.checkOutDate,
-            status: reservation.status,
-          } : null,
-        });
-      }
-      res.json(enriched);
-    } catch (error) {
-      res.status(500).json({ error: "Error listing web check-ins" });
+      const record = await storage.getWebCheckinByReservation(req.params.reservationId);
+      res.set("Cache-Control", "private, no-store").json(record ?? { status: "not_generated" });
+    } catch {
+      res.status(500).json({ error: "No se pudo consultar el estado de web check-in." });
     }
   });
 
-  app.get("/api/web-checkin/:reservationId/status", async (req, res) => {
+  app.get("/api/web-checkin/:reservationId/ficha.pdf", checkinPermission, requirePermission("sidebar:/reservations"), async (req, res) => {
     try {
-      const webCheckin = await storage.getWebCheckinByReservation(req.params.reservationId);
-      if (!webCheckin) {
-        return res.json({ status: "not_generated" });
-      }
-      res.json(webCheckin);
-    } catch (error) {
-      res.status(500).json({ error: "Error getting web check-in status" });
+      const formId = typeof req.query.form === "string" ? req.query.form : undefined;
+      const [form] = await db.select().from(webCheckins).where(and(
+        eq(webCheckins.reservationId, req.params.reservationId), eq(webCheckins.status, "completed"),
+        formId ? eq(webCheckins.id, formId) : undefined,
+      )).orderBy(sql`${webCheckins.completedAt} DESC NULLS LAST`, sql`${webCheckins.createdAt} DESC NULLS LAST`, desc(webCheckins.id)).limit(1);
+      if (!form) return res.status(404).json({ error: "No hay una ficha completada para esta reserva." });
+      const reservation = await storage.getReservation(form.reservationId);
+      if (!reservation) return res.status(404).json({ error: "Reserva no encontrada." });
+      const stay = form.staySnapshot ?? await staySnapshot(reservation, await storage.getReservationCompanions(form.reservationId));
+      const pdf = await renderWebCheckinPdf(form, stay);
+      const code = stay.code.replace(/[^a-z0-9_-]/gi, "-");
+      const filename = `Ficha-WebCheckin-${code || "reserva"}.pdf`;
+      res.set({
+        "Cache-Control": "private, no-store",
+        "Content-Type": "application/pdf",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": "frame-ancestors 'self'",
+        "Content-Disposition": `${req.query.download === "1" ? "attachment" : "inline"}; filename="${filename}"`,
+      }).send(pdf);
+    } catch {
+      res.status(500).json({ error: "No se pudo preparar la ficha de preingreso." });
     }
   });
 
@@ -104,8 +158,10 @@ export function registerWebCheckinRoutes(app: Express) {
 
       const reservation = await storage.getReservation(webCheckin.reservationId);
       const existingCompanions = await storage.getReservationCompanions(webCheckin.reservationId);
+      const { version, text } = await latestWebCheckinTerms();
 
-      res.json({
+      res.set("Cache-Control", "private, no-store").json({
+        terms: { version, text },
         webCheckin: {
           id: webCheckin.id,
           status: webCheckin.status,
@@ -163,11 +219,11 @@ export function registerWebCheckinRoutes(app: Express) {
           confirmedNationality, confirmedPhone, confirmedEmail,
           documentPhotoUrl, signatureImage, estimatedArrivalTime,
           requestEarlyCheckIn, earlyCheckInTime,
-          termsAccepted, requestFacturaA,
+          termsAccepted, termsVersion, requestFacturaA,
           companions,
         } = req.body;
 
-        if (!termsAccepted) {
+        if (termsAccepted !== true) {
           return res.status(400).json({ error: "Debe aceptar los términos y condiciones" });
         }
 
@@ -182,31 +238,56 @@ export function registerWebCheckinRoutes(app: Express) {
           return res.status(400).json({ error: "La imagen de firma es demasiado grande" });
         }
 
+        await db.execute(sql`LOCK TABLE web_checkin_terms IN SHARE MODE`);
+        const { version, text } = await latestWebCheckinTerms();
+        if (termsVersion !== version) {
+          return res.status(409).json({
+            code: "web_checkin_terms_changed",
+            error: "Los términos cambiaron. Revisalos y volvé a aceptar para continuar.",
+            terms: { version, text },
+          });
+        }
+        const reservation = await storage.getReservation(webCheckin.reservationId);
+        if (!reservation) return res.status(404).json({ error: "Reserva no encontrada." });
+        const validCompanions = Array.isArray(companions)
+          ? companions.filter((c: any) => c?.firstName?.trim() && c?.lastName?.trim())
+          : [];
+        const declaredCompanions: WebCheckinStaySnapshot["companions"] = validCompanions.map((comp: any) => ({
+          firstName: comp.firstName.trim(),
+          lastName: comp.lastName.trim(),
+          documentType: comp.documentType || null,
+          documentNumber: comp.documentNumber?.trim() || null,
+          nationality: comp.nationality?.trim() || null,
+        }));
+        const completedAt = new Date();
+
         const ipAddress = req.headers["x-forwarded-for"] as string || req.socket.remoteAddress || "";
 
         await storage.updateWebCheckin(webCheckin.id, {
           status: "completed",
           confirmedFirstName,
           confirmedLastName,
-          confirmedDocumentType,
-          confirmedDocumentNumber,
-          confirmedNationality,
-          confirmedPhone,
-          confirmedEmail,
-          documentPhotoUrl,
+          confirmedDocumentType: confirmedDocumentType ?? null,
+          confirmedDocumentNumber: confirmedDocumentNumber ?? null,
+          confirmedNationality: confirmedNationality ?? null,
+          confirmedPhone: confirmedPhone ?? null,
+          confirmedEmail: confirmedEmail ?? null,
+          documentPhotoUrl: documentPhotoUrl ?? null,
           signatureImage: signatureImage || null,
-          estimatedArrivalTime,
+          estimatedArrivalTime: estimatedArrivalTime ?? null,
           requestEarlyCheckIn: requestEarlyCheckIn || false,
           earlyCheckInTime: earlyCheckInTime || null,
           termsAccepted: true,
-          termsAcceptedAt: new Date(),
+          termsAcceptedAt: completedAt,
+          termsVersion: version,
+          termsText: text,
+          staySnapshot: await staySnapshot(reservation, declaredCompanions),
           requestFacturaA: requestFacturaA || false,
           ipAddress,
-          completedAt: new Date(),
-        } as any);
+          completedAt,
+        });
 
-        const reservation = await storage.getReservation(webCheckin.reservationId);
-        if (reservation && reservation.guest) {
+        if (reservation.guest) {
           await storage.updateGuest(reservation.guest.id, {
             firstName: confirmedFirstName || reservation.guest.firstName,
             lastName: confirmedLastName || reservation.guest.lastName,
@@ -219,47 +300,36 @@ export function registerWebCheckinRoutes(app: Express) {
         }
 
         // Actualizar status de la reserva a "web_checkin" (Pre Check-In confirmado)
-        if (reservation && reservation.status !== "checked_in" && reservation.status !== "checked_out") {
+        if (reservation.status !== "checked_in" && reservation.status !== "checked_out") {
           await storage.updateReservation(webCheckin.reservationId, {
             status: "web_checkin",
           } as any);
         }
 
-        if (requestEarlyCheckIn && reservation) {
+        if (requestEarlyCheckIn) {
           await storage.updateReservation(webCheckin.reservationId, {
             earlyCheckIn: true,
             earlyCheckInTime: earlyCheckInTime || null,
           } as any);
         }
 
-        // Guardar acompañantes en reservation_companions
-        // Primero eliminar los anteriores del web check-in (pueden cambiar en reenvíos)
-        const prevCompanions = await storage.getReservationCompanions(webCheckin.reservationId);
-        // Solo eliminar los que no tienen sourceType manual (los del web check-in se replican)
-        // Estrategia simple: reemplazar todos con los nuevos si vienen companions en el payload
+        // Política preexistente: una lista no vacía reemplaza los acompañantes de la reserva.
         if (Array.isArray(companions) && companions.length > 0) {
+          const prevCompanions = await storage.getReservationCompanions(webCheckin.reservationId);
           for (const prev of prevCompanions) {
             await storage.deleteReservationCompanion(prev.id);
           }
-          for (const comp of companions) {
-            if (comp.firstName?.trim() && comp.lastName?.trim()) {
-              await storage.addReservationCompanion({
-                reservationId: webCheckin.reservationId,
-                firstName: comp.firstName.trim(),
-                lastName: comp.lastName.trim(),
-                documentType: comp.documentType || "DNI",
-                documentNumber: comp.documentNumber?.trim() || null,
-                nationality: comp.nationality?.trim() || null,
-                dateOfBirth: null,
-              });
-            }
+          for (const comp of declaredCompanions) {
+            await storage.addReservationCompanion({
+              ...comp,
+              reservationId: webCheckin.reservationId,
+              documentType: comp.documentType || "DNI",
+              dateOfBirth: null,
+            });
           }
         }
 
-        // Notificación mejorada para conserjería/recepción
-        const validCompanions = Array.isArray(companions)
-          ? companions.filter((c: any) => c.firstName?.trim() && c.lastName?.trim())
-          : [];
+        // Notificación existente para conserjería/recepción.
         const companionSummary = validCompanions.length > 0
           ? `\nAcompañantes registrados: ${validCompanions.map((c: any) => `${c.firstName} ${c.lastName} (${c.documentType} ${c.documentNumber})`).join("; ")}`
           : "\nSin acompañantes registrados en el pre-ingreso.";

@@ -2229,6 +2229,8 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
     }
   });
 
+  const { ensureWebCheckinTermsSchema } = await import("./lib/webCheckinTerms");
+  await ensureWebCheckinTermsSchema();
   await withTimeout("web_checkins.signature_image", T, () =>
     db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE web_checkins ADD COLUMN signature_image text`)))
   );

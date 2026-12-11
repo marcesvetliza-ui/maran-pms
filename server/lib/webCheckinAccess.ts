@@ -3,6 +3,8 @@ import { desc, eq, sql } from "drizzle-orm";
 import { guests, reservations, webCheckins, type WebCheckin } from "@shared/schema";
 import { db, withDatabaseTransaction } from "../db";
 
+export const WEB_CHECKIN_ELIGIBLE_STATUSES: readonly string[] = ["tentative", "pending", "confirmed", "web_checkin"];
+
 export class WebCheckinAccessError extends Error {
   constructor(message: string, public status = 410) { super(message); }
 }
@@ -23,7 +25,7 @@ async function access(reservationId: string, requested?: WebCheckin): Promise<We
   // All generation paths lock the same reservation; no new unique index over legacy records is required.
   const [reservation] = await db.select().from(reservations).where(eq(reservations.id, reservationId)).for("update");
   if (!reservation) throw new WebCheckinAccessError("Reserva no encontrada", 404);
-  if (!["tentative", "pending", "confirmed", "web_checkin"].includes(reservation.status)) {
+  if (!WEB_CHECKIN_ELIGIBLE_STATUSES.includes(reservation.status)) {
     throw new WebCheckinAccessError("Esta reserva no permite pre-ingreso.");
   }
   const [preferred] = await db.select().from(webCheckins).where(eq(webCheckins.reservationId, reservationId))
