@@ -1,3 +1,4 @@
+import {registerSelectedChargeTransferRoutes} from "./selected-charge-transfer";
 import {repriceHospitalityCharge} from "../roomChargeHospitalityActions";
 import { createHospitalityRoomCharge } from "../roomChargeHospitality";
 import { chargeInclusionRulesSchema } from "@shared/roomChargeHospitality";
@@ -132,6 +133,7 @@ export function registerReservationsRoutes(app: Express) {
   registerGuestStayRoutes(app);
   registerReservationHolderRoutes(app);
   registerManualChargeActionRoutes(app);
+  registerSelectedChargeTransferRoutes(app);
 
   // ── PDF confirmation download ───────────────────────────────────────────────
   app.get("/api/reservations/:id/confirmation-pdf", requireAuth, handleConfirmationPdf);
@@ -675,6 +677,7 @@ export function registerReservationsRoutes(app: Express) {
           // Unit identities already used by a document must retain their amount and count.
           const recurringRows = await db.execute(
             sql`SELECT c.id, c.description, c.unit_amount,c.hospitality_units FROM charges c WHERE c.reservation_id = ${req.params.id} AND c.is_recurring = true AND c.status = 'active' AND c.unit_amount IS NOT NULL
+              AND COALESCE(to_jsonb(c)->'billing_transfers','[]'::jsonb)='[]'::jsonb
               AND NOT EXISTS (SELECT 1 FROM sales_invoices si WHERE si.reserva_id = c.reservation_id
                 AND (COALESCE(si.source_charge_ids::text,'') LIKE ('%charge-unit:' || c.id || ':%')
                   OR COALESCE(si.source_charge_amounts::text,'') LIKE ('%charge-unit:' || c.id || ':%')))`
@@ -2141,6 +2144,7 @@ export function registerReservationsRoutes(app: Express) {
       if (!charge) {
         return res.status(404).json({ error: "Charge not found" });
       }
+      if(charge.billingTransfers?.length||charge.description.includes('[selected-transfer:'))return res.status(409).json({error:'Este cargo tiene unidades transferidas. Actualizá Prefactura.'});
       if (charge.reservationId) {
         const sourceRes = await storage.getReservation(charge.reservationId);
         if (sourceRes && isReservationLocked(sourceRes)) {
@@ -2275,6 +2279,7 @@ export function registerReservationsRoutes(app: Express) {
         // Validate charge belongs to this reservation
         const charge = await storage.getCharge(chargeId);
         if (!charge) return res.status(404).json({ error: "Cargo no encontrado" });
+        if(charge.billingTransfers?.length||charge.description.includes('[selected-transfer:'))return res.status(409).json({error:'Este cargo tiene unidades transferidas. Seleccioná las unidades disponibles desde Prefactura.'});
         if (charge.reservationId !== sourceId) return res.status(403).json({ error: "El cargo no pertenece a esta reserva" });
         if (charge.status !== "active") return res.status(400).json({ error: "El cargo no está activo" });
 
@@ -2354,6 +2359,7 @@ export function registerReservationsRoutes(app: Express) {
       if (charge.reservationId !== reservationId) {
         return res.status(403).json({ error: "El cargo no pertenece a esta reserva" });
       }
+      if(charge.description.includes('[selected-transfer:'))return res.status(409).json({error:'Esta transferencia conserva asignaciones por unidad; no se puede revertir con el circuito anterior.'});
       if (charge.category !== "transfer_out" && charge.category !== "transfer_in") {
         return res.status(400).json({ error: "Solo se pueden revertir cargos de transferencia" });
       }
@@ -2640,6 +2646,7 @@ export function registerReservationsRoutes(app: Express) {
       let accommodationTransferred = false;
       let paymentsTransferred = 0;
 
+      for(const id of chargeIds){const source=await storage.getCharge(id);if(source?.billingTransfers?.length||source?.description.includes('[selected-transfer:'))return res.status(409).json({error:'Este cargo tiene unidades transferidas. Actualizá Prefactura y seleccioná las unidades disponibles.'});}
       // Move selected extra charges to target reservation
       for (const chargeId of chargeIds) {
         const charge = await storage.getCharge(chargeId);

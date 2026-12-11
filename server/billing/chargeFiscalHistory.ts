@@ -2,7 +2,7 @@ import { unitParent } from '@shared/chargeUnits';
 import type { PoolClient } from "pg";
 
 /** Shared provenance check for edits and cancellations of reservation charges. */
-export async function invoiceSourceConflict(client: PoolClient, reservationId: string, chargeId: string, schema?: string, allowReversed = false, groupId?: string): Promise<string | null> {
+export async function invoiceSourceConflict(client: PoolClient, reservationId: string, chargeId: string, schema?: string, allowReversed = false, groupId?: string, selectedUnitIds?: string[]): Promise<string | null> {
   if (schema && !/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error("Invalid schema");
   const prefix = schema ? `"${schema}".` : "";
   const result = await client.query(
@@ -116,6 +116,8 @@ export async function invoiceSourceConflict(client: PoolClient, reservationId: s
   const groupedSource = roomSourcePrefix + chargeId;
   const matchesCharge = (id: string) => {
     const source = id.startsWith(roomSourcePrefix) ? id.slice(roomSourcePrefix.length) : id;
+    if(selectedUnitIds && unitParent(source)===chargeId)return selectedUnitIds.includes(source);
+    if(selectedUnitIds && unitParent(id)===groupedSource)return selectedUnitIds.includes(`charge-unit:${chargeId}:${id.slice(id.lastIndexOf(':')+1)}`);
     return source === chargeId || unitParent(source) === chargeId
       || unitParent(id) === groupedSource || id.startsWith(groupedSource + ':');
   };
