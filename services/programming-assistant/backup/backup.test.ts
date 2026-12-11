@@ -281,3 +281,13 @@ test("a restore tool failure leaves the destination held and cannot turn it into
   assert.equal((await target.query("SELECT count(*)::int AS n FROM support_recovery_hold")).rows[0].n,1);
   await assert.rejects(()=>capture({databaseUrl:targetUrl,identity,key,pgBin:fixture.bin}),/ASSISTANT_RECOVERY_HELD/);
 });
+
+test("known table names cannot hide a view or foreign-table replacement that a dump would not copy as table data",async()=>{
+  const url=await fixture.database(),db=pool(url);
+  await db.query(`CREATE TABLE support_cases(id uuid PRIMARY KEY,owner text NOT NULL,request_id uuid NOT NULL,data jsonb NOT NULL,UNIQUE(owner,request_id));
+    CREATE TABLE support_runs(id uuid PRIMARY KEY,owner text NOT NULL,request_id uuid NOT NULL,case_id uuid REFERENCES support_cases(id),kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),UNIQUE(owner,request_id));`);
+  await new ChatStore(db,2,20,undefined,1000000).initialize();
+  await new PersistentAgentBudget(db,identity.installation,"fixture").initialize();
+  await db.query("CREATE VIEW official_agent_sessions AS SELECT 'fixture-assistant'::text AS installation");
+  await assert.rejects(()=>capture({databaseUrl:url,identity,key,pgBin:fixture.bin}),/ASSISTANT_SCHEMA_MISMATCH/);
+});

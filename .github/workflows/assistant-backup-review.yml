@@ -28,6 +28,9 @@ jobs:
         run: |
           npm run check --prefix services/programming-assistant/backup
           npm run build --prefix services/programming-assistant/backup
+      - name: Permitir cachés de pruebas al usuario sin privilegios
+        # Vitest writes a temporary compiled config beside the checked-out config.
+        run: chown -R postgres:postgres "${GITHUB_WORKSPACE:?}"
       - name: Probar copias, almacenamiento simulado y recuperación retenida
         # The fixture creates its own Unix-socket-only cluster; no operational URL or provider secret is supplied.
         run: |

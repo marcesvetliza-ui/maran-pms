@@ -28,9 +28,9 @@ export function checkTables(tables: string[]) {
 }
 export async function sourceIdentity(pool: pg.Pool, expected: Identity) {
   try { await assertAssistantRecoveryClear(pool); } catch { throw new BackupError("ASSISTANT_RECOVERY_HELD"); }
-  const rows = await pool.query(`SELECT n.nspname AS schema,c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  const rows = await pool.query(`SELECT n.nspname AS schema,c.relname AS name,c.relkind AS kind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE c.relkind IN ('r','p','v','m','f','S') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY n.nspname,c.relname`);
-  if (rows.rows.some(r => r.schema !== "public" || !allowed.has(r.name))) throw new BackupError("ASSISTANT_SCHEMA_MISMATCH");
+  if (rows.rows.some(r => r.schema !== "public" || r.kind !== "r" || !allowed.has(r.name))) throw new BackupError("ASSISTANT_SCHEMA_MISMATCH");
   const tables = rows.rows.map(r => r.name as string); checkTables(tables);
   const extras = await pool.query(`SELECT 1 FROM pg_namespace WHERE nspname NOT IN ('public','pg_catalog','information_schema') AND nspname NOT LIKE 'pg_%'
     UNION ALL SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
