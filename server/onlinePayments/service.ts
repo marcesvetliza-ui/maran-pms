@@ -525,7 +525,11 @@ export async function postApprovedReceipt(
     );
   }
 }
-export async function processProviderPayment(configId: string, id: string) {
+export async function processProviderPayment(
+  configId: string,
+  id: string,
+  expectedLinkId?: string,
+) {
   if (!onlinePaymentsAvailable())
     throw new OnlinePaymentError(
       "Los pagos online no están habilitados en este entorno.",
@@ -536,6 +540,10 @@ export async function processProviderPayment(configId: string, id: string) {
   if (providerId(p.id) !== id || typeof p.external_reference !== "string")
     throw new OnlinePaymentError(
       "Mercado Pago devolvió un pago con otra identidad.",
+    );
+  if (expectedLinkId && p.external_reference !== expectedLinkId)
+    throw new OnlinePaymentError(
+      "Ese pago no corresponde al enlace de esta reserva.",
     );
   const link = (
     await query(
@@ -654,6 +662,15 @@ export async function processProviderPayment(configId: string, id: string) {
   }
   if (!reason && status === "approved")
     await postApprovedReceipt(config.collector_id, id);
+}
+export async function lookupPaymentForLink(id: string, paymentId: string) {
+  const link = await linkRow(id);
+  // Verify using the original wallet. An ID from another link cannot credit
+  // either reservation through this action.
+  await processProviderPayment(link.config_id, paymentId, link.id);
+  return (await readPaymentLinks(link.reservation_id)).find(
+    (l) => l.id === id,
+  )!;
 }
 export async function refreshPaymentLink(id: string) {
   const link = await linkRow(id),

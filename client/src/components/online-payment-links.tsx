@@ -54,6 +54,7 @@ export function OnlinePaymentLinks({
     ),
     [copied, setCopied] = useState(""),
     [error, setError] = useState("");
+  const [paymentIds, setPaymentIds] = useState<Record<string, string>>({});
   const key = `mp-link:${user?.id}:${reservationId}`;
   const [pending, setPending] = useState<OnlineLinkInput | null>(() => {
     try {
@@ -163,10 +164,17 @@ export function OnlinePaymentLinks({
     },
   });
   const refresh = useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (
+      lookup: string | { linkId: string; paymentId: string },
+    ) => {
       const response = await apiRequest(
         "POST",
-        `/api/online-payments/links/${id}/refresh`,
+        typeof lookup === "string"
+          ? `/api/online-payments/links/${lookup}/refresh`
+          : `/api/online-payments/links/${lookup.linkId}/payment`,
+        typeof lookup === "string"
+          ? undefined
+          : { paymentId: lookup.paymentId },
       );
       return (await response.json()) as OnlineLink;
     },
@@ -282,6 +290,47 @@ export function OnlinePaymentLinks({
                   key={link.id}
                   className="space-y-3 rounded-xl border p-4"
                 >
+                  <details className="text-sm">
+                    <summary className="cursor-pointer">
+                      Ya pagó y todavía no aparece
+                    </summary>
+                    <div className="space-y-2 pt-3">
+                      <Label htmlFor={`mp-payment-id-${link.id}`}>
+                        ID del pago de Mercado Pago
+                      </Label>
+                      <Input
+                        id={`mp-payment-id-${link.id}`}
+                        inputMode="numeric"
+                        maxLength={30}
+                        value={paymentIds[link.id] || ""}
+                        onChange={(e) =>
+                          setPaymentIds({
+                            ...paymentIds,
+                            [link.id]: e.target.value.trim(),
+                          })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Copiá el número de operación del comprobante. El PMS
+                        verifica ese pago con Mercado Pago antes de registrarlo.
+                      </p>
+                      <Button
+                        variant="outline"
+                        disabled={
+                          refresh.isPending ||
+                          !/^\d{1,30}$/.test(paymentIds[link.id] || "")
+                        }
+                        onClick={() =>
+                          refresh.mutate({
+                            linkId: link.id,
+                            paymentId: paymentIds[link.id],
+                          })
+                        }
+                      >
+                        Consultar por ID del pago
+                      </Button>
+                    </div>
+                  </details>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong>
                       $

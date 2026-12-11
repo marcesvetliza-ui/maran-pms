@@ -185,6 +185,7 @@ const menuSections = [
       { label: "Administración",     icon: Calculator, href: "/admin",         resourceKey: "sidebar:/admin" },
       { label: "Cuentas Corrientes", icon: CreditCard, href: "/admin/cuentas", resourceKey: "sidebar:/admin/cuentas" },
       { label: "Caja",               icon: Landmark,   href: "/cash-register", resourceKey: "sidebar:/cash-register" },
+      { label: "Pagos online", icon: CreditCard, href: "/admin/online-payments", resourceKey: "sidebar:/admin/online-payments" },
       { label: "Conciliación", icon: Landmark, href: "/admin/reconciliation", resourceKey: "sidebar:/admin/reconciliation" },
       { label: "Plan de Cuentas",    icon: BookOpen,   href: "/admin/accounting-accounts", resourceKey: "sidebar:/admin/accounting-accounts" },
       { label: "Centros de Costo",   icon: Tag,        href: "/admin/cost-centers", resourceKey: "sidebar:/admin/cost-centers" },

@@ -37,6 +37,67 @@ const link = (body: any) => ({
   receipts: [],
 });
 const button = () => screen.findByRole("button", { name: "Enlace de pago" });
+it("consults a supplied payment ID on its existing link without generating a new checkout", async () => {
+  const existing: any = {
+    ...link({
+      id: "old-link",
+      reservationId: "res-1",
+      amount: "2.00",
+      expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    }),
+    receipts: [],
+  };
+  const writes: any[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: any) => {
+      if (url.endsWith("/status"))
+        return Response.json({ configured: true, mode: "production" });
+      if (init?.method === "POST") {
+        writes.push({ url, body: JSON.parse(init.body) });
+        existing.status = "posted";
+        existing.receipts = [
+          {
+            id: "123456789",
+            status: "approved",
+            posting: "posted",
+            paymentId: "local-existing",
+            message: null,
+          },
+        ];
+        return Response.json(existing);
+      }
+      return Response.json([existing]);
+    }),
+  );
+  const onRecorded = vi.fn();
+  mount(
+    <OnlinePaymentLinks
+      reservationId="res-1"
+      suggestedAmount={219000}
+      onRecorded={onRecorded}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(await button());
+  await user.click(await screen.findByText("Ya pagó y todavía no aparece"));
+  const action = screen.getByRole("button", {
+    name: "Consultar por ID del pago",
+  });
+  expect(action).toBeDisabled();
+  await user.type(
+    screen.getByLabelText("ID del pago de Mercado Pago"),
+    "123456789",
+  );
+  await user.click(action);
+  await waitFor(() => expect(onRecorded).toHaveBeenCalledTimes(1));
+  expect(writes).toEqual([
+    {
+      url: "/api/online-payments/links/old-link/payment",
+      body: { paymentId: "123456789" },
+    },
+  ]);
+});
 it("does not query or show the action without permission", () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
