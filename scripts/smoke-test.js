@@ -150,6 +150,18 @@ async function runTests() {
     else fail("Mesas del restaurant", `HTTP ${r.status}`);
   } catch (e) { fail("Mesas del restaurant", e.message); }
 
+  // Read-only: verify the new entry point, never configure a wallet or pay.
+  console.log(`\n${BOLD}10. Mercado Pago${RESET}`);
+  try {
+    const r = await request("GET", "/api/online-payments/status");
+    if (r.status === 200 && typeof r.json?.configured === "boolean" && r.json?.mode === "production")
+      ok(`Pagos online disponibles · ${r.json.configured ? "cuenta conectada" : "sin cuenta conectada"}`);
+    else fail("Estado de pagos online", `HTTP ${r.status}`);
+    const anonymous = await request("GET", "/api/online-payments/settings", null, false);
+    if (anonymous.status === 401) ok("Configuración de Mercado Pago protegida");
+    else fail("Configuración de Mercado Pago protegida", `HTTP ${anonymous.status}`);
+  } catch (e) { fail("Estado de pagos online", e.message); }
+
   // ── Resultado final ──────────────────────────────────────────────────────
   const total = passed + failed;
   console.log(`\n${"─".repeat(40)}`);

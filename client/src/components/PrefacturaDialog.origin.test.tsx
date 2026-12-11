@@ -9,7 +9,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
-vi.mock("@/App", () => ({ useAuth: () => ({ user: { role: "reception" } }) }));
+vi.mock("@/App", () => ({
+  useAuth: () => ({
+    user: { id: "origin-reception", role: "reception" },
+    hasPermission: () => true,
+  }),
+}));
 vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast: vi.fn(), toasts: [], dismiss: vi.fn() }),
 }));
@@ -81,6 +86,7 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       requests.push({ url, method: init?.method || "GET" });
+      if (url === "/api/online-payments/status") return Response.json({ configured: false, mode: "production" });
       const json = (body: unknown, status = 200) =>
         new Response(JSON.stringify(body), {
           status,

@@ -250,6 +250,14 @@ app.use((req, res, next) => {
       const {setChannexPrepared}=await import('./channex/runtimeState');
       setChannexPrepared();
     } catch (error:any) { logger.warn('[channex] Integración inactiva: '+(error?.message||'No se pudo preparar su configuración.')); }
+    try {
+      const { onlinePaymentsAvailable } = await import("./onlinePayments/routes");
+      if (onlinePaymentsAvailable()) {
+        await (await import("./onlinePayments/schema")).ensureOnlinePaymentsSchema();
+        httpServer.once("close", (await import("./onlinePayments/service")).startOnlinePaymentWorker());
+      }
+    } catch { logger.warn("[online-payments] No se pudo preparar Mercado Pago. La operatoria habitual sigue disponible."); }
+
 
     const { seedDatabase, refreshRealData } = await import("./seed");
     await mig("seedDatabase", seedDatabase);
