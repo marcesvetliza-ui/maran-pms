@@ -21,3 +21,9 @@ El programa y el registro local están en %LOCALAPPDATA%\Maran\Impresoras.
 El token se cifra para el usuario actual mediante DPAPI. Para desvincular esta PC,
 usar el botón Desvincular del PMS. Luego se puede quitar el acceso directo
 Maran Impresoras de la carpeta Inicio (Windows+R, shell:startup).
+
+ACTUALIZACION DEL CONECTOR YA VINCULADO:
+Extraer TODO el ZIP. Ejecutar Actualizar.cmd, no Instalar.cmd.
+Conserva la credencial, el diario y el historial de intentos; reinicia solo el
+conector de Maran de este usuario. No cambia impresoras ni el programa anterior.
+Si un trabajo quedo incierto, revisar papel antes de repetir como COPIA.
