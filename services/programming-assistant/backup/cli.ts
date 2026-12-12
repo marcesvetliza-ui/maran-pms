@@ -2,9 +2,16 @@ import { readConfig, identity, encryptionKey, BackupError } from "./config";
 import { capture, publishArchive, readArchive, unseal, restoreReview } from "./archive";
 import { runOnce, downloadVerified } from "./offsite";
 import { checkSecrets } from "./secret-check";
+import { checkStorage } from "./storage-check";
 
 async function main() {
   const [command = "once", ...args] = process.argv.slice(2);
+  if (command === "check-storage") {
+    if (args.length) throw new BackupError("BACKUP_COMMAND_INVALID");
+    const report = await checkStorage(process.env);
+    if (report.status !== "storage_read_access_verified") process.exitCode = 1;
+    return report;
+  }
   if (command === "check-secrets") {
     if (args.length) throw new BackupError("BACKUP_COMMAND_INVALID");
     const report = checkSecrets(process.env);
