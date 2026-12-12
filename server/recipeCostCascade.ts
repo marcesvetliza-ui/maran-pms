@@ -3,7 +3,7 @@ import {inventoryUnitFactor} from "./inventoryUnits";
 import {unitFactor} from "./inventoryStockEngine";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "./db";
-import { recipes, recipeIngredients, inventoryItems } from "@shared/schema";
+import { recipes, recipeIngredients, inventoryItems, menuItems } from "@shared/schema";
 
 type Executor = Omit<typeof db, "$client">;
 
@@ -11,8 +11,10 @@ async function recipeUnitFactor(executor:Executor,ingredient:any,from:string,to:
   try { return await calculate(); }
   catch(error:any) {
     if(error?.statusCode!==409)throw error;
-    const [recipe]=await executor.select({name:recipes.name}).from(recipes).where(eq(recipes.id,ingredient.recipeId));
-    error.message=`Revisá la receta "${recipe?.name || ingredient.recipeId}": "${ingredient.ingredientName || 'Ingrediente'}" usa ${from} y su origen está en ${to}. ${error.message}`;
+    const [recipe]=await executor.select({name:recipes.name,menuName:menuItems.name}).from(recipes).leftJoin(menuItems,eq(menuItems.id,recipes.menuItemId)).where(eq(recipes.id,ingredient.recipeId));
+    const recipeName=recipe?.name || recipe?.menuName || 'Receta sin nombre';
+    error.message=`Revisá la receta "${recipeName}": "${ingredient.ingredientName || 'Ingrediente'}" usa ${from} y su origen está en ${to}. ${error.message}. Corregí la cantidad y unidad de ese ingrediente, o definí una equivalencia real en su artículo de Inventario. No hace falta borrar la receta.`;
+    error.recipeUnitIssue={recipeId:ingredient.recipeId,recipeName,ingredientId:ingredient.id,ingredientName:ingredient.ingredientName,fromUnit:from,toUnit:to};
     throw error;
   }
 }
@@ -148,5 +150,21 @@ export async function refreshRecipeCostsForInventoryEntry(executor:Executor,inve
   } catch(error:any) {
     if(!inventoryUnitCorrectionWindow.enabled || error?.code!=='INVENTORY_UNIT_EQUIVALENCE_REQUIRED')throw error;
     await executor.update(inventoryItems).set({unitCorrectionPending:true,unitCorrectionNote:String(error.message)}).where(eq(inventoryItems.id,inventoryItemId));
+  }
+}
+
+/** Catalogue repair can span several independent ingredients. Save valid
+ * equivalences without partially publishing a failed cost cascade. Normal
+ * edits remain strict unless the item was already marked for unit review. */
+export async function reviewInventoryRecipeCosts(executor:Executor,inventoryItemId:string,newCost:number,allowPending:boolean) {
+  if(!Number.isFinite(newCost)||newCost<0)throw Object.assign(new Error('Costo de artículo inválido'),{statusCode:400});
+  try {
+    await executor.transaction(inner=>cascadeRecipeCostsFromInventoryItem(inner,inventoryItemId,newCost));
+    return {unitCorrectionPending:false,unitCorrectionNote:null,recipeUnitIssue:null};
+  } catch(error:any) {
+    if(!allowPending || error?.code!=='INVENTORY_UNIT_EQUIVALENCE_REQUIRED')throw error;
+    const note=String(error.message);
+    await executor.update(inventoryItems).set({unitCorrectionPending:true,unitCorrectionNote:note}).where(eq(inventoryItems.id,inventoryItemId));
+    return {unitCorrectionPending:true,unitCorrectionNote:note,recipeUnitIssue:error.recipeUnitIssue || null};
   }
 }
