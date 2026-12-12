@@ -1,3 +1,4 @@
+import { hasUnsentRestaurantItems, nextRestaurantCourse, PRINT_PERMISSION } from "@shared/restaurantPrinting";
 import { RestaurantPrintMonitor } from '@/components/restaurant-print-monitor';
 import { AreaNewsAccess } from "@/components/area-news-access";
 import {RestaurantLegacyEventPreload} from '@/components/restaurant-legacy-event-preload';
@@ -1552,14 +1553,16 @@ export default function RestaurantPage() {
   };
 
   const advanceCourseMutation = useMutation({
-    mutationFn: async (orderId: string) => {
-      const res = await apiRequest("POST", `/api/restaurant/orders/${orderId}/advance-course`);
+    mutationFn: async ({ orderId, course }: { orderId: string; course: number }) => {
+      const res = await apiRequest("POST", `/api/restaurant/orders/${orderId}/advance-course`, { requestId: crypto.randomUUID(), course });
       return res.json();
     },
-    onSuccess: async (data: { activeCourse: number; activatedItems: number }, orderId: string) => {
+    onSuccess: async (data: { activeCourse: number; activatedItems: number; jobs: string[] }, { orderId }: { orderId: string; course: number }) => {
       await syncCurrentOrderAfterRefetch(orderId);
-      toast({ title: `Curso activado: ${courseLabels[data.activeCourse]}`, description: `${data.activatedItems} items enviados a cocina` });
+      queryClient.invalidateQueries({ queryKey: ["/api/kitchen-printing"] });
+      toast({ title: data.activatedItems ? `SALE — ${courseLabels[data.activeCourse]}` : "El paso ya estaba activado", description: data.jobs.length ? "Aviso en cola para Cocina Caliente. Los platos ya estaban en la comanda." : "Paso activado sin un nuevo envío a impresora. Consultá Envíos a impresoras." });
     },
+    onError: (e: Error) => toast({ title: "No se pudo dar SALE", description: parseApiError(e), variant: "destructive" }),
   });
 
   const updateItemCourseMutation = useMutation({
@@ -2326,6 +2329,8 @@ export default function RestaurantPage() {
     const order = getUpdatedOrder();
     return order?.items || [];
   };
+
+  const nextCourseToServe = nextRestaurantCourse(getOrderItems(), getUpdatedOrder()?.activeCourse || 1);
 
   // Items arrive in insertion order, before grouping the visible rows by course.
   const lastOrderItem = getOrderItems().filter(item => item.status !== "cancelled").at(-1);
@@ -4493,18 +4498,18 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                 </p>
               </div>
               <div className="flex items-center gap-1">
-                {getUpdatedOrder() && (getUpdatedOrder()?.activeCourse || 1) < 3 && getOrderItems().some(i => i.course && i.course > (getUpdatedOrder()?.activeCourse || 1)) && (
+                {hasPermission(PRINT_PERMISSION) && getUpdatedOrder() && (getUpdatedOrder()?.activeCourse || 1) < 3 && nextCourseToServe !== null && (
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      if (currentOrder) advanceCourseMutation.mutate(currentOrder.id);
+                      if (currentOrder && nextCourseToServe !== null) advanceCourseMutation.mutate({ orderId: currentOrder.id, course: nextCourseToServe });
                     }}
-                    disabled={advanceCourseMutation.isPending}
+                    disabled={advanceCourseMutation.isPending || hasUnsentRestaurantItems(getOrderItems())}
                     data-testid="button-advance-course"
                   >
                     {advanceCourseMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ChefHat className="h-4 w-4 mr-1" />}
-                    Sale — {courseShortLabels[(getUpdatedOrder()?.activeCourse || 1) + 1] || "Siguiente"}
+                    Sale — {courseShortLabels[nextCourseToServe || 0] || "Siguiente"}
                   </Button>
                 )}
                 <Button
@@ -4611,7 +4616,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                               {item.notes?.startsWith("[") && item.notes.replace(/^\[.+?\]\s*/, "") && (
                                 <span className="text-xs text-muted-foreground italic">({item.notes.replace(/^\[.+?\]\s*/, "")})</span>
                               )}
-                              {item.status === "waiting_course" && <Badge variant="outline" className="text-[10px]">Esperando</Badge>}
+                              {item.status === "waiting_course" && <Badge variant="outline" className="text-[10px]">{item.sentAt ? "Espera SALE" : "Sin confirmar"}</Badge>}
                             </div>
                             <div className="flex items-center gap-2">
                               <span className="font-semibold">
@@ -4715,6 +4720,7 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
           {orderView === "comanda" && (
             <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
               <h3 className="font-semibold text-lg">Comanda</h3>
+              <p className="text-sm text-muted-foreground">Confirmar envía todos los pasos a cocina. SALE avisa cuándo servir el siguiente paso, sin repetir los platos. Consultá la salida de papel en Envíos a impresoras.</p>
               {getOrderItems().length === 0 ? (
                 <p className="text-muted-foreground text-center py-8">No hay items en este pedido</p>
               ) : (
@@ -4729,13 +4735,13 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                             {courseLabels[course]}
                           </Badge>
                           {course === (getUpdatedOrder()?.activeCourse || 1) && (
-                            <span className="text-xs text-green-600 font-medium">En cocina</span>
+                            <span className="text-xs text-green-600 font-medium">{courseItems.every(i => i.sentAt) ? "Paso activo · comanda confirmada" : "Falta confirmar comanda"}</span>
                           )}
                           {course < (getUpdatedOrder()?.activeCourse || 1) && (
-                            <span className="text-xs text-muted-foreground">Servido</span>
+                            <span className="text-xs text-muted-foreground">{courseItems.every(i => i.status === "served") ? "Servido" : "Paso anterior"}</span>
                           )}
                           {course > (getUpdatedOrder()?.activeCourse || 1) && (
-                            <span className="text-xs text-orange-500">Pendiente</span>
+                            <span className="text-xs text-orange-500">{courseItems.every(i => i.sentAt) ? "Comanda confirmada · espera SALE" : "Falta confirmar comanda"}</span>
                           )}
                         </div>
                         {courseItems.map((item) => (
@@ -5220,11 +5226,11 @@ ${esc(closeComments.trim())}</div><hr>` : ""}
                 size="lg"
                 className="w-full sm:w-auto"
                 disabled={confirmComandaMutation.isPending || addItemMutation.isPending || repeatItemMutation.isPending}
-                onClick={() => {if(getOrderItems().some((i:any)=>!i.sentAt&&i.status==='pending'))confirmComandaMutation.mutate();else setIsOrderDialogOpen(false);}}
+                onClick={() => {if(hasUnsentRestaurantItems(getOrderItems()))confirmComandaMutation.mutate();else setIsOrderDialogOpen(false);}}
                 data-testid="button-done"
               >
                 <CheckCircle2 className="h-4 w-4 mr-1" />
-                {getOrderItems().some((i:any)=>!i.sentAt&&i.status==='pending')?'Confirmar comanda':'Listo / Cerrar'}
+                {hasUnsentRestaurantItems(getOrderItems())?'Confirmar comanda':'Listo / Cerrar'}
               </Button>
             )}
             {/* Cerrar Mesa — visible cuando hay ítems o cuando el total no es cero */}

@@ -3,6 +3,8 @@ import {
   renderRestaurantTicket,
   printableText,
   printReason,
+  hasUnsentRestaurantItems,
+  nextRestaurantCourse,
 } from "./restaurantPrinting";
 const snapshot = {
   number: "ORD-123",
@@ -22,6 +24,59 @@ const snapshot = {
   reason: "Cliente pidió el cambio",
 };
 describe("Tickets de Restaurant", () => {
+  it("el pedido completo agrupa los pasos aunque se carguen intercalados", () => {
+    const paper = renderRestaurantTicket("job", "hot", "order", {
+      ...snapshot,
+      activeCourse: 1,
+      lines: [
+        { id: "main", name: "Lomo", quantity: 2, course: 2, notes: "A punto" },
+        { id: "dessert", name: "Flan", quantity: 1, course: 3 },
+        { id: "starter", name: "Sopa", quantity: 2, course: 1 },
+      ],
+    });
+    expect(paper.indexOf("PASO 1 - ENTRADAS")).toBeLessThan(
+      paper.indexOf("2 x Sopa"),
+    );
+    expect(paper.indexOf("2 x Sopa")).toBeLessThan(
+      paper.indexOf("PASO 2 - PRINCIPALES"),
+    );
+    expect(paper.indexOf("2 x Lomo")).toBeLessThan(
+      paper.indexOf("PASO 3 - POSTRES"),
+    );
+    expect(paper).toContain("OBS: A punto");
+    expect(paper.match(/SERVIR AL RECIBIR SALE/g)).toHaveLength(2);
+  });
+  it("SALE es un aviso grande de mesa y paso, sin repetir platos incluso con una instantánea antigua", () => {
+    const paper = renderRestaurantTicket("sale", "hot", "sale", {
+      ...snapshot,
+      saleCourse: 2,
+    });
+    expect(paper).toContain("\x1b!\x30 SALE\n MESA 5\n PRINCIPALES\n\x1b!\x00");
+    expect(paper).not.toContain("Milanesa");
+    expect(paper).not.toContain("2 x");
+    expect(paper.match(/\x1dV/g)).toHaveLength(1);
+    const copy = renderRestaurantTicket(
+      "copy",
+      "hot",
+      "sale",
+      { ...snapshot, saleCourse: 2 },
+      "original",
+    );
+    expect(copy).toContain("*** COPIA ***");
+    expect(copy).not.toContain("Milanesa");
+  });
+  it("permite confirmar un pedido que solo agrega un paso futuro y omite pasos vacíos o anulados", () => {
+    const items = [
+      { course: 1, status: "served", sentAt: "sent" },
+      { course: 2, status: "cancelled", sentAt: null },
+      { course: 3, status: "waiting_course", sentAt: null },
+    ];
+    expect(hasUnsentRestaurantItems(items)).toBe(true);
+    expect(nextRestaurantCourse(items, 1)).toBe(3);
+    items[2].sentAt = "sent";
+    expect(hasUnsentRestaurantItems(items)).toBe(false);
+    expect(nextRestaurantCourse(items, 3)).toBeNull();
+  });
   it("escapa controles, usa texto compatible y conserva cantidades/observaciones/mesa", () => {
     const ticket = renderRestaurantTicket("job", "cold", "order", snapshot);
     expect(ticket).toContain("2 x Milanesa napolitana");
