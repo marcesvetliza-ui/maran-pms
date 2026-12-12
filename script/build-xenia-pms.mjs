@@ -28,7 +28,7 @@ if(!/^[a-f0-9]{40}$/.test(revision)){
   try{revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();}catch{revision='development';}
 }
 await build({
-  entryPoints: {setup:"server/xenia-pms/setup.ts",recovery:"server/xenia-pms/recovery-cli.ts"},
+  entryPoints: {setup:"server/xenia-pms/setup.ts",recovery:"server/xenia-pms/recovery-cli.ts",supervision:"server/xenia-pms/supervision-cli.ts"},
   outdir: "dist/xenia-pms",
   platform: "node",
   format: "esm",

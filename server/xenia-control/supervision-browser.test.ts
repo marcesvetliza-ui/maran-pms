@@ -42,7 +42,7 @@ test("supervision shows evidence honestly, fits mobile and discards responses af
       assistant: { state: "ready", revision: "b".repeat(40) },
       backups: {
         pms: { state: "verified", lastAttemptAt: new Date(now.getTime() - 30_000).toISOString(),
-          lastVerifiedAt: new Date(now.getTime() - 10_000).toISOString(), pointId: randomUUID(),
+          lastVerifiedAt: new Date(now.getTime() - 10_000).toISOString(), verificationId: randomUUID(),
           archiveDigest: "c".repeat(64), archiveBytes: 12345 },
         assistant: null,
       },

@@ -8,6 +8,7 @@ on:
       - "server/xenia-pms/**"
       - "shared/xeniaModules.ts"
       - "shared/xeniaInstallationProfile*.ts"
+      - "shared/xeniaSupervision.ts"
       - "script/*xenia-control*"
       - "Dockerfile.xenia-control"
       - "railway.xenia-control.json"
@@ -48,6 +49,7 @@ jobs:
         run: |
           npm run xenia:test
           npm run xenia:supervision:test
+          npm run xenia:pms:supervision:test
           npm run xenia:profiles:test
       - name: Preparar navegador de pruebas
         run: npx playwright install --with-deps chromium

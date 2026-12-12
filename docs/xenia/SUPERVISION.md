@@ -22,9 +22,35 @@ El cuerpo estricto contiene `databaseId`, `runtimeId`, `revision`, `observedAt`,
 }
 ```
 
-Todos los valores del ejemplo son ficticios. `assistant` admite null o los estados `ready`, `disabled`, `error`, `unknown`; `ready` exige una revisión. Cada respaldo admite null o un objeto con `state` (`unverified`, `running`, `failed`, `verified`), `lastAttemptAt`, `lastVerifiedAt`, `pointId`, `archiveDigest` y `archiveBytes`. Los cuatro últimos deben estar todos presentes o todos en null; un estado verificado requiere la evidencia completa y un estado sin verificar no puede incluirla. Los importes son números finitos no negativos; el presupuesto es positivo. Un gasto superior al límite se acepta como evidencia y se muestra como agotado. `usage:null` significa desconocido; no equivale a cero.
+Todos los valores del ejemplo son ficticios. `assistant` admite null o los estados `ready`, `disabled`, `error`, `unknown`; `ready` exige una revisión. Cada respaldo admite null o un objeto con `state` (`unverified`, `running`, `failed`, `verified`), `lastAttemptAt`, `lastVerifiedAt`, `verificationId`, `archiveDigest` y `archiveBytes`. Los cuatro últimos deben estar todos presentes o todos en null; un estado verificado requiere la evidencia completa y un estado sin verificar no puede incluirla. Los importes son números finitos no negativos; el presupuesto es positivo. Un gasto superior al límite se acepta como evidencia y se muestra como agotado. `usage:null` significa desconocido; no equivale a cero.
+
+`verificationId` es la referencia del registro que informa la verificación: el `run_id` del diario del PMS o el `pointId` del recibo firmado del asistente. No se usa para activar una recuperación. El contrato se comparte en `shared/xeniaSupervision.ts`; el nombre anterior del borrador, `pointId`, no se acepta como sustituto de esta referencia.
 
 El productor debe obtener estos campos del resultado real de salud, del registro de verificación remota de cada respaldo y del registro de consumo de su propia instalación. Debe enviar null para una cobertura que no pueda comprobar. La central valida el emisor y la forma de la evidencia: **no descarga ni descifra R2**, por lo que la interfaz dice «Copia verificada informada». No equivale a un ensayo de restauración. Este cambio no instala un productor periódico: hasta conectarlo, la interfaz muestra «Sin señal» y «Sin información».
+
+## Emisor manual preparado
+
+`publishPmsSupervision` obtiene la identidad de la base del PMS, comprueba su vinculación y mantiene el bloqueo compartido de recuperación hasta recibir la confirmación de Control. La lectura usa una transacción de sólo lectura. Una congelación que termine antes de adquirir el bloqueo se observa antes de consultar al asistente. La central comprueba de nuevo la credencial, base, instancia y revisión al recibir el informe.
+
+El diario local de respaldos se consulta únicamente para el runtime actual. Un último intento fallido o incompleto no se transforma en correcto por existir un intento anterior verificado. La falta del diario o una evidencia incompleta dejan la cobertura desconocida. Un diario vacío preparado permite informar «Sin verificar».
+
+`assistantSupervisionSource` usa sólo `GET /health` y `GET /usage` del origen privado exacto configurado. El segundo reutiliza el secreto y el identificador de instalación que comprueba el runtime del asistente, sin permisos de revisor. Exige la revisión prevista, motor oficial y estado de configuración; no consulta conversaciones, no invoca modelos ni devuelve cuerpos de error. Los importes se extraen del registro agregado que expone el asistente, incluido el reservado y el límite más restrictivo. El día debe coincidir con Argentina. El consumo sin conciliar o calculado con precios conservadores conserva la marca de incertidumbre. Las respuestas tienen un máximo de 16 KiB, no siguen redirecciones y tienen un plazo de cuatro segundos.
+
+El adaptador `assistantBackupSupervisionSource` acepta los comprobantes del trabajador de respaldos existente: propietario, último intento y recibo correspondiente. Valida sus firmas HMAC, instalación, modo, revisión, archivo y fechas, y transmite únicamente la referencia, huella, tamaño y fechas de verificación. Un intento sin recibo queda en curso y pasa a fallido a los 30 minutos. El adaptador no busca una copia antigua para reemplazar el último intento.
+
+La función `readLatest` de ese adaptador aún debe conectarse dentro del trabajador, donde ya se custodia la clave. Debe entregar el intento más reciente y su recibo correspondiente; no un recibo elegido de un intento anterior. **El CLI del PMS no obtiene claves de R2 ni de cifrado y deja el respaldo del asistente en null.** Esta preparación no convierte la comprobación de conexión ya realizada en una copia real.
+
+Las fuentes opcionales que fallen, entreguen datos de otra instalación/revisión o una observación de más de un minuto quedan desconocidas. Un límite global de 12 segundos cancela también una fuente que ignore su señal de cancelación. No hay reintentos ni temporizadores periódicos.
+
+La compilación del PMS incluye `dist/xenia-pms/supervision.js`, pero ningún arranque lo ejecuta. `XENIA_SUPERVISION_ENABLED` ausente o `false` termina antes de leer configuración, abrir una base o acceder a la red. Con `true`, el comando predeterminado `check` sólo valida configuración y no comprueba acceso ni salud:
+
+```sh
+node dist/xenia-pms/supervision.js check
+```
+
+El envío posterior requiere invocar expresamente `send-once`, con la ficha privada del PMS custom y una compilación de su misma revisión confirmada. La fuente opcional del asistente requiere el grupo completo `XENIA_SUPERVISION_ASSISTANT_ORIGIN`, `SUPPORT_INSTALLATION_ID`, `SUPPORT_APP_VERSION` y `SUPPORT_SHARED_SECRET`. El origen del asistente debe ser DNS privado de Railway; únicamente las pruebas explícitas admiten loopback. No se incluyen valores de credenciales en los ejemplos ni en las respuestas del emisor.
+
+Esta entrega sólo prepara y prueba el emisor. La configuración de servicios reales, el despliegue y una eventual frecuencia periódica se revisan por separado.
 
 Las señales vencen a los 15 minutos, los respaldos informados a las 18 horas y el consumo al cambiar el día de Argentina. La pantalla actualiza las edades localmente sin hacer sondeos periódicos. El botón Actualizar señales consulta únicamente la base central. La rotación de la ficha, el cambio de instancia/revisión o la deshabilitación invalidan los datos anteriores. Una respuesta tardía no puede recuperar información de una cuenta que ya cerró sesión.
 
@@ -32,7 +58,7 @@ Las señales vencen a los 15 minutos, los respaldos informados a las 18 horas y 
 
 La migración 5 agrega una única fila de última señal por instalación; se ejecuta mediante el comando explícito de preparación de Xenia Control. El arranque comprueba la migración y no cambia el esquema. La tabla queda cubierta por el cercado de recuperación central y por el respaldo de su esquema. La restauración existente deshabilita las instalaciones, rota las credenciales y borra su revisión/instancia activa: los informes importados no recuperan un estado vigente.
 
-Esta entrega se prepara en una rama independiente para revisión. No cambia la rama del asistente o la del respaldo, no agrega cron ni llama modelos, correo, almacenamiento externo o bases de establecimientos. Su publicación y la conexión de productores se revisarán después del cierre de la protección y continuidad. La verificación real de copia y restauración sigue siendo una tarea separada.
+Esta entrega se prepara en una rama independiente para revisión. No cambia la rama del asistente o la del respaldo, no agrega cron ni ejecuta el emisor contra servicios reales. Las pruebas usan únicamente servicios y bases descartables con datos ficticios. Su publicación y la conexión de productores se revisarán después del cierre de la protección y continuidad. La verificación real de copia y restauración sigue siendo una tarea separada.
 
 ## Verificación reproducible
 
@@ -41,6 +67,7 @@ Con PostgreSQL local y las dependencias del proyecto:
 ```sh
 npm run xenia:check
 npm run xenia:supervision:test
+npm run xenia:pms:supervision:test
 npm run xenia:supervision:browser
 npm run xenia:build
 ```

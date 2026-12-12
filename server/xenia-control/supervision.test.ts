@@ -18,7 +18,7 @@ function signal(at = new Date()) {
     assistant: { state: "ready", revision: "b".repeat(40) },
     backups: {
       pms: { state: "verified", lastAttemptAt: new Date(at.getTime() - 30_000).toISOString(),
-        lastVerifiedAt: new Date(at.getTime() - 10_000).toISOString(), pointId: randomUUID(),
+        lastVerifiedAt: new Date(at.getTime() - 10_000).toISOString(), verificationId: randomUUID(),
         archiveDigest: "c".repeat(64), archiveBytes: 12345 },
       assistant: null,
     },
