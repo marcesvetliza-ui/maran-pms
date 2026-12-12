@@ -58,3 +58,14 @@ it('does not restore a voided late charge from stale reservation metadata', asyn
   await user.click(screen.getByTestId('button-add-payment'));
   expect(screen.getByTestId('input-payment-amount-0')).toHaveValue(85);
 });
+it('shows a priced early as an extra in the total and new collection amount', async () => {
+  const previous = reservation.totalRoomAmount;
+  reservation.totalRoomAmount = '136000.00';
+  chargeRows = [{ id: 'early-priced', description: 'Early Check-in 07:00', category: 'otros', amount: '68000.00', status: 'active' }];
+  try {
+    const user = await openFolio();
+    await waitFor(() => expect(screen.getByTestId('text-balance')).toHaveTextContent('204.000,00'));
+    await user.click(screen.getByTestId('button-add-payment'));
+    expect(screen.getByTestId('input-payment-amount-0')).toHaveValue(204000);
+  } finally { reservation.totalRoomAmount = previous; }
+});

@@ -8,6 +8,7 @@ import { restaurantTablePlacement } from '@shared/restaurant-layout';
 import { lodgingOccupancy } from '@shared/lodgingOccupancy';
 import { guardGroupGuestReplacement, lockGroupAssignmentFinancialWriter } from './groupGuestReplacement';
 import { planLateCheckoutExtension, recordLateCheckoutExtension } from './lateCheckoutExtension';
+import { planEarlyCheckinCharge, recordEarlyCheckinCharge } from './earlyCheckinCharge';
 import {hospitalityNotificationVisibility,applyHospitalityNotificationStatus,requestHospitalityNotificationRefresh,closeHospitalityBellItem,lockHospitalityNotifications} from './hospitalityNotifications';
 import { normalizeToSpanishPaymentMethod } from "./payment-method";
 import { GROUP_CREDIT_ADVANCE_PERMISSION, parseGroupCreditAdvanceConfirmation, supportsGroupCreditAdvance, groupCreditAdvanceSummary } from "@shared/groupCreditAdvance";
@@ -1224,6 +1225,11 @@ export class DatabaseStorage implements IStorage {
     await db.insert(auditLogs).values({ userId: created.lastModifiedBy || null, userName: created.lastModifiedBy || "Sistema",
       action: "create", module: "reservations", entityType: "reservation", entityId: created.id,
       description: `Reserva creada: ${created.reservationCode}`, details: JSON.stringify({ after: created }), timestamp: new Date() });
+    const earlyPlan = await planEarlyCheckinCharge(created, insertData);
+    if (earlyPlan) await recordEarlyCheckinCharge(earlyPlan, getArgentinaToday(), {
+      createCharge: charge => this.createCharge(charge),
+      addFolioCharge: (amount, description, sourceType, sourceId, actor) => this.addFolioCharge('reservation', created.id, amount, description, sourceType, sourceId, actor),
+    });
     await beforeCommit?.(created);
     return created;
     }));
@@ -1345,7 +1351,7 @@ export class DatabaseStorage implements IStorage {
 
   private async updateReservationPricingLocked(id: string, reservation: Partial<InsertReservation>): Promise<Reservation | undefined> {
     return this.withInventoryMutationLock(() => withDatabaseTransaction(async () => {
-      if (["lateCheckOut","lateCheckOutTime","lateCheckOutCharge"].some(key => (reservation as any)[key] !== undefined)) await lockGroupAssignmentFinancialWriter(id);
+      if (reservation.status === 'checked_in' || ["earlyCheckIn","earlyCheckInTime","earlyCheckInCharge","lateCheckOut","lateCheckOutTime","lateCheckOutCharge"].some(key => (reservation as any)[key] !== undefined)) await lockGroupAssignmentFinancialWriter(id);
       await db.execute(sql`SELECT id FROM reservations WHERE id=${id} FOR UPDATE`);
       const existing = await this.getReservation(id);
       if (!existing) return undefined;
@@ -1356,8 +1362,12 @@ export class DatabaseStorage implements IStorage {
       }
       await guardGroupGuestReplacement(existing, reservation.guestId);
       delete (reservation as any).roomHistory;
+      if (reservation.status === 'checked_in' && existing.status !== 'checked_in' && existing.earlyCheckIn && reservation.earlyCheckInCharge === undefined) {
+        reservation = { ...reservation, earlyCheckInCharge: existing.earlyCheckInCharge };
+      }
+      const earlyPlan = await planEarlyCheckinCharge(existing, reservation);
       const latePlan = await planLateCheckoutExtension(existing, reservation);
-      await guardPricingUpdate(existing, reservation, !!latePlan);
+      await guardPricingUpdate(existing, reservation, !!latePlan, !!earlyPlan);
       if(existing.roomHistory?.length && reservation.checkInDate && reservation.checkInDate!==existing.checkInDate)
         throw Object.assign(new Error("La estadía tiene cambios de habitación. No se puede alterar su ingreso histórico."),{statusCode:409});
       if(existing.roomHistory?.length && reservation.checkOutDate && reservation.checkOutDate<=existing.roomHistory.at(-1)!.to)
@@ -1440,6 +1450,10 @@ export class DatabaseStorage implements IStorage {
       if (updated && latePlan) await recordLateCheckoutExtension(latePlan, getArgentinaToday(), {
         createCharge: charge => this.createCharge(charge),
         addFolioCharge: (amount, description, sourceType, sourceId, actor) => this.addFolioCharge("reservation", id, amount, description, sourceType, sourceId, actor),
+      });
+      if (updated && earlyPlan) await recordEarlyCheckinCharge(earlyPlan, getArgentinaToday(), {
+        createCharge: charge => this.createCharge(charge),
+        addFolioCharge: (amount, description, sourceType, sourceId, actor) => this.addFolioCharge('reservation', id, amount, description, sourceType, sourceId, actor),
       });
       return updated;
     }));

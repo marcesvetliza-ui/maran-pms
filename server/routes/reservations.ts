@@ -407,15 +407,7 @@ export function registerReservationsRoutes(app: Express) {
         }
 
         const today = new Date().toISOString().split("T")[0];
-        if (data.earlyCheckIn && data.earlyCheckInCharge && parseFloat(data.earlyCheckInCharge) > 0) {
-          await storage.createCharge({
-            reservationId: reservation.id,
-            description: `Early Check-in ${data.earlyCheckInTime || ""}`.trim(),
-            amount: data.earlyCheckInCharge,
-            date: today,
-            category: "otros",
-          });
-        }
+        // Storage records priced early check-in with its folio in this transaction.
         if (data.lateCheckOut && data.lateCheckOutCharge && parseFloat(data.lateCheckOutCharge) > 0) {
           await storage.createCharge({
             reservationId: reservation.id,
@@ -694,17 +686,7 @@ export function registerReservationsRoutes(app: Express) {
         }
       }
 
-      const today = new Date().toISOString().split("T")[0];
-      if (req.body.earlyCheckIn && req.body.earlyCheckInCharge && parseFloat(req.body.earlyCheckInCharge) > 0 && !existing.earlyCheckIn) {
-        await storage.createCharge({
-          reservationId: reservation.id,
-          description: `Early Check-in ${req.body.earlyCheckInTime || ""}`.trim(),
-          amount: req.body.earlyCheckInCharge,
-          date: today,
-          category: "otros",
-        });
-      }
-      // Late additions/extensions are recorded atomically by updateReservation.
+      // Early fees and late additions are recorded atomically by updateReservation.
 
       await audit(req, "update", "reservations",
         `Reserva ${existing.reservationCode} modificada`,
@@ -909,7 +891,6 @@ export function registerReservationsRoutes(app: Express) {
       try {
         const roomNum = room.roomNumber || req.params.id;
         const totalRoomAmt = parseFloat(reservation.totalRoomAmount || "0");
-        const earlyCharge = parseFloat(reservation.earlyCheckInCharge || "0");
         const lateCharge = parseFloat(reservation.lateCheckOutCharge || "0");
         const nights = reservation.nights || 1;
         if (totalRoomAmt > 0) {
@@ -923,7 +904,7 @@ export function registerReservationsRoutes(app: Express) {
             (req as any).user?.username,
           );
         }
-        const recordedSupplements = earlyCharge > 0 || lateCharge > 0
+        const recordedSupplements = lateCharge > 0
           ? (await db.execute(sql`SELECT DISTINCT CASE WHEN fm.source_type IN ('late_checkout','late_checkout_extension')
                 OR (fm.source_type='charge' AND c.description ~ '^Late Check-out( [0-9]{2}:[0-9]{2}( hs)?)?$')
               THEN 'late_checkout' ELSE fm.source_type END AS source_type
@@ -931,17 +912,7 @@ export function registerReservationsRoutes(app: Express) {
               WHERE c.reservation_id=${req.params.id} AND (fm.source_type IN ('early_checkin','late_checkout','late_checkout_extension')
                 OR (fm.source_type='charge' AND c.description ~ '^Late Check-out( [0-9]{2}:[0-9]{2}( hs)?)?$'))`)).rows.map((r: any) => r.source_type)
           : [];
-        if (earlyCharge > 0 && !recordedSupplements.includes("early_checkin")) {
-          await storage.addFolioCharge(
-            "reservation",
-            req.params.id,
-            earlyCharge,
-            `Early Check-in${reservation.earlyCheckInTime ? " " + reservation.earlyCheckInTime + " hs" : ""}`,
-            "room",
-            req.params.id,
-            (req as any).user?.username,
-          );
-        }
+        // The check-in transition records early charges atomically in storage.
         if (lateCharge > 0 && !recordedSupplements.includes("late_checkout")) {
           await storage.addFolioCharge(
             "reservation",
