@@ -37,6 +37,6 @@ await build({
   sourcemap: true,
   define:{__BUILD_REVISION__:JSON.stringify(revision)},
 });
-await build({entryPoints:['server/xenia-backup/offsite-cli.ts'],outfile:'dist/xenia-backup/offsite.js',bundle:true,platform:'node',format:'esm',packages:'external',sourcemap:true,
+await build({entryPoints:{offsite:'server/xenia-backup/offsite-cli.ts','assistant-evidence':'server/xenia-backup/assistant-evidence.ts'},outdir:'dist/xenia-backup',bundle:true,platform:'node',format:'esm',packages:'external',sourcemap:true,
   define:{__BUILD_REVISION__:JSON.stringify(revision)}});
 console.log("Esquema y preparación del PMS de pruebas compilados.");

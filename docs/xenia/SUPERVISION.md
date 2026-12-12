@@ -38,7 +38,13 @@ El diario local de respaldos se consulta únicamente para el runtime actual. Un 
 
 El adaptador `assistantBackupSupervisionSource` acepta los comprobantes del trabajador de respaldos existente: propietario, último intento y recibo correspondiente. Valida sus firmas HMAC, instalación, modo, revisión, archivo y fechas, y transmite únicamente la referencia, huella, tamaño y fechas de verificación. Un intento sin recibo queda en curso y pasa a fallido a los 30 minutos. El adaptador no busca una copia antigua para reemplazar el último intento.
 
-La función `readLatest` de ese adaptador aún debe conectarse dentro del trabajador, donde ya se custodia la clave. Debe entregar el intento más reciente y su recibo correspondiente; no un recibo elegido de un intento anterior. **El CLI del PMS no obtiene claves de R2 ni de cifrado y deja el respaldo del asistente en null.** Esta preparación no convierte la comprobación de conexión ya realizada en una copia real.
+La biblioteca `dist/xenia-backup/assistant-evidence.js` incluye `assistantBackupStorageSource` para el trabajador que ya custodia la clave. Reutiliza su cliente S3 con un único intento por solicitud, su bucket, identidad y clave existentes; no lee variables ni inicia consultas al importarse o construir la fuente. Su método `read` devuelve sólo la observación permitida por el canal de supervisión. **El CLI del PMS no obtiene claves de R2 ni de cifrado y deja el respaldo del asistente en null.** Esta preparación no convierte la comprobación de conexión ya realizada en una copia real.
+
+El lector comprueba primero el propietario firmado. Lista únicamente el prefijo de intentos de esa instalación, selecciona la ventana canónica más reciente y valida la firma del intento antes de construir la lectura de su recibo. Repite el listado y las lecturas del intento y propietario antes de devolver el resultado; si detecta un cambio, descarta la observación. No usa `LastModified`, no retrocede hacia un recibo viejo cuando falta el del último intento y distingue un recibo ausente (404) de un error de acceso.
+
+Las consultas usan sólo List y Get, sin descargar archivos cifrados ni crear, borrar o modificar objetos. Cada objeto de metadatos admite hasta 8 KiB; cada listado admite diez páginas de hasta mil entradas. Con el cliente sin reintentos, una observación requiere como máximo 25 solicitudes y tiene un plazo total de ocho segundos. Un propietario desconocido, firmas incorrectas, claves ajenas al prefijo, fechas futuras, paginación repetida o evidencia incompleta no producen un estado verificado.
+
+La biblioteca está preparada y probada con el SDK real contra un servidor S3 local con datos ficticios. Queda pendiente invocarla dentro del trabajador real y conectar su observación con el transporte privado de supervisión, después de validar la copia y la recuperación. No se cambian los comandos de copia, las credenciales ni los despliegues existentes.
 
 Las fuentes opcionales que fallen, entreguen datos de otra instalación/revisión o una observación de más de un minuto quedan desconocidas. Un límite global de 12 segundos cancela también una fuente que ignore su señal de cancelación. No hay reintentos ni temporizadores periódicos.
 
@@ -68,6 +74,7 @@ Con PostgreSQL local y las dependencias del proyecto:
 npm run xenia:check
 npm run xenia:supervision:test
 npm run xenia:pms:supervision:test
+npm run xenia:assistant-evidence:test
 npm run xenia:supervision:browser
 npm run xenia:build
 ```

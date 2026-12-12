@@ -50,6 +50,7 @@ jobs:
           npm run xenia:test
           npm run xenia:supervision:test
           npm run xenia:pms:supervision:test
+          npm run xenia:assistant-evidence:test
           npm run xenia:profiles:test
       - name: Preparar navegador de pruebas
         run: npx playwright install --with-deps chromium
