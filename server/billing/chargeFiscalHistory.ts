@@ -30,6 +30,12 @@ export async function invoiceSourceConflict(client: PoolClient, reservationId: s
     groupId ? [reservationId, groupId] : [reservationId],
   );
 
+  return invoiceSourceConflictFromRows(result.rows,reservationId,chargeId,allowReversed,selectedUnitIds);
+}
+
+/** Same provenance policy for callers already inside a Drizzle transaction. */
+export function invoiceSourceConflictFromRows(rows:any[],reservationId:string,chargeId:string,allowReversed=false,selectedUnitIds?:string[]):string|null {
+  const result={rows};
   const invoicesById = new Map(result.rows.map((row: any) => [String(row.id), row]));
   const mappingCache = new Map<string, { mapped: boolean; sourceIds: Set<string> }>();
   const resolveSourceMap = (invoice: any, seen = new Set<string>()): { mapped: boolean; sourceIds: Set<string> } => {

@@ -92,3 +92,13 @@ it('permite corregir la cantidad vendida de un cargo con incluidos conservando l
  const patch=(fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url,init])=>String(url).endsWith('/manual-charges/parking')&&init?.method==='PATCH');
  expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({quantity:2,expectedQuantity:4,motivo:'Se vendieron dos unidades'});
 });
+
+it('explica y edita el total de la cochera por noche sin crear un cargo nuevo',async()=>{
+ charge={...charge,description:'Cochera (x2)',amount:'15000.00',isRecurring:true,unitAmount:'7500.00',stayNights:1};
+ const user=await open('folio');expect(screen.getByText(/el total corresponde a 1 noche/)).toBeInTheDocument();
+ await user.clear(screen.getByLabelText('Importe total'));await user.type(screen.getByLabelText('Importe total'),'7500');
+ await user.type(screen.getByLabelText('Motivo del cambio'),'Corrección de cochera por estadía acortada');await user.click(screen.getByRole('button',{name:'Guardar cargo'}));
+ await waitFor(()=>expect(charge.amount).toBe('7500'));
+ const writes=(fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([,init])=>init?.method && init.method!=='GET');
+ expect(writes).toHaveLength(1);expect(writes[0][1].method).toBe('PATCH');expect(String(writes[0][0])).toContain('/manual-charges/parking');
+});
