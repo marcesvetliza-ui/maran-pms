@@ -1,3 +1,4 @@
+import type { NoteInput } from "./hr";
 import { z } from "zod";
 import { addCalendarDays } from "./nightAuditDate";
 import { calendarDays } from "./hr-planning";
@@ -57,8 +58,14 @@ export type MonthlyNote = {
   description: string;
   confidential: boolean;
   approved: boolean;
+  leave?: NoteInput["leave"];
+  training?: { participation: "Pendiente" | "Realizada"; durationMinutes: number | null };
   vacation?: { period: number; restBefore: number; restAfter: number };
 };
+export function isMonthlyNoteEligible(note: MonthlyNote) {
+  return note.training?.participation !== "Pendiente" &&
+    ["registrada", "aprobada", "cerrada"].includes(note.state);
+}
 export type MonthlyDay = {
   date: string;
   minutes: number;
@@ -131,7 +138,7 @@ export function studyNotes(p: MonthlyPerson) {
   return p.notes
     .filter(
       (n) =>
-        ["registrada", "aprobada", "cerrada"].includes(n.state) &&
+        isMonthlyNoteEligible(n) &&
         (n.approved || selected.some((s) => s.id === n.id)),
     )
     .map((n) => ({

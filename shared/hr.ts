@@ -15,6 +15,7 @@ export const HR_ACCESS = {
 } as const;
 
 export const sectors = ["Recepción", "Housekeeping", "Mantenimiento", "Restaurante", "Spa", "Administración", "Eventos", "Comercial", "Cocina", "AA y BB / Eventos", "Seguridad", "Almacén / Depósito", "Otros"] as const;
+export const workSchedules = ["Completa", "Mínima", "Reducida", "Sin informar"] as const;
 export const modalities = ["Permanente", "Temporal", "Extra", "Pasantía", "Otra"] as const;
 export const noteTypes = ["Ausencia", "Licencia", "Vacaciones", "Certificado", "Documentación", "Cambio de horario", "Cambio de sector", "Capacitación", "Uniforme o elemento", "Observación", "Seguimiento"] as const;
 export const noteStates = ["pendiente", "aprobada", "rechazada", "registrada", "cerrada", "anulada"] as const;
@@ -48,20 +49,35 @@ export const employeeInput = z.object({
   category: optional(120),
   modality: z.enum(modalities).nullable().default(null),
   schedule: optional(120),
+  workSchedule: z.enum(workSchedules).optional(),
+  hiringReason: text(200).nullable().optional(),
   hiredOn: hrDate.nullable().default(null),
   endedOn: hrDate.nullable().default(null),
   responsibleId: optional(80),
   effectiveOn: hrDate,
   expectedVersion: z.number().int().nonnegative().optional(),
   privateData: z.object({
-    dni: dni.nullable().default(null),
-    cuil: cuil.nullable().default(null),
-    bornOn: hrDate.nullable().default(null),
-    address: optional(240),
-    phone: optional(80),
-    email: z.string().trim().email().max(254).nullable().default(null),
-    emergencyName: optional(150),
-    emergencyPhone: optional(80),
+    dni: dni.nullable().optional(),
+    cuil: cuil.nullable().optional(),
+    bornOn: hrDate.nullable().optional(),
+    address: text(240).nullable().optional(),
+    phone: text(80).nullable().optional(),
+    email: z.string().trim().email().max(254).nullable().optional(),
+    emergencyName: text(150).nullable().optional(),
+    emergencyPhone: text(80).nullable().optional(),
+    educationLevel: text(120).nullable().optional(),
+    educationProgram: text(200).nullable().optional(),
+    educationInstitution: text(200).nullable().optional(),
+    educationStatus: text(100).nullable().optional(),
+    childrenCount: z.number().int().min(0).max(100).nullable().optional(),
+    childrenDetail: text(1000).nullable().optional(),
+    maritalStatus: text(100).nullable().optional(),
+    healthInsurance: text(150).nullable().optional(),
+    healthInsuranceNumber: text(100).nullable().optional(),
+    unionMembership: z.enum(["Sí", "No", "Sin informar"]).nullable().optional(),
+    unionName: text(150).nullable().optional(),
+    unionNumber: text(100).nullable().optional(),
+    declaredHealth: text(2000).nullable().optional(),
   }).strict().superRefine((data, ctx) => {
     if (data.dni && data.cuil && data.dni !== data.cuil.slice(2, 10)) {
       ctx.addIssue({ code: "custom", path: ["cuil"], message: "El CUIL no coincide con el DNI informado" });
@@ -73,7 +89,17 @@ export const employeeInput = z.object({
   }
 });
 
+export const leaveTypes = ["Médica", "Matrimonio", "Duelo / fallecimiento", "Otra"] as const;
+export const leaveRules = ["Sin definir", "Corridos", "Lunes a viernes", "Manual"] as const;
+export const leaveDetails = z.object({
+  kind: z.enum(leaveTypes),
+  rule: z.enum(leaveRules),
+  countedDates: z.array(hrDate).max(366).default([]),
+  returnOn: hrDate.nullable().default(null),
+}).strict();
+
 export const noteInput = z.object({
+  leave: leaveDetails.optional(),
   requestId: z.string().uuid().optional(),
   requestFingerprint: z.string().length(64).optional(),
   vacation: z.object({ period: z.number().int().min(1900).max(2200), restBefore: z.number().int().min(0).max(366).default(0), restAfter: z.number().int().min(0).max(366).default(0), sourceRef: z.string().max(150).optional() }).strict().optional(),
@@ -87,6 +113,14 @@ export const noteInput = z.object({
   confidential: z.boolean().default(false),
 }).strict().refine(data => !data.endOn || data.endOn >= data.startOn, {
   path: ["endOn"], message: "El fin del período debe ser posterior o igual al inicio",
+}).superRefine((input, ctx) => {
+  if (!input.leave) return;
+  const end = input.endOn ?? input.startOn;
+  const invalid = (field: string, message: string) => ctx.addIssue({code:"custom", path:["leave",field], message});
+  if (input.type !== "Licencia" || input.kind !== "solicitud") invalid("kind", "La licencia debe registrarse como solicitud");
+  if (input.leave.returnOn && input.leave.returnOn <= end) invalid("returnOn", "El regreso debe ser posterior al último día");
+  if (Date.parse(end) - Date.parse(input.startOn) > 366 * 86400000) invalid("rule", "Ingresá un período de hasta 367 días");
+  if (input.leave.rule === "Manual" && (!input.leave.countedDates.length || input.leave.countedDates.some(date => date < input.startOn || date > end))) invalid("countedDates", "Ingresá fechas computadas dentro del período");
 });
 
 export const decisionInput = z.object({

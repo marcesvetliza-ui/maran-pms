@@ -1,3 +1,4 @@
+import { isMonthlyNoteEligible } from "@shared/hr-monthly";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -31,6 +32,7 @@ import {
   json,
   rows,
   scopeFilter,
+  today,
   type Context,
 } from "./routes";
 import { attendanceReport } from "./operations";
@@ -144,6 +146,8 @@ async function build(ctx: Context, period: string): Promise<MonthlyData> {
               confidential: n.confidential,
               approved: n.approved,
               ...(n.data.vacation ? { vacation: n.data.vacation } : {}),
+              ...(n.data.leave ? { leave: n.data.leave } : {}),
+              ...(n.data.training ? { training: { participation:n.data.training.participation, durationMinutes:n.data.training.durationMinutes } } : {}),
             }) satisfies MonthlyNote,
         ),
       pendingCorrections: ownCorrections.filter((c) => c.state === "pendiente")
@@ -187,6 +191,25 @@ async function saved(ctx: Context, id: string) {
   return row;
 }
 export function registerHrMonthly(route: Route) {
+  route("get", "/overtime-review", "attendance", async (ctx, req, res) => {
+    const period = monthPeriod.parse(req.query.period);
+    const report = await withRepeatableReadDatabaseTransaction(() => build(ctx, period));
+    const elapsedThrough = today();
+    res.json(report.people.map(person => {
+      const elapsed = person.days.filter(day => day.date <= elapsedThrough);
+      const planned = elapsed.filter(day => day.plannedMinutes > 0);
+      const recorded = elapsed.filter(day => day.punchCount > 0);
+      const hasGaps = planned.some(day => day.punchCount === 0) || recorded.some(day => day.anomalies.length > 0)
+        || person.pendingCorrections > 0;
+      const plannedMinutes = planned.length ? planned.reduce((sum, day) => sum + day.plannedMinutes, 0) : null;
+      const valid = recorded.filter(day => !day.anomalies.length);
+      const recordedMinutes = valid.length ? valid.reduce((sum, day) => sum + day.minutes, 0) : null;
+      const difference = !hasGaps && plannedMinutes !== null && recordedMinutes !== null ? recordedMinutes - plannedMinutes : null;
+      return { id:person.id, name:person.name, sector:person.sector, plannedMinutes, recordedMinutes, difference,
+        authorizedMinutes:null, hasGaps, pendingCorrections:person.pendingCorrections };
+    }));
+  });
+
   route("get", "/monthly", "attendance", async (ctx, req, res) => {
     const period = monthPeriod.parse(req.query.period);
     const result = await withReadOnlyDatabaseTransaction(async () => ({
@@ -249,7 +272,7 @@ export function registerHrMonthly(route: Route) {
               !person.notes.some(
                 (n) =>
                   n.id === s.id &&
-                  ["registrada", "aprobada", "cerrada"].includes(n.state),
+                  isMonthlyNoteEligible(n),
               ),
           )
         )

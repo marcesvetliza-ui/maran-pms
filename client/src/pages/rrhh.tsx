@@ -1,3 +1,6 @@
+import { HrOrganigram } from "@/components/hr-organigram";
+import { HrLeaves, HrOvertime, HrTraining } from "@/components/hr-activity";
+import type { OrgPerson } from "@shared/hr-organization";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
@@ -13,7 +16,7 @@ import { apiRequest, handleSessionExpired } from "@/lib/queryClient";
 import { getArgentinaToday, toArgentinaDateStr } from "@/lib/date-utils";
 import { formatDisplayDate, formatDisplayDateTime } from "@shared/date-display";
 import {
-  HR_ACCESS, mayTransitionNote, modalities, noteTypes, sectors,
+  HR_ACCESS, mayTransitionNote, modalities, noteTypes, sectors, workSchedules,
   type EmployeeInput, type HrNoteState, type HrScope, type NoteInput, type RequirementInput, type SubmissionInput,
 } from "@shared/hr";
 
@@ -73,25 +76,43 @@ function useHrQuery<T>(path: string, enabled = true, watchBackup = false) {
 const personalFields = {
   dni: "DNI", cuil: "CUIL", bornOn: "Fecha de nacimiento", address: "Domicilio",
   phone: "Teléfono", email: "Correo electrónico", emergencyName: "Contacto de emergencia", emergencyPhone: "Teléfono de emergencia",
+  educationLevel:"Nivel de estudios",educationProgram:"Formación o carrera", educationInstitution:"Institución educativa", educationStatus:"Estado de estudios",
+  childrenCount:"Cantidad de hijos",childrenDetail:"Detalle de hijos",maritalStatus:"Estado civil",
+  healthInsurance:"Obra social",healthInsuranceNumber:"Número de afiliación de obra social",
+  unionMembership:"Afiliación sindical",unionName:"Sindicato",unionNumber:"Referencia de afiliación sindical",
+  declaredHealth:"Antecedentes de salud declarados",
 } satisfies Record<keyof NonNullable<EmployeeInput["privateData"]>, string>;
 const employmentFields = {
-  employer: "Empresa empleadora", position: "Puesto", category: "Categoría", schedule: "Jornada",
+  employer: "Empresa empleadora", position: "Puesto", category: "Categoría", schedule: "Detalle de horarios", hiringReason: "Motivo de contratación",
 } as const;
 
-function TextField({ name, label, value, type = "text", required = false }: {
-  name: string; label: string; value?: string | null; type?: string; required?: boolean;
-}) {
-  return <label className={fieldClass}>{label}<Input name={name} type={type} defaultValue={value ?? ""} required={required} /></label>;
+const personalSections = [
+  ["Identificación y contacto", ["dni","cuil","bornOn","address","phone","email","emergencyName","emergencyPhone"]],
+  ["Estudios y familia", ["educationLevel","educationProgram","educationInstitution","educationStatus","maritalStatus","childrenCount","childrenDetail"]],
+  ["Cobertura, sindicato y salud", ["healthInsurance","healthInsuranceNumber","unionMembership","unionName","unionNumber","declaredHealth"]],
+] as const;
+
+type FieldIssue = { field?:string; message?:string };
+function fieldIssue(error:unknown):FieldIssue|null {
+  if (!(error instanceof Error)) return null;
+  try { return JSON.parse(error.message.replace(/^\d+:\s*/, "")); }
+  catch { return null; }
 }
 
-function SelectField({ name, label, options, value, required = false, onChange }: {
-  name: string; label: string; options: readonly (Option | string)[]; value?: string | null; required?: boolean; onChange?: (value: string) => void;
+function TextField({ name, label, value, type = "text", required = false, issue }: {
+  name: string; label: string; value?: string | number | null; type?: string; required?: boolean; issue?:string;
+}) {
+  return <label className={fieldClass}>{label}<Input name={name} type={type} min={type==="number"?0:undefined} defaultValue={value ?? ""} required={required} aria-invalid={!!issue}/>{issue&&<span className="text-xs text-destructive">{issue}</span>}</label>;
+}
+
+function SelectField({ name, label, options, value, required = false, onChange, issue }: {
+  name: string; label: string; options: readonly (Option | string)[]; value?: string | null; required?: boolean; onChange?: (value: string) => void; issue?:string;
 }) {
   return <label className={fieldClass}>{label}
-    <select className={control} name={name} defaultValue={value ?? ""} required={required} onChange={event => onChange?.(event.target.value)}>
+    <select className={control} name={name} defaultValue={value ?? ""} required={required} aria-invalid={!!issue} onChange={event => onChange?.(event.target.value)}>
       <option value="">Seleccioná</option>
       {options.map(item => typeof item === "string" ? <option key={item}>{item}</option> : <option key={item.id} value={item.id}>{item.label}</option>)}
-    </select>
+    </select>{issue&&<span className="text-xs text-destructive">{issue}</span>}
   </label>;
 }
 
@@ -104,9 +125,11 @@ function submit(callback: (values: FormData, form: HTMLFormElement) => void) {
 }
 const value = (form: FormData, key: string) => String(form.get(key) ?? "").trim() || null;
 
-function EmployeeForm({ employee, directory, confidential, save, busy, after }: {
-  employee?: Detail; directory?: Directory; confidential: boolean; save: Save; busy: boolean; after: Action["after"];
+function EmployeeForm({ employee, directory, confidential, save, busy, after, cancel, error }: {
+  employee?: Detail; directory?: Directory; confidential: boolean; save: Save; busy: boolean; after: Action["after"]; cancel:()=>void; error?:unknown;
 }) {
+  const issue = fieldIssue(error);
+  const feedback = (name:string) => issue?.field===name ? issue.message : undefined;
   const owners = directory?.users ?? [];
   const owner = employee?.data.responsibleId;
   const options = owner && !owners.some(option => option.id === owner) ? [...owners, { id: owner, label: "Responsable actual" }] : owners;
@@ -114,10 +137,10 @@ function EmployeeForm({ employee, directory, confidential, save, busy, after }: 
     if (busy) return;
     const body = Object.fromEntries([
       "fileNumber", "firstName", "lastName", "sector", "employer", "position", "category", "modality",
-      "schedule", "hiredOn", "endedOn", "responsibleId", "effectiveOn",
+      "schedule", "workSchedule", "hiringReason", "hiredOn", "endedOn", "responsibleId", "effectiveOn",
     ].map(key => [key, value(form, key)]));
     const privateData = confidential
-      ? Object.fromEntries(Object.keys(personalFields).map(key => [key, value(form, key)]))
+      ? {...Object.fromEntries(Object.keys(personalFields).map(key => [key, value(form, key)])), childrenCount:value(form,"childrenCount")===null?null:Number(value(form,"childrenCount"))}
       : undefined;
     save({
       method: employee ? "PUT" : "POST", path: "/employees" + (employee ? "/" + employee.id : ""),
@@ -125,30 +148,42 @@ function EmployeeForm({ employee, directory, confidential, save, busy, after }: 
     });
   })}>
     <div className={fieldGroup}>
-      <TextField name="fileNumber" label="Número de legajo" value={employee?.fileNumber} required />
-      <SelectField name="sector" label="Sector" options={sectors} value={employee?.sector} required />
-      <TextField name="firstName" label="Nombre" value={employee?.data.firstName} required />
-      <TextField name="lastName" label="Apellido" value={employee?.data.lastName} required />
+      <TextField name="fileNumber" label="Número de legajo" value={employee?.fileNumber} issue={feedback("fileNumber")} required />
+      <SelectField name="sector" label="Sector" options={sectors} value={employee?.sector} issue={feedback("sector")} required />
+      <TextField name="firstName" label="Nombre" value={employee?.data.firstName} issue={feedback("firstName")} required />
+      <TextField name="lastName" label="Apellido" value={employee?.data.lastName} issue={feedback("lastName")} required />
     </div>
-    <details open={!!employee}>
+    <details open>
       <summary className="cursor-pointer py-2 font-medium">Datos laborales</summary>
       <div className={fieldGroup}>
-        {Object.entries(employmentFields).map(([key, label]) => <TextField key={key} name={key} label={label} value={employee?.data[key as keyof typeof employmentFields]} />)}
-        <SelectField name="modality" label="Modalidad" options={modalities} value={employee?.data.modality} />
-        <SelectField name="responsibleId" label="Responsable" options={options} value={owner} />
-        <TextField name="hiredOn" label="Ingreso" value={employee?.data.hiredOn} type="date" />
-        <TextField name="endedOn" label="Baja (opcional)" value={employee?.endedOn} type="date" />
-        <TextField name="effectiveOn" label="Vigencia" value={getArgentinaToday()} type="date" required />
+        {Object.entries(employmentFields).map(([key, label]) => <TextField key={key} name={key} label={label} value={employee?.data[key as keyof typeof employmentFields]} issue={feedback(key)}/>)}
+        <SelectField name="workSchedule" label="Tipo de jornada" options={workSchedules} value={employee?.data.workSchedule??"Sin informar"} required issue={feedback("workSchedule")}/>
+        <SelectField name="modality" label="Modalidad" options={modalities} value={employee?.data.modality} issue={feedback("modality")}/>
+        <SelectField name="responsibleId" label="Responsable" options={options} value={owner} issue={feedback("responsibleId")}/>
+        <TextField name="hiredOn" label="Ingreso" value={employee?.data.hiredOn} type="date" issue={feedback("hiredOn")}/>
+        <TextField name="endedOn" label="Baja (opcional)" value={employee?.endedOn} type="date" issue={feedback("endedOn")}/>
+        <TextField name="effectiveOn" label="Vigencia" value={getArgentinaToday()} type="date" required issue={feedback("effectiveOn")}/>
       </div>
     </details>
-    {confidential && <details>
+    {confidential && <details open={issue?.field?.startsWith("privateData.") || undefined}>
       <summary className="cursor-pointer py-2 font-medium">Datos personales confidenciales</summary>
-      <div className={fieldGroup}>
-        {Object.entries(personalFields).map(([key, label]) => <TextField key={key} name={key} label={label}
-          value={employee?.privateData?.[key as keyof typeof personalFields]} type={key === "bornOn" ? "date" : key === "email" ? "email" : "text"} />)}
-      </div>
+      {personalSections.map(([section,keys])=><fieldset key={section} className="mb-4 rounded-md border p-3">
+        <legend className="px-1 text-sm font-semibold">{section}</legend>
+        <div className={fieldGroup}>{keys.map(key=>key==="unionMembership" ?
+          <SelectField key={key} name={key} label={personalFields[key]} options={["Sí","No","Sin informar"]} value={employee?.privateData?.[key]??"Sin informar"} issue={feedback("privateData."+key)}/>
+          : key==="declaredHealth"||key==="childrenDetail" ? <label key={key} className={fieldClass+" sm:col-span-2"}>{personalFields[key]}
+            <textarea className="rounded-md border bg-background p-2" maxLength={key==="declaredHealth"?2000:1000} name={key}
+              aria-invalid={!!feedback("privateData."+key)} defaultValue={employee?.privateData?.[key]??""}/>
+            {feedback("privateData."+key)&&<span className="text-xs text-destructive">{feedback("privateData."+key)}</span>}
+          </label>
+          : <TextField key={key} name={key} label={personalFields[key]} value={employee?.privateData?.[key]}
+            type={key==="bornOn"?"date":key==="email"?"email":key==="childrenCount"?"number":"text"} issue={feedback("privateData."+key)}/>)}</div>
+      </fieldset>)}
     </details>}
-    <Button type="submit" disabled={busy} className="justify-self-start">Guardar legajo</Button>
+    <div className="flex flex-wrap gap-2">
+      <Button type="submit" disabled={busy}>Guardar legajo</Button>
+      <Button type="button" variant="outline" onClick={cancel}>Cancelar</Button>
+    </div>
   </form>;
 }
 
@@ -191,8 +226,8 @@ function Notes({ person, permissions, directory, save, busy }: {
     {permissions.edit && !person.endedOn && <NoteForm person={person} directory={directory} confidential={permissions.confidential} save={save} busy={busy} />}
     {!person.notes.length && <p className="text-sm text-muted-foreground">Este legajo todavía no tiene novedades visibles.</p>}
     {person.notes.map(note => {
-      const options = (["aprobada", "rechazada", "cerrada"] as const).filter(next =>
-        mayTransitionNote(note.state, next, permissions) && (!person.endedOn || next !== "aprobada"));
+      const options = (["aprobada", "rechazada", "cerrada", "anulada"] as const).filter(next =>
+        (next !== "anulada" || !!note.data.leave) && mayTransitionNote(note.state, next, permissions) && (!person.endedOn || next !== "aprobada"));
       return <details key={note.id} className="rounded-md border p-3">
         <summary className="cursor-pointer text-sm font-medium">{note.data.type} · {stateLabels[note.state]} · {displayDate(note.data.startOn)}{note.data.confidential ? " · Confidencial" : ""}</summary>
         <p className="mt-2 whitespace-pre-wrap break-words text-sm">{note.data.description}</p>
@@ -202,7 +237,7 @@ function Notes({ person, permissions, directory, save, busy }: {
           body: { state: value(form, "state"), reason: value(form, "reason") },
         }))}>
           <SelectField name="state" label="Nuevo estado" options={options.map(id => ({ id, label: stateLabels[id] }))} required />
-          <TextField name="reason" label="Motivo (obligatorio al rechazar)" />
+          <TextField name="reason" label="Motivo (obligatorio al rechazar o anular)" />
           <Button type="submit" size="sm" disabled={busy}>Actualizar</Button>
         </form>}
       </details>;
@@ -270,7 +305,7 @@ function History({ person, directory }: { person: Detail; directory?: Directory 
       <strong>{event.action}</strong> · {displayDate(event.effectiveOn ?? toArgentinaDateStr(new Date(event.createdAt)))} · {event.actorName}
       {Object.keys(event.data).length > 0 && <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">Ver detalle</summary>
         <dl className="mt-1 grid grid-cols-[auto,1fr] gap-x-3 break-words">
-          {Object.entries(event.data).filter(([key]) => key !== "targetId").map(([key, entry]) => <div key={key} className="contents">
+          {Object.entries(event.data).filter(([key]) => !["targetId","supervisorId","previousSupervisorId"].includes(key)).map(([key, entry]) => <div key={key} className="contents">
             <dt>{historyLabels[key] ?? key}</dt><dd>{key === "responsibleId" && entry ? directory?.users.find(user => user.id === entry)?.label ?? "Asignado" : entry ?? "—"}</dd>
           </div>)}
         </dl>
@@ -357,6 +392,9 @@ export default function HrPage() {
   const search = useSearch();
   const selected = new URLSearchParams(search).get("legajo");
   const [tab, setTab] = useState("dashboard");
+  const [detailTab,setDetailTab]=useState("data");
+  const [grouped,setGrouped]=useState(false);
+  const [orgFilters,setOrgFilters]=useState({query:"",sector:""});
   const [create, setCreate] = useState(false);
   const [draft, setDraft] = useState<Detail | null>(null);
   const [filters, setFilters] = useState("");
@@ -367,7 +405,8 @@ export default function HrPage() {
   const directory = useHrQuery<Directory>("/directory", !!user);
   const backup = useHrQuery<BackupStatus>("/backup-status", !!user, true);
   const people = useHrQuery<Employee[]>("/employees" + filters, !selected && tab === "employees");
-  const allPeople = useHrQuery<Employee[]>("/employees", !selected && tab === "setup" && canSetup);
+  const allPeople = useHrQuery<Employee[]>("/employees", !selected && ((tab === "setup" && canSetup) || tab === "training"));
+  const org = useHrQuery<OrgPerson[]>("/organization", !selected && tab === "organization");
   const person = useHrQuery<Detail>("/employees/" + selected, !!selected);
   const pending = useHrQuery<{ notes: Pending[]; documents: Pending[] }>("/pending" + filters, !selected && (tab === "pending" || tab === "dashboard"));
   const mutation = useMutation({
@@ -377,9 +416,10 @@ export default function HrPage() {
       await client.invalidateQueries({ queryKey: ["hr"] });
     },
   });
-  const open = (id: string) => { mutation.reset(); setDraft(null); setCreate(false); navigate("/rrhh?legajo=" + encodeURIComponent(id)); };
+  const open = (id: string) => { mutation.reset(); setDraft(null); setDetailTab("data"); setCreate(false); navigate("/rrhh?legajo=" + encodeURIComponent(id)); };
   const busy = mutation.isPending || !backup.data?.ready || backup.isError;
   const save: Save = action => mutation.mutate(action);
+  const cancel = () => { mutation.reset(); setDraft(null); setCreate(false); };
   const planningRights = {edit:can("edit"),approve:can("approve"),confidential:can("confidential"),global:can("global"),busy};
   const permissions = { edit: can("edit") && !!directory.data, approve: can("approve"), confidential: can("confidential") };
   const accessDenied = person.error instanceof HrReadError && [401, 403, 404].includes(person.error.status);
@@ -391,48 +431,60 @@ export default function HrPage() {
   let content: ReactNode;
   if (selected) {
     content = <>
-      <Button variant="outline" onClick={() => { mutation.reset(); setDraft(null); navigate("/rrhh"); }}>Volver al padrón</Button>
+      <Button variant="outline" onClick={() => { mutation.reset(); setDraft(null); navigate("/rrhh"); }}>{tab==="organization"?"Volver al organigrama":tab==="training"?"Volver a capacitaciones":tab==="overtime"?"Volver a horas extras":"Volver al padrón"}</Button>
       {status(person.error)}
       {person.isPending && <p role="status">Cargando legajo…</p>}
       {record && <section key={record.id} className="grid gap-3">
-        <div><h2 className="text-xl font-semibold">{record.data.lastName}, {record.data.firstName}</h2>
-          <p className="text-sm text-muted-foreground">Legajo {record.fileNumber} · {record.sector} · {record.endedOn ? "Baja" : "Activo"}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border bg-card p-4">
+          <div><h2 className="break-words text-xl font-semibold">{record.data.lastName}, {record.data.firstName}</h2>
+            <p className="text-sm text-muted-foreground">Legajo {record.fileNumber} · {record.sector} · {record.data.position || "Puesto sin informar"}</p>
+            <p className="mt-1 text-sm">{record.endedOn ? "Baja" : "Activo"} · Jornada {record.data.workSchedule ?? "Sin informar"}</p>
+          </div>
+          {permissions.edit&&!editing&&<Button onClick={()=>{mutation.reset();setDraft(structuredClone(record));setDetailTab("data");}}>Editar legajo</Button>}
+          {!can("edit")&&<p className="text-xs text-muted-foreground">Tu permiso permite consultar el legajo.</p>}
         </div>
-        <Tabs defaultValue="data">
+        <Tabs value={detailTab} onValueChange={setDetailTab}>
           <TabsList className="h-auto flex-wrap justify-start">
-            <TabsTrigger value="vacations">Vacaciones</TabsTrigger>{can("confidential") && <TabsTrigger value="compensation">Escalas y costos</TabsTrigger>}<TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="contracts">Contratos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger>
+            <TabsTrigger value="vacations">Vacaciones</TabsTrigger>{can("confidential") && <TabsTrigger value="compensation">Escalas y costos</TabsTrigger>}<TabsTrigger value="data">Datos</TabsTrigger><TabsTrigger value="contracts">Contratos</TabsTrigger><TabsTrigger value="notes">Novedades</TabsTrigger><TabsTrigger value="training">Capacitaciones</TabsTrigger><TabsTrigger value="leaves">Licencias</TabsTrigger>
             <TabsTrigger value="docs">Documentación</TabsTrigger><TabsTrigger value="history">Historial</TabsTrigger><TabsTrigger value="links">Vínculos</TabsTrigger>
           </TabsList>
           <TabsContent value="vacations"><HrVacations rights={planningRights} employeeId={record.id}/></TabsContent>
           {can("confidential") && <TabsContent value="compensation"><HrCompensation rights={planningRights} employeeId={record.id}/></TabsContent>}
           <TabsContent value="contracts"><EmployeeContracts id={record.id} busy={busy}/></TabsContent>
           <TabsContent value="data" forceMount className="data-[state=inactive]:hidden">
-            {permissions.edit && <Button size="sm" variant="outline" className="mb-3" onClick={() => setDraft(editing ? null : structuredClone(record))}>{editing ? "Cancelar edición" : "Editar legajo"}</Button>}
             {editing && conflict && <p role="alert" className="mb-3 rounded-md border border-amber-400 p-3 text-sm">Otra persona actualizó este legajo. Conservamos tu borrador; cancelá la edición para consultar la versión actual antes de volver a guardar.</p>}
             {editing && person.isError && <p role="status" className="mb-3 text-sm">Tu borrador se conserva. Reintentá actualizar el legajo antes de guardar.</p>}
             {editing && permissions.edit ? <EmployeeForm key={editing.id} employee={editing} directory={directory.data}
-              confidential={permissions.confidential} busy={busy || conflict || person.isError || person.isFetching} save={save} after={() => setDraft(null)} />
+              confidential={permissions.confidential} busy={busy || conflict || person.isError || person.isFetching} save={save} after={() => setDraft(null)} cancel={cancel} error={mutation.error} />
               : <div className="grid gap-3">
                 <details open className="rounded-md border p-3"><summary className="cursor-pointer font-medium">Datos laborales</summary>
                   <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
                     {Object.entries(employmentFields).map(([key, label]) => <div key={key}><dt className="text-muted-foreground">{label}</dt><dd>{record.data[key as keyof typeof employmentFields] ?? "—"}</dd></div>)}
+                    <div><dt className="text-muted-foreground">Tipo de jornada</dt><dd>{record.data.workSchedule??"Sin informar"}</dd></div>
                     <div><dt className="text-muted-foreground">Modalidad</dt><dd>{record.data.modality ?? "—"}</dd></div>
                     <div><dt className="text-muted-foreground">Ingreso / baja</dt><dd>{displayDate(record.data.hiredOn)} / {displayDate(record.endedOn)}</dd></div>
                     <div><dt className="text-muted-foreground">Responsable</dt><dd>{record.data.responsibleId ? directory.data?.users.find(user => user.id === record.data.responsibleId)?.label ?? "Asignado" : "—"}</dd></div>
                   </dl>
                 </details>
                 {record.privateData && <details className="rounded-md border p-3"><summary className="cursor-pointer font-medium">Datos personales confidenciales</summary>
-                  <dl className="mt-2 grid gap-2 break-words text-sm sm:grid-cols-2">
-                    {Object.entries(personalFields).map(([key, label]) => <div key={key}><dt className="text-muted-foreground">{label}</dt><dd>{record.privateData?.[key as keyof typeof personalFields] ?? "—"}</dd></div>)}
-                  </dl>
+                  {personalSections.map(([section,keys])=><div key={section} className="mt-3 border-t pt-3">
+                    <h3 className="text-sm font-semibold">{section}</h3>
+                    <dl className="mt-2 grid gap-2 break-words whitespace-pre-wrap text-sm sm:grid-cols-2">
+                      {keys.map(key=><div key={key}><dt className="text-muted-foreground">{personalFields[key]}</dt><dd>{record.privateData?.[key]??"Sin informar"}</dd></div>)}
+                    </dl>
+                  </div>)}
                 </details>}
               </div>}
           </TabsContent>
           <TabsContent value="notes"><Notes person={record} directory={directory.data} permissions={permissions} save={save} busy={busy} /></TabsContent>
+          <TabsContent value="training"><HrTraining people={[]} employeeId={record.id} edit={permissions.edit&&!record.endedOn} busy={busy} save={save} open={open} documents={()=>setDetailTab("docs")}/></TabsContent>
+          <TabsContent value="leaves"><HrLeaves id={record.id} userId={user!.id} edit={permissions.edit&&!record.endedOn}
+            confidential={permissions.confidential} busy={busy} save={save}
+            showVacations={()=>setDetailTab("vacations")} notes={()=>setDetailTab("notes")} documents={()=>setDetailTab("docs")}/></TabsContent>
           <TabsContent value="docs" className="grid gap-3"><Documents person={record} edit={permissions.edit} save={save} busy={busy} />
             <HrAttachments employeeId={record.id} edit={permissions.edit} confidential={can("confidential")} busy={busy} targets={[
               ...record.documents.flatMap(doc => doc.history.map(row => ({id:row.id,kind:"submission" as const,label:doc.data.name+" · "+displayDate(row.data.presentedOn),confidential:doc.data.confidential}))),
-              ...record.notes.map(note => ({id:note.id,kind:"note" as const,label:note.data.type+" · "+displayDate(note.data.startOn),confidential:note.data.confidential})),
+              ...record.notes.map(note => ({id:note.id,kind:"note" as const,label:note.data.type+" · "+displayDate(note.data.startOn)+(note.data.type==="Capacitación"?" · "+note.data.description:""),confidential:note.data.confidential})),
             ]}/>
           </TabsContent>
           <TabsContent value="history"><History person={record} directory={directory.data} /></TabsContent>
@@ -441,21 +493,23 @@ export default function HrPage() {
       </section>}
     </>;
   } else {
+    const applied = new URLSearchParams(filters);
     const filtersForm = <form className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-5" onSubmit={submit(form => {
       const query = new URLSearchParams();
       for (const [key, entry] of form.entries()) if (String(entry).trim()) query.set(key, String(entry).trim());
       setFilters(query.size ? "?" + query.toString() : "");
     })}>
-      <TextField name="search" label="Nombre o legajo" />
-      <SelectField name="sector" label="Sector" options={sectors} />
-      <SelectField name="modality" label="Modalidad" options={modalities} />
-      <SelectField name="status" label="Estado laboral" options={[{ id: "activo", label: "Activo" }, { id: "baja", label: "Baja" }]} />
+      <TextField name="search" label="Nombre o legajo" value={applied.get("search")}/>
+      <SelectField name="sector" label="Sector" options={sectors} value={applied.get("sector")}/>
+      <SelectField name="modality" label="Modalidad" options={modalities} value={applied.get("modality")}/>
+      <SelectField name="workSchedule" label="Jornada" options={workSchedules} value={applied.get("workSchedule")}/>
+      <SelectField name="status" label="Estado laboral" value={applied.get("status")} options={[{ id: "activo", label: "Activo" }, { id: "baja", label: "Baja" }]} />
       <div className="flex gap-2"><Button type="submit" size="sm">Filtrar</Button>
-        <Button type="reset" size="sm" variant="outline" onClick={() => setFilters("")}>Limpiar</Button></div>
+        <Button type="button" size="sm" variant="outline" onClick={event => { for(const field of Array.from(event.currentTarget.form?.elements??[])) if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement)field.value="";setFilters(""); }}>Limpiar</Button></div>
     </form>;
     content = <Tabs value={tab} onValueChange={setTab}>
-      <TabsList className="h-auto flex-wrap justify-start"><TabsTrigger value="dashboard">Resumen del día</TabsTrigger><TabsTrigger value="employees">Colaboradores</TabsTrigger>
-        {can("attendance") && <><TabsTrigger value="attendance">Asistencia y turnos</TabsTrigger><TabsTrigger value="monthly">Revisión mensual</TabsTrigger></>}
+      <TabsList className="h-auto flex-wrap justify-start"><TabsTrigger value="dashboard">Resumen del día</TabsTrigger><TabsTrigger value="employees">Colaboradores</TabsTrigger><TabsTrigger value="organization">Organigrama</TabsTrigger><TabsTrigger value="training">Capacitaciones</TabsTrigger>
+        {can("attendance") && <><TabsTrigger value="attendance">Asistencia y turnos</TabsTrigger><TabsTrigger value="monthly">Revisión mensual</TabsTrigger><TabsTrigger value="overtime">Horas extras</TabsTrigger></>}
         <TabsTrigger value="vacations">Vacaciones</TabsTrigger>{can("confidential") && <TabsTrigger value="compensation">Escalas y costos</TabsTrigger>}<TabsTrigger value="pending">Pendientes</TabsTrigger>{canSetup && <TabsTrigger value="setup">Configuración</TabsTrigger>}
       </TabsList>
       {["employees","pending"].includes(tab) && <div className="my-3">{filtersForm}</div>}
@@ -464,21 +518,44 @@ export default function HrPage() {
       <TabsContent value="dashboard"><HrDashboard open={open} pending={pending.data}/></TabsContent>
       {can("attendance") && <TabsContent value="attendance"><HrAttendance busy={busy}/></TabsContent>}
       {can("attendance") && <TabsContent value="monthly"><HrMonthly rights={{approve:can("approve"),confidential:can("confidential"),global:can("global"),export:can("export"),busy}}/></TabsContent>}
+      <TabsContent value="organization">
+        {status(org.error)}{org.isPending&&<p role="status">Cargando organigrama…</p>}
+        {!org.error&&org.data&&<HrOrganigram people={org.data} filters={orgFilters} setFilters={setOrgFilters} editable={permissions.edit} busy={busy} open={open}
+          save={(person,supervisorId,effectiveOn)=>save({method:"PUT",path:"/organization/"+person.id,
+            body:{supervisorId,effectiveOn,expectedVersion:person.version}})}/>}
+      </TabsContent>
+      <TabsContent value="training">
+        {status(allPeople.error)}
+        <HrTraining people={allPeople.data??[]} edit={permissions.edit&&!!allPeople.data} busy={busy} save={save} open={open}/>
+      </TabsContent>
+      {can("attendance")&&<TabsContent value="overtime"><HrOvertime open={open}/></TabsContent>}
       <TabsContent value="employees" className="grid gap-3">
         <div className="flex flex-wrap gap-2">
           {permissions.edit && <Button size="sm" onClick={() => { mutation.reset(); setCreate(!create); }}>{create ? "Cancelar alta" : "Nuevo colaborador"}</Button>}
+          <Button size="sm" variant="outline" aria-pressed={grouped} onClick={()=>setGrouped(!grouped)}>{grouped?"Vista de padrón":"Agrupar por sector"}</Button>
           {can("export") && <Button size="sm" variant="outline" asChild><a href={base + "/export" + filters}>Exportar CSV</a></Button>}
         </div>
         {create && permissions.edit && <EmployeeForm directory={directory.data} confidential={permissions.confidential} save={save} busy={busy}
-          after={async res => open((await res.json() as Employee).id)} />}
+          after={async res => open((await res.json() as Employee).id)} cancel={cancel} error={mutation.error}/>}
         {status(people.error)}
         {people.isPending && <p role="status">Cargando colaboradores…</p>}
         {people.data?.length === 0 && <p className="text-sm text-muted-foreground">No hay colaboradores para estos filtros o tu alcance.</p>}
-        {!!people.data?.length && <div className="overflow-x-auto"><table className={tableClass}>
-          <thead><tr><th>Legajo</th><th>Colaborador</th><th>Sector</th><th>Modalidad</th><th>Estado</th></tr></thead>
+        {!!people.data?.length && <p role="status" className="text-sm text-muted-foreground">{people.data.length} {people.data.length===1?"colaborador":"colaboradores"}</p>}
+        {!!people.data?.length && grouped&&<div className="grid gap-2">{[...new Set(people.data.map(person=>person.sector))].sort().map(sector=>{
+          const group=people.data!.filter(person=>person.sector===sector);
+          return <details key={sector} open className="rounded-lg border bg-card p-3">
+            <summary className="cursor-pointer font-semibold">{sector} · {group.length}</summary>
+            <ul className="divide-y">{group.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <button className="text-left font-medium underline" onClick={()=>open(row.id)}>{row.data.lastName}, {row.data.firstName}</button>
+              <span className="text-xs text-muted-foreground">{row.fileNumber} · {row.data.workSchedule??"Sin informar"} · {row.endedOn?"Baja":"Activo"}</span>
+            </li>)}</ul>
+          </details>;
+        })}</div>}
+        {!!people.data?.length && !grouped&&<div className="overflow-x-auto"><table className={tableClass}>
+          <thead><tr><th>Legajo</th><th>Colaborador</th><th>Sector</th><th>Modalidad</th><th>Jornada</th><th>Estado</th></tr></thead>
           <tbody>{people.data.map(row => <tr key={row.id}>
             <td>{row.fileNumber}</td><td><button className="text-left font-medium underline" onClick={() => open(row.id)}>{row.data.lastName}, {row.data.firstName}</button></td>
-            <td>{row.sector}</td><td>{row.data.modality ?? "—"}</td><td>{row.endedOn ? "Baja" : "Activo"}</td>
+            <td>{row.sector}</td><td>{row.data.modality ?? "—"}</td><td>{row.data.workSchedule??"Sin informar"}</td><td>{row.endedOn ? "Baja" : "Activo"}</td>
           </tr>)}</tbody>
         </table></div>}
       </TabsContent>
