@@ -96,7 +96,7 @@ export const ReservationNightlyPricing = forwardRef<ReservationNightlyPricingHan
   const requestBody = () => ({ revision: editorSnapshot.pricingRevision, reason, edit });
   const save = useMutation({
     mutationFn: async (apply: boolean) => {
-      const response = await apiRequestWithGroupInventoryWarning("POST", `/api/reservations/${reservationId}/nightly-pricing/${apply ? "apply" : "preview"}`, requestBody());
+      const response = await apiRequestWithGroupInventoryWarning("POST", `/api/reservations/${reservationId}/nightly-pricing/${apply ? "apply" : "preview"}`, {...requestBody(),...(apply && preview?.recurringCharges?.length ? {expectedRecurringCharges:preview.recurringCharges}: {})});
       return { data: await response.json(), apply };
     },
     onSuccess: ({ data, apply }) => {
@@ -146,7 +146,8 @@ export const ReservationNightlyPricing = forwardRef<ReservationNightlyPricingHan
           <label className="block text-sm font-medium">{optionalReason ? "Observación (opcional)" : "Motivo obligatorio"}<input className="folio-input mt-2" aria-label={optionalReason ? "Observación del cambio" : "Motivo del cambio"} maxLength={1000} value={reason} onChange={e => { setReason(e.target.value); invalidatePreview(); }}/></label>
           <div className="grid grid-cols-3 gap-3 rounded-md border bg-muted/40 p-3 text-sm"><div>Importe anterior<strong className="block">{money(editorBefore)}</strong></div><div>Nuevo total<strong className="block">{money(totalAfter)}</strong></div><div>Diferencia<strong className="block">{money(totalAfter - editorBefore)}</strong></div></div>
           {stale && <p className="text-sm text-destructive" role="alert">Otra persona modificó los precios. Cancelá y reabrí el editor para revisar los nuevos valores; tu propuesta no sobrescribirá sus cambios.</p>}
-          {preview && <p className="text-sm text-emerald-700 dark:text-emerald-300" role="status">Propuesta validada por el servidor{mode === "stay" ? " y disponibilidad verificada" : ""}. Total: {money(preview.newTotalCents)}.</p>}
+          {preview && <p className="text-sm text-emerald-700 dark:text-emerald-300" role="status">Propuesta validada por el servidor{mode === "stay" ? " y disponibilidad verificada" : ""}. Total de alojamiento: {money(preview.newTotalCents)}.</p>}
+          {preview?.recurringCharges?.length>0 && <div className="rounded-md border p-3 text-sm"><p className="font-medium">También se ajustan los cargos por noche</p>{preview.recurringCharges.map((charge:any)=><p key={charge.id}>{charge.description}: {Number(charge.previousAmount).toLocaleString('es-AR',{style:'currency',currency:'ARS'})} → {Number(charge.newAmount).toLocaleString('es-AR',{style:'currency',currency:'ARS'})}</p>)}</div>}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
         </div>
         <DialogFooter className="shrink-0"><Button variant="ghost" disabled={save.isPending} onClick={() => setMode(null)}>Cancelar · Sin cambios</Button><Button variant="outline" disabled={!canWrite || !!localError || !!stale || save.isPending || (mode === "rates" && !selected.length)} onClick={() => save.mutate(false)}>Revisar propuesta</Button><Button disabled={!canWrite || !!localError || !!stale || !preview || (!optionalReason && reason.trim().length < 3) || save.isPending || (!!blocked && !(mode === "stay" && canOnlyExtend))} onClick={() => save.mutate(true)}>Confirmar cambios</Button></DialogFooter>

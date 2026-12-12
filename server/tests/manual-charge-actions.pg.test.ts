@@ -113,9 +113,9 @@ const bodyFor = (charge: { description?: string; amount?: string } = {}) => ({
 });
 
 runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)", () => {
-  it.each([{recurring:true,unitAmount:'7500.00'},{recurring:false,unitAmount:'7500.00'}])('voids a unit-priced parking charge atomically without enabling generic editing: %j',async flags=>{
+  it.each([{recurring:true,unitAmount:'7500.00'},{recurring:false,unitAmount:'7500.00'}])('voids unit-priced parking and enables editing only for a valid nightly charge: %j',async flags=>{
     const fixture=await createFixture({...flags,amount:'7500.00'});
-    expect((await request('GET',`/api/reservations/${fixture.reservationId}/manual-charge-actions`)).body.charges[0].eligible).toBe(false);
+    expect((await request('GET',`/api/reservations/${fixture.reservationId}/manual-charge-actions`)).body.charges[0].eligible).toBe(flags.recurring);
     const response=await request('PATCH',`/api/charges/${fixture.chargeId}/anular`,{motivoAnulacion:'Cochera cargada por error'});
     expect(response.status).toBe(200);expect(response.body.status).toBe('anulado');
     const movements=(await testPool.query('SELECT type,amount::text,source_type,voided_movement_id FROM folio_movements WHERE folio_id=$1 ORDER BY amount DESC',[fixture.folioId])).rows;
@@ -497,7 +497,7 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     await testPool.query(`
       DROP TABLE IF EXISTS audit_logs, sales_invoices, folio_movements, charges, folios, reservations,
         group_reservation_links, groups, group_payments, restaurant_orders, order_items, inventory_items, payments, cash_movements CASCADE;
-      CREATE TABLE reservations (id varchar PRIMARY KEY, status text NOT NULL, early_check_in boolean, early_check_in_time text, early_check_in_charge numeric(10,2), late_check_out boolean, late_check_out_time text, late_check_out_charge numeric(10,2));
+      CREATE TABLE reservations (id varchar PRIMARY KEY, status text NOT NULL, nights integer NOT NULL DEFAULT 1, early_check_in boolean, early_check_in_time text, early_check_in_charge numeric(10,2), late_check_out boolean, late_check_out_time text, late_check_out_charge numeric(10,2));
       CREATE SEQUENCE IF NOT EXISTS folio_seq_reservation;
       CREATE TABLE folios (
         id varchar PRIMARY KEY,

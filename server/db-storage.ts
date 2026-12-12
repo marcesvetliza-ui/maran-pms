@@ -30,6 +30,7 @@ import { protectInventoryItemDeactivation, requireActiveInventoryReferences } fr
 import { stockUnits } from "./inventorySafety";
 import { randomUUID } from "crypto";
 import { cascadeRecipeCostsFromInventoryItem } from "./recipeCostCascade";
+import {applyRecurringRoomCharges} from './recurringRoomCharges';
 import { planIngredientsWithActualQuantities, grossQuantityFor } from "./recipeStockDeduction";
 import { queueAutomaticConsumption, unitFactor } from "./inventoryStockEngine";
 import { convertInventoryQuantity } from "./inventoryUnits";
@@ -1433,6 +1434,9 @@ export class DatabaseStorage implements IStorage {
         }
       }
       const updated = await this.updateReservationUnlocked(id, safeReservation);
+      if(updated && updated.nights!==existing.nights && !['checked_out','cancelled','no_show'].includes(updated.status)) {
+        await applyRecurringRoomCharges(id,Number(updated.nights),{id:reservation.lastModifiedBy||'Sistema',name:(await this.getSystemUser(reservation.lastModifiedBy||''))?.fullName||'Sistema'});
+      }
       if (updated && latePlan) await recordLateCheckoutExtension(latePlan, getArgentinaToday(), {
         createCharge: charge => this.createCharge(charge),
         addFolioCharge: (amount, description, sourceType, sourceId, actor) => this.addFolioCharge("reservation", id, amount, description, sourceType, sourceId, actor),
