@@ -46,8 +46,8 @@ it('allows cancelling a restaurant room imputation from checkout with a required
  for(const key of ['/api/dashboard/departures','/api/rooms/in-house','/api/planning'])expect(invalidate).toHaveBeenCalledWith({queryKey:[key]});
  for(const key of groupKeys)expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
 });
-it('retains the reason and balance when the server rejects cancellation',async()=>{
- fail=true;const user=await open();await user.click(await screen.findByTestId('button-void-prefactura-charge-restaurant-charge'));
+it.each(['reception','jefe_recepcion','comercial'])('retains the reason and balance when cancellation is rejected for %s',async role=>{
+ state.role=role;fail=true;const user=await open();await user.click(await screen.findByTestId('button-void-prefactura-charge-restaurant-charge'));
  await user.type(screen.getByLabelText('Motivo obligatorio'),'Revisar cargo');await user.click(screen.getByRole('button',{name:'Confirmar anulación'}));
  await waitFor(()=>expect(state.toast).toHaveBeenCalledWith(expect.objectContaining({description:'El cargo ya tiene un comprobante asociado.',variant:'destructive'})));
  expect(screen.getByLabelText('Motivo obligatorio')).toHaveValue('Revisar cargo');expect(voided).toBe(false);
@@ -70,8 +70,15 @@ it.each(['restaurant','housekeeping'])('does not offer cancellation to %s',async
  state.role=role;await open();expect(await screen.findByText(charge.description)).toBeInTheDocument();expect(screen.queryByTestId('button-void-prefactura-charge-restaurant-charge')).not.toBeInTheDocument();
 });
 
-it('allows Reception Head restaurant cancellation without extending the permission to manual charges',async()=>{
- state.role='jefe_recepcion';charge.category='otros';await open();
+it.each(['jefe_recepcion','comercial'])('allows %s to annul a manual parking charge from checkout with a reason',async role=>{
+ state.role=role;charge.category='otros';charge.description='Cochera';const user=await open();
  expect(await screen.findByText(charge.description)).toBeInTheDocument();
- expect(screen.queryByTestId('button-void-prefactura-charge-restaurant-charge')).not.toBeInTheDocument();
+ await user.click(screen.getByTestId('button-void-prefactura-charge-restaurant-charge'));
+ expect(screen.getByRole('button',{name:'Confirmar anulación'})).toBeDisabled();
+ await user.type(screen.getByLabelText('Motivo obligatorio'),'Cochera duplicada por error');
+ await user.click(screen.getByRole('button',{name:'Confirmar anulación'}));
+ await waitFor(()=>expect(voided).toBe(true));
+ await waitFor(()=>expect(screen.queryByText('Cochera')).not.toBeInTheDocument());
+ const calls=vi.mocked(fetch).mock.calls.filter(([url,init])=>String(url).endsWith('/anular')&&init?.method==='PATCH');expect(calls).toHaveLength(1);
+ expect(JSON.parse(String(calls[0][1]?.body))).toEqual({motivoAnulacion:'Cochera duplicada por error',expectedDescription:'Cochera',expectedAmount:'2500.00'});
 });
