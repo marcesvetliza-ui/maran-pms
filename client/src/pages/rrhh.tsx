@@ -182,7 +182,7 @@ function EmployeeForm({ employee, directory, confidential, save, busy, after, ca
     </details>}
     <div className="flex flex-wrap gap-2">
       <Button type="submit" disabled={busy}>Guardar legajo</Button>
-      <Button type="button" variant="outline" onClick={cancel}>Cancelar</Button>
+      <Button type="button" variant="outline" onClick={cancel}>Cancelar edición</Button>
     </div>
   </form>;
 }
