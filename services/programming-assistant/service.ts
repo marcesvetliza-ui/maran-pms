@@ -24,6 +24,7 @@ import { notifyReady, type NotificationConfig } from "./notify";
 import type {SupportChatRuntime} from './chat-runtime';
 import {registerSupportChat} from './chat-service';
 import type {MeteredProvider} from './metered-responses';
+import { assertAssistantRecoveryClear } from './recovery-hold';
 
 export function validBearer(value: string | undefined, secret: string) {
   const supplied = Buffer.from(value || "");
@@ -62,6 +63,7 @@ export async function createService(
     throw new Error("Configurar secreto y revisión de código completos.");
   const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 4 });
   try {
+    await assertAssistantRecoveryClear(pool);
     const operational = await pool.query(
       "SELECT to_regclass('reservations') IS NOT NULL OR to_regclass('system_users') IS NOT NULL OR to_regclass('inventory_items') IS NOT NULL AS present",
     );

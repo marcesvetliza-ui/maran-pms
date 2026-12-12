@@ -1,0 +1,68 @@
+name: Respaldo cifrado del asistente (datos ficticios)
+on:
+  pull_request:
+    branches: [feature/xenia-support-approval-foundation]
+    paths:
+      - "services/programming-assistant/**"
+      - "railway.xenia-assistant-backup.json"
+      - "railway.xenia-assistant-backup-check.json"
+      - ".github/workflows/assistant-backup-review.yml"
+permissions:
+  contents: read
+jobs:
+  isolated-pg18:
+    runs-on: ubuntu-22.04
+    container: postgres:18-bookworm
+    timeout-minutes: 15
+    env:
+      NPM_CONFIG_UPDATE_NOTIFIER: "false"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant/backup --no-audit --no-fund
+      - name: Verificar tipos y compilar el ejecutor separado
+        run: |
+          npm run check --prefix services/programming-assistant/backup
+          npm run build --prefix services/programming-assistant/backup
+      - name: Permitir cachés de pruebas al usuario sin privilegios
+        # Vitest writes a temporary compiled config beside the checked-out config.
+        run: chown -R postgres:postgres "${GITHUB_WORKSPACE:?}"
+      - name: Probar copias, almacenamiento simulado y recuperación retenida
+        # The fixture creates its own Unix-socket-only cluster; no operational URL or provider secret is supplied.
+        run: |
+          runuser -u postgres -- env PATH="$PATH" ASSISTANT_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm test --prefix services/programming-assistant/backup
+      - name: Comprobar el servicio existente con PostgreSQL sintético
+        run: |
+          runuser -u postgres -- env PATH="$PATH" ASSISTANT_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm run test:assistant:postgres
+  image-disabled:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compilar imagen independiente sin secretos
+        run: docker build -f services/programming-assistant/backup/Dockerfile -t assistant-backup:review .
+      - name: Verificar clientes 18 y arranque deshabilitado sin red
+        run: |
+          docker run --rm --network none --read-only --entrypoint pg_dump assistant-backup:review --version
+          docker run --rm --network none --read-only --entrypoint pg_restore assistant-backup:review --version
+          docker run --rm --network none --read-only assistant-backup:review > /tmp/assistant-backup-disabled.json
+          node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-disabled.json","utf8"));if(v.status!=="disabled")process.exit(1)'
+      - name: Verificar claves incompletas sin red ni valores en los registros
+        run: |
+          if docker run --rm --network none --read-only assistant-backup:review timeout -k 5s 15s node backup.mjs check-secrets > /tmp/assistant-backup-check.json; then
+            exit 1
+          else
+            xenia_check_status=$?
+            test "$xenia_check_status" -eq 1
+          fi
+          node -e 'const v=JSON.parse(require("node:fs").readFileSync("/tmp/assistant-backup-check.json","utf8"));if(v.status!=="secrets_need_attention"||v.verification!=="format_only")process.exit(1)'
+      - name: Comprobar formato válido con claves ficticias y sin red
+        run: |
+          node -e 'const fs=require("node:fs"),c=require("node:crypto"),p="XENIA_ASSISTANT_BACKUP_";fs.writeFileSync("/tmp/assistant-check-fixture.env",Object.entries({[p+"ENABLED"]:"false",[p+"ACCESS_KEY_ID"]:c.randomBytes(16).toString("hex"),[p+"SECRET_ACCESS_KEY"]:c.randomBytes(32).toString("hex"),[p+"ENCRYPTION_KEY"]:c.randomBytes(32).toString("base64")}).map(([k,v])=>k+"="+v).join("\n"),{mode:0o600})'
+          docker run --rm --network none --read-only --env-file /tmp/assistant-check-fixture.env -e ASSISTANT_DATABASE_URL=invalid -e XENIA_ASSISTANT_BACKUP_ENDPOINT=invalid assistant-backup:review timeout -k 5s 15s node backup.mjs check-secrets > /tmp/assistant-check-fixture.json
+          node -e 'const fs=require("node:fs"),raw=fs.readFileSync("/tmp/assistant-check-fixture.json","utf8"),v=JSON.parse(raw),values=fs.readFileSync("/tmp/assistant-check-fixture.env","utf8").split("\n").map(line=>line.slice(line.indexOf("=")+1)).filter(value=>value!=="false");if(v.status!=="secrets_format_valid"||v.verification!=="format_only"||values.some(value=>raw.includes(value)))process.exit(1);fs.rmSync("/tmp/assistant-check-fixture.env")'
