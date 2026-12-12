@@ -38,7 +38,7 @@ import { requireAuth, requireRole, requirePermission } from "../auth";
 import { canEditAccommodation } from "../accommodationPermissions";
 import { changesAccommodation } from "@shared/accommodationPermission";
 import { anularRestaurantRoomCharge } from "./restaurant-room-charge-void";
-import { RESTAURANT_ROOM_CHARGE_VOID_ROLES, canVoidReservationCharge } from "@shared/reservationChargePermissions";
+import { RESTAURANT_ROOM_CHARGE_VOID_ROLES, canTransferReservationCharge, canVoidReservationCharge } from "@shared/reservationChargePermissions";
 import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { checkoutReservationToAccount } from "../billing/reservationAccountCheckout";
 import { operationalCheckoutReview, completeOperationalCheckout } from '../operationalCheckout';
@@ -1916,7 +1916,10 @@ export function registerReservationsRoutes(app: Express) {
       }
       const existing = await storage.getCharge(req.params.id);
       if (!existing) return res.status(404).json({ error: "Cargo no encontrado" });
-      if (!canVoidReservationCharge(req.user?.role, existing.reservationId ? existing.category : undefined)) {
+      // The new roles only gain reservation-charge annulment. Standalone charges
+      // retain the old Reception/Admin/Management gate.
+      if (!canVoidReservationCharge(req.user?.role, existing.category)
+          || (!existing.reservationId && !canTransferReservationCharge(req.user?.role))) {
         return res.status(403).json({ error: "No tiene permisos para anular este cargo" });
       }
       if (String(existing.id).startsWith("checkout-discount:")) return res.status(409).json({ error: "El descuento está vinculado a una prefactura emitida y no puede anularse como un cargo." });
