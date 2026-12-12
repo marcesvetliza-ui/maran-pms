@@ -21,6 +21,7 @@ vi.mock("@/lib/queryClient", async () => {
 });
 beforeEach(() => {
   queryClient.clear();
+  localStorage.clear();
   vi.clearAllMocks();
 });
 afterEach(() => {
@@ -86,9 +87,9 @@ it("crea un rol con selección explícita, muestra su nombre y preserva los gran
       resourceKeys: ["sidebar:/rrhh"],
     }),
   );
-  expect(
-    await screen.findByRole("columnheader", { name: "Equipo de apoyo" }),
-  ).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByLabelText("Mostrar rol")).toHaveValue("custom_new"));
+  await user.click(screen.getByRole("button", {name:"Expandir todo"}));
+  expect(screen.getByRole("columnheader", {name:"Equipo de apoyo"})).toBeInTheDocument();
   expect(state.grants).toEqual([
     { role: "reception", resourceKey: "sidebar:/rrhh" },
   ]);
