@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   RESERVATION_CHARGE_VOID_ROLES,
   canVoidReservationCharge,
+  canTransferReservationCharge,
 } from "@shared/reservationChargePermissions";
 
 const connect = vi.hoisted(() => vi.fn());
@@ -54,7 +55,7 @@ async function request(path: string, method: string, role?: string, authenticate
 }
 
 describe("reservation charge annulment permissions", () => {
-  it.each(["admin", "manager", "reception"])(
+  it.each(["admin", "manager", "reception", "jefe_recepcion", "comercial"])(
     "allows %s through the charge gate while still requiring a reason", async role => {
       expect(canVoidReservationCharge(role)).toBe(true);
       expect((await request("/legacy-charge-void-gate", "PATCH", role)).status).toBe(200);
@@ -64,12 +65,9 @@ describe("reservation charge annulment permissions", () => {
       expect(connect).not.toHaveBeenCalled();
     },
   );
-  it("limits Reception Head annulment to restaurant room charges", async () => {
-    expect(canVoidReservationCharge("jefe_recepcion")).toBe(false);
-    expect(canVoidReservationCharge("jefe_recepcion", "manual")).toBe(false);
-    expect(canVoidReservationCharge("jefe_recepcion", "restaurant")).toBe(true);
-    expect((await request("/api/reservations/r/manual-charges/c/anular", "POST", "jefe_recepcion")).status).toBe(403);
-    expect(connect).not.toHaveBeenCalled();
+  it.each(["jefe_recepcion", "comercial"])("allows %s to annul extras without adding transfer access", role => {
+    for (const category of ["otros", "minibar", "restaurant", "spa"]) expect(canVoidReservationCharge(role, category)).toBe(true);
+    expect(canTransferReservationCharge(role)).toBe(false);
   });
   it.each(["restaurant", "housekeeping", "maintenance", "resp_administracion", "responsable_area", undefined])(
     "rejects unrelated or missing role %s before touching the database", async role => {
