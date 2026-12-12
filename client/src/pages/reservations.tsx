@@ -911,6 +911,7 @@ export function ReservationFormDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
       if (isEditing && reservation?.id) {
         queryClient.invalidateQueries({ queryKey: ["/api/reservations", reservation.id] });
+        queryClient.invalidateQueries({ queryKey: ["/api/folios", "reservation", reservation.id] });
       }
       const failedCompanions: string[] = data?._failedCompanions ?? [];
       if (failedCompanions.length > 0) {
@@ -2010,6 +2011,7 @@ export function ReservationFormDialog({
                     </div>
                     <div>
                       <Label htmlFor="earlyCheckInCharge" className="text-xs">Cargo (vacío = cortesía)</Label>
+                      <p className="text-xs text-muted-foreground">Se registra como cargo adicional en el Folio. Si ya está cargado, su importe se corrige desde el lápiz del cargo.</p>
                       <Input
                         id="earlyCheckInCharge"
                         type="number"
