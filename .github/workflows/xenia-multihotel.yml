@@ -41,11 +41,13 @@ jobs:
           npm run xenia:check
           npm run xenia:build
           node --check server/xenia-control/public/app.js
+          node --check server/xenia-control/public/supervision.js
           node -e 'JSON.parse(require("node:fs").readFileSync("railway.xenia-control.json", "utf8"))'
       - name: Probar aislamiento, sesiones y permisos sobre bases independientes
         # The fixture creates a new Unix-socket-only cluster. No operational URL or secret is configured.
         run: |
           npm run xenia:test
+          npm run xenia:supervision:test
           npm run xenia:profiles:test
       - name: Preparar navegador de pruebas
         run: npx playwright install --with-deps chromium
@@ -54,6 +56,7 @@ jobs:
           XENIA_SCREENSHOT_DIR: artifacts/xenia-multihotel
         run: |
           npm run xenia:test:browser
+          npm run xenia:supervision:browser
           npm run xenia:profiles:browser
           npm run xenia:recovery:test
           npm run xenia:backup:test

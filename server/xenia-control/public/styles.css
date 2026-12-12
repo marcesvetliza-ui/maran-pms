@@ -8,6 +8,25 @@
   --line: #dce6dd;
   --soft: #e9f2e7;
 }
+.supervision-card { margin-top: 18px; }
+.supervision-card-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
+.supervision-card-heading h3 { margin: 0 0 12px; font-size: 22px; color: var(--ink); overflow-wrap: anywhere; }
+.supervision-contact { font-size: 13px; }
+.supervision-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 22px 0; }
+.supervision-metric { border-top: 1px solid var(--line); padding-top: 16px; min-width: 0; }
+.supervision-metric h4 { margin: 0 0 12px; font-size: 13px; color: var(--ink); }
+.supervision-metric p { font-size: 12px; line-height: 1.6; margin: 10px 0 0; overflow-wrap: anywhere; }
+.supervision-badge { display: inline-block; border-radius: 18px; padding: 6px 10px; font-size: 11px; line-height: 1.5; }
+.supervision-badge.good { color: #235b43; background: #e6f2e9; }
+.supervision-badge.warning { color: #74521a; background: #fcf1d9; }
+.supervision-badge.danger { color: #8c3732; background: #fbe9e7; border: 0; }
+.supervision-badge.neutral { color: #53646a; background: #edf1f2; }
+.supervision-card details { border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; line-height: 1.7; }
+.supervision-card details summary { cursor: pointer; color: var(--ink); margin-bottom: 12px; }
+.supervision-revision { overflow-wrap: anywhere; }
+.supervision-pagination { display: flex; justify-content: flex-end; gap: 12px; margin: 16px 0 32px; }
+@media (max-width: 1100px) { .supervision-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 540px) { .supervision-metrics { grid-template-columns: minmax(0, 1fr); } }
 * {
   box-sizing: border-box;
 }
@@ -288,6 +307,7 @@ textarea {
 }
 .section-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 26px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 27px;

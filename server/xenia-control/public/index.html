@@ -8,6 +8,7 @@
     <title>Xenia · Mis establecimientos</title>
     <link rel="icon" href="/branding/xenia-icon.png" />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/supervision.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -121,8 +122,25 @@
         </div>
         <nav class="section-tabs" aria-label="Secciones del panel">
           <button id="operations-tab" aria-current="page">Mi operación</button
-          ><button id="admin-tab" hidden>Administración</button><button id="team-tab" hidden>Mi equipo</button>
+          ><button id="supervision-tab" hidden>Supervisión</button><button id="admin-tab" hidden>Administración</button><button id="team-tab" hidden>Mi equipo</button>
         </nav>
+        <section id="supervision-view" hidden aria-labelledby="supervision-title">
+          <div class="card">
+            <div class="supervision-card-heading">
+              <div><span class="eyebrow">XENIA CONTROL</span><h2 id="supervision-title">Asistentes, respaldos y consumo</h2></div>
+              <button id="supervision-refresh" class="primary" type="button">Actualizar señales</button>
+            </div>
+            <p class="muted">Cada establecimiento conserva su propia información. El alta en el catálogo y la última señal recibida se muestran por separado.</p>
+            <p id="supervision-updated" role="status" class="muted"></p>
+            <p id="supervision-error" role="alert" hidden>No se pudieron consultar las señales. Tocá Actualizar señales para reintentar.</p>
+          </div>
+          <p id="supervision-empty" class="card" hidden>Todavía no hay establecimientos en el catálogo.</p>
+          <div id="supervision-list" aria-busy="false"></div>
+          <nav class="supervision-pagination" aria-label="Páginas de supervisión">
+            <button id="supervision-previous" class="quiet" type="button" disabled>Anterior</button>
+            <button id="supervision-next" class="quiet" type="button" disabled>Siguiente</button>
+          </nav>
+        </section>
         <section id="team-view" hidden>
           <div class="card">
             <span class="eyebrow">PERSONAL DEL CLIENTE</span>

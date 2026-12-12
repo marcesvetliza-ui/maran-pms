@@ -32,6 +32,7 @@ const state = {
   reviewedProfile: null,
   profileGeneration: 0,
 };
+const supervision = window.createXeniaSupervision({ api, getUser: () => state.user });
 let dirty = false,
   generation = 0,
   identityGeneration = 0,
@@ -67,6 +68,7 @@ function notice(message, error = false) {
     }, 6000);
 }
 function clearAccount() {
+  supervision.clear();
   generation++;
   if (state.user)
     try {
@@ -179,14 +181,19 @@ function safeStorageSet(key, value) {
 }
 function showSection(section) {
   if (section === "administration" && !state.user?.platformAdmin) return;
+  if (section === "supervision" && !state.user?.platformAdmin) return;
   if (section === "team" && !state.customerOrganizations.length) return;
   state.section = section;
   $("#operations-view").hidden = section !== "operations";
   $("#administration-view").hidden = section !== "administration";
   $("#team-view").hidden = section !== "team";
+  $("#supervision-view").hidden = section !== "supervision";
+  if (section === "supervision") supervision.enter();
+  else supervision.leave();
   for (const [id, value] of [
     ["#operations-tab", "operations"],
     ["#admin-tab", "administration"],
+    ["#supervision-tab", "supervision"],
     ["#team-tab", "team"],
   ]) {
     if (section === value) $(id).setAttribute("aria-current", "page");
@@ -209,6 +216,7 @@ async function session() {
   await enterWorkspace();
 }
 async function enterWorkspace() {
+  $("#supervision-tab").hidden = !state.user?.platformAdmin;
   $("#central-backup-status").hidden=!state.user?.platformAdmin;
   if(state.user?.platformAdmin)void refreshCentralBackup();
   $("#central-recovery-notice").hidden = !state.user?.platformAdmin || !state.recoveryReviewRequired;
@@ -687,6 +695,7 @@ $("#property-selector").addEventListener("change", async (event) => {
   }
 });
 $("#operations-tab").addEventListener("click", () => showSection("operations"));
+$("#supervision-tab").addEventListener("click", () => showSection("supervision"));
 $("#admin-tab").addEventListener("click", () => showSection("administration"));
 $("#team-tab").addEventListener("click", () => { showSection("team"); void refreshTeam().catch(error => notice(error.message, true)); });
 $("#reservation-form").addEventListener("input", () => {
