@@ -35,14 +35,14 @@ async function registerRestaurantCashMovement(...args: Parameters<typeof storage
   return movement;
 }
 
-function settlementMethods(methods: {method: string; amount: string}[]) {
+function settlementMethods(methods: {method: string; amount: string; roomReservationId?: string}[]) {
   const labels: Record<string, string> = {
     cash: "Efectivo", efectivo: "Efectivo", tarjeta_credito: "Tarjeta de crédito",
     tarjeta_debito: "Tarjeta de débito", transferencia: "Transferencia", mercadopago: "Mercado Pago", mercado_pago: "Mercado Pago",
     cuenta_corriente: "Cuenta corriente", consumo_interno: "Consumo interno", pedidos_ya: "Pedidos Ya",
     cuenta_habitacion: "Cargo a habitación", room_charge: "Cargo a habitación", gift_voucher: "Voucher de regalo",
   };
-  return methods.map(row => ({method: labels[row.method] || row.method, amount: row.amount}));
+  return methods.map(row => ({method: labels[row.method] || row.method, amount: row.amount,...(row.roomReservationId?{roomReservationId:row.roomReservationId}:{})}));
 }
 
 async function restaurantReceiptTotal(order: { id: string; status: string; total: string | null }) {
@@ -936,8 +936,8 @@ export function registerRestaurantRoutes(app: Express) {
           document: getRestaurantReceiptTypeLabel(receiptType),
           amount: finalTotal.toFixed(2),
           methods: settlementMethods(Array.isArray(paymentSplits) && paymentSplits.length > 1
-            ? paymentSplits.map((part: any) => ({method: part.method, amount: Number(part.amount).toFixed(2)}))
-            : [{method: effectivePaymentMethod, amount: finalTotal.toFixed(2)}]),
+            ? paymentSplits.map((part: any) => ({method: part.method, amount: Number(part.amount).toFixed(2),roomReservationId:part.method === "cuenta_habitacion" ? part.roomReservationId || effectiveReservationId : undefined}))
+            : [{method: effectivePaymentMethod, amount: finalTotal.toFixed(2),roomReservationId:isRoomCharge ? singleRoomReservationId : undefined}]),
           unpaidOnly: true,
           discount: discountAmount.toFixed(2),
           advance: advanceCredit.toFixed(2),
@@ -1448,7 +1448,7 @@ export function registerRestaurantRoutes(app: Express) {
         scope: `Parte ${split.splitNumber}. Detalle de la mesa como referencia, sin prorratear.`,
         document: getRestaurantReceiptTypeLabel(receiptType),
         amount: split.amount,
-        methods: settlementMethods([{method, amount: split.amount}]),
+        methods: settlementMethods([{method, amount: split.amount,roomReservationId:method === "cuenta_habitacion" ? roomReservationId : undefined}]),
         comments: req.body.comments !== undefined ? req.body.comments.trim() : order.notes,
         customer: customerRazonSocial,
       }, req.user!.id);
@@ -1694,7 +1694,7 @@ export function registerRestaurantRoutes(app: Express) {
         scope: allPaid ? "Cierre por artículos: última operación de la mesa" : "Cierre parcial por artículos",
         document: getRestaurantReceiptTypeLabel(receiptType),
         amount,
-        methods: settlementMethods([{method, amount}]),
+        methods: settlementMethods([{method, amount,roomReservationId:method === "cuenta_habitacion" ? roomReservationId : undefined}]),
         itemIds: selectedItems.map(item => item.id),
         discount: (selectedItems.reduce((sum, item) => sum + Number(item.subtotal), 0) - Number(amount)).toFixed(2),
         comments: req.body.comments !== undefined ? req.body.comments.trim() : order.notes,

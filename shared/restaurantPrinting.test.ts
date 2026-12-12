@@ -56,6 +56,19 @@ describe("Tickets de Restaurant", () => {
         .every((l) => l.length <= 40),
     ).toBe(true);
   });
+  it("identifica cada habitación de un cierre combinado y conserva el destino al reimprimir",()=>{
+    const data={...snapshot,settlement:{scope:"Cierre de mesa",document:"Factura B",subtotal:"300.00",methods:[
+      {method:"Efectivo",amount:"100.00"},
+      {method:"Cargo a habitación",amount:"100.00",roomNumber:"305"},
+      {method:"Cargo a habitación",amount:"100.00",roomNumber:"406"},
+    ]}};
+    const paper=renderRestaurantTicket('job','bar','payment',data);
+    const copy=renderRestaurantTicket('copy','bar','payment',data,'job');
+    for(const room of ['305','406']){expect(paper).toContain('Habitacion de cargo: '+room);expect(copy).toContain('Habitacion de cargo: '+room);}
+    expect(paper.match(/Habitacion de cargo:/g)).toHaveLength(2);
+    expect(paper.slice(8,-7).split('\n').every(row=>row.length<=39)).toBe(true);
+    expect(renderRestaurantTicket('old','bar','payment',{...snapshot,settlement:{scope:'Cierre',document:'Voucher',subtotal:'100',methods:[{method:'Cargo a habitación',amount:'100'}]}})).not.toContain('Habitacion de cargo:');
+  });
   it("el comprobante del cierre es no fiscal y conserva detalle, ajustes, todos los medios y observaciones", () => {
     const ticket = renderRestaurantTicket("receipt", "bar", "payment", {
       ...snapshot,
@@ -66,7 +79,7 @@ describe("Tickets de Restaurant", () => {
         document: "Factura A",
         methods: [
           { method: "Efectivo", amount: "200.00" },
-          { method: "Cargo a habitación", amount: "500.00" },
+          { method: "Cargo a habitación", amount: "500.00", roomNumber: "305" },
         ],
         subtotal: "1000.00",
         discount: "100.00",
@@ -86,6 +99,7 @@ describe("Tickets de Restaurant", () => {
       "TOTAL DE ESTA OPERACION: $ 700,00",
       "Efectivo: $ 200,00",
       "Cargo a habitacion: $ 500,00",
+      "Habitacion de cargo: 305",
       "Observaciones: Cena especial",
       "NO VALIDO COMO FACTURA",
     ])
