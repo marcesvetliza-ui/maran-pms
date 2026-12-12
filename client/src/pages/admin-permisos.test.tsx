@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,18 +51,23 @@ const catalogResponse = {
   grants: [{ role: "reception", resourceKey: "sidebar:/reservations" }],
 };
 
-function renderPage() {
-  return render(
+async function renderPage() {
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <AdminPermisosPage />
     </QueryClientProvider>,
   );
+  const select = await screen.findByLabelText("Mostrar rol");
+  fireEvent.change(select, {target:{value:""}});
+  fireEvent.click(screen.getByRole("button", {name:"Expandir todo"}));
+  return result;
 }
 
 describe("pantalla de administración de permisos", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queryClient.clear();
+    localStorage.clear();
     apiRequestMock.mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal(
       "fetch",
@@ -87,7 +92,7 @@ describe("pantalla de administración de permisos", () => {
   });
 
   it("includes OTA actions in the same matrix and keeps admin access fixed", async () => {
-    renderPage();
+    await renderPage();
     const row=await screen.findByTestId("row-permiso-api:ota:config");
     expect(within(row).getByTestId("checkbox-permiso-admin-api:ota:config")).toBeDisabled();
     const reception=within(row).getByTestId("checkbox-permiso-reception-api:ota:config");
@@ -97,7 +102,7 @@ describe("pantalla de administración de permisos", () => {
   });
 
   it("muestra la matriz con el estado actual de los checkboxes", async () => {
-    renderPage();
+    await renderPage();
     expect(await screen.findByText("Reservas")).toBeInTheDocument();
     const row = screen.getByTestId("row-permiso-sidebar:/reservations");
     expect(
@@ -112,7 +117,7 @@ describe("pantalla de administración de permisos", () => {
 
   it("tildar un checkbox llama a /grant con el rol y resourceKey correctos", async () => {
     const user = userEvent.setup();
-    renderPage();
+    await renderPage();
     const row = await screen.findByTestId("row-permiso-sidebar:/reservations");
     await user.click(
       within(row).getByTestId("checkbox-permiso-admin-sidebar:/reservations"),
@@ -131,7 +136,7 @@ describe("pantalla de administración de permisos", () => {
 
   it("destildar un checkbox ya otorgado llama a /revoke", async () => {
     const user = userEvent.setup();
-    renderPage();
+    await renderPage();
     const row = await screen.findByTestId("row-permiso-sidebar:/reservations");
     await user.click(
       within(row).getByTestId(
@@ -152,7 +157,7 @@ describe("pantalla de administración de permisos", () => {
 
   it("el buscador filtra por label y por sección", async () => {
     const user = userEvent.setup();
-    renderPage();
+    await renderPage();
     await screen.findByText("Reservas");
     expect(
       screen.getByTestId("row-permiso-sidebar:/admin/permisos"),
@@ -166,7 +171,7 @@ describe("pantalla de administración de permisos", () => {
   });
   it("integra folios como una fila común sin panel ni excepciones individuales", async () => {
     const user = userEvent.setup();
-    renderPage();
+    await renderPage();
     const row = await screen.findByTestId(
       "row-permiso-reservations:edit-accommodation",
     );
