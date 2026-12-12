@@ -132,8 +132,8 @@ la cuota de cobros de los usuarios que comparten la IP del hotel.
   punto transaccional. Cada ítem se marca enviado una sola vez, con dos trabajos
   independientes: Fría y Caliente. Bebidas quedan fuera por la clasificación
   `is_beverage` del catálogo; no se infiere su tipo por el nombre.
-- Nuevos ítems confirmados después generan **AGREGADO**, sólo con lo nuevo.
-  El paso siguiente permanece pendiente hasta su confirmación.
+- La confirmación incluye todos los pasos, también los que esperan SALE.
+  Nuevos ítems confirmados después generan **AGREGADO**, sólo con lo nuevo.
 - Anulaciones requieren motivo. Se detienen los trabajos aún no iniciados;
   si un destino pudo recibirlos, se genera un aviso para ese destino. Una
   anulación parcial conserva la cantidad actual del ítem, incluso después de
@@ -188,3 +188,27 @@ Verificación: PostgreSQL real aislado, pruebas de interfaz y de tickets, sintax
 PowerShell, compilación del wrapper RAW y nueve escenarios del conector con
 Windows/impresión/red simulados. La aceptación física del nuevo conector y el
 arranque después de reiniciar corresponden a la puesta en marcha en la PC real.
+
+## Comanda completa y aviso SALE — 12/12/2026
+
+1. Cargar entradas, principales y postres con su paso correspondiente.
+2. **Confirmar comanda** envía todos los platos juntos a las dos cocinas, agrupados
+   por paso y con sus observaciones. Bebidas y cafetería conservan su exclusión.
+   Los pasos futuros figuran como **Comanda confirmada · espera SALE**: cocina
+   conoce el pedido completo y el salón todavía no pidió servir esos pasos.
+3. **Sale — Principal/Postre** activa el siguiente paso que tenga platos y encola
+   en Cocina Caliente un aviso independiente: **SALE / MESA / PRINCIPALES o POSTRES**
+   en doble ancho y alto (ESC/POS ESC ! 0x30), sin repetir platos. El avance y el
+   aviso se guardan en una sola transacción. Dos mozos pidiendo el mismo paso no
+   producen dos avisos ni avanzan al postre. Si falta confirmar, hacerlo primero.
+4. Los platos nuevos se confirman como **AGREGADO**, con sólo los nuevos, incluso
+   cuando sean de un paso futuro. No se vuelven a imprimir al dar SALE.
+5. El botón manual **SALE · Cocina Caliente** sigue disponible en el monitor como
+   aviso general de mesa, también sin platos. Para repetir una entrega incierta,
+   revisar papel y usar **COPIA** con motivo; nunca pulsar otro SALE para reintentar.
+
+La secuencia de cola conserva la comanda antes del SALE aunque el conector aún
+no la haya tomado. Los trabajos existentes no se reescriben ni se recuperan pedidos
+de períodos deshabilitados. Al actualizar, las mesas anteriores que tengan pasos
+sin confirmar requieren confirmarlos explícitamente antes del SALE. No hace falta
+reinstalar el conector. El tamaño real requiere corroborar papel en la TM-U220.

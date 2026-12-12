@@ -1,6 +1,35 @@
 import { z } from "zod";
 export const PRINT_PERMISSION = "api:restaurant:printing";
 export const printRequest = z.object({ requestId: z.string().uuid() }).strict();
+export const advanceCourseRequest = printRequest.extend({
+  course: z.number().int().min(2).max(3),
+});
+export const restaurantCourseLabels: Record<number, string> = {
+  1: "ENTRADAS",
+  2: "PRINCIPALES",
+  3: "POSTRES",
+};
+export function hasUnsentRestaurantItems(
+  items: { sentAt?: unknown; status?: string }[],
+) {
+  return items.some(
+    (item) =>
+      !item.sentAt && ["pending", "waiting_course"].includes(item.status || ""),
+  );
+}
+export function nextRestaurantCourse(
+  items: { course?: number | null; status?: string }[],
+  activeCourse: number,
+) {
+  const courses = items
+    .filter(
+      (item) =>
+        !["cancelled", "served"].includes(item.status || "") &&
+        (item.course || 1) > activeCourse,
+    )
+    .map((item) => item.course || 1);
+  return courses.length ? Math.min(...courses) : null;
+}
 export const printReason = printRequest.extend({
   reason: z.string().trim().min(3).max(500),
 });
@@ -35,6 +64,8 @@ export type TicketSnapshot = {
   total?: string;
   reference?: string;
   preparationSent?: boolean;
+  activeCourse?: number;
+  saleCourse?: number;
   settlement?: {
     scope: string;
     document: string;
@@ -64,19 +95,19 @@ export function renderRestaurantTicket(
 ) {
   // Reserve one column on either side of the 40-column printable area.
   const width = 38,
-    wrap = (v: string) => {
+    wrap = (v: string, columns = width) => {
       const words = printableText(v, 1500).split(" "),
         lines: string[] = [];
       let line = "";
       for (const w of words) {
-        if (line.length + w.length + 1 > width) {
+        if (line.length + w.length + 1 > columns) {
           if (line) lines.push(line);
           line = "";
         }
         let word = w;
-        while (word.length > width) {
-          lines.push(word.slice(0, width));
-          word = word.slice(width);
+        while (word.length > columns) {
+          lines.push(word.slice(0, columns));
+          word = word.slice(columns);
         }
         line += (line ? " " : "") + word;
       }
@@ -123,10 +154,27 @@ export function renderRestaurantTicket(
     if (s.settlement.customer)
       rows.push(...wrap("Cliente: " + s.settlement.customer));
   }
-  for (const line of s.lines) {
+  const grouped = destination !== "bar" && ["order", "addition"].includes(kind);
+  const lines =
+    kind === "sale"
+      ? []
+      : grouped
+        ? [...s.lines].sort((a, b) => (a.course || 1) - (b.course || 1))
+        : s.lines;
+  let lastCourse: number | undefined;
+  for (const line of lines) {
+    if (grouped && lastCourse !== (line.course || 1)) {
+      lastCourse = line.course || 1;
+      rows.push(
+        "-".repeat(width),
+        `PASO ${lastCourse} - ${restaurantCourseLabels[lastCourse] || "SERVICIO"}`,
+      );
+      if (lastCourse > (s.activeCourse || 1))
+        rows.push("SERVIR AL RECIBIR SALE");
+    }
     rows.push(
       ...wrap(
-        `${line.quantity} x ${line.name}${line.course ? " / Paso " + line.course : ""}`,
+        `${line.quantity} x ${line.name}${!grouped && line.course ? " / Paso " + line.course : ""}`,
       ),
     );
     if (line.notes) rows.push(...wrap("  OBS: " + line.notes));
@@ -180,13 +228,32 @@ export function renderRestaurantTicket(
   if (s.reference) rows.push(...wrap(s.reference));
   rows.push("-".repeat(width), "Ref: " + ticketReference(id));
   const text = rows
-    .flatMap(wrap)
+    .flatMap((line) => wrap(line))
     .map((line) => " " + line)
     .join("\n");
   // Present the footer on manual-tear models too, then feed to the cutter
   // before cutting. Three trailing line feeds did not clear the TM-U220 edge.
   // All control bytes are constant; user text is normalized by wrap().
-  return "\x1b@\x1ba\x00\x1b!\x00" + text + "\n\x1bd\x06\x1dVB\x00";
+  const saleHeading =
+    kind === "sale"
+      ? "\x1b!\x30" +
+        [
+          "SALE",
+          ...wrap("MESA " + s.table, 18),
+          ...(s.saleCourse
+            ? wrap(
+                restaurantCourseLabels[s.saleCourse] || `PASO ${s.saleCourse}`,
+                18,
+              )
+            : []),
+        ]
+          .map((line) => " " + line)
+          .join("\n") +
+        "\n\x1b!\x00"
+      : "";
+  return (
+    "\x1b@\x1ba\x00\x1b!\x00" + saleHeading + text + "\n\x1bd\x06\x1dVB\x00"
+  );
 }
 function ticketReference(value: string) {
   return printableText(value, 100).replace(/-/g, "").slice(0, 12);

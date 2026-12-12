@@ -27,6 +27,7 @@ import {
   itemSnapshots,
   enqueuePrint,
   queueBarDocument,
+  queueKitchenSale,
 } from "./queue";
 const root = "/api/kitchen-printing",
   agentRoot = root + "/agent";
@@ -572,28 +573,7 @@ export function registerPrintManagementRoutes(app: Express) {
         if (!order || ["closed", "cancelled"].includes(order.status))
           fail("La comanda no está abierta.");
         await printLock();
-        const snapshot = await orderSnapshot(id);
-        delete snapshot.total;
-        const sent = await rows(
-          sql`SELECT DISTINCT jsonb_array_elements_text(item_ids) AS id FROM kitchen_print_jobs WHERE order_id=${id} AND kind IN('order','addition','change') AND status IN('claimed','sending','spooled','uncertain','confirmed')`,
-        );
-        const ids = sent.map((r) => r.id);
-        if (!ids.length) fail("Primero enviá la comanda a cocina.");
-        const [count] = await rows(
-          sql`SELECT count(*)::int AS n FROM kitchen_print_jobs WHERE order_id=${id} AND kind='sale'`,
-        );
-        snapshot.reference = "Aviso SALE #" + (Number(count.n) + 1);
-        snapshot.lines = (await itemSnapshots(id, ids)).map(
-          ({ amount, ...line }) => line,
-        );
-        const jobs = await enqueuePrint(
-          id,
-          "sale:" + input.requestId,
-          "sale",
-          snapshot,
-          req.user!.id,
-          ["hot"],
-        );
+        const jobs = await queueKitchenSale(id, req.user!.id, input.requestId);
         res.json({ jobs });
       });
     }),

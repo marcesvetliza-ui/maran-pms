@@ -19,6 +19,16 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const json = (data: any, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+    if (init?.method === "POST" && path.endsWith("/send-kitchen")) {
+      requests.push({ path, body: JSON.parse(String(init.body)) });
+      order = { ...order, items: order.items.map((item: any) => ({ ...item, sentAt: "2026-12-12T20:00:00Z", status: item.course > order.activeCourse ? "waiting_course" : "preparing" })) };
+      return json(order);
+    }
+    if (init?.method === "POST" && path.endsWith("/advance-course")) {
+      const body = JSON.parse(String(init.body)); requests.push({ path, body });
+      order = { ...order, activeCourse: body.course, items: order.items.map((item: any) => item.course === body.course ? { ...item, status: "preparing" } : item) };
+      return json({ activeCourse: body.course, activatedItems: 1, jobs: ["sale"] });
+    }
     if (init?.method === "POST" && path.endsWith("/repeat")) {
       requests.push({ path, body: JSON.parse(String(init.body)) });
       if (failRepeat) return json({ error: "El plato está inactivo o no disponible" }, 409);
@@ -82,4 +92,32 @@ it("does not add a phantom row or change quantities when the repeat is rejected"
   await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "No se pudo repetir el ítem", variant: "destructive" })));
   expect(order.items).toHaveLength(2);
   expect(screen.getByTestId("button-repeat-item-a-last")).toBeEnabled();
+});
+
+it("confirma también los pasos futuros y SALE envía solo la señal del paso elegido", async () => {
+  order.items[0].course = 2;
+  const user = await openOrder();
+  expect(screen.getByTestId("button-advance-course")).toBeDisabled();
+  await user.click(screen.getByTestId("button-done"));
+  await waitFor(() => expect(requests.map(r => r.path)).toEqual(["/api/restaurant/orders/order/send-kitchen"]));
+  await waitFor(() => expect(screen.queryByTestId("button-done")).not.toBeInTheDocument());
+  await user.click(screen.getByTestId("table-1"));
+  expect(await screen.findByText("Comanda confirmada · espera SALE")).toBeVisible();
+  const sale = screen.getByTestId("button-advance-course");
+  expect(sale).toHaveTextContent("Sale — Principal");
+  expect(sale).toBeEnabled();
+  await user.click(sale);
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]).toMatchObject({ path: "/api/restaurant/orders/order/advance-course", body: { course: 2, requestId: expect.any(String) } });
+  await user.click(screen.getByTestId("button-done"));
+  expect(requests).toHaveLength(2);
+});
+it("permite confirmar cuando lo único nuevo es un postre y ofrece SALE Postre sin un paso vacío", async () => {
+  order.items[1].sentAt = "2026-12-12T20:00:00Z";
+  order.items[1].status = "served";
+  const user = await openOrder();
+  expect(screen.getByTestId("button-done")).toHaveTextContent("Confirmar comanda");
+  expect(screen.getByTestId("button-advance-course")).toHaveTextContent("Sale — Postre");
+  await user.click(screen.getByTestId("button-done"));
+  await waitFor(() => expect(requests[0].path).toBe("/api/restaurant/orders/order/send-kitchen"));
 });

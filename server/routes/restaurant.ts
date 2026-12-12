@@ -1,5 +1,5 @@
 import {registerRestaurantDirectStock} from "../restaurantDirectStock";
-import { confirmKitchen, cancelPrintedItems, queueBarDocument, queueSettlementReceipt, notifyPrintedChange, notifyPrintedTransfer, rows as printRows, printLock, printingEnabled } from '../printing/queue';
+import { advanceKitchenCourse, confirmKitchen, cancelPrintedItems, queueBarDocument, queueSettlementReceipt, notifyPrintedChange, notifyPrintedTransfer, rows as printRows, printLock, printingEnabled } from '../printing/queue';
 import {restaurantEventOrderContext,applyRestaurantEventCredit,prepareRestaurantEventFinalDocument,completeRestaurantEventFinalDocument} from '../restaurantEvents';
 import {validatePhysicalTableCreation,validateLegacyTablePatch,retiredEventPreloadError,retiredEventPreloadMessage} from '../restaurantLegacyEvents';
 import {hasLegacyEventPreload} from '@shared/restaurant-event-legacy';
@@ -11,7 +11,8 @@ import { restaurantCashPosting } from "@shared/restaurant-settlement";
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import type { Express } from "express";
 import { storage } from "../db-storage";
-import { requireAuth } from "../auth";
+import { requireAuth, requirePermission } from "../auth";
+import { advanceCourseRequest, PRINT_PERMISSION } from "@shared/restaurantPrinting";
 import { emitirFactura } from "../billing/invoiceService";
 import { restaurantPaymentTransaction, afterRestaurantPaymentCommit } from "../restaurantPaymentTransaction";
 import { requestRestaurantInvoiceReconciliation } from "../billing/restaurantInvoiceReconciliation";
@@ -1064,30 +1065,14 @@ export function registerRestaurantRoutes(app: Express) {
     }
   });
 
-  // Advance course
-  app.post("/api/restaurant/orders/:id/advance-course", async (req, res) => {
+  // A complete comanda precedes a separate SALE notice; never print dishes again.
+  app.post("/api/restaurant/orders/:id/advance-course", requireAuth, requirePermission(PRINT_PERMISSION), async (req, res) => {
+    const input = advanceCourseRequest.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: "Actualizá la página y elegí el paso que querés dar SALE." });
     try {
-      const order = await storage.getRestaurantOrder(req.params.id);
-      if (!order) return res.status(404).json({ error: "Order not found" });
-
-      const currentCourse = order.activeCourse || 1;
-      if (currentCourse >= 3) return res.status(400).json({ error: "Ya se alcanzó el último curso" });
-
-      const newCourse = currentCourse + 1;
-      await storage.updateRestaurantOrder(req.params.id, { activeCourse: newCourse });
-
-      const orderItems = await storage.getOrderItems(req.params.id);
-      let activated = 0;
-      for (const item of orderItems) {
-        if (item.course === newCourse && item.status === "waiting_course") {
-          await storage.updateOrderItem(item.id, { status: "pending" });
-          activated++;
-        }
-      }
-
-      res.json({ activeCourse: newCourse, activatedItems: activated });
-    } catch (error) {
-      res.status(500).json({ error: "Error advancing course" });
+      res.json(await advanceKitchenCourse(req.params.id, req.user!.id, input.data.requestId, input.data.course));
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Error al dar SALE" });
     }
   });
 

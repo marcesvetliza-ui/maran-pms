@@ -40,6 +40,7 @@ export async function orderSnapshot(orderId: string): Promise<TicketSnapshot> {
     at: new Date().toISOString(),
     lines: [],
     total: r.total,
+    activeCourse: r.active_course || 1,
   };
 }
 export async function itemSnapshots(
@@ -114,12 +115,19 @@ export async function enqueuePrint(
     );
   }
   for (const destination of destinations) {
-    const ticket =
+    const filtered =
       destination === "bar" || kind === "test"
         ? snapshot
         : { ...snapshot, lines: kitchenLines };
-    if (kind !== "test" && destination !== "bar" && !ticket.lines.length)
+    if (
+      kind !== "test" &&
+      destination !== "bar" &&
+      !filtered.lines.length &&
+      !(kind === "sale" && copyOf)
+    )
       continue;
+    // SALE is a service notice. Keep no dishes to prepare, including on copies.
+    const ticket = kind === "sale" ? { ...filtered, lines: [] } : filtered;
     const id = randomUUID();
     const [job] = await rows(
       sql`INSERT INTO kitchen_print_jobs(id,order_id,event_key,destination,kind,snapshot,item_ids,created_by,copy_of)VALUES(${id},${orderId},${eventKey},${destination},${kind},${JSON.stringify(ticket)}::jsonb,${JSON.stringify(ticket.lines.map((l) => l.id))}::jsonb,${actor},${copyOf || null}::uuid) ON CONFLICT(event_key,destination) DO NOTHING RETURNING id`,
@@ -131,7 +139,7 @@ export async function enqueuePrint(
 export async function confirmKitchen(orderId: string, actor: string) {
   return withDatabaseTransaction(async () => {
     const [order] = await rows(
-      sql`SELECT id,status FROM restaurant_orders WHERE id=${orderId} FOR UPDATE`,
+      sql`SELECT id,status,active_course FROM restaurant_orders WHERE id=${orderId} FOR UPDATE`,
     );
     await printLock();
     if (!order)
@@ -141,7 +149,7 @@ export async function confirmKitchen(orderId: string, actor: string) {
         statusCode: 409,
       });
     const pending = await rows(
-      sql`SELECT id FROM order_items WHERE order_id=${orderId} AND sent_at IS NULL AND status='pending' ORDER BY id FOR UPDATE`,
+      sql`SELECT id FROM order_items WHERE order_id=${orderId} AND sent_at IS NULL AND status IN('pending','waiting_course') ORDER BY id FOR UPDATE`,
     );
     if (!pending.length) return { count: 0, jobs: [] };
     const enabled = await printingEnabled();
@@ -180,12 +188,115 @@ export async function confirmKitchen(orderId: string, actor: string) {
           )
         : [];
     await db.execute(
-      sql`UPDATE order_items SET sent_at=now(),status='preparing' WHERE id IN(${sql.join(
+      sql`UPDATE order_items SET sent_at=now(),status=CASE WHEN COALESCE(course,1)<=${order.active_course || 1} THEN 'preparing' ELSE 'waiting_course' END WHERE id IN(${sql.join(
         pending.map((i) => sql`${i.id}`),
         sql`,`,
       )})`,
     );
     return { count: pending.length, jobs };
+  });
+}
+/** Called while holding the order and dispatch locks. Queue sequence keeps the
+ * complete comanda ahead of its SALE even when the connector has not claimed it. */
+export async function queueKitchenSale(
+  orderId: string,
+  actor: string,
+  requestId: string,
+  course?: number,
+) {
+  const existing = await rows(
+    sql`SELECT id FROM kitchen_print_jobs WHERE order_id=${orderId} AND event_key=${"sale:" + orderId + ":" + requestId}`,
+  );
+  if (existing.length) return existing.map((job) => job.id);
+  if (!(await printingEnabled())) return [];
+  const sent = await rows(
+    sql`SELECT DISTINCT jsonb_array_elements_text(item_ids) AS id FROM kitchen_print_jobs WHERE order_id=${orderId} AND destination='hot' AND copy_of IS NULL AND kind IN('order','addition','change') AND status IN('queued','claimed','sending','spooled','uncertain','confirmed')`,
+  );
+  const lines = sent.length
+    ? (
+        await itemSnapshots(
+          orderId,
+          sent.map((row) => row.id),
+        )
+      ).filter(
+        (line) =>
+          !line.isBeverage &&
+          (course === undefined || (line.course || 1) === course),
+      )
+    : [];
+  if (course !== undefined && !lines.length) {
+    // Beverage-only steps and confirmations made without capture still advance.
+    // Never recover an old preparation or its notice on a later activation.
+    return [];
+  }
+  if (!lines.length)
+    throw Object.assign(
+      Error(
+        "Primero confirmá la comanda completa para enviar este paso a cocina.",
+      ),
+      { statusCode: 409 },
+    );
+  const snapshot = await orderSnapshot(orderId);
+  delete snapshot.total;
+  const [count] = await rows(
+    sql`SELECT count(*)::int AS n FROM kitchen_print_jobs WHERE order_id=${orderId} AND kind='sale'`,
+  );
+  snapshot.reference = "Aviso SALE #" + (Number(count.n) + 1);
+  snapshot.saleCourse = course;
+  snapshot.lines = lines;
+  return enqueuePrint(
+    orderId,
+    "sale:" + orderId + ":" + requestId,
+    "sale",
+    snapshot,
+    actor,
+    ["hot"],
+  );
+}
+
+export async function advanceKitchenCourse(
+  orderId: string,
+  actor: string,
+  requestId: string,
+  course: number,
+) {
+  return withDatabaseTransaction(async () => {
+    const [order] = await rows(
+      sql`SELECT id,status,active_course FROM restaurant_orders WHERE id=${orderId} FOR UPDATE`,
+    );
+    if (!order || ["closed", "cancelled"].includes(order.status))
+      throw Object.assign(Error("La comanda no está abierta."), {
+        statusCode: 409,
+      });
+    await printLock();
+    const currentCourse = order.active_course || 1;
+    // An exact retry or another waiter clicking the same step cannot fire the next.
+    if (currentCourse >= course)
+      return { activeCourse: currentCourse, activatedItems: 0, jobs: [] };
+    const [next] = await rows(
+      sql`SELECT min(course)::int AS course FROM order_items WHERE order_id=${orderId} AND course>${currentCourse} AND status NOT IN('cancelled','served')`,
+    );
+    if (course !== next?.course)
+      throw Object.assign(
+        Error("Actualizá la comanda antes de dar SALE al siguiente paso."),
+        { statusCode: 409 },
+      );
+    const pending = await rows(
+      sql`SELECT id,sent_at FROM order_items WHERE order_id=${orderId} AND course=${course} AND status='waiting_course' FOR UPDATE`,
+    );
+    if (!pending.length || pending.some((item) => !item.sent_at))
+      throw Object.assign(
+        Error("Confirmá la comanda completa antes de dar SALE."),
+        { statusCode: 409 },
+      );
+    const jobs = await queueKitchenSale(orderId, actor, requestId, course);
+    await db.execute(
+      sql`UPDATE restaurant_orders SET active_course=${course} WHERE id=${orderId}`,
+    );
+    await db.execute(
+      sql`UPDATE order_items SET status='preparing' WHERE order_id=${orderId} AND course=${course} AND status='waiting_course'`,
+    );
+    return { activeCourse: course, activatedItems: pending.length, jobs };
   });
 }
 /** Capture before deletion; cancel only work that has never been claimed. */
@@ -364,17 +475,26 @@ export async function queueSettlementReceipt(
   // Split/item payments may charge a different reservation from the order;
   // the client-supplied room label must never decide what gets printed.
   const methods: NonNullable<TicketSnapshot["settlement"]>["methods"] = [];
-  const roomNumbers = new Map<string,string>();
+  const roomNumbers = new Map<string, string>();
   for (const method of operation.methods) {
     let roomNumber: string | undefined;
     if (method.roomReservationId) {
       if (!roomNumbers.has(method.roomReservationId)) {
-        const [room] = await rows(sql`SELECT rm.room_number FROM reservations r LEFT JOIN rooms rm ON rm.id=r.room_id WHERE r.id=${method.roomReservationId}`);
-        roomNumbers.set(method.roomReservationId, room?.room_number || "Sin numero registrado");
+        const [room] = await rows(
+          sql`SELECT rm.room_number FROM reservations r LEFT JOIN rooms rm ON rm.id=r.room_id WHERE r.id=${method.roomReservationId}`,
+        );
+        roomNumbers.set(
+          method.roomReservationId,
+          room?.room_number || "Sin numero registrado",
+        );
       }
       roomNumber = roomNumbers.get(method.roomReservationId);
     }
-    methods.push({method:method.method,amount:method.amount,...(roomNumber?{roomNumber}:{})});
+    methods.push({
+      method: method.method,
+      amount: method.amount,
+      ...(roomNumber ? { roomNumber } : {}),
+    });
   }
   snapshot.settlement = {
     scope: operation.scope,
