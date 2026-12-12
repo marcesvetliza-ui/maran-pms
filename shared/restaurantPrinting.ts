@@ -38,7 +38,7 @@ export type TicketSnapshot = {
   settlement?: {
     scope: string;
     document: string;
-    methods: { method: string; amount: string }[];
+    methods: { method: string; amount: string; roomNumber?: string }[];
     subtotal: string;
     discount?: string;
     advance?: string;
@@ -166,8 +166,11 @@ export function renderRestaurantTicket(
         }).format(Number(s.total)),
     );
   if (s.settlement) {
-    for (const method of s.settlement.methods)
+    for (const method of s.settlement.methods) {
       rows.push(...wrap(method.method + ": $ " + money(method.amount)));
+      if (method.roomNumber)
+        rows.push(...wrap("Habitacion de cargo: " + method.roomNumber));
+    }
     if (s.settlement.comments)
       rows.push(...wrap("Observaciones: " + s.settlement.comments));
     rows.push(

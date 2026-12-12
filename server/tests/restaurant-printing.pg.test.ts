@@ -762,6 +762,7 @@ describe.skipIf(!enabled)(
           paymentMethod: "cuenta_habitacion",
           receiptType: "voucher_room_service",
           roomReservationId: roomFixture.reservation,
+          roomNumber: "ETIQUETA-INCORRECTA-DEL-NAVEGADOR",
         };
         if (path === "close")
           await ok(`/api/restaurant/orders/${o.id}/close`, "POST", body);
@@ -786,6 +787,14 @@ describe.skipIf(!enabled)(
         }
         const jobs = await resultRows(o.id);
         expect(jobs).toHaveLength(path === "split" ? 2 : 1);
+        const expectedRoom=(await pool.query('SELECT room_number FROM rooms WHERE id=$1',[roomFixture.room])).rows[0].room_number;
+        const {renderRestaurantTicket}=await import('../../shared/restaurantPrinting');
+        for(const job of jobs) {
+          expect(job.snapshot.settlement.methods[0].roomNumber).toBe(expectedRoom);
+          const paper=renderRestaurantTicket(job.id,'bar','payment',job.snapshot);
+          expect(paper).toContain('Habitacion de cargo: '+expectedRoom);
+          expect(paper).not.toContain('ETIQUETA-INCORRECTA-DEL-NAVEGADOR');
+        }
         expect(
           jobs.every(
             (j) =>
@@ -811,6 +820,42 @@ describe.skipIf(!enabled)(
         );
       },
     );
+    it("un cierre combinado conserva el destino real de cada cargo e ignora etiquetas del navegador",async()=>{
+      await arm();const o=await order();const {storage}=await import('../db-storage');
+      const secondRoom=await storage.createRoom({roomNumber:randomUUID().slice(0,8),roomTypeId:roomFixture.type,status:'occupied'});
+      let secondReservation:string|undefined;
+      try {
+        secondReservation=(await storage.createReservation({reservationCode:prefix+'-room2',guestId:roomFixture.guest,roomTypeId:roomFixture.type,roomId:secondRoom.id,checkInDate:'2026-12-11',checkOutDate:'2026-12-12',status:'checked_in',createdAt:new Date()})).id;
+        await ok(`/api/restaurant/orders/${o.id}/close`,'POST',{receiptType:'factura_b',roomNumber:'ETIQUETA-FALSA',paymentSplits:[
+          {method:'efectivo',amount:100},
+          {method:'cuenta_habitacion',amount:100,roomReservationId:roomFixture.reservation},
+          {method:'cuenta_habitacion',amount:100,roomReservationId:secondReservation},
+        ]});
+        const jobs=await resultRows(o.id);expect(jobs).toHaveLength(1);
+        const firstRoom=(await pool.query('SELECT room_number FROM rooms WHERE id=$1',[roomFixture.room])).rows[0].room_number;
+        expect(jobs[0].snapshot.settlement.methods).toEqual([
+          {method:'Efectivo',amount:'100.00'},
+          {method:'Cargo a habitación',amount:'100.00',roomNumber:firstRoom},
+          {method:'Cargo a habitación',amount:'100.00',roomNumber:secondRoom.roomNumber},
+        ]);
+        await pool.query("UPDATE rooms SET room_number=$1 WHERE id=$2",['changed-'+secondRoom.roomNumber,secondRoom.id]);
+        const {renderRestaurantTicket}=await import('../../shared/restaurantPrinting');
+        const copy=renderRestaurantTicket('copy','bar','payment',jobs[0].snapshot,jobs[0].id);
+        expect(copy).toContain('Habitacion de cargo: '+secondRoom.roomNumber);expect(copy).not.toContain('changed-');expect(copy).not.toContain('ETIQUETA-FALSA');
+        await pool.query("UPDATE kitchen_print_jobs SET status='spooled' WHERE id=$1",[jobs[0].id]);
+        await ok(root+'/jobs/'+jobs[0].id+'/copy','POST',{requestId:randomUUID(),reason:'Verificar destino original del cargo'});
+        const reprint=(await resultRows(o.id)).find(job=>job.copy_of===jobs[0].id);
+        expect(reprint.snapshot.settlement.methods).toEqual(jobs[0].snapshot.settlement.methods);
+      }finally{
+        if(secondReservation){
+          await pool.query('DELETE FROM charges WHERE reservation_id=$1',[secondReservation]);
+          await pool.query("DELETE FROM folio_movements WHERE folio_id IN(SELECT id FROM folios WHERE entity_type='reservation' AND entity_id=$1)",[secondReservation]);
+          await pool.query("DELETE FROM folios WHERE entity_type='reservation' AND entity_id=$1",[secondReservation]);
+          await pool.query('DELETE FROM reservations WHERE id=$1',[secondReservation]);
+        }
+        await pool.query('DELETE FROM rooms WHERE id=$1',[secondRoom.id]);
+      }
+    });
     it("un cierre combinado imprime una operación con todos los medios y no un ticket por medio", async () => {
       await arm();
       const o = await order();

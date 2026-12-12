@@ -332,7 +332,7 @@ export async function queueSettlementReceipt(
     scope: string;
     document: string;
     amount: string;
-    methods: { method: string; amount: string }[];
+    methods: { method: string; amount: string; roomReservationId?: string }[];
     itemIds?: string[];
     unpaidOnly?: boolean;
     discount?: string;
@@ -360,10 +360,26 @@ export async function queueSettlementReceipt(
       };
     });
   snapshot.total = operation.amount;
+  // Freeze the actual destination of THIS settlement in its print snapshot.
+  // Split/item payments may charge a different reservation from the order;
+  // the client-supplied room label must never decide what gets printed.
+  const methods: NonNullable<TicketSnapshot["settlement"]>["methods"] = [];
+  const roomNumbers = new Map<string,string>();
+  for (const method of operation.methods) {
+    let roomNumber: string | undefined;
+    if (method.roomReservationId) {
+      if (!roomNumbers.has(method.roomReservationId)) {
+        const [room] = await rows(sql`SELECT rm.room_number FROM reservations r LEFT JOIN rooms rm ON rm.id=r.room_id WHERE r.id=${method.roomReservationId}`);
+        roomNumbers.set(method.roomReservationId, room?.room_number || "Sin numero registrado");
+      }
+      roomNumber = roomNumbers.get(method.roomReservationId);
+    }
+    methods.push({method:method.method,amount:method.amount,...(roomNumber?{roomNumber}:{})});
+  }
   snapshot.settlement = {
     scope: operation.scope,
     document: operation.document,
-    methods: operation.methods,
+    methods,
     subtotal: (
       snapshot.lines.reduce(
         (sum, line) => sum + Math.round(Number(line.amount || 0) * 100),
