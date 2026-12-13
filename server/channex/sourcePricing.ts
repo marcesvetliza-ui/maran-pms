@@ -2,7 +2,8 @@ import type {
   OtaSourcePricing,
   OtaSourceRoomPricing,
 } from "@shared/otaSourcePricing";
-import { addDays } from "./ari";
+import { addDays, daysBetween } from "./ari";
+import { otaNightlyRoundingCents } from "@shared/otaSourcePricing";
 const money = (v: unknown): number | null => {
   if (typeof v !== "string" && typeof v !== "number") return null;
   const text = String(v);
@@ -25,6 +26,8 @@ export function channelSourcePricing(
     return undefined;
   const total = money(a.amount);
   if (total === null) return undefined;
+  let stayDates: string[] | null = null;
+  try { stayDates = daysBetween(a.arrival_date, addDays(a.departure_date, -1)); } catch {}
   const raw = Array.isArray(a.rooms) && a.rooms.length <= 20 ? a.rooms : [];
   const keys = raw.map(
     (r: any) =>
@@ -87,6 +90,11 @@ export function channelSourcePricing(
       nights,
       taxes,
     };
+    if (key && amount !== null && validDays && stayDates?.length === nights.length &&
+        stayDates.every(date => nights.some(night => night.date === date))) {
+      const roundingCents = otaNightlyRoundingCents(nights.map(night => night.amountCents), amount, rawTaxes);
+      if (roundingCents !== null) return { ...base, roundingCents, status: "incomplete" };
+    }
     if (!key || amount === null || !validDays || !validTaxes)
       return {
         ...base,

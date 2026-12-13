@@ -89,3 +89,13 @@ it("shows the requested beds and occupancy before choosing or submitting a physi
   ).toBeDisabled();
   expect(apiRequestWithGroupInventoryWarning).not.toHaveBeenCalled();
 });
+
+it('shows an original-currency rounding adjustment separately from VAT without changing the quoted total',async()=>{
+ const rounded={...options,amount:'162.97',settlementTotal:'244455.00',rooms:[{...options.rooms[0],sourceTotal:'162.97',sourceRoundingAmount:'0.01'}]};
+ vi.mocked(apiRequest).mockResolvedValue(new Response(JSON.stringify(rounded)));mount();
+ expect(await screen.findByText(/Ajuste por redondeo de tarifas: USD 0,01/)).toBeInTheDocument();
+ expect(screen.getByText(/Ya incluido en el total; no corresponde a un impuesto/)).toBeInTheDocument();
+ expect(screen.queryByText(/IVA informado:/)).not.toBeInTheDocument();
+ expect(screen.getByText("USD 162,97",{selector:"strong"})).toBeInTheDocument();
+ expect(apiRequestWithGroupInventoryWarning).not.toHaveBeenCalled();
+});
