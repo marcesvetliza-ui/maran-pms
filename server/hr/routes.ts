@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
+import { registerHrOrganization } from "./organization";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { sql, type SQL } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import {
   HR_ACCESS, decisionInput, employeeInput, linkInput, mayAccessEmployee, mayMoveEmployee,
-  mayTransitionNote, modalities, noteInput, requirementInput, scopeInput, sectors, submissionInput,
+  mayTransitionNote, modalities, workSchedules, noteInput, requirementInput, scopeInput, sectors, submissionInput,
   type EmployeeInput, type HrNoteState, type HrScope, type NoteInput, type RequirementInput, type SubmissionInput,
 } from "@shared/hr";
 import { addCalendarDays } from "@shared/nightAuditDate";
@@ -38,7 +40,7 @@ export const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "America
 export const allowed = (user: Identity, permission: keyof typeof HR_ACCESS) => hasPermission(user.role, HR_ACCESS[permission]);
 export const rows = async <T extends Record<string, unknown>>(query: SQL) => (await db.execute<T>(query)).rows;
 const employeeColumns = sql`e.id, e.version, e.file_number AS "fileNumber", e.sector, e.effective_on AS "effectiveOn",
-  e.ended_on AS "endedOn", e.data`;
+  e.ended_on AS "endedOn", (jsonb_build_object('workSchedule','Sin informar') || (e.data - 'supervisorId' - 'supervisorEffectiveOn')) AS data`;
 
 export function scopeFilter(scope: HrScope | null) {
   if (!scope) return sql`true`;
@@ -116,7 +118,7 @@ export async function saveEmployee(ctx: Context, input: EmployeeInput, id?: stri
     throw new HrError(400, "Las fechas de vigencia, ingreso, baja y nacimiento no pueden estar en el futuro");
   }
   return withDatabaseTransaction(async () => {
-    const previous = id ? await employee(ctx, id, { lock: true }) : undefined;
+    const previous = id ? await employee(ctx, id, { lock: true, privateData: !!privateData }) : undefined;
     if (previous && expectedVersion !== previous.version) throw new HrError(409, "El legajo cambió. Volvé a abrirlo antes de editar");
     if (previous && !mayMoveEmployee(ctx.scope, previous, sector)) throw forbidden();
     if (!previous && !mayAccessEmployee(ctx.scope, { id: "", sector })) throw forbidden();
@@ -125,15 +127,24 @@ export async function saveEmployee(ctx: Context, input: EmployeeInput, id?: stri
     if (previous?.endedOn && !endedOn && !allowed(ctx.user, "global")) throw forbidden();
     if (data.hiredOn && data.hiredOn > effectiveOn) throw new HrError(400, "El ingreso no puede ser posterior a la vigencia");
     await validateResponsible(ctx, data.responsibleId, previous?.data.responsibleId);
-    const document = privateData?.dni ?? privateData?.cuil?.slice(2, 10) ?? null;
-    const recordColumns = sql`id, version, file_number AS "fileNumber", sector, effective_on AS "effectiveOn", ended_on AS "endedOn", data`;
+    const employmentData = {
+      ...data,
+      workSchedule: data.workSchedule ?? previous?.data.workSchedule ?? "Sin informar",
+      hiringReason: data.hiringReason === undefined ? previous?.data.hiringReason ?? null : data.hiringReason,
+    };
+    const mergedPrivate = privateData ? { ...previous?.privateData, ...privateData } : undefined;
+    if (mergedPrivate?.dni && mergedPrivate.cuil && mergedPrivate.dni !== mergedPrivate.cuil.slice(2,10)) {
+      throw new ZodError([{code:"custom",path:["privateData","cuil"],message:"El CUIL no coincide con el DNI informado"}]);
+    }
+    const document = mergedPrivate?.dni ?? mergedPrivate?.cuil?.slice(2, 10) ?? null;
+    const recordColumns = sql`id, version, file_number AS "fileNumber", sector, effective_on AS "effectiveOn", ended_on AS "endedOn", (data - 'supervisorId' - 'supervisorEffectiveOn') AS data`;
     const [record] = previous
-      ? await rows<Employee>(sql`UPDATE hr_private.employees SET file_number = ${fileNumber}, sector = ${sector}, data = ${json(data)},
+      ? await rows<Employee>(sql`UPDATE hr_private.employees SET file_number = ${fileNumber}, sector = ${sector}, data = data || ${json(employmentData)},
           effective_on = ${effectiveOn}, ended_on = ${endedOn}, version = version + 1, updated_at = now()
-          ${privateData ? sql`, private_data = ${json(privateData)}, identity_number = ${document}, cuil = ${privateData.cuil}` : sql``}
+          ${mergedPrivate ? sql`, private_data = ${json(mergedPrivate)}, identity_number = ${document}, cuil = ${mergedPrivate.cuil ?? null}` : sql``}
           WHERE id = ${previous.id} RETURNING ${recordColumns}`)
       : await rows<Employee>(sql`INSERT INTO hr_private.employees (file_number, sector, data, effective_on, ended_on, private_data, identity_number, cuil)
-          VALUES (${fileNumber}, ${sector}, ${json(data)}, ${effectiveOn}, ${endedOn}, ${json(privateData ?? {})}, ${document}, ${privateData?.cuil ?? null})
+          VALUES (${fileNumber}, ${sector}, ${json(employmentData)}, ${effectiveOn}, ${endedOn}, ${json(mergedPrivate ?? {})}, ${document}, ${mergedPrivate?.cuil ?? null})
           RETURNING ${recordColumns}`);
     const employment = employmentSnapshot(record);
     const previousEmployment = previous && employmentSnapshot(previous);
@@ -150,6 +161,7 @@ export async function saveEmployee(ctx: Context, input: EmployeeInput, id?: stri
 }
 
 const filters = z.object({
+  workSchedule: z.enum(workSchedules).optional(),
   search: z.string().trim().max(120).optional(),
   sector: z.enum(sectors).optional(),
   modality: z.enum(modalities).optional(),
@@ -160,6 +172,7 @@ async function listEmployees(ctx: Context, query: unknown) {
   return rows<Employee>(sql`SELECT ${employeeColumns} FROM hr_private.employees e
     WHERE ${scopeFilter(ctx.scope)}
       AND (${filter.sector ?? null}::text IS NULL OR e.sector = ${filter.sector ?? null})
+      AND (${filter.workSchedule ?? null}::text IS NULL OR COALESCE(e.data->>'workSchedule', 'Sin informar') = ${filter.workSchedule ?? null})
       AND (${filter.modality ?? null}::text IS NULL OR e.data->>'modality' = ${filter.modality ?? null})
       AND (${filter.status ?? null}::text IS NULL OR (e.ended_on IS NULL) = ${filter.status === "activo"})
       AND (${filter.search ?? null}::text IS NULL OR strpos(lower(concat_ws(' ', e.data->>'lastName', e.data->>'firstName',
@@ -200,7 +213,8 @@ async function detail(ctx: Context, id: string) {
       return { ...item, history, applicable: applicable(record, item), status: documentStatus(history[0]) };
     }).filter(item => item.applicable || item.history.length);
     const history = await rows(sql`SELECT a.id::text, a.action, a.subject_id AS "subjectId", a.effective_on AS "effectiveOn",
-      a.data, a.created_at AS "createdAt", a.actor_id AS "actorId",
+      CASE WHEN ${!!ctx.scope} AND a.action='Dependencia jerárquica actualizada' THEN '{}'::jsonb ELSE a.data END AS data,
+      a.created_at AS "createdAt", a.actor_id AS "actorId",
       COALESCE(NULLIF(trim(u.full_name), ''), u.username, a.actor_id) AS "actorName"
       FROM hr_private.events a LEFT JOIN system_users u ON u.id = a.actor_id WHERE a.employee_id = ${id} AND a.action <> 'Consulta de legajo confidencial'
         AND (${confidential} OR NOT a.confidential) ORDER BY a.id DESC`);
@@ -221,6 +235,9 @@ function csvField(value: string | null | undefined) {
   const safe = /^[\s\u0000-\u001f]*[=+@-]|^[\t\r\n]/.test(raw) ? "'" + raw : raw;
   return '"' + safe.replaceAll('"', '""') + '"';
 }
+
+export type HrOrganizationRoute = (method: "get" | "post" | "put", path: string, permission: keyof typeof HR_ACCESS,
+  action: Parameters<typeof handler>[0]) => unknown;
 
 export function registerHrRoutes(app: Express) {
   const base = "/api/hr";
@@ -249,6 +266,7 @@ export function registerHrRoutes(app: Express) {
   registerHrPlanning(route);
   registerHrMonthly(route);
   registerHrAttachments(route);
+  registerHrOrganization(route);
 
   route("get", "/employees", "view", async (ctx, req, res) => { res.json(await listEmployees(ctx, req.query)); });
   route("get", "/employees/:id", "view", async (ctx, req, res) => { res.json(await detail(ctx, uuid(req.params.id))); });
@@ -288,15 +306,25 @@ export function registerHrRoutes(app: Express) {
   route("post", "/employees/:id/notes", "edit", async (ctx, req, res) => {
     const id = uuid(req.params.id);
     const input = noteInput.parse(req.body);
-    const confidential = input.confidential || input.type === "Certificado" || input.type === "Licencia";
+    const requestFingerprint = input.leave && input.requestId ? createHash("sha256")
+      .update(JSON.stringify({ ...input, requestFingerprint: undefined })).digest("hex") : undefined;
+    const confidential = input.confidential || input.type === "Certificado" || (input.type === "Licencia" && (!input.leave || input.leave.kind === "Médica"));
     if (confidential && !allowed(ctx.user, "confidential")) throw forbidden();
     await withDatabaseTransaction(async () => {
       active(await employee(ctx, id, { lock: true }));
+      if (requestFingerprint) {
+        const [previous] = await rows<{fingerprint:string}>(sql`SELECT data->>'requestFingerprint' AS fingerprint
+          FROM hr_private.notes WHERE employee_id=${id} AND data->>'type'='Licencia' AND data->>'requestId'=${input.requestId} LIMIT 1`);
+        if (previous) {
+          if (previous.fingerprint !== requestFingerprint) throw new HrError(409,"La solicitud ya fue registrada con otros datos.");
+          return;
+        }
+      }
       await validateResponsible(ctx, input.responsibleId);
       await validateVacationNote(ctx, id, input);
       const state = input.kind === "solicitud" ? "pendiente" : "registrada";
       const [note] = await rows<{id: string}>(sql`INSERT INTO hr_private.notes (employee_id, data, confidential, state, review_on)
-        VALUES (${id}, ${json({...input, confidential})}, ${confidential}, ${state}, ${input.reviewOn}) RETURNING id`);
+        VALUES (${id}, ${json({...input, ...(requestFingerprint ? {requestFingerprint} : {}), confidential})}, ${confidential}, ${state}, ${input.reviewOn}) RETURNING id`);
       await audit(ctx, "Novedad registrada", { employeeId: id, subjectId: note.id, confidential, data: { state } });
     });
     res.sendStatus(201);
@@ -312,7 +340,7 @@ export function registerHrRoutes(app: Express) {
       const [note] = await rows<Note>(sql`SELECT id, data, confidential, state FROM hr_private.notes
         WHERE id = ${noteId} AND employee_id = ${id} AND (${allowed(ctx.user, "confidential")} OR NOT confidential) FOR UPDATE`);
       if (!note) throw missing();
-      if (state === "anulada" && note.data.type !== "Vacaciones") throw new HrError(400, "La anulación se gestiona desde Vacaciones");
+      if (state === "anulada" && note.data.type !== "Vacaciones" && !note.data.leave) throw new HrError(400, "La anulación está disponible para vacaciones o licencias tipificadas.");
       if (record.endedOn && state === "aprobada") active(record);
       const permissions = { edit: allowed(ctx.user, "edit"), approve: allowed(ctx.user, "approve") };
       if (!(state === "cerrada" ? permissions.edit : permissions.approve)) throw forbidden();

@@ -19,7 +19,7 @@ import { ReservationChargeEdit } from "@/components/reservation-charge-edit";
 import { StaySection, SelectedFamilyCompanions, StaySelectionEditor, ReservationStayDetails, ReservationGuestCount, useStayDraft } from "@/components/guest-stay-profile";
 import { ReservationNightlyPricing, ReservationFolioSummary, type ReservationNightlyPricingHandle } from "@/components/reservation-nightly-pricing";
 import { ReservationFolioHeader } from "@/components/reservation-folio-header";
-import { canVoidReservationCharge } from "@shared/reservationChargePermissions";
+import { canTransferReservationCharge, canVoidReservationCharge } from "@shared/reservationChargePermissions";
 import { useState, useEffect, useRef } from "react";
 import { createReservationPaymentSubmission } from "@/lib/reservation-payment-submit";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -911,6 +911,7 @@ export function ReservationFormDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
       if (isEditing && reservation?.id) {
         queryClient.invalidateQueries({ queryKey: ["/api/reservations", reservation.id] });
+        queryClient.invalidateQueries({ queryKey: ["/api/folios", "reservation", reservation.id] });
       }
       const failedCompanions: string[] = data?._failedCompanions ?? [];
       if (failedCompanions.length > 0) {
@@ -2010,6 +2011,7 @@ export function ReservationFormDialog({
                     </div>
                     <div>
                       <Label htmlFor="earlyCheckInCharge" className="text-xs">Cargo (vacío = cortesía)</Label>
+                      <p className="text-xs text-muted-foreground">Se registra como cargo adicional en el Folio. Si ya está cargado, su importe se corrige desde el lápiz del cargo.</p>
                       <Input
                         id="earlyCheckInCharge"
                         type="number"
@@ -2421,7 +2423,7 @@ export function ReservationDetailDialog({
   // Bug T: only admin/manager/jefe_recepcion can void payments
   // If role is not passed (undefined), we allow by default for backwards compat
   const canAnularPago = !currentUserRole || ["admin", "manager", "jefe_recepcion"].includes(currentUserRole);
-  const canAnularCargo = canVoidReservationCharge(currentUserRole);
+  const canTransferCargo = canTransferReservationCharge(currentUserRole);
 
   // Bug K: Fetch emitted invoices for this reservation so we can lock charges that were
   // already invoiced (prevent cancel/transfer of billed items).
@@ -4108,7 +4110,7 @@ export function ReservationDetailDialog({
                           <PlusCircle className="h-3 w-3 text-green-600" />
                         </Button>
                         {/* Bug K: invoiced charges cannot be transferred or cancelled — must go through NC */}
-                        {canAnularCargo && !invoicedChargeIds.has(String(charge.id)) && (
+                        {canTransferCargo && !invoicedChargeIds.has(String(charge.id)) && (
                         <Button 
                           size="sm"
                           variant="outline"

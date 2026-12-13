@@ -57,15 +57,15 @@ async function clean(f:Fixture){
 describe.skipIf(!enabled)('anulación segura de recargos históricos desde el botón del folio',()=>{
   beforeAll(async()=>{const {registerReservationsRoutes}=await import('../routes/reservations');const app=express();app.use(express.json());registerReservationsRoutes(app);server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${(server.address() as any).port}`;},60000);
   afterAll(async()=>{if(server)await new Promise<void>(resolve=>server.close(()=>resolve()));await pool?.end();const {pool:applicationPool}=await import('../db');await applicationPool.end();});
-  it.each([['early_checkin','none'],['early_checkin','room'],['late_checkout','none'],['late_checkout','room']] as const)('anula %s con origen %s, conserva factura/cobro y registra una sola reversión',async(kind,mode)=>{
+  it.each((['reception','jefe_recepcion','comercial'] as const).flatMap(role=>([['early_checkin','none'],['early_checkin','room'],['late_checkout','none'],['late_checkout','room']] as const).map(([kind,mode])=>({kind,mode,role}))))('anula $kind con origen $mode como $role, conserva factura/cobro y una sola reversión',async({kind,mode,role})=>{
     const f=await fixture(kind,mode);try{
-      const before=await facts(f);const response=await cancel(f);expect(response.status,JSON.stringify(response.body)).toBe(200);
+      const before=await facts(f);const response=await cancel(f,{},role);expect(response.status,JSON.stringify(response.body)).toBe(200);
       const after=await facts(f);expect(after.charge).toMatchObject({status:'anulado',motivo_anulacion:'Cargo cargado por error'});
       expect(after.payments).toEqual(before.payments);expect(after.invoices).toEqual(before.invoices);expect(after.cash).toEqual(before.cash);expect(after.reservation).toEqual(before.reservation);
       expect(after.folio.balance).toBe('0.00');expect(after.audit).toHaveLength(1);
       expect(after.movements.filter(m=>m.source_type==='manual_charge_void')).toEqual([expect.objectContaining({amount:'-118000.00',source_id:f.charge})]);
       expect(after.movements.filter(m=>m.source_type===kind)).toHaveLength(1);
-      const again=await cancel(f);expect([400,409]).toContain(again.status);expect(await facts(f)).toEqual(after);
+      const again=await cancel(f,{},role);expect([400,409]).toContain(again.status);expect(await facts(f)).toEqual(after);
     }finally{await clean(f);}
   });
   it('rechaza un cargo que cambió desde la confirmación aunque tenga origen vinculado',async()=>{
@@ -80,7 +80,7 @@ describe.skipIf(!enabled)('anulación segura de recargos históricos desde el bo
       if(kind==='duplicate')await pool!.query('INSERT INTO charges(id,reservation_id,description,amount,date,category) SELECT $2,reservation_id,description,amount,date,category FROM charges WHERE id=$1',[f.charge,f.charge+'-duplicate']);
       if(kind==='unknown'){await pool!.query("UPDATE charges SET description='Cargo sin origen verificable' WHERE id=$1",[f.charge]);f.label='Cargo sin origen verificable';}
       if(kind==='closed')await pool!.query("UPDATE folios SET status='closed' WHERE id=$1",[f.folio]);
-      const before=await facts(f);expect((await cancel(f,{},kind==='role'?'jefe_recepcion':'reception')).status).toBe(['closed','role'].includes(kind)?403:409);expect(await facts(f)).toEqual(before);
+      const before=await facts(f);expect((await cancel(f,{},kind==='role'?'restaurant':'reception')).status).toBe(['closed','role'].includes(kind)?403:409);expect(await facts(f)).toEqual(before);
     }finally{await clean(f);}
   });
   it('revierte el enlace y la anulación si no puede guardar la auditoría',async()=>{

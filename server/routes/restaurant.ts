@@ -1,5 +1,5 @@
 import {registerRestaurantDirectStock} from "../restaurantDirectStock";
-import { confirmKitchen, cancelPrintedItems, queueBarDocument, queueSettlementReceipt, notifyPrintedChange, notifyPrintedTransfer, rows as printRows, printLock, printingEnabled } from '../printing/queue';
+import { advanceKitchenCourse, confirmKitchen, cancelPrintedItems, queueBarDocument, queueSettlementReceipt, notifyPrintedChange, notifyPrintedTransfer, rows as printRows, printLock, printingEnabled } from '../printing/queue';
 import {restaurantEventOrderContext,applyRestaurantEventCredit,prepareRestaurantEventFinalDocument,completeRestaurantEventFinalDocument} from '../restaurantEvents';
 import {validatePhysicalTableCreation,validateLegacyTablePatch,retiredEventPreloadError,retiredEventPreloadMessage} from '../restaurantLegacyEvents';
 import {hasLegacyEventPreload} from '@shared/restaurant-event-legacy';
@@ -11,7 +11,8 @@ import { restaurantCashPosting } from "@shared/restaurant-settlement";
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import type { Express } from "express";
 import { storage } from "../db-storage";
-import { requireAuth } from "../auth";
+import { requireAuth, requirePermission } from "../auth";
+import { advanceCourseRequest, PRINT_PERMISSION } from "@shared/restaurantPrinting";
 import { emitirFactura } from "../billing/invoiceService";
 import { restaurantPaymentTransaction, afterRestaurantPaymentCommit } from "../restaurantPaymentTransaction";
 import { requestRestaurantInvoiceReconciliation } from "../billing/restaurantInvoiceReconciliation";
@@ -35,14 +36,14 @@ async function registerRestaurantCashMovement(...args: Parameters<typeof storage
   return movement;
 }
 
-function settlementMethods(methods: {method: string; amount: string}[]) {
+function settlementMethods(methods: {method: string; amount: string; roomReservationId?: string}[]) {
   const labels: Record<string, string> = {
     cash: "Efectivo", efectivo: "Efectivo", tarjeta_credito: "Tarjeta de crédito",
     tarjeta_debito: "Tarjeta de débito", transferencia: "Transferencia", mercadopago: "Mercado Pago", mercado_pago: "Mercado Pago",
     cuenta_corriente: "Cuenta corriente", consumo_interno: "Consumo interno", pedidos_ya: "Pedidos Ya",
     cuenta_habitacion: "Cargo a habitación", room_charge: "Cargo a habitación", gift_voucher: "Voucher de regalo",
   };
-  return methods.map(row => ({method: labels[row.method] || row.method, amount: row.amount}));
+  return methods.map(row => ({method: labels[row.method] || row.method, amount: row.amount,...(row.roomReservationId?{roomReservationId:row.roomReservationId}:{})}));
 }
 
 async function restaurantReceiptTotal(order: { id: string; status: string; total: string | null }) {
@@ -936,8 +937,8 @@ export function registerRestaurantRoutes(app: Express) {
           document: getRestaurantReceiptTypeLabel(receiptType),
           amount: finalTotal.toFixed(2),
           methods: settlementMethods(Array.isArray(paymentSplits) && paymentSplits.length > 1
-            ? paymentSplits.map((part: any) => ({method: part.method, amount: Number(part.amount).toFixed(2)}))
-            : [{method: effectivePaymentMethod, amount: finalTotal.toFixed(2)}]),
+            ? paymentSplits.map((part: any) => ({method: part.method, amount: Number(part.amount).toFixed(2),roomReservationId:part.method === "cuenta_habitacion" ? part.roomReservationId || effectiveReservationId : undefined}))
+            : [{method: effectivePaymentMethod, amount: finalTotal.toFixed(2),roomReservationId:isRoomCharge ? singleRoomReservationId : undefined}]),
           unpaidOnly: true,
           discount: discountAmount.toFixed(2),
           advance: advanceCredit.toFixed(2),
@@ -1064,30 +1065,14 @@ export function registerRestaurantRoutes(app: Express) {
     }
   });
 
-  // Advance course
-  app.post("/api/restaurant/orders/:id/advance-course", async (req, res) => {
+  // A complete comanda precedes a separate SALE notice; never print dishes again.
+  app.post("/api/restaurant/orders/:id/advance-course", requireAuth, requirePermission(PRINT_PERMISSION), async (req, res) => {
+    const input = advanceCourseRequest.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: "Actualizá la página y elegí el paso que querés dar SALE." });
     try {
-      const order = await storage.getRestaurantOrder(req.params.id);
-      if (!order) return res.status(404).json({ error: "Order not found" });
-
-      const currentCourse = order.activeCourse || 1;
-      if (currentCourse >= 3) return res.status(400).json({ error: "Ya se alcanzó el último curso" });
-
-      const newCourse = currentCourse + 1;
-      await storage.updateRestaurantOrder(req.params.id, { activeCourse: newCourse });
-
-      const orderItems = await storage.getOrderItems(req.params.id);
-      let activated = 0;
-      for (const item of orderItems) {
-        if (item.course === newCourse && item.status === "waiting_course") {
-          await storage.updateOrderItem(item.id, { status: "pending" });
-          activated++;
-        }
-      }
-
-      res.json({ activeCourse: newCourse, activatedItems: activated });
-    } catch (error) {
-      res.status(500).json({ error: "Error advancing course" });
+      res.json(await advanceKitchenCourse(req.params.id, req.user!.id, input.data.requestId, input.data.course));
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Error al dar SALE" });
     }
   });
 
@@ -1448,7 +1433,7 @@ export function registerRestaurantRoutes(app: Express) {
         scope: `Parte ${split.splitNumber}. Detalle de la mesa como referencia, sin prorratear.`,
         document: getRestaurantReceiptTypeLabel(receiptType),
         amount: split.amount,
-        methods: settlementMethods([{method, amount: split.amount}]),
+        methods: settlementMethods([{method, amount: split.amount,roomReservationId:method === "cuenta_habitacion" ? roomReservationId : undefined}]),
         comments: req.body.comments !== undefined ? req.body.comments.trim() : order.notes,
         customer: customerRazonSocial,
       }, req.user!.id);
@@ -1694,7 +1679,7 @@ export function registerRestaurantRoutes(app: Express) {
         scope: allPaid ? "Cierre por artículos: última operación de la mesa" : "Cierre parcial por artículos",
         document: getRestaurantReceiptTypeLabel(receiptType),
         amount,
-        methods: settlementMethods([{method, amount}]),
+        methods: settlementMethods([{method, amount,roomReservationId:method === "cuenta_habitacion" ? roomReservationId : undefined}]),
         itemIds: selectedItems.map(item => item.id),
         discount: (selectedItems.reduce((sum, item) => sum + Number(item.subtotal), 0) - Number(amount)).toFixed(2),
         comments: req.body.comments !== undefined ? req.body.comments.trim() : order.notes,

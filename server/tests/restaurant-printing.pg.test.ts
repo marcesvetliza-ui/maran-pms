@@ -431,13 +431,234 @@ describe.skipIf(!enabled)(
         }
         const jobs=await resultRows(o.id);
         expect(jobs.filter(j=>j.destination!=="bar")).toHaveLength(10);
-        expect(jobs.filter(j=>j.destination!=="bar").every(j=>j.item_ids.length===1&&j.item_ids[0]===o.ids[0])).toBe(true);
-        expect(jobs.filter(j=>j.destination==="bar").every(j=>j.item_ids.includes(beverage)&&j.item_ids.includes(o.ids[0]))).toBe(true);
+        expect(jobs.filter(j=>j.destination!=="bar").every(j=>(j.kind==="sale" ? j.item_ids.length===0 : j.item_ids.length===1&&j.item_ids[0]===o.ids[0]))).toBe(true);
+        expect(jobs.filter(j=>j.destination==="bar").every(j=>(j.kind==="sale" ? j.item_ids.length===0 : j.item_ids.includes(beverage)&&j.item_ids.includes(o.ids[0])))).toBe(true);
         const only=await order(0);
         await pool.query("INSERT INTO order_items(order_id,menu_item_id,quantity,unit_price,subtotal,status) VALUES($1,$2,1,100,100,'pending')",[only.id,drink]);
         await confirmKitchen(only.id,actor);
         expect(await resultRows(only.id)).toHaveLength(0);
       }finally{await pool.query("UPDATE menu_categories SET name='Bebida sintética',is_beverage=true WHERE id=$1",[category+"-drink"]);}
+    });
+    it("confirma todos los pasos y SALE activa solo el principal, sin repetir platos ni generar agregados", async () => {
+      await arm();
+      const o = await order(3);
+      for (let n = 1; n < 3; n++)
+        await pool.query(
+          "UPDATE order_items SET course=$1,status='waiting_course' WHERE id=$2",
+          [n + 1, o.ids[n]],
+        );
+      await ok(`/api/restaurant/orders/${o.id}/send-kitchen`, "POST", {});
+      const original = await resultRows(o.id);
+      expect(original).toHaveLength(2);
+      expect(
+        original.every(
+          (job) => job.kind === "order" && job.item_ids.length === 3,
+        ),
+      ).toBe(true);
+      let state = (
+        await pool.query(
+          "SELECT id,status,sent_at FROM order_items WHERE order_id=$1",
+          [o.id],
+        )
+      ).rows;
+      expect(state.every((item) => item.sent_at)).toBe(true);
+      expect(state.find((item) => item.id === o.ids[1]).status).toBe(
+        "waiting_course",
+      );
+      const body = { requestId: randomUUID(), course: 2 };
+      await Promise.all([
+        ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", body),
+        ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", {
+          ...body,
+          requestId: randomUUID(),
+        }),
+      ]);
+      await ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", body);
+      await confirmKitchen(o.id, actor);
+      let jobs = await resultRows(o.id);
+      expect(jobs.filter((job) => job.kind === "addition")).toHaveLength(0);
+      const sale = jobs.filter((job) => job.kind === "sale");
+      expect(sale).toHaveLength(1);
+      expect(sale[0]).toMatchObject({
+        destination: "hot",
+        item_ids: [],
+        snapshot: { lines: [], saleCourse: 2 },
+      });
+      expect(jobs.filter((job) => job.kind === "order")).toEqual(original);
+      state = (
+        await pool.query(
+          "SELECT id,status FROM order_items WHERE order_id=$1",
+          [o.id],
+        )
+      ).rows;
+      expect(state.find((item) => item.id === o.ids[1]).status).toBe(
+        "preparing",
+      );
+      expect(state.find((item) => item.id === o.ids[2]).status).toBe(
+        "waiting_course",
+      );
+      const hot = [
+        printerDestinations.find((d) => d.id === "hot")!.windowsName,
+      ];
+      const first = (await claim(randomUUID(), hot)).job;
+      expect(first.id).toBe(
+        original.find((job) => job.destination === "hot").id,
+      );
+      await begin(first);
+      await finish(first);
+      const notice = (await claim(randomUUID(), hot)).job;
+      expect(notice.id).toBe(sale[0].id);
+      expect(notice.ticket).not.toContain("Plato sintetico");
+      expect(notice.ticket).toContain("MESA Prueba");
+      await begin(notice);
+      await finish(notice);
+      const copy = await ok(`${root}/jobs/${notice.id}/copy`, "POST", {
+        requestId: randomUUID(),
+        reason: "Papel revisado, copia solicitada",
+      });
+      expect(copy.ids).toHaveLength(1);
+      expect(
+        (await resultRows(o.id)).find((job) => job.copy_of === notice.id)
+          .snapshot.lines,
+      ).toEqual([]);
+      await ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", {
+        requestId: randomUUID(),
+        course: 3,
+      });
+      jobs = await resultRows(o.id);
+      expect(
+        jobs
+          .filter((job) => job.kind === "sale" && !job.copy_of)
+          .map((job) => job.snapshot.saleCourse)
+          .sort(),
+      ).toEqual([2, 3]);
+    });
+    it("permite confirmar solo un postre nuevo y dar SALE omitiendo un principal vacío", async () => {
+      await arm();
+      const o = await order();
+      await confirmKitchen(o.id, actor);
+      const dessert = randomUUID();
+      await pool.query(
+        "INSERT INTO order_items(id,order_id,menu_item_id,quantity,unit_price,subtotal,status,course) VALUES($1,$2,$3,1,150,150,'waiting_course',3)",
+        [dessert, o.id, food],
+      );
+      expect(
+        (
+          await call(`/api/restaurant/orders/${o.id}/advance-course`, "POST", {
+            requestId: randomUUID(),
+            course: 3,
+          })
+        ).status,
+      ).toBe(409);
+      await ok(`/api/restaurant/orders/${o.id}/send-kitchen`, "POST", {});
+      const jobs = (await resultRows(o.id)).filter(
+        (job) => job.kind === "addition",
+      );
+      expect(jobs).toHaveLength(2);
+      expect(
+        jobs.every(
+          (job) => job.item_ids.length === 1 && job.item_ids[0] === dessert,
+        ),
+      ).toBe(true);
+      await ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", {
+        requestId: randomUUID(),
+        course: 3,
+      });
+      expect(
+        (await resultRows(o.id)).filter((job) => job.kind === "sale"),
+      ).toHaveLength(1);
+    });
+    it("avanza un paso de bebidas sin generar papel de cocina", async () => {
+      await arm();
+      const o = await order(2);
+      await pool.query(
+        "UPDATE order_items SET menu_item_id=$1,course=2,status='waiting_course' WHERE id=$2",
+        [drink, o.ids[1]],
+      );
+      await confirmKitchen(o.id, actor);
+      const result = await ok(
+        `/api/restaurant/orders/${o.id}/advance-course`,
+        "POST",
+        { requestId: randomUUID(), course: 2 },
+      );
+      expect(result).toMatchObject({ activeCourse: 2, jobs: [] });
+      expect(
+        (await resultRows(o.id)).every(
+          (job) => job.item_ids.length === 1 && job.item_ids[0] === o.ids[0],
+        ),
+      ).toBe(true);
+    });
+    it("no recupera platos antiguos al habilitar ni repite un paso confirmado con impresión apagada", async () => {
+      const o = await order(2);
+      await pool.query(
+        "UPDATE order_items SET course=2,status='waiting_course' WHERE id=$1",
+        [o.ids[1]],
+      );
+      await confirmKitchen(o.id, actor);
+      expect(await resultRows(o.id)).toEqual([]);
+      await ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", {
+        requestId: randomUUID(),
+        course: 2,
+      });
+      await arm();
+      await confirmKitchen(o.id, actor);
+      await ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", {
+        requestId: randomUUID(),
+        course: 2,
+      });
+      expect(await resultRows(o.id)).toEqual([]);
+    });
+    it("conserva el avance operativo sin recuperar un paso confirmado antes de habilitar captura", async () => {
+      const o = await order(2);
+      await pool.query("UPDATE order_items SET course=2,status='waiting_course' WHERE id=$1", [o.ids[1]]);
+      await confirmKitchen(o.id, actor);
+      await arm();
+      const result = await ok(`/api/restaurant/orders/${o.id}/advance-course`, "POST", { requestId: randomUUID(), course: 2 });
+      expect(result).toMatchObject({ activeCourse: 2, jobs: [] });
+      expect(await resultRows(o.id)).toEqual([]);
+    });
+    it("rechaza SALE antes de confirmar, al saltear un paso con platos o sin permiso y conserva la transacción si falla la cola", async () => {
+      await arm();
+      const o = await order(3);
+      for (let n = 1; n < 3; n++)
+        await pool.query(
+          "UPDATE order_items SET course=$1,status='waiting_course' WHERE id=$2",
+          [n + 1, o.ids[n]],
+        );
+      const path = `/api/restaurant/orders/${o.id}/advance-course`;
+      const body = { requestId: randomUUID(), course: 2 };
+      expect((await call(path, "POST", body)).status).toBe(409);
+      expect((await call(path, "POST", body, "reception")).status).toBe(403);
+      expect((await call(path, "POST", body, "")).status).toBe(401);
+      await confirmKitchen(o.id, actor);
+      expect((await call(path, "POST", { ...body, course: 3 })).status).toBe(
+        409,
+      );
+      const { advanceKitchenCourse } = await import("../printing/queue");
+      await expect(
+        withDatabaseTransaction(async () => {
+          await advanceKitchenCourse(o.id, actor, body.requestId, 2);
+          throw Error("synthetic rollback");
+        }),
+      ).rejects.toThrow("synthetic rollback");
+      expect(
+        (await resultRows(o.id)).filter((job) => job.kind === "sale"),
+      ).toHaveLength(0);
+      expect(
+        (
+          await pool.query(
+            "SELECT active_course FROM restaurant_orders WHERE id=$1",
+            [o.id],
+          )
+        ).rows[0].active_course,
+      ).toBe(1);
+      expect(
+        (
+          await pool.query("SELECT status FROM order_items WHERE id=$1", [
+            o.ids[1],
+          ])
+        ).rows[0].status,
+      ).toBe("waiting_course");
     });
     it("serializa confirmaciones concurrentes y conserva el pedido si falla el guardado de cola", async () => {
       await arm();
@@ -611,6 +832,8 @@ describe.skipIf(!enabled)(
       expect(jobs).toHaveLength(1);
       expect(jobs[0].destination).toBe("hot");
       expect(jobs[0].snapshot.reference).toBe("Aviso SALE #1");
+      expect(jobs[0].snapshot.lines).toEqual([]);
+      expect(jobs[0].item_ids).toEqual([]);
     });
     it("la precuenta y el ticket de pago van a Barra sin crear cobros ni facturas", async () => {
       await arm();
@@ -762,6 +985,7 @@ describe.skipIf(!enabled)(
           paymentMethod: "cuenta_habitacion",
           receiptType: "voucher_room_service",
           roomReservationId: roomFixture.reservation,
+          roomNumber: "ETIQUETA-INCORRECTA-DEL-NAVEGADOR",
         };
         if (path === "close")
           await ok(`/api/restaurant/orders/${o.id}/close`, "POST", body);
@@ -786,6 +1010,14 @@ describe.skipIf(!enabled)(
         }
         const jobs = await resultRows(o.id);
         expect(jobs).toHaveLength(path === "split" ? 2 : 1);
+        const expectedRoom=(await pool.query('SELECT room_number FROM rooms WHERE id=$1',[roomFixture.room])).rows[0].room_number;
+        const {renderRestaurantTicket}=await import('../../shared/restaurantPrinting');
+        for(const job of jobs) {
+          expect(job.snapshot.settlement.methods[0].roomNumber).toBe(expectedRoom);
+          const paper=renderRestaurantTicket(job.id,'bar','payment',job.snapshot);
+          expect(paper).toContain('Habitacion de cargo: '+expectedRoom);
+          expect(paper).not.toContain('ETIQUETA-INCORRECTA-DEL-NAVEGADOR');
+        }
         expect(
           jobs.every(
             (j) =>
@@ -811,6 +1043,42 @@ describe.skipIf(!enabled)(
         );
       },
     );
+    it("un cierre combinado conserva el destino real de cada cargo e ignora etiquetas del navegador",async()=>{
+      await arm();const o=await order();const {storage}=await import('../db-storage');
+      const secondRoom=await storage.createRoom({roomNumber:randomUUID().slice(0,8),roomTypeId:roomFixture.type,status:'occupied'});
+      let secondReservation:string|undefined;
+      try {
+        secondReservation=(await storage.createReservation({reservationCode:prefix+'-room2',guestId:roomFixture.guest,roomTypeId:roomFixture.type,roomId:secondRoom.id,checkInDate:'2026-12-11',checkOutDate:'2026-12-12',status:'checked_in',createdAt:new Date()})).id;
+        await ok(`/api/restaurant/orders/${o.id}/close`,'POST',{receiptType:'factura_b',roomNumber:'ETIQUETA-FALSA',paymentSplits:[
+          {method:'efectivo',amount:100},
+          {method:'cuenta_habitacion',amount:100,roomReservationId:roomFixture.reservation},
+          {method:'cuenta_habitacion',amount:100,roomReservationId:secondReservation},
+        ]});
+        const jobs=await resultRows(o.id);expect(jobs).toHaveLength(1);
+        const firstRoom=(await pool.query('SELECT room_number FROM rooms WHERE id=$1',[roomFixture.room])).rows[0].room_number;
+        expect(jobs[0].snapshot.settlement.methods).toEqual([
+          {method:'Efectivo',amount:'100.00'},
+          {method:'Cargo a habitación',amount:'100.00',roomNumber:firstRoom},
+          {method:'Cargo a habitación',amount:'100.00',roomNumber:secondRoom.roomNumber},
+        ]);
+        await pool.query("UPDATE rooms SET room_number=$1 WHERE id=$2",['changed-'+secondRoom.roomNumber,secondRoom.id]);
+        const {renderRestaurantTicket}=await import('../../shared/restaurantPrinting');
+        const copy=renderRestaurantTicket('copy','bar','payment',jobs[0].snapshot,jobs[0].id);
+        expect(copy).toContain('Habitacion de cargo: '+secondRoom.roomNumber);expect(copy).not.toContain('changed-');expect(copy).not.toContain('ETIQUETA-FALSA');
+        await pool.query("UPDATE kitchen_print_jobs SET status='spooled' WHERE id=$1",[jobs[0].id]);
+        await ok(root+'/jobs/'+jobs[0].id+'/copy','POST',{requestId:randomUUID(),reason:'Verificar destino original del cargo'});
+        const reprint=(await resultRows(o.id)).find(job=>job.copy_of===jobs[0].id);
+        expect(reprint.snapshot.settlement.methods).toEqual(jobs[0].snapshot.settlement.methods);
+      }finally{
+        if(secondReservation){
+          await pool.query('DELETE FROM charges WHERE reservation_id=$1',[secondReservation]);
+          await pool.query("DELETE FROM folio_movements WHERE folio_id IN(SELECT id FROM folios WHERE entity_type='reservation' AND entity_id=$1)",[secondReservation]);
+          await pool.query("DELETE FROM folios WHERE entity_type='reservation' AND entity_id=$1",[secondReservation]);
+          await pool.query('DELETE FROM reservations WHERE id=$1',[secondReservation]);
+        }
+        await pool.query('DELETE FROM rooms WHERE id=$1',[secondRoom.id]);
+      }
+    });
     it("un cierre combinado imprime una operación con todos los medios y no un ticket por medio", async () => {
       await arm();
       const o = await order();

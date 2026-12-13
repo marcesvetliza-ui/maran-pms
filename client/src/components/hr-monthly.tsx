@@ -1,3 +1,5 @@
+import { isMonthlyNoteEligible, monthRange } from "@shared/hr-monthly";
+import { countLeaveDays } from "@shared/hr-organization";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/App";
@@ -80,10 +82,7 @@ function useWrite() {
 }
 const hours = (minutes: number) =>
   `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
-const eligible = (p: MonthlyPerson) =>
-  p.notes.filter((n) =>
-    ["registrada", "aprobada", "cerrada"].includes(n.state),
-  );
+const eligible = (p: MonthlyPerson) => p.notes.filter(isMonthlyNoteEligible);
 function PersonReview({
   person,
   period,
@@ -93,6 +92,7 @@ function PersonReview({
   period: string;
   rights: Rights;
 }) {
+  const range = monthRange(period);
   const [draft, setDraft] = useState(() => ({
     sourceHash: person.sourceHash,
     expectedVersion: person.check?.version ?? 0,
@@ -217,7 +217,7 @@ function PersonReview({
         )}
         {person.notes.map((n) => {
           const selected = draft.selectedNotes.find((s) => s.id === n.id),
-            valid = ["registrada", "aprobada", "cerrada"].includes(n.state);
+            valid = isMonthlyNoteEligible(n);
           return (
             <div
               key={n.id}
@@ -250,6 +250,11 @@ function PersonReview({
                   {n.confidential ? " · Confidencial" : ""}
                 </span>
               </label>
+              {n.training && <p className="text-xs text-muted-foreground">Participación: {n.training.participation}{n.training.durationMinutes===null ? " · Horas sin informar" : " · " + hours(n.training.durationMinutes)}</p>}
+              {n.leave && <p className="text-xs text-muted-foreground">
+                {n.leave.kind} · {n.leave.rule === "Sin definir" ? "Cómputo sin definir" :
+                  `${countLeaveDays(n.startOn > range.from ? n.startOn : range.from, n.endOn < range.to ? n.endOn : range.to, n.leave.rule, n.leave.countedDates)} días en este período (${n.leave.rule})`}
+              </p>}
               <p className="whitespace-pre-wrap break-words">{n.description}</p>
               {(selected || n.approved) && valid && (
                 <label className={label}>

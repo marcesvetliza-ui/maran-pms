@@ -10,7 +10,10 @@ import {processConsumptionJob,unitFactor} from './inventoryStockEngine';
 import {storage} from './db-storage';
 import {grossQuantityFor,planIngredientsWithActualQuantities} from './recipeStockDeduction';
 import {convertInventoryQuantity} from './inventoryUnits';
-import {cascadeRecipeCostsFromInventoryItem} from './recipeCostCascade';
+import {reviewInventoryRecipeCosts} from './recipeCostCascade';
+import {inventoryUnitCorrectionWindow} from './inventoryUnitCorrection';
+import {INVENTORY_UNITS} from './inventoryUnits';
+import {z} from 'zod';
 
 export function registerInventoryStage2Routes(app:Express){
  app.post('/api/inventory/recipe-stock-preview',requireAuth,inventoryWritePermission,async(req,res)=>{try{
@@ -25,15 +28,45 @@ export function registerInventoryStage2Routes(app:Express){
  app.get('/api/inventory/items/:id/unit-conversions',requireAuth,async(req,res)=>{try{const r=await db.execute(sql`SELECT from_unit AS "fromUnit",factor::text FROM inventory_unit_conversions WHERE item_id=${req.params.id} ORDER BY from_unit`);res.json(r.rows);}catch{res.status(500).json({error:'No se pudieron consultar las equivalencias'});}});
  app.put('/api/inventory/items/:id/unit-conversions',requireAuth,inventoryWritePermission,async(req,res)=>{try{
   const lines=req.body.conversions;
-  await withDatabaseTransaction(async()=>{const item=await db.execute(sql`SELECT unit FROM inventory_items WHERE id=${req.params.id} FOR UPDATE`);if(!item.rows.length)throw Object.assign(new Error('Artículo no encontrado'),{statusCode:404});
+  const result=await withDatabaseTransaction(async()=>{await db.execute(sql`SELECT pg_advisory_xact_lock(173410,4)`);const item=await db.execute(sql`SELECT unit FROM inventory_items WHERE id=${req.params.id} FOR UPDATE`);if(!item.rows.length)throw Object.assign(new Error('Artículo no encontrado'),{statusCode:404});
    validateInventoryConversions(lines,String(item.rows[0].unit));
    const before=await db.execute(sql`SELECT from_unit,factor FROM inventory_unit_conversions WHERE item_id=${req.params.id}`);
    await db.execute(sql`DELETE FROM inventory_unit_conversions WHERE item_id=${req.params.id}`);
    for(const l of lines)await db.execute(sql`INSERT INTO inventory_unit_conversions(item_id,from_unit,factor) VALUES(${req.params.id},${l.fromUnit},${String(l.factor)})`);
-   const current=await storage.getInventoryItem(req.params.id);await cascadeRecipeCostsFromInventoryItem(db,req.params.id,Number(current?.costPrice || 0));
+   const current=await storage.getInventoryItem(req.params.id);const review=await reviewInventoryRecipeCosts(db,req.params.id,Number(current?.costPrice || 0),!!current?.unitCorrectionPending);
    await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','unit_conversion',${req.params.id},'Equivalencias de unidades actualizadas',${JSON.stringify({before:before.rows,after:lines})},now())`);
-  });res.json({ok:true});
+   return review;
+  });res.json({ok:true,...result});
  }catch(e:any){res.status(e.statusCode||500).json({error:e.message});}});
+ app.post('/api/inventory/items/:id/recheck-recipe-costs',requireAuth,inventoryWritePermission,async(req,res)=>{try{
+  const result=await withDatabaseTransaction(async()=>{
+   await db.execute(sql`SELECT pg_advisory_xact_lock(173410,4)`);
+   const item=await db.execute(sql`SELECT id,cost_price,unit_correction_pending FROM inventory_items WHERE id=${req.params.id} FOR UPDATE`);
+   const current:any=item.rows[0];if(!current)throw Object.assign(new Error('Artículo no encontrado'),{statusCode:404});
+   const review=await reviewInventoryRecipeCosts(db,current.id,Number(current.cost_price || 0),!!current.unit_correction_pending);
+   await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','recipe_cost_review',${current.id},'Revisión de costos por unidades',${JSON.stringify(review)},now())`);
+   return review;
+  });res.json(result);
+ }catch(e:any){res.status(e.statusCode||500).json({error:e.message});}});
+ app.patch('/api/inventory/recipe-ingredients/:id/unit',requireAuth,inventoryWritePermission,async(req,res)=>{try{
+  const input=z.object({unit:z.enum(INVENTORY_UNITS),quantity:z.string().regex(/^\d{1,7}(?:\.\d{1,3})?$/).refine(v=>Number(v)>0 && Number(v)<=9999999)}).strict().parse(req.body);
+  const result=await withDatabaseTransaction(async()=>{
+   await db.execute(sql`SELECT pg_advisory_xact_lock(173410,4)`);
+   // Lock the inventory item before the ingredient row, like a cost cascade.
+   // The shared recipe mutex prevents a concurrent ingredient relink.
+   const existing:any=(await db.execute(sql`SELECT * FROM recipe_ingredients WHERE id=${req.params.id}`)).rows[0];
+   if(!existing)throw Object.assign(new Error('Ingrediente no encontrado'),{statusCode:404});
+   if(!existing.inventory_item_id || existing.sub_recipe_id)throw Object.assign(new Error('Esta corrección requiere un ingrediente vinculado directamente con Inventario'),{statusCode:409});
+   const item:any=(await db.execute(sql`SELECT * FROM inventory_items WHERE id=${existing.inventory_item_id} FOR UPDATE`)).rows[0];
+   if(!item)throw Object.assign(new Error('El artículo del ingrediente ya no está disponible'),{statusCode:409});
+   if(!inventoryUnitCorrectionWindow.enabled && !item?.unit_correction_pending)throw Object.assign(new Error('La corrección de unidades no está habilitada para este artículo'),{statusCode:409});
+   const ingredient=await storage.updateRecipeIngredient(req.params.id,input);
+   if(!ingredient)throw Object.assign(new Error('El ingrediente cambió durante la corrección. Actualizá la receta.'),{statusCode:409});
+   const review=await reviewInventoryRecipeCosts(db,item.id,Number(item.cost_price || 0),!!item.unit_correction_pending || inventoryUnitCorrectionWindow.enabled);
+   await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','recipe_ingredient_unit',${req.params.id},'Corrección de cantidad y unidad del ingrediente',${JSON.stringify({before:{unit:existing.unit,quantity:existing.quantity},after:input,review})},now())`);
+   return {ingredient,...review};
+  });res.json(result);
+ }catch(e:any){res.status(e instanceof z.ZodError?400:e.statusCode||500).json({error:e instanceof z.ZodError?'Revisá la unidad y la cantidad (mayor que cero, hasta tres decimales).':e.message});}});
  app.get('/api/inventory/pending-consumptions',requireAuth,async(req,res)=>{try{const area=req.query.area;if(area && !['restaurant','spa'].includes(String(area)))return res.status(400).json({error:'Área inválida'});const filter=area==='restaurant'?sql`source_type='restaurant_order'`:area==='spa'?sql`source_type IN ('spa_account','spa_account_item')`:sql`true`;const r=await db.execute(sql`SELECT * FROM inventory_consumption_jobs WHERE status='pending' AND ${filter} ORDER BY created_at,id LIMIT 500`);const orderIds=r.rows.filter((j:any)=>j.source_type==='restaurant_order').map((j:any)=>String(j.source_id));
  const current=orderIds.length?(await db.execute(sql`SELECT DISTINCT oi.order_id,mi.id AS "menuItemId",mi.name,
  EXISTS(SELECT 1 FROM recipes r JOIN recipe_ingredients ri ON ri.recipe_id=r.id WHERE r.menu_item_id=mi.id AND COALESCE(r.is_base,false)=false AND r.is_active='true') AS "hasRecipe"

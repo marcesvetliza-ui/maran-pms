@@ -3,6 +3,8 @@ import {
   renderRestaurantTicket,
   printableText,
   printReason,
+  hasUnsentRestaurantItems,
+  nextRestaurantCourse,
 } from "./restaurantPrinting";
 const snapshot = {
   number: "ORD-123",
@@ -22,6 +24,59 @@ const snapshot = {
   reason: "Cliente pidió el cambio",
 };
 describe("Tickets de Restaurant", () => {
+  it("el pedido completo agrupa los pasos aunque se carguen intercalados", () => {
+    const paper = renderRestaurantTicket("job", "hot", "order", {
+      ...snapshot,
+      activeCourse: 1,
+      lines: [
+        { id: "main", name: "Lomo", quantity: 2, course: 2, notes: "A punto" },
+        { id: "dessert", name: "Flan", quantity: 1, course: 3 },
+        { id: "starter", name: "Sopa", quantity: 2, course: 1 },
+      ],
+    });
+    expect(paper.indexOf("PASO 1 - ENTRADAS")).toBeLessThan(
+      paper.indexOf("2 x Sopa"),
+    );
+    expect(paper.indexOf("2 x Sopa")).toBeLessThan(
+      paper.indexOf("PASO 2 - PRINCIPALES"),
+    );
+    expect(paper.indexOf("2 x Lomo")).toBeLessThan(
+      paper.indexOf("PASO 3 - POSTRES"),
+    );
+    expect(paper).toContain("OBS: A punto");
+    expect(paper.match(/SERVIR AL RECIBIR SALE/g)).toHaveLength(2);
+  });
+  it("SALE es un aviso grande de mesa y paso, sin repetir platos incluso con una instantánea antigua", () => {
+    const paper = renderRestaurantTicket("sale", "hot", "sale", {
+      ...snapshot,
+      saleCourse: 2,
+    });
+    expect(paper).toContain("\x1b!\x30 SALE\n MESA 5\n PRINCIPALES\n\x1b!\x00");
+    expect(paper).not.toContain("Milanesa");
+    expect(paper).not.toContain("2 x");
+    expect(paper.match(/\x1dV/g)).toHaveLength(1);
+    const copy = renderRestaurantTicket(
+      "copy",
+      "hot",
+      "sale",
+      { ...snapshot, saleCourse: 2 },
+      "original",
+    );
+    expect(copy).toContain("*** COPIA ***");
+    expect(copy).not.toContain("Milanesa");
+  });
+  it("permite confirmar un pedido que solo agrega un paso futuro y omite pasos vacíos o anulados", () => {
+    const items = [
+      { course: 1, status: "served", sentAt: "sent" },
+      { course: 2, status: "cancelled", sentAt: null },
+      { course: 3, status: "waiting_course", sentAt: null },
+    ];
+    expect(hasUnsentRestaurantItems(items)).toBe(true);
+    expect(nextRestaurantCourse(items, 1)).toBe(3);
+    items[2].sentAt = "sent";
+    expect(hasUnsentRestaurantItems(items)).toBe(false);
+    expect(nextRestaurantCourse(items, 3)).toBeNull();
+  });
   it("escapa controles, usa texto compatible y conserva cantidades/observaciones/mesa", () => {
     const ticket = renderRestaurantTicket("job", "cold", "order", snapshot);
     expect(ticket).toContain("2 x Milanesa napolitana");
@@ -56,6 +111,19 @@ describe("Tickets de Restaurant", () => {
         .every((l) => l.length <= 40),
     ).toBe(true);
   });
+  it("identifica cada habitación de un cierre combinado y conserva el destino al reimprimir",()=>{
+    const data={...snapshot,settlement:{scope:"Cierre de mesa",document:"Factura B",subtotal:"300.00",methods:[
+      {method:"Efectivo",amount:"100.00"},
+      {method:"Cargo a habitación",amount:"100.00",roomNumber:"305"},
+      {method:"Cargo a habitación",amount:"100.00",roomNumber:"406"},
+    ]}};
+    const paper=renderRestaurantTicket('job','bar','payment',data);
+    const copy=renderRestaurantTicket('copy','bar','payment',data,'job');
+    for(const room of ['305','406']){expect(paper).toContain('Habitacion de cargo: '+room);expect(copy).toContain('Habitacion de cargo: '+room);}
+    expect(paper.match(/Habitacion de cargo:/g)).toHaveLength(2);
+    expect(paper.slice(8,-7).split('\n').every(row=>row.length<=39)).toBe(true);
+    expect(renderRestaurantTicket('old','bar','payment',{...snapshot,settlement:{scope:'Cierre',document:'Voucher',subtotal:'100',methods:[{method:'Cargo a habitación',amount:'100'}]}})).not.toContain('Habitacion de cargo:');
+  });
   it("el comprobante del cierre es no fiscal y conserva detalle, ajustes, todos los medios y observaciones", () => {
     const ticket = renderRestaurantTicket("receipt", "bar", "payment", {
       ...snapshot,
@@ -66,7 +134,7 @@ describe("Tickets de Restaurant", () => {
         document: "Factura A",
         methods: [
           { method: "Efectivo", amount: "200.00" },
-          { method: "Cargo a habitación", amount: "500.00" },
+          { method: "Cargo a habitación", amount: "500.00", roomNumber: "305" },
         ],
         subtotal: "1000.00",
         discount: "100.00",
@@ -86,6 +154,7 @@ describe("Tickets de Restaurant", () => {
       "TOTAL DE ESTA OPERACION: $ 700,00",
       "Efectivo: $ 200,00",
       "Cargo a habitacion: $ 500,00",
+      "Habitacion de cargo: 305",
       "Observaciones: Cena especial",
       "NO VALIDO COMO FACTURA",
     ])

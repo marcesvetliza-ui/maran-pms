@@ -1,4 +1,5 @@
 import { packageNightlyProposal, packageNotes } from "../reservationPackagePricing";
+import {planRecurringRoomCharges} from '../recurringRoomCharges';
 import { accommodationNights } from '@shared/accommodationNights';
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
@@ -26,6 +27,7 @@ const requestSchema = z.object({
   reason: z.string().max(1000).optional(),
   edit: z.discriminatedUnion("kind", [ratesSchema, staySchema, packageSchema]),
   overrideTentativeGroupWarning: z.boolean().optional(),
+  expectedRecurringCharges:z.array(z.object({id:z.string(),previousAmount:z.string(),newAmount:z.string(),unitAmount:z.string(),nights:z.number().int()})).max(500).optional(),
 });
 function sendError(res: Response, error: any) {
   res.status(error?.statusCode || (error instanceof z.ZodError ? 400 : 500))
@@ -69,7 +71,8 @@ async function buildProposal(id: string, input: z.infer<typeof requestSchema>) {
       });
     }
   }
-  return { before, after, checkIn, checkOut, packageProposal, extensionOnly, revision: reservation.pricingRevision,
+  const recurringCharges=input.edit.kind==='stay' && before.length!==after.length ? await planRecurringRoomCharges(id,after.length) : [];
+  return { before, after, checkIn, checkOut, packageProposal, extensionOnly, recurringCharges, revision: reservation.pricingRevision,
     previousTotalCents: nightlyTotal(before), newTotalCents: nightlyTotal(after),
     differenceCents: nightlyTotal(after) - nightlyTotal(before),
     removed: before.filter(n => !after.some(a => a.date === n.date)),
@@ -117,6 +120,10 @@ export function registerNightlyPricingRoutes(app: Express) {
       const input = requestSchema.parse(req.body);
       const updated = await withReservationFinancialLock(req.params.id, () => withDatabaseTransaction(async () => {
         const proposal = await buildProposal(req.params.id, input);
+        if(input.edit.kind==='stay' && (proposal.recurringCharges.length || input.expectedRecurringCharges?.length)) {
+          const expected=proposal.recurringCharges.map(({id,previousAmount,newAmount,unitAmount,nights})=>({id,previousAmount,newAmount,unitAmount,nights}));
+          if(JSON.stringify(expected)!==JSON.stringify(input.expectedRecurringCharges))pricingError('Los cargos por noche deben revisarse antes de confirmar, o cambiaron desde la vista previa. Volvé a revisar la propuesta.',409);
+        }
         const optionalReason = input.edit.kind === "rates" && !!(proposal.reservation as any).groupId;
         const reason = input.reason?.trim() || "";
         if (!optionalReason && reason.length < 3) pricingError("Ingresá un motivo de al menos tres caracteres.");

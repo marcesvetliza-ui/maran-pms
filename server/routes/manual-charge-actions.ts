@@ -1,4 +1,5 @@
 import {hospitalityChargeFacts,hospitalityChargeUnitPrice,hospitalityChargeEditUnits} from "../roomChargeHospitalityActions";
+import {recurringDescription} from '../recurringRoomCharges';
 import { randomUUID } from "node:crypto";
 import { invoiceSourceConflict } from "../billing/chargeFiscalHistory";
 import type { Express } from "express";
@@ -131,7 +132,7 @@ async function getReservation(client: PoolClient, reservationId: string) {
   await client.query('SELECT g.id FROM groups g JOIN group_reservation_links gl ON gl.group_id=g.id WHERE gl.reservation_id=$1 ORDER BY g.id FOR UPDATE OF g',[reservationId]);
 
   const result = await client.query(
-    `SELECT r.id, r.status, f.status AS folio_status, f.closed_at AS folio_closed_at,
+    `SELECT r.id, r.status, r.nights, f.status AS folio_status, f.closed_at AS folio_closed_at,
             EXISTS(SELECT 1 FROM group_reservation_links gl JOIN groups g ON g.id=gl.group_id WHERE gl.reservation_id=r.id) AS group_linked
        FROM reservations r
        LEFT JOIN folios f ON f.entity_type = 'reservation' AND f.entity_id = r.id
@@ -139,7 +140,7 @@ async function getReservation(client: PoolClient, reservationId: string) {
       FOR UPDATE OF r`,
     [reservationId],
   );
-  return result.rows[0] as { id: string; status: string; folio_status: string | null; folio_closed_at: Date | null; group_linked: boolean } | undefined;
+  return result.rows[0] as { id: string; status: string; nights:number; folio_status: string | null; folio_closed_at: Date | null; group_linked: boolean } | undefined;
 }
 
 function assertChargeEditScope(reservation: {group_linked: boolean}, role?: string) {
@@ -174,8 +175,12 @@ async function inspectManualSource(
   operation: "edit" | "void" = "edit",
 ): Promise<{ eligible: boolean; reason?: string; movementId?: string; movementSnapshot?: Record<string, unknown>; supplement?: "early_checkin" | "late_checkout"; legacySupplement?: boolean; lateExtension?: boolean }> {
   const hospitality=await hospitalityChargeFacts(client,charge.id);
-  if ((!MANUAL_CHARGE_CATEGORIES.has(charge.category) && !hospitality) || (operation === "edit" && (charge.is_recurring || charge.unit_amount != null) && !hospitality)) {
+  if ((!MANUAL_CHARGE_CATEGORIES.has(charge.category) && !hospitality) || (operation === "edit" && charge.unit_amount != null && !charge.is_recurring && !hospitality)) {
     return { eligible: false, reason: "El origen del cargo no corresponde a un extra manual editable." };
+  }
+  if(operation==='edit' && charge.is_recurring){
+    const nights=(await client.query('SELECT nights FROM reservations WHERE id=$1',[reservationId])).rows[0]?.nights;
+    if(!cents(charge.unit_amount)||!Number.isInteger(nights)||nights<1)return {eligible:false,reason:'El cargo por noche no conserva un precio o una estadía válidos.'};
   }
   if (!charge.description.trim() || !cents(charge.amount)) {
     return { eligible: false, reason: "El extra debe tener descripción e importe positivo válido." };
@@ -351,7 +356,7 @@ async function loadActions(client: PoolClient, reservationId: string, role?: str
     charges.push({
       id: row.id,
       roomOnly: row.category==='restaurant',
-      hospitalityUnits:row.hospitality_units??null,isRecurring:row.is_recurring,
+      hospitalityUnits:row.hospitality_units??null,isRecurring:row.is_recurring,unitAmount:row.unit_amount,stayNights:reservation.nights,
       eligible: proof.eligible && !reservationIsClosed(reservation),
       ...(reason ? { reason } : {}),
       description: row.description,
@@ -439,8 +444,15 @@ async function mutateManualCharge(
       let result: ChargeRow;
       let afterMovement: unknown;
       if (operation === "edit") {
-        const hospitalityUnitPrice=await hospitalityChargeUnitPrice(client,chargeId,nextAmount!,actor);
-        const hospitalityUnits=await hospitalityChargeEditUnits(client,chargeId,body);
+        let hospitalityUnitPrice=charge.is_recurring?null:await hospitalityChargeUnitPrice(client,chargeId,nextAmount!,actor);
+        let hospitalityUnits=await hospitalityChargeEditUnits(client,chargeId,body);
+        if(charge.is_recurring){
+          const nights=BigInt(reservation.nights||0);
+          if(nights<1n || nextAmount!%nights!==0n)throw actionError(400,'El importe total debe corresponder a las noches de la estadía y a un precio por noche con dos decimales.');
+          hospitalityUnitPrice=money(nextAmount!/nights);
+          if(charge.hospitality_units!=null)hospitalityUnits=reservation.nights;
+          nextDescription=recurringDescription(nextDescription!,reservation.nights);
+        }
         const updateCharge = await client.query(
           `UPDATE charges
               SET description = $1, amount = $2, unit_amount=coalesce($7::numeric,unit_amount),hospitality_units=coalesce($8::integer,hospitality_units)

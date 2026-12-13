@@ -3,7 +3,7 @@ import {render,screen,fireEvent,waitFor,cleanup} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {InventoryUnitConversions} from './inventory-unit-conversions';
 import {apiRequest} from '@/lib/queryClient';
-vi.mock('@/lib/queryClient',()=>({apiRequest:vi.fn().mockResolvedValue({}),queryClient:{invalidateQueries:vi.fn()}}));
+vi.mock('@/lib/queryClient',()=>({apiRequest:vi.fn().mockResolvedValue({json:async()=>({ok:true,unitCorrectionPending:false})}),queryClient:{invalidateQueries:vi.fn()}}));
 vi.mock('@/hooks/use-toast',()=>({useToast:()=>({toast:vi.fn()})}));
 vi.mock('./inventory-access',()=>({InventoryButton:({permission,...props}:any)=><button {...props}/> }));
 afterEach(()=>{cleanup();vi.clearAllMocks();});

@@ -2587,7 +2587,7 @@ ${(consumoReport.items || []).map(r => `<tr><td>${r.item_name}</td><td>${r.unit}
 
       <Dialog open={!!editingArticle} onOpenChange={open=>{if(!open && !editArticleMutation.isPending)setEditingArticle(null);}}>
         <DialogContent className="w-[95vw] sm:max-w-3xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>Editar artículo</DialogTitle></DialogHeader>
-          {editingArticle && <><NewItemForm key={editingArticle.id} initialItem={editingArticle} canCost={canCost} categories={categories} brands={brands} suppliers={accountingSuppliers} existingItems={items} onSubmit={data=>editArticleMutation.mutate(data)} isPending={editArticleMutation.isPending} onCancel={()=>setEditingArticle(null)}/></>}
+          {editingArticle && <><NewItemForm key={editingArticle.id} initialItem={items.find(item=>item.id===editingArticle.id) || editingArticle} canCost={canCost} categories={categories} brands={brands} suppliers={accountingSuppliers} existingItems={items} onSubmit={data=>editArticleMutation.mutate(data)} isPending={editArticleMutation.isPending} onCancel={()=>setEditingArticle(null)}/></>}
         </DialogContent>
       </Dialog>
       <Dialog open={!!inventoryAction} onOpenChange={open=>{if(!open && !inventoryActionMutation.isPending)setInventoryAction(null);}}>

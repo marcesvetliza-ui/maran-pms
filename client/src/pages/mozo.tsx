@@ -1,3 +1,4 @@
+import { hasUnsentRestaurantItems } from "@shared/restaurantPrinting";
 import { RestaurantPrintMonitor } from '@/components/restaurant-print-monitor';
 import { useState, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -217,10 +218,13 @@ export default function MozoPage() {
   );
 
   const unsentItems = orderDetail?.items?.filter(
-    (i: any) => !i.sentAt && i.status === "pending"
+    (i: any) => hasUnsentRestaurantItems([i])
   ) ?? [];
   const kitchenItems = orderDetail?.items?.filter(
     (i: any) => i.sentAt && i.status === "preparing"
+  ) ?? [];
+  const waitingItems = orderDetail?.items?.filter(
+    (i: any) => i.sentAt && i.status === "waiting_course"
   ) ?? [];
   const readyItems = orderDetail?.items?.filter(
     (i: any) => i.status === "ready"
@@ -374,6 +378,9 @@ export default function MozoPage() {
             {/* En cocina */}
             {kitchenItems.length > 0 && (
               <ItemGroup label="En cocina" color="blue" items={kitchenItems} />
+            )}
+            {waitingItems.length > 0 && (
+              <ItemGroup label="Comanda confirmada · espera SALE" color="blue" items={waitingItems} />
             )}
             {/* Listos */}
             {readyItems.length > 0 && (

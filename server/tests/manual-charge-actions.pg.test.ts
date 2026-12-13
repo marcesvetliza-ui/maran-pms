@@ -113,9 +113,9 @@ const bodyFor = (charge: { description?: string; amount?: string } = {}) => ({
 });
 
 runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)", () => {
-  it.each([{recurring:true,unitAmount:'7500.00'},{recurring:false,unitAmount:'7500.00'}])('voids a unit-priced parking charge atomically without enabling generic editing: %j',async flags=>{
+  it.each([{recurring:true,unitAmount:'7500.00'},{recurring:false,unitAmount:'7500.00'}])('voids unit-priced parking and enables editing only for a valid nightly charge: %j',async flags=>{
     const fixture=await createFixture({...flags,amount:'7500.00'});
-    expect((await request('GET',`/api/reservations/${fixture.reservationId}/manual-charge-actions`)).body.charges[0].eligible).toBe(false);
+    expect((await request('GET',`/api/reservations/${fixture.reservationId}/manual-charge-actions`)).body.charges[0].eligible).toBe(flags.recurring);
     const response=await request('PATCH',`/api/charges/${fixture.chargeId}/anular`,{motivoAnulacion:'Cochera cargada por error'});
     expect(response.status).toBe(200);expect(response.body.status).toBe('anulado');
     const movements=(await testPool.query('SELECT type,amount::text,source_type,voided_movement_id FROM folio_movements WHERE folio_id=$1 ORDER BY amount DESC',[fixture.folioId])).rows;
@@ -292,7 +292,7 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     }, { "x-test-role": role });
   }
 
-  it.each(["reception", "jefe_recepcion", "admin", "manager"])(
+  it.each(["reception", "jefe_recepcion", "comercial", "admin", "manager"])(
     "%s annuls only the room imputation and preserves Restaurant, stock, payments and cash", async role => {
       const fixture = await restaurantFixture();
       const untouched = await restaurantSnapshot();
@@ -497,7 +497,7 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     await testPool.query(`
       DROP TABLE IF EXISTS audit_logs, sales_invoices, folio_movements, charges, folios, reservations,
         group_reservation_links, groups, group_payments, restaurant_orders, order_items, inventory_items, payments, cash_movements CASCADE;
-      CREATE TABLE reservations (id varchar PRIMARY KEY, status text NOT NULL, early_check_in boolean, early_check_in_time text, early_check_in_charge numeric(10,2), late_check_out boolean, late_check_out_time text, late_check_out_charge numeric(10,2));
+      CREATE TABLE reservations (id varchar PRIMARY KEY, status text NOT NULL, nights integer NOT NULL DEFAULT 1, early_check_in boolean, early_check_in_time text, early_check_in_charge numeric(10,2), late_check_out boolean, late_check_out_time text, late_check_out_charge numeric(10,2));
       CREATE SEQUENCE IF NOT EXISTS folio_seq_reservation;
       CREATE TABLE folios (
         id varchar PRIMARY KEY,
@@ -629,7 +629,47 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     await testPool.query('INSERT INTO group_reservation_links(id,reservation_id,group_id) VALUES($1,$2,$3)',[randomUUID(),f.reservationId,groupId]);
     return {...f,groupId};
   }
-  it("lets Commercial edit a group's manual charge with ledger and audit updates, without void access",async()=>{
+  it.each((['jefe_recepcion','comercial'] as const).flatMap(role=>['legacy','direct'].flatMap(endpoint=>['fixed','nightly','minibar'].map(kind=>({role,endpoint,kind})))))('annuls unbilled $kind as $role through $endpoint with one reversal and required audit',async({role,endpoint,kind})=>{
+    const f=await createFixture({amount:'15000.00',category:kind==='minibar'?'minibar':'otros',recurring:kind==='nightly',unitAmount:kind==='nightly'?'7500.00':null}),headers={'x-test-role':role};
+    const motive='Cochera o extra cargado por error';
+    const before={payments:(await testPool.query('SELECT * FROM payments ORDER BY id')).rows,cash:(await testPool.query('SELECT * FROM cash_movements ORDER BY id')).rows,invoices:(await testPool.query('SELECT * FROM sales_invoices ORDER BY id')).rows};
+    const path=endpoint==='legacy'?`/api/charges/${f.chargeId}/anular`:`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}/anular`;
+    const body=endpoint==='legacy'?{motivoAnulacion:motive,expectedDescription:'Cochera',expectedAmount:'15000.00',anuladoPor:'Usuario falso'}:{...bodyFor({amount:'15000.00'}),motivo:motive};
+    const result=await request(endpoint==='legacy'?'PATCH':'POST',path,body,headers);expect(result.status,JSON.stringify(result.body)).toBe(200);
+    expect((await testPool.query('SELECT status,motivo_anulacion,anulado_por FROM charges WHERE id=$1',[f.chargeId])).rows[0]).toEqual({status:'anulado',motivo_anulacion:motive,anulado_por:'manual-extra-tester'});
+    expect((await testPool.query('SELECT balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0].balance).toBe('0.00');
+    expect((await testPool.query("SELECT amount::text,voided_movement_id FROM folio_movements WHERE source_type='manual_charge_void' AND source_id=$1",[f.chargeId])).rows).toEqual([{amount:'-15000.00',voided_movement_id:f.movementId}]);
+    const audits=(await testPool.query('SELECT user_id,user_name,details FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows;expect(audits).toHaveLength(1);expect(audits[0]).toMatchObject({user_id:'manual-extra-test-user',user_name:'manual-extra-tester'});expect(JSON.parse(audits[0].details).motivo).toBe(motive);
+    expect([400,409]).toContain((await request(endpoint==='legacy'?'PATCH':'POST',path,body,headers)).status);
+    expect((await testPool.query('SELECT id FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows).toHaveLength(1);
+    expect({payments:(await testPool.query('SELECT * FROM payments ORDER BY id')).rows,cash:(await testPool.query('SELECT * FROM cash_movements ORDER BY id')).rows,invoices:(await testPool.query('SELECT * FROM sales_invoices ORDER BY id')).rows}).toEqual(before);
+  });
+  it.each((['jefe_recepcion','comercial'] as const).flatMap(role=>['billed','partial','unknown-invoice','no-reason','closed','stale'].map(mode=>({role,mode}))))('keeps $mode blocked for $role through both endpoints',async({role,mode})=>{
+    const f=await createFixture(),headers={'x-test-role':role};
+    if(['billed','partial'].includes(mode))await testPool.query("INSERT INTO sales_invoices(estado,reserva_id,source_charge_ids,monto_total,monto_acreditado) VALUES($1,$2,$3,300.50,0)",[mode==='billed'?'emitida':'parcial',f.reservationId,JSON.stringify([f.chargeId])]);
+    if(mode==='unknown-invoice')await testPool.query("INSERT INTO sales_invoices(estado,reserva_id,monto_total,monto_acreditado) VALUES('emitida',$1,300.50,0)",[f.reservationId]);
+    if(mode==='closed')await testPool.query("UPDATE folios SET status='closed' WHERE id=$1",[f.folioId]);
+    const expectedAmount=mode==='stale'?'301.00':'300.50',reason=mode==='no-reason'?' ': 'Corrección de prueba';
+    const direct=await request('POST',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}/anular`,{...bodyFor(),expectedAmount,motivo:reason},headers);
+    const legacy=await request('PATCH',`/api/charges/${f.chargeId}/anular`,{expectedDescription:'Cochera',expectedAmount,motivoAnulacion:reason},headers);
+    const status=mode==='no-reason'?400:mode==='closed'?403:409;expect(direct.status,JSON.stringify(direct.body)).toBe(status);expect(legacy.status,JSON.stringify(legacy.body)).toBe(status);
+    expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');expect((await testPool.query('SELECT id FROM audit_logs WHERE entity_id=$1',[f.chargeId])).rows).toHaveLength(0);
+    expect((await testPool.query('SELECT id FROM folio_movements WHERE voided_movement_id=$1',[f.movementId])).rows).toHaveLength(0);
+  });
+  it.each(['jefe_recepcion','comercial'])('cannot annul as %s if the audit cannot be recorded',async role=>{
+    const f=await createFixture();
+    await testPool.query(`CREATE FUNCTION fail_role_void_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.user_name='role-void-audit-fail' THEN RAISE EXCEPTION 'Synthetic audit failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_role_void_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION fail_role_void_audit()`);
+    try{
+      const result=await request('POST',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}/anular`,bodyFor(),{'x-test-role':role,'x-test-user':'role-void-audit-fail'});expect(result.status).toBe(500);
+      expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');expect((await testPool.query('SELECT id FROM folio_movements WHERE voided_movement_id=$1',[f.movementId])).rows).toHaveLength(0);expect((await testPool.query('SELECT balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0].balance).toBe('300.50');
+    }finally{await testPool.query('DROP TRIGGER fail_role_void_audit ON audit_logs');await testPool.query('DROP FUNCTION fail_role_void_audit()');}
+  });
+  it.each(['jefe_recepcion','comercial'])('does not extend standalone non-reservation charge annulment to %s',async role=>{
+    const {storage}=await import('../db-storage'),f=await createFixture();
+    const lookup=vi.spyOn(storage,'getCharge').mockResolvedValueOnce({id:f.chargeId,reservationId:null,description:'Cargo ajeno al folio',amount:'300.50',category:'otros',status:'active'} as any);
+    try{const r=await request('PATCH',`/api/charges/${f.chargeId}/anular`,{motivoAnulacion:'Prueba de alcance'},{'x-test-role':role});expect(r.status).toBe(403);expect((await testPool.query('SELECT status FROM charges WHERE id=$1',[f.chargeId])).rows[0].status).toBe('active');}finally{lookup.mockRestore();}
+  });
+  it("lets Commercial edit a group's manual charge and still requires a void reason",async()=>{
     const f=await commercialGroupFixture(),headers={'x-test-role':'comercial'},path=`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`;
     const actions=await request('GET',`/api/reservations/${f.reservationId}/manual-charge-actions`,undefined,headers);
     expect(actions.status).toBe(200);expect(actions.body.charges[0]).toMatchObject({eligible:true,canEdit:true});
@@ -638,8 +678,8 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     expect((await testPool.query('SELECT amount::text,description FROM folio_movements WHERE id=$1',[f.movementId])).rows[0]).toEqual({amount:'8000.00',description:'Cochera comercial'});
     expect((await testPool.query('SELECT balance::text FROM folios WHERE id=$1',[f.folioId])).rows[0].balance).toBe('8000.00');
     expect((await testPool.query("SELECT id FROM audit_logs WHERE entity_type='reservation_manual_extra' AND entity_id=$1",[f.chargeId])).rows).toHaveLength(1);
-    expect((await request('POST',path+'/anular',{...bodyFor({description:'Cochera comercial',amount:'8000.00'})},headers)).status).toBe(403);
-    expect((await request('PATCH',`/api/charges/${f.chargeId}/anular`,{motivoAnulacion:'No autorizado'},headers)).status).toBe(403);
+    expect((await request('POST',path+'/anular',{...bodyFor({description:'Cochera comercial',amount:'8000.00'}),motivo:' '},headers)).status).toBe(400);
+    expect((await request('PATCH',`/api/charges/${f.chargeId}/anular`,{motivoAnulacion:''},headers)).status).toBe(400);
   });
   it.each(['manual','restaurant','orphan-link'])('keeps Commercial editing restricted to real groups (%s)',async mode=>{
     const f=mode==='restaurant'?await restaurantFixture():await createFixture(),headers={'x-test-role':'comercial'};
@@ -662,7 +702,7 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     const changed=await request('PATCH',`/api/reservations/${f.reservationId}/manual-charges/${f.chargeId}`,{...bodyFor({amount:'7500.00'}),description:'No debería guardar',amount:'8000.00'},headers);expect(changed.status).toBe(mode==='invoiced'?409:403);expect((await testPool.query('SELECT amount::text FROM charges WHERE id=$1',[f.chargeId])).rows[0].amount).toBe('7500.00');
   });
 
-  it("allows Jefe de Recepción to inspect and edit charges without extending void permissions", async () => {
+  it("allows Jefe de Recepción to inspect and edit charges and requires a reason to void them", async () => {
     const fixture = await createFixture();
     const role = { "x-test-role": "jefe_recepcion" };
     const path = `/api/reservations/${fixture.reservationId}/manual-charges/${fixture.chargeId}`;
@@ -674,8 +714,8 @@ runIsolatedPostgresTests("manual prefactura extras actions (isolated PostgreSQL)
     expect(changed.body).toMatchObject({ description: "Cochera acordada", amount: "250.00" });
     const movement = await testPool.query("SELECT amount::text FROM folio_movements WHERE id=$1", [fixture.movementId]);
     expect(movement.rows[0].amount).toBe("250.00");
-    expect((await request("POST", path + "/anular", bodyFor(), role)).status).toBe(403);
-    expect((await request("PATCH", `/api/charges/${fixture.chargeId}/anular`, { motivoAnulacion: "Corrección de prueba" }, role)).status).toBe(403);
+    expect((await request("POST", path + "/anular", {...bodyFor(),motivo:" "}, role)).status).toBe(400);
+    expect((await request("PATCH", `/api/charges/${fixture.chargeId}/anular`, { motivoAnulacion: "" }, role)).status).toBe(400);
     expect((await testPool.query("SELECT status FROM charges WHERE id=$1", [fixture.chargeId])).rows[0].status).toBe("active");
     expect((await request("PATCH", path, bodyFor(), { "x-test-role": "restaurant" })).status).toBe(403);
   });

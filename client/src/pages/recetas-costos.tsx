@@ -2,6 +2,7 @@ import {RestaurantDirectStock} from "@/components/restaurant-direct-stock";
 import {isDirectStockRecipe} from "@shared/directStockRecipe";
 import { recipeCostStatus } from "@shared/recipeCostStatus";
 import {InventoryRecipeCostWarning} from "@/components/inventory-recipe-cost-warning";
+import {RecipeIngredientUnitCorrection} from "@/components/inventory-recipe-review";
 import { InlineSearch } from "@/components/inline-search";
 import {RecipeIngredientPicker} from "@/components/recipe-ingredient-picker";
 import { useState } from "react";
@@ -1467,6 +1468,7 @@ export default function RecetasCostosPage() {
                           >
                             <Trash2 className="h-3 w-3 text-destructive" />
                           </Button>
+                          <RecipeIngredientUnitCorrection ingredient={ing}/>
                         </TableCell>
                       </TableRow>
                     );
@@ -2068,6 +2070,7 @@ export default function RecetasCostosPage() {
                           >
                             <Trash2 className="h-3 w-3 text-destructive" />
                           </Button>
+                          <RecipeIngredientUnitCorrection ingredient={ing}/>
                         </TableCell>
                       </TableRow>
                     );

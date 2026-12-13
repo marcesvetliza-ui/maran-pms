@@ -221,6 +221,95 @@ describe.skipIf(!process.env.DATABASE_URL)("RRHH · API sobre PostgreSQL", () =>
     expect(JSON.stringify(audit)).not.toMatch(/Control sintético|Reservada/);
   });
 
+  it("edita jornada y motivo sin sobrescribir datos confidenciales no visibles", async () => {
+    const input = person("-jornada");
+    const record = await addPerson({...input, privateData:{ childrenCount:0, educationProgram:"Formación sintética", declaredHealth:"Confidencial de prueba", phone:"555-0102" }});
+    await scope("limited",["Spa"],[]);
+    const response = await call("/employees/"+record.id,"limited","PUT",{
+      ...input,expectedVersion:record.version,workSchedule:"Mínima",hiringReason:"Refuerzo",schedule:"Detalle existente",
+    });
+    expect(response.status).toBe(200);
+    const written=await response.json();
+    expect(written.data).toMatchObject({workSchedule:"Mínima",hiringReason:"Refuerzo",schedule:"Detalle existente"});
+    const detail=await (await call("/employees/"+record.id,"full")).json();
+    expect(detail.privateData).toMatchObject({childrenCount:0,educationProgram:"Formación sintética",declaredHealth:"Confidencial de prueba"});
+    const scoped=await (await call("/employees?workSchedule=M%C3%ADnima","limited")).json();
+    expect(scoped.map((row:any)=>row.id)).toContain(record.id);
+    expect(JSON.stringify(scoped)).not.toContain("Confidencial de prueba");
+    expect((await call("/employees/"+record.id,"limited","PUT",{...input,expectedVersion:record.version})).status).toBe(409);
+    expect((await call("/employees/"+record.id,"full","PUT",{
+      ...input,expectedVersion:written.version,privateData:{educationProgram:"Revisión sintética"},
+    })).status).toBe(200);
+    expect((await (await call("/employees/"+record.id,"full")).json()).privateData)
+      .toMatchObject({phone:"555-0102",childrenCount:0,educationProgram:"Revisión sintética"});
+  });
+
+  it("limita dependencias al alcance e impide ciclos y reintentos duplicados", async () => {
+    const first=await addPerson(person("-org-a"));
+    const second=await addPerson(person("-org-b","Administración"));
+    const put=(id:string,supervisorId:string,expectedVersion:number,role:keyof typeof userIds="full")=>
+      call("/organization/"+id,role,"PUT",{supervisorId,expectedVersion,effectiveOn:"2025-06-01"});
+    expect((await put(first.id,first.id,first.version)).status).toBe(400);
+    expect((await put(first.id,second.id,first.version)).status).toBe(204);
+    expect((await put(first.id,second.id,first.version)).status).toBe(204);
+    expect((await put(second.id,first.id,second.version)).status).toBe(409);
+    await scope("limited",["Spa"],[]);
+    const org=await (await call("/organization","limited")).json();
+    expect(org.find((row:any)=>row.id===first.id).supervisorId).toBeNull();
+    expect(JSON.stringify(org)).not.toContain(second.id);
+    const restricted=await (await call("/employees/"+first.id,"limited")).json();
+    expect(JSON.stringify(restricted)).not.toContain(second.id);
+    const full=await (await call("/employees/"+first.id,"full")).json();
+    expect(full.history.filter((event:any)=>event.action==="Dependencia jerárquica actualizada")).toHaveLength(1);
+  });
+
+  it("reusa una novedad por participante, corrige sin duplicar y conserva el total realizado", async () => {
+    const first=await addPerson(person("-train-a"));
+    const second=await addPerson(person("-train-b"));
+    const training={name:"Taller sintético",startOn:"2025-06-01",endOn:null,durationMinutes:90,provider:null,participation:"Pendiente",observations:null};
+    const input={requestId:randomUUID(),employeeIds:[first.id,second.id],training};
+    expect((await call("/training","full","POST",input)).status).toBe(204);
+    expect((await call("/training","full","POST",input)).status).toBe(204);
+    const query="/training?employeeId="+first.id+"&from=2025-06-01&to=2025-06-30";
+    const entries=await (await call(query,"full")).json();
+    expect(entries).toHaveLength(1);
+    expect(entries[0].participation).toBe("Pendiente");
+    expect((await call("/training/"+entries[0].id,"full","PUT",{
+      expectedVersion:0,training:{...training,participation:"Realizada",durationMinutes:75},
+    })).status).toBe(204);
+    expect(await (await call(query,"full")).json()).toMatchObject([{participation:"Realizada",durationMinutes:75,version:1}]);
+    await scope("read",[],[second.id]);
+    expect(await (await call(query,"read")).json()).toEqual([]);
+  });
+
+  it("registra días de licencia y solo muestra datos operativos de una ausencia médica aprobada", async () => {
+    const row=await addPerson(person("-leave"));
+    const path="/employees/"+row.id;
+    await scope("limited",["Spa"],[]);
+    const input={requestId:randomUUID(),type:"Licencia",kind:"solicitud",startOn:"2025-06-30",endOn:"2025-07-02",description:"Contenido médico sintético",
+      responsibleId:userIds.full,leave:{kind:"Médica",rule:"Corridos",returnOn:"2025-07-03"}};
+    expect((await call(path+"/notes","full","POST",input)).status).toBe(201);
+    expect((await call(path+"/notes","full","POST",input)).status).toBe(201);
+    expect(await (await call(path+"/leaves","limited")).json()).toEqual([]);
+    const leaves=await (await call(path+"/leaves","full")).json();
+    expect(leaves).toMatchObject([{kind:"Médica",days:3,approved:false,returnOn:"2025-07-03"}]);
+    expect((await call(path+"/notes/"+leaves[0].id+"/state","full","PUT",{state:"aprobada"})).status).toBe(204);
+    const scoped=await (await call(path+"/leaves","limited")).json();
+    expect(scoped).toMatchObject([{kind:"Ausencia autorizada",approved:true,description:null,days:null}]);
+    expect(JSON.stringify(scoped)).not.toContain("Contenido médico");
+    expect((await call(path+"/notes/"+leaves[0].id+"/state","full","PUT",{state:"anulada",reason:"Corrección sintética"})).status).toBe(204);
+    expect(await (await call(path+"/leaves","limited")).json()).toEqual([]);
+  });
+
+  it("muestra la revisión de horas sin inventar fichadas ni autorizaciones", async () => {
+    const row=await addPerson(person("-horas"));
+    const report=await call("/overtime-review?period=2025-07","full");
+    expect(report.status).toBe(200);
+    expect((await report.json()).find((person:any)=>person.id===row.id))
+      .toMatchObject({plannedMinutes:null,recordedMinutes:null,difference:null,authorizedMinutes:null});
+    expect((await call("/overtime-review?period=2025-07","limited")).status).toBe(403);
+  });
+
   it("vincula la cuenta explícitamente sin modificar usuarios y no asigna un vínculo repetido", async () => {
     const first = await addPerson(person("-link-one"));
     const second = await addPerson(person("-link-two"));

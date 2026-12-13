@@ -1,6 +1,5 @@
 import { completedWebCheckinSummaries } from "../lib/webCheckinRecords";
 import {registerSelectedChargeTransferRoutes} from "./selected-charge-transfer";
-import {repriceHospitalityCharge} from "../roomChargeHospitalityActions";
 import { createHospitalityRoomCharge } from "../roomChargeHospitality";
 import { chargeInclusionRulesSchema } from "@shared/roomChargeHospitality";
 import { generateReservationConfirmationPdf } from "../reservationConfirmationPdf";
@@ -39,7 +38,7 @@ import { requireAuth, requireRole, requirePermission } from "../auth";
 import { canEditAccommodation } from "../accommodationPermissions";
 import { changesAccommodation } from "@shared/accommodationPermission";
 import { anularRestaurantRoomCharge } from "./restaurant-room-charge-void";
-import { RESTAURANT_ROOM_CHARGE_VOID_ROLES, canVoidReservationCharge } from "@shared/reservationChargePermissions";
+import { RESTAURANT_ROOM_CHARGE_VOID_ROLES, canTransferReservationCharge, canVoidReservationCharge } from "@shared/reservationChargePermissions";
 import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { checkoutReservationToAccount } from "../billing/reservationAccountCheckout";
 import { operationalCheckoutReview, completeOperationalCheckout } from '../operationalCheckout';
@@ -408,15 +407,7 @@ export function registerReservationsRoutes(app: Express) {
         }
 
         const today = new Date().toISOString().split("T")[0];
-        if (data.earlyCheckIn && data.earlyCheckInCharge && parseFloat(data.earlyCheckInCharge) > 0) {
-          await storage.createCharge({
-            reservationId: reservation.id,
-            description: `Early Check-in ${data.earlyCheckInTime || ""}`.trim(),
-            amount: data.earlyCheckInCharge,
-            date: today,
-            category: "otros",
-          });
-        }
+        // Storage records priced early check-in with its folio in this transaction.
         if (data.lateCheckOut && data.lateCheckOutCharge && parseFloat(data.lateCheckOutCharge) > 0) {
           await storage.createCharge({
             reservationId: reservation.id,
@@ -676,32 +667,8 @@ export function registerReservationsRoutes(app: Express) {
         }
       }
 
-      // Recalcular cargos repetitivos si cambiaron las noches
-      const oldNights = Number(existing.nights);
-      const newNights = Number(reservation.nights);
-      if (newNights > 0 && newNights !== oldNights) {
-        try {
-          await withReservationFinancialLock(req.params.id, async () => {
-          // Unit identities already used by a document must retain their amount and count.
-          const recurringRows = await db.execute(
-            sql`SELECT c.id, c.description, c.unit_amount,c.hospitality_units FROM charges c WHERE c.reservation_id = ${req.params.id} AND c.is_recurring = true AND c.status = 'active' AND c.unit_amount IS NOT NULL
-              AND COALESCE(to_jsonb(c)->'billing_transfers','[]'::jsonb)='[]'::jsonb
-              AND NOT EXISTS (SELECT 1 FROM sales_invoices si WHERE si.reserva_id = c.reservation_id
-                AND (COALESCE(si.source_charge_ids::text,'') LIKE ('%charge-unit:' || c.id || ':%')
-                  OR COALESCE(si.source_charge_amounts::text,'') LIKE ('%charge-unit:' || c.id || ':%')))`
-          );
-          for (const rc of recurringRows.rows as any[]) {
-            if(rc.hospitality_units!=null){await repriceHospitalityCharge(req.params.id,rc.id,newNights,{id:req.user?.id||'Sistema',name:req.user?.fullName||req.user?.username||'Sistema'});continue;}
-            const newAmount = (parseFloat(rc.unit_amount) * newNights).toFixed(2);
-            const baseDesc = (rc.description as string).replace(/\s*\(x\d+\)$/, "").trim();
-            const newDesc = `${baseDesc} (x${newNights})`;
-            await db.execute(sql`UPDATE charges SET amount = ${newAmount}, description = ${newDesc} WHERE id = ${rc.id}`);
-          }
-          });
-        } catch (rcErr: any) {
-          console.warn("[recurring-charges] recalculate failed (non-fatal):", rcErr?.message);
-        }
-      }
+      // Storage applies recurring charges in the SAME transaction as the dates,
+      // including their folio mirrors; an unsafe adjustment rejects the change.
 
       if (cambios.length > 0) {
         const operador = (req as any).user?.fullName || (req as any).user?.username || "Sistema";
@@ -719,17 +686,7 @@ export function registerReservationsRoutes(app: Express) {
         }
       }
 
-      const today = new Date().toISOString().split("T")[0];
-      if (req.body.earlyCheckIn && req.body.earlyCheckInCharge && parseFloat(req.body.earlyCheckInCharge) > 0 && !existing.earlyCheckIn) {
-        await storage.createCharge({
-          reservationId: reservation.id,
-          description: `Early Check-in ${req.body.earlyCheckInTime || ""}`.trim(),
-          amount: req.body.earlyCheckInCharge,
-          date: today,
-          category: "otros",
-        });
-      }
-      // Late additions/extensions are recorded atomically by updateReservation.
+      // Early fees and late additions are recorded atomically by updateReservation.
 
       await audit(req, "update", "reservations",
         `Reserva ${existing.reservationCode} modificada`,
@@ -934,7 +891,6 @@ export function registerReservationsRoutes(app: Express) {
       try {
         const roomNum = room.roomNumber || req.params.id;
         const totalRoomAmt = parseFloat(reservation.totalRoomAmount || "0");
-        const earlyCharge = parseFloat(reservation.earlyCheckInCharge || "0");
         const lateCharge = parseFloat(reservation.lateCheckOutCharge || "0");
         const nights = reservation.nights || 1;
         if (totalRoomAmt > 0) {
@@ -948,7 +904,7 @@ export function registerReservationsRoutes(app: Express) {
             (req as any).user?.username,
           );
         }
-        const recordedSupplements = earlyCharge > 0 || lateCharge > 0
+        const recordedSupplements = lateCharge > 0
           ? (await db.execute(sql`SELECT DISTINCT CASE WHEN fm.source_type IN ('late_checkout','late_checkout_extension')
                 OR (fm.source_type='charge' AND c.description ~ '^Late Check-out( [0-9]{2}:[0-9]{2}( hs)?)?$')
               THEN 'late_checkout' ELSE fm.source_type END AS source_type
@@ -956,17 +912,7 @@ export function registerReservationsRoutes(app: Express) {
               WHERE c.reservation_id=${req.params.id} AND (fm.source_type IN ('early_checkin','late_checkout','late_checkout_extension')
                 OR (fm.source_type='charge' AND c.description ~ '^Late Check-out( [0-9]{2}:[0-9]{2}( hs)?)?$'))`)).rows.map((r: any) => r.source_type)
           : [];
-        if (earlyCharge > 0 && !recordedSupplements.includes("early_checkin")) {
-          await storage.addFolioCharge(
-            "reservation",
-            req.params.id,
-            earlyCharge,
-            `Early Check-in${reservation.earlyCheckInTime ? " " + reservation.earlyCheckInTime + " hs" : ""}`,
-            "room",
-            req.params.id,
-            (req as any).user?.username,
-          );
-        }
+        // The check-in transition records early charges atomically in storage.
         if (lateCharge > 0 && !recordedSupplements.includes("late_checkout")) {
           await storage.addFolioCharge(
             "reservation",
@@ -1970,7 +1916,10 @@ export function registerReservationsRoutes(app: Express) {
       }
       const existing = await storage.getCharge(req.params.id);
       if (!existing) return res.status(404).json({ error: "Cargo no encontrado" });
-      if (!canVoidReservationCharge(req.user?.role, existing.reservationId ? existing.category : undefined)) {
+      // The new roles only gain reservation-charge annulment. Standalone charges
+      // retain the old Reception/Admin/Management gate.
+      if (!canVoidReservationCharge(req.user?.role, existing.category)
+          || (!existing.reservationId && !canTransferReservationCharge(req.user?.role))) {
         return res.status(403).json({ error: "No tiene permisos para anular este cargo" });
       }
       if (String(existing.id).startsWith("checkout-discount:")) return res.status(409).json({ error: "El descuento está vinculado a una prefactura emitida y no puede anularse como un cargo." });

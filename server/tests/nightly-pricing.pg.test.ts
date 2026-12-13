@@ -148,6 +148,98 @@ describe.skipIf(!available)("precios nocturnos · PostgreSQL y middleware reales
     actor = "reception";
 
   });
+  async function withParking(reservationId:string,run:(chargeId:string,folioId:string)=>Promise<void>) {
+    const before=(await applicationPool.query("SELECT * FROM folios WHERE entity_type='reservation' AND entity_id=$1",[reservationId])).rows[0];
+    const charge=await storage.createCharge({reservationId,description:'Cochera (x3)',amount:'22500.00',date:'2090-01-01',category:'otros',isRecurring:true,unitAmount:'7500.00',createdBy:idFor('admin')});
+    await storage.addFolioCharge('reservation',reservationId,22500,'Cochera (x3)','charge',charge.id,'Synthetic');
+    const folio=(await applicationPool.query("SELECT * FROM folios WHERE entity_type='reservation' AND entity_id=$1",[reservationId])).rows[0];
+    try{await run(charge.id,folio.id);}finally{
+      await applicationPool.query('DELETE FROM folio_movements WHERE source_id=$1',[charge.id]);await applicationPool.query('DELETE FROM charges WHERE id=$1',[charge.id]);
+      if(before)await applicationPool.query('UPDATE folios SET total_charges=$1,balance=$2 WHERE id=$3',[before.total_charges,before.balance,folio.id]);
+      else {await applicationPool.query('DELETE FROM folio_movements WHERE folio_id=$1',[folio.id]);await applicationPool.query('DELETE FROM folios WHERE id=$1',[folio.id]);}
+    }
+  }
+  it('acortar desde Modificar estadía ajusta la cochera y su folio en la misma operación; extender vuelve a usar el precio nocturno',async()=>{
+    await withParking(editable,async(chargeId,folioId)=>{
+      const moneyBefore=await moneyEvidence();
+      const body={revision:0,reason:'Retiro anticipado de prueba',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-02',addedRates:{}}};
+      const preview=await request(`${pathFor()}/preview`,body);expect(preview.status,JSON.stringify(preview.data)).toBe(200);expect(preview.data.recurringCharges).toMatchObject([{id:chargeId,previousAmount:'22500.00',newAmount:'7500.00',nights:1}]);
+      const applied=await request(`${pathFor()}/apply`,{...body,expectedRecurringCharges:preview.data.recurringCharges});expect(applied.status,JSON.stringify(applied.data)).toBe(200);
+      let charge=(await applicationPool.query('SELECT * FROM charges WHERE id=$1',[chargeId])).rows[0];expect(charge.amount).toBe('7500.00');expect(charge.unit_amount).toBe('7500.00');expect(charge.description).toBe('Cochera (x1)');
+      const mirror=(await applicationPool.query('SELECT amount,description FROM folio_movements WHERE source_id=$1',[chargeId])).rows[0];expect(mirror).toMatchObject({amount:'7500.00',description:'Cochera (x1)'});
+      expect((await applicationPool.query('SELECT total_charges FROM folios WHERE id=$1',[folioId])).rows[0].total_charges).toBe('7500.00');
+      const extensionBody={revision:1,reason:'Extensión de prueba',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-04',addedRates:{'2090-01-02':'95000','2090-01-03':'100000'}}};
+      const extensionPreview=await request(`${pathFor()}/preview`,extensionBody);
+      const extended=await request(`${pathFor()}/apply`,{...extensionBody,expectedRecurringCharges:extensionPreview.data.recurringCharges});expect(extended.status,JSON.stringify(extended.data)).toBe(200);
+      charge=(await applicationPool.query('SELECT * FROM charges WHERE id=$1',[chargeId])).rows[0];expect(charge.amount).toBe('22500.00');expect(charge.description).toBe('Cochera (x3)');
+      expect(await moneyEvidence()).toEqual(moneyBefore);
+    });
+  });
+  it('la edición de una cochera nocturna conserva la recurrencia y no crea otro cargo',async()=>{
+    await withParking(editable,async(chargeId)=>{
+      const actions=await request(`/api/reservations/${editable}/manual-charge-actions`);expect(actions.status).toBe(200);expect(actions.data.charges.find((c:any)=>c.id===chargeId)).toMatchObject({eligible:true,isRecurring:true,stayNights:3});
+      const result=await request(`/api/reservations/${editable}/manual-charges/${chargeId}`,{description:'Cochera',amount:'18000.00',expectedAmount:'22500.00',expectedDescription:'Cochera (x3)',motivo:'Corrección de tarifa nocturna'},'PATCH');expect(result.status,JSON.stringify(result.data)).toBe(200);
+      const charge=(await applicationPool.query('SELECT * FROM charges WHERE id=$1',[chargeId])).rows[0];expect(charge.unit_amount).toBe('6000.00');expect(charge.amount).toBe('18000.00');expect(charge.description).toBe('Cochera (x3)');expect(charge.is_recurring).toBe(true);
+      const body={revision:0,reason:'Acortar estadía',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-02',addedRates:{}}};const preview=await request(`${pathFor()}/preview`,body);expect((await request(`${pathFor()}/apply`,{...body,expectedRecurringCharges:preview.data.recurringCharges})).status).toBe(200);
+      expect((await applicationPool.query('SELECT amount FROM charges WHERE id=$1',[chargeId])).rows[0].amount).toBe('6000.00');
+    });
+  });
+  it('rechaza el cambio completo si la cochera está transferida o su folio no coincide',async()=>{
+    await withParking(editable,async(chargeId)=>{
+      const before=await saved();const moneyBefore=await moneyEvidence();
+      const body={revision:0,reason:'Acortar estadía',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-02',addedRates:{}}};
+      await applicationPool.query("UPDATE charges SET billing_transfers='[{\"transferId\":\"test\"}]'::jsonb WHERE id=$1",[chargeId]);
+      expect((await request(`${pathFor()}/preview`,body)).status).toBe(409);expect((await request(`${pathFor()}/apply`,body)).status).toBe(409);
+      await applicationPool.query("UPDATE charges SET billing_transfers='[]'::jsonb WHERE id=$1",[chargeId]);
+      await applicationPool.query('UPDATE folio_movements SET amount=22501 WHERE source_id=$1',[chargeId]);
+      expect((await request(`${pathFor()}/apply`,body)).status).toBe(409);
+      expect((await saved()).checkOutDate).toBe(before.checkOutDate);expect((await saved()).pricingRevision).toBe(0);
+      expect((await applicationPool.query('SELECT amount FROM charges WHERE id=$1',[chargeId])).rows[0].amount).toBe('22500.00');expect(await moneyEvidence()).toEqual(moneyBefore);
+    });
+  });
+  it('si cambia el cargo tras la vista previa exige revisar otra vez y no acorta la estadía',async()=>{
+    await withParking(editable,async(chargeId,folioId)=>{
+      const body={revision:0,reason:'Acortar estadía',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-02',addedRates:{}}};
+      expect((await request(`${pathFor()}/apply`,body)).status).toBe(409);
+      const preview=await request(`${pathFor()}/preview`,body);expect(preview.status).toBe(200);
+      await applicationPool.query('UPDATE charges SET amount=24000,unit_amount=8000 WHERE id=$1',[chargeId]);
+      await applicationPool.query('UPDATE folio_movements SET amount=24000 WHERE source_id=$1',[chargeId]);
+      await applicationPool.query('UPDATE folios SET total_charges=24000,balance=24000 WHERE id=$1',[folioId]);
+      expect((await request(`${pathFor()}/apply`,{...body,expectedRecurringCharges:preview.data.recurringCharges})).status).toBe(409);
+      expect((await saved()).nights).toBe(3);expect((await saved()).pricingRevision).toBe(0);
+    });
+  });
+  it('el ajuste nocturno conserva los cargos fijos aunque tengan el mismo nombre',async()=>{
+    await withParking(editable,async()=>{
+      const fixed=await storage.createCharge({reservationId:editable,description:'Cochera extra',amount:'7500.00',date:'2090-01-01',category:'otros',isRecurring:false});
+      await storage.addFolioCharge('reservation',editable,7500,'Cochera extra','charge',fixed.id,'Synthetic');
+      const original=(await applicationPool.query('SELECT * FROM charges WHERE id=$1',[fixed.id])).rows[0];
+      try{
+        const body={revision:0,reason:'Acortar estadía',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-02',addedRates:{}}};const preview=await request(`${pathFor()}/preview`,body);
+        expect(preview.data.recurringCharges).toHaveLength(1);
+        expect((await request(`${pathFor()}/apply`,{...body,expectedRecurringCharges:preview.data.recurringCharges})).status).toBe(200);
+        expect((await applicationPool.query('SELECT * FROM charges WHERE id=$1',[fixed.id])).rows[0]).toEqual(original);
+      }finally{await applicationPool.query('DELETE FROM folio_movements WHERE source_id=$1',[fixed.id]);await applicationPool.query('DELETE FROM charges WHERE id=$1',[fixed.id]);}
+    });
+  });
+  it('un cargo por noche facturado no se modifica y bloquea el cambio sin guardados parciales',async()=>{
+    await withParking(editable,async(chargeId)=>{
+      const invoice=(await applicationPool.query(`INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,estado,modo_ficticio,reserva_id,source_charge_ids,source_charge_amounts,items)
+       VALUES('FB',999,(SELECT COALESCE(MAX(numero),0)+1 FROM sales_invoices WHERE tipo_comprobante='FB' AND punto_venta=999),NOW(),'Prueba cochera','Consumidor Final',22500,22500,'emitida',true,$1,$2,$3,'[]') RETURNING id`,[editable,JSON.stringify([chargeId]),JSON.stringify({[chargeId]:22500})])).rows[0].id;
+      try{
+        const before=await saved(),evidence=await moneyEvidence();
+        const result=await request(`${pathFor()}/apply`,{revision:0,reason:'Acortar estadía',edit:{kind:'stay',checkIn:'2090-01-01',checkOut:'2090-01-02',addedRates:{}}});
+        expect(result.status).toBe(409);expect((await saved()).checkOutDate).toBe(before.checkOutDate);expect(await moneyEvidence()).toEqual(evidence);
+      }finally{await applicationPool.query('DELETE FROM sales_invoices WHERE id=$1',[invoice]);}
+    });
+  });
+  it('el recorrido anterior de edición de reserva usa el mismo ajuste de cochera y folio',async()=>{
+    const id=idFor('legacy');await withParking(id,async(chargeId)=>{
+      const result=await request(`/api/reservations/${id}`,{checkOutDate:'2090-01-02',nights:1},'PATCH');expect(result.status,JSON.stringify(result.data)).toBe(200);
+      expect((await applicationPool.query('SELECT amount FROM charges WHERE id=$1',[chargeId])).rows[0].amount).toBe('7500.00');
+      expect((await applicationPool.query('SELECT amount FROM folio_movements WHERE source_id=$1',[chargeId])).rows[0].amount).toBe('7500.00');
+    });
+  });
   it("aplica el permiso por rol en preview y PATCH y retira la edición individual", async () => {
     actor = "reception";
     expect((await request("/api/reservation-edit-permission")).data.canEdit).toBe(true);

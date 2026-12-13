@@ -8,6 +8,9 @@ function request(method:string,path:string,body:any={}){
  const res:any={status:vi.fn().mockReturnThis(),json:vi.fn().mockReturnThis()};const next=vi.fn();return {req,res,next};
 }
 describe('Inventory permission boundaries',()=>{
+ it.each(['/api/inventory/items/milk/recheck-recipe-costs','/api/inventory/recipe-ingredients/line/unit'])('catalogue repair is not granted by stock operations: %s',path=>{
+  expect(inventoryWriteKey(path)).toBe('api:inventory:catalog');grants.clear();grants.add('api:inventory:operate');const {req,res,next}=request('POST',path);inventoryWritePermission(req,res,next);expect(res.status).toHaveBeenCalledWith(403);expect(next).not.toHaveBeenCalled();
+ });
  it.each([
   ['/api/inventory/items/i/purchasing',{purchaseEnabled:false},'catalog'],['/api/inventory/categories',{},'catalog'],['/api/inventory/items/i/metadata',{},'catalog'],['/api/inventory/items/i/unit-conversions',{},'catalog'],['/api/inventory/transfer',{},'operate'],['/api/inventory/internal-movements',{},'operate'],['/api/inventory/pending-consumptions/j/retry',{},'operate'],['/api/inventory/warehouses/w/movements',{movementType:'entrada'},'operate'],['/api/inventory/warehouses/w/movements',{movementType:'ajuste'},'adjust'],['/api/inventory/movements/m/anular',{},'adjust'],['/api/inventory/source-stock-reversals',{},'adjust'],['/api/inventory/counts/c/close',{},'adjust']
  ])('classifies %s', (path,body,key)=>expect(inventoryWriteKey(path as string,body)).toBe('api:inventory:'+key));
