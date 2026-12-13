@@ -117,6 +117,7 @@ export async function assignmentContext(connectionId: string, revisionId: string
         mappedCategory: typeMap?.category || null, occupancy: remote.occupancy,
         occupancyDetail:request.rooms.find(r=>r.key===remote.key)?.occupancy,otaRoomDetails:request.rooms.find(r=>r.key===remote.key)?.details,
         sourceTotal: amountString(remote.totalCents),
+        ...(remote.sourceRoundingCents ? { sourceRoundingAmount: amountString(remote.sourceRoundingCents) } : {}),
         ...(remote.sourceVatCents > 0 ? { sourceNetAmount: amountString(remote.sourceNetCents), sourceVatAmount: amountString(remote.sourceVatCents) } : {}),
         ...(remote.remotePlan === null ? { ratePlanMissing: true } : {}), choices };
     }),

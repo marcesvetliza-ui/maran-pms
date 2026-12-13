@@ -287,6 +287,7 @@ export async function applyInboundRevision(connectionId: string, revisionId: str
           WHERE connection_id=${connectionId} AND booking_id=${booking.bookingId}`);
         if (manual && proposal && selected) {
           const changes = proposal.options.rooms.map(remote => ({ remoteRoomId: remote.key, sourceCategory: remote.category,
+            ...(remote.sourceRoundingAmount ? { sourceRoundingAmount: remote.sourceRoundingAmount } : {}),
             mappedCategory: remote.mappedCategory, selected: selected.get(remote.key) }));
           await db.execute(sql`INSERT INTO audit_logs(user_id,user_name,action,module,entity_type,entity_id,description,details,ip_address,timestamp)
             VALUES(${manual.actor.id},${manual.actor.name},'create','ota','channex_manual_assignment',${revisionId},'Asignación manual de reserva OTA al PMS',

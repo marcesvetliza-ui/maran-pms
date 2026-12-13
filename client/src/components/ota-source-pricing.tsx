@@ -56,6 +56,7 @@ export function OtaSourceRoomPrices({
   return (
     <div className="space-y-2 border-t pt-3">
       <OtaSourcePriceSummary amounts={room} currency={currency} />
+      {room.roundingCents != null && <p className="text-xs text-muted-foreground">Ajuste por redondeo de tarifas: {price(room.roundingCents, currency)}. Ya incluido en el total; no corresponde a un impuesto.</p>}
       {(room.nights.length > 0 || room.taxes.length > 0) && (
         <details className="text-sm">
           <summary className="cursor-pointer text-primary">

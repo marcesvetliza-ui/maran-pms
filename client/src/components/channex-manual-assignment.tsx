@@ -59,6 +59,7 @@ export function ChannexManualAssignment({connectionId, revisionId, onAssigned}: 
           <OtaRoomDetailsSummary details={remote.otaRoomDetails} bedsOnly/>
           {remote.ratePlanMissing && <p className="text-amber-700 dark:text-amber-400">El canal no identificó el plan tarifario. La asignación es excepcional y conserva el importe recibido.</p>}
           {remote.sourceNetAmount && remote.sourceVatAmount && <p>Tarifa base: {money(q.data!.currency,remote.sourceNetAmount)} + IVA informado: {money(q.data!.currency,remote.sourceVatAmount)}. Total del canal: {money(q.data!.currency,remote.sourceTotal)}.</p>}
+          {remote.sourceRoundingAmount && <p>Ajuste por redondeo de tarifas: {money(q.data!.currency,remote.sourceRoundingAmount)}. Ya incluido en el total; no corresponde a un impuesto.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">Categoría en PMS<select aria-label={`Categoría en PMS ${index+1}`} className="block w-full min-w-0 rounded border bg-background p-2" value={category||categories[remote.key]||''} onChange={e=>{
               setAssignments({...assignments,[remote.key]:''});setCategories({...categories,[remote.key]:e.target.value});setCategoryConfirmed(false);setScopeConfirmed(false);

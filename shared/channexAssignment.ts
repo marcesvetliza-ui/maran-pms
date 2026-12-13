@@ -12,7 +12,7 @@ export type InboundAssignmentOptions = {
   canOverrideScope: boolean;
   rooms: {
     key: string; category: string; mappedCategory: string | null;
-    occupancy: number; occupancyDetail?:OtaOccupancy|null; otaRoomDetails?:OtaRoomDetails|null; sourceTotal: string; sourceNetAmount?: string; sourceVatAmount?: string; ratePlanMissing?: boolean; choices: InboundAssignmentRoom[];
+    occupancy: number; occupancyDetail?:OtaOccupancy|null; otaRoomDetails?:OtaRoomDetails|null; sourceTotal: string; sourceNetAmount?: string; sourceVatAmount?: string; sourceRoundingAmount?: string; ratePlanMissing?: boolean; choices: InboundAssignmentRoom[];
   }[];
 };
 export type InboundAssignmentRequest = {

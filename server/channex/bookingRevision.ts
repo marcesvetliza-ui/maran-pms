@@ -2,6 +2,7 @@ import { roomGuests } from "./roomDetails";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { addDays, daysBetween } from "./ari";
+import { otaNightlyRoundingCents } from "@shared/otaSourcePricing";
 
 export class BookingReviewError extends Error { constructor(readonly code: string) { super(code); } }
 export const review = (code: string): never => { throw new BookingReviewError(code); };
@@ -54,13 +55,24 @@ const roomSchema = z.object({
 });
 /** Channex can send nightly net rates and an explicit room total including VAT.
  * The tax's inclusion flag describes the room total, not necessarily `days`.
- * Reconcile only declared VAT to an exact cent; never infer a tax percentage. */
-function roomPrices(room: z.infer<typeof roomSchema>, dates: string[]) {
+ * Reconcile only declared VAT to an exact cent; never infer a tax percentage.
+ * A bounded rounding cent without declared taxes is recorded separately. */
+function roomPrices(room: z.infer<typeof roomSchema>, dates: string[]): {
+  nights: { date: string; rateCents: number; discountCents: number }[];
+  totalCents: number; sourceNetCents: number; sourceVatCents: number; sourceRoundingCents?: number;
+} {
   const sourceNetCents = dates.reduce((sum, date) => sum + room.days[date], 0);
   const totalCents = room.amount ?? sourceNetCents;
   const sourceVatCents = totalCents - sourceNetCents;
   const prices = dates.map(date => ({ date, rateCents: room.days[date], discountCents: 0 }));
   if (sourceVatCents === 0) return { nights: prices, totalCents, sourceNetCents, sourceVatCents };
+  const sourceRoundingCents = otaNightlyRoundingCents(prices.map(night => night.rateCents), room.amount ?? null, room.taxes);
+  if (sourceRoundingCents !== null) {
+    // Reconcile the first nonzero night deterministically. The raw revision and
+    // channel total remain immutable; this is an adjustment, never invented VAT.
+    prices.find(night => night.rateCents > 0)!.rateCents += sourceRoundingCents;
+    return { nights: prices, totalCents, sourceNetCents, sourceVatCents: 0, sourceRoundingCents };
+  }
   const taxes = z.array(z.object({ is_inclusive: z.boolean(), type: z.string(), total_price: money })).safeParse(room.taxes);
   if (sourceVatCents < 0 || !taxes.success || taxes.data.some(t => !t.is_inclusive && t.type !== 'Value Added Tax (VAT)')) {
     return review('ROOM_TAX_TOTAL_REQUIRES_REVIEW');
