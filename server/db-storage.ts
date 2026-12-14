@@ -4782,6 +4782,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createMenuItem(item: InsertMenuItem): Promise<MenuItem> {
+    if (item.printInKitchen !== undefined && item.printInKitchen !== null && typeof item.printInKitchen !== "boolean") throw Object.assign(new Error("Elegí Automático, Enviar o No enviar a cocina"), {statusCode:400});
     return withDatabaseTransaction(async () => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(173410, 4)`);
       const category = await this.getMenuCategory(item.categoryId);
@@ -4793,6 +4794,7 @@ export class DatabaseStorage implements IStorage {
 
 
   async updateMenuItem(id: string, item: Partial<InsertMenuItem>): Promise<MenuItem | undefined> {
+    if (item.printInKitchen !== undefined && item.printInKitchen !== null && typeof item.printInKitchen !== "boolean") throw Object.assign(new Error("Elegí Automático, Enviar o No enviar a cocina"), {statusCode:400});
     return withDatabaseTransaction(async () => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(173410, 4)`);
       if (item.isActive !== undefined && !["true","false"].includes(item.isActive as string)) throw Object.assign(new Error("Estado inválido"),{statusCode:400});

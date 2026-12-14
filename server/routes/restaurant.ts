@@ -287,7 +287,8 @@ export function registerRestaurantRoutes(app: Express) {
       const item = await storage.createMenuItem(req.body);
       res.status(201).json(item);
     } catch (error) {
-      res.status(500).json({ error: "Error creating menu item" });
+      const known = error as {statusCode?:number;message?:string};
+      res.status(known.statusCode || 500).json({ error: known.statusCode ? known.message : "Error creating menu item" });
     }
   });
 

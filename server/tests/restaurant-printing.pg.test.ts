@@ -284,6 +284,7 @@ describe.skipIf(!enabled)(
       await pool.query("DELETE FROM restaurant_orders WHERE id LIKE $1", [
         prefix + "%",
       ]);
+      await pool.query("DELETE FROM inventory_items WHERE id IN(SELECT inventory_item_id FROM menu_items WHERE id IN($1,$2))",[food,drink]);
       await pool.query("DELETE FROM menu_items WHERE id IN($1,$2)", [
         food,
         drink,
@@ -420,6 +421,7 @@ describe.skipIf(!enabled)(
     it.each(["Bebidas sin Alcohol", "Cafetería", "Vinos de Ríos"])("excluye %s sin flag en todos los avisos de cocina y conserva la cuenta de barra", async name => {
       await arm();
       await pool.query("UPDATE menu_categories SET name=$1,is_beverage=false WHERE id=$2",[name,category+"-drink"]);
+      if(name==='Cafetería')await pool.query("UPDATE menu_items SET name='Café chico' WHERE id=$1",[drink]);
       try {
         const o=await order();
         const beverage=randomUUID();
@@ -437,7 +439,53 @@ describe.skipIf(!enabled)(
         await pool.query("INSERT INTO order_items(order_id,menu_item_id,quantity,unit_price,subtotal,status) VALUES($1,$2,1,100,100,'pending')",[only.id,drink]);
         await confirmKitchen(only.id,actor);
         expect(await resultRows(only.id)).toHaveLength(0);
-      }finally{await pool.query("UPDATE menu_categories SET name='Bebida sintética',is_beverage=true WHERE id=$1",[category+"-drink"]);}
+      }finally{await pool.query("UPDATE menu_categories SET name='Bebida sintética',is_beverage=true WHERE id=$1",[category+"-drink"]);await pool.query("UPDATE menu_items SET name='Bebida sintética' WHERE id=$1",[drink]);}
+    });
+    it.each(['Tostado vegetariano','Tostado de jamón y queso en pan ÁRABE','Tostado en pan de miga','Tostada con mermelada, DDL o queso crema'])("imprime %s de Cafetería y conserva el café sólo en la cuenta",async name=>{
+      await arm();
+      await pool.query("UPDATE menu_categories SET name='Cafetería',is_beverage=true WHERE id=$1",[category]);
+      await pool.query("UPDATE menu_items SET name=$2,print_in_kitchen=null WHERE id=$1",[food,name]);
+      await pool.query("UPDATE menu_items SET name='Café chico',category_id=$2,print_in_kitchen=null WHERE id=$1",[drink,category]);
+      try{
+        const o=await order();const coffee=randomUUID();
+        await pool.query("INSERT INTO order_items(id,order_id,menu_item_id,quantity,unit_price,subtotal,status)VALUES($1,$2,$3,2,100,200,'pending')",[coffee,o.id,drink]);
+        const before=(await pool.query('SELECT total,subtotal,tax FROM restaurant_orders WHERE id=$1',[o.id])).rows[0];
+        await confirmKitchen(o.id,actor);await confirmKitchen(o.id,actor);
+        const jobs=await resultRows(o.id);expect(jobs).toHaveLength(2);
+        for(const job of jobs){expect(job.item_ids).toEqual(o.ids);expect(job.snapshot.lines.map((line:any)=>line.name)).toEqual([name]);}
+        const {itemSnapshots,enqueuePrint}=await import('../printing/queue');
+        const lines=await itemSnapshots(o.id);
+        for(const kind of ['addition','change','cancel','bill'] as const)await enqueuePrint(o.id,'cafeteria:'+randomUUID(),kind,{number:o.id,table:'18',area:'Prueba',waiter:'Prueba',at:new Date().toISOString(),lines},actor,kind==='bill'?['bar']:['hot']);
+        const all=await resultRows(o.id);
+        expect(all.filter(job=>job.destination!=='bar').every(job=>!job.item_ids.includes(coffee))).toBe(true);
+        const bill=all.find(job=>job.kind==='bill');expect(bill.item_ids).toEqual(expect.arrayContaining([coffee,...o.ids]));
+        expect((await pool.query('SELECT total,subtotal,tax FROM restaurant_orders WHERE id=$1',[o.id])).rows[0]).toEqual(before);
+      }finally{
+        await pool.query("UPDATE menu_categories SET name='Comida sintética',is_beverage=false WHERE id=$1",[category]);
+        await pool.query("UPDATE menu_items SET name='Plato sintético',print_in_kitchen=null WHERE id=$1",[food]);
+        await pool.query("UPDATE menu_items SET name='Bebida sintética',category_id=$2,print_in_kitchen=null WHERE id=$1",[drink,category+'-drink']);
+      }
+    });
+    it('permite excepciones por artículo, rechaza valores inválidos y conserva la decisión al repetir la migración',async()=>{
+      const {storage}=await import('../db-storage');
+      try{
+        await storage.updateMenuItem(food,{printInKitchen:false});
+        await (await import('../printing/schema')).ensureRestaurantPrintingSchema();
+        await (await import('../printing/schema')).ensureRestaurantPrintingSchema();
+        expect((await storage.getMenuItem(food))?.printInKitchen).toBe(false);
+        await arm();const o=await order();await confirmKitchen(o.id,actor);expect(await resultRows(o.id)).toHaveLength(0);
+        await expect(storage.updateMenuItem(food,{printInKitchen:'false'} as any)).rejects.toMatchObject({statusCode:400});
+        await storage.updateMenuItem(drink,{printInKitchen:true});
+        const second=await order(0);await pool.query("INSERT INTO order_items(order_id,menu_item_id,quantity,unit_price,subtotal,status)VALUES($1,$2,1,100,100,'pending')",[second.id,drink]);
+        await confirmKitchen(second.id,actor);expect(await resultRows(second.id)).toHaveLength(2);
+      }finally{await pool.query('UPDATE menu_items SET print_in_kitchen=null WHERE id=ANY($1::text[])',[[food,drink]]);}
+    });
+    it('clasifica copias históricas sin artículo actual usando el nombre del renglón y la categoría conservados',async()=>{
+      await arm();const o=await order(0);
+      const {enqueuePrint}=await import('../printing/queue');
+      const toast=randomUUID(),coffee=randomUUID();
+      await enqueuePrint(o.id,'legacy-cafe:'+randomUUID(),'change',{number:o.id,table:'18',area:'Prueba',waiter:'Prueba',at:new Date().toISOString(),lines:[{id:toast,name:'Tostado vegetariano',quantity:1,categoryName:'Cafetería',isBeverage:true},{id:coffee,name:'Café chico',quantity:2,categoryName:'Cafetería',isBeverage:true}]},actor,['hot','bar']);
+      const jobs=await resultRows(o.id);expect(jobs.find(job=>job.destination==='hot').item_ids).toEqual([toast]);expect(jobs.find(job=>job.destination==='bar').item_ids).toEqual([toast,coffee]);
     });
     it("confirma todos los pasos y SALE activa solo el principal, sin repetir platos ni generar agregados", async () => {
       await arm();

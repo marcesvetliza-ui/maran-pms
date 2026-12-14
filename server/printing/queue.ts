@@ -1,4 +1,4 @@
-import { isBeverageCategory } from "@shared/menuBeverages";
+import { isBeverageForKitchen } from "@shared/menuBeverages";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db, withDatabaseTransaction } from "../db";
@@ -48,7 +48,7 @@ export async function itemSnapshots(
   ids?: string[],
 ): Promise<TicketLine[]> {
   const found = await rows(
-    sql`SELECT i.id,i.quantity,i.notes,i.course,i.paid,i.subtotal::text AS amount,m.name,c.name AS category_name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.order_id=${orderId} AND i.status<>'cancelled' ${
+    sql`SELECT i.id,i.quantity,i.notes,i.course,i.paid,i.subtotal::text AS amount,m.name,m.print_in_kitchen,c.name AS category_name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.order_id=${orderId} AND i.status<>'cancelled' ${
       ids
         ? sql`AND i.id IN (${sql.join(
             ids.map((id) => sql`${id}`),
@@ -58,14 +58,17 @@ export async function itemSnapshots(
     } ORDER BY i.created_at,i.id`,
   );
   return found.map((r) => {
-    const isBeverage = isBeverageCategory({
-      name: r.category_name,
+    const isBeverage = isBeverageForKitchen({
+      name: r.name,
+      categoryName: r.category_name,
       isBeverage: r.is_beverage,
+      printInKitchen: r.print_in_kitchen,
     });
     return {
       ...r,
       name: r.name,
       categoryName: r.category_name,
+      printInKitchen: r.print_in_kitchen,
       isBeverage,
       is_beverage: isBeverage,
     };
@@ -89,7 +92,7 @@ export async function enqueuePrint(
     snapshot.lines.length
   ) {
     const categories = await rows(
-      sql`SELECT i.id,c.name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.id IN (${sql.join(
+      sql`SELECT i.id,m.name AS item_name,m.print_in_kitchen,c.name,c.is_beverage FROM order_items i JOIN menu_items m ON m.id=i.menu_item_id JOIN menu_categories c ON c.id=m.category_id WHERE i.id IN (${sql.join(
         snapshot.lines.map((line) => sql`${line.id}`),
         sql`,`,
       )})`,
@@ -97,9 +100,11 @@ export async function enqueuePrint(
     const current = new Map(
       categories.map((category) => [
         category.id,
-        isBeverageCategory({
-          name: category.name,
+        isBeverageForKitchen({
+          name: category.item_name,
+          categoryName: category.name,
           isBeverage: category.is_beverage,
+          printInKitchen: category.print_in_kitchen,
         }),
       ]),
     );
@@ -107,9 +112,11 @@ export async function enqueuePrint(
       (line) =>
         !(
           current.get(line.id) ??
-          isBeverageCategory({
-            name: line.categoryName,
+          isBeverageForKitchen({
+            name: line.name,
+            categoryName: line.categoryName,
             isBeverage: line.isBeverage,
+            printInKitchen: line.printInKitchen,
           })
         ),
     );
