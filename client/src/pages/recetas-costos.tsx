@@ -50,6 +50,7 @@ const menuItemFormSchema = z.object({
   isAvailable: z.string().default("true"),
   isEditable: z.string().default("false"),
   defaultCourse: z.coerce.number().int().min(0).max(3).optional(),
+  printInKitchen: z.boolean().nullable().optional(),
 });
 
 type MenuItemFormValues = z.infer<typeof menuItemFormSchema>;
@@ -81,6 +82,7 @@ type MenuItem = {
   preparationTime: number | null;
   isEditable?: string | null;
   defaultCourse?: number | null;
+  printInKitchen?: boolean | null;
   isAvailable: string | null;
   isActive: string | null;
   allergens: string | null;
@@ -176,6 +178,7 @@ export default function RecetasCostosPage() {
       isAvailable: "true",
       isEditable: "false",
       defaultCourse: undefined,
+      printInKitchen: null,
     },
   });
 
@@ -183,6 +186,15 @@ export default function RecetasCostosPage() {
     resolver: zodResolver(categoryFormSchema),
     defaultValues: { name: "", description: "", displayOrder: 0, isBeverage: false },
   });
+
+  const kitchenPrintingControl = <FormField control={menuItemForm.control} name="printInKitchen" render={({field}) => <FormItem>
+    <FormLabel>Comanda a cocina</FormLabel>
+    <FormControl><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={field.value == null ? "auto" : field.value ? "send" : "skip"} onChange={event => field.onChange(event.target.value === "auto" ? null : event.target.value === "send")} data-testid="select-item-kitchen-printing">
+      <option value="auto">Automático</option><option value="send">Enviar a cocina</option><option value="skip">No enviar a cocina</option>
+    </select></FormControl>
+    <p className="text-xs text-muted-foreground">Automático separa bebidas y alimentos de cafetería. Esta opción sólo afecta la comanda; el artículo sigue en la precuenta y el cierre.</p>
+    <FormMessage />
+  </FormItem>} />;
 
   const { data: menuCategories = [] } = useQuery<MenuCategory[]>({
     queryKey: ["/api/restaurant/menu/categories"],
@@ -301,6 +313,7 @@ export default function RecetasCostosPage() {
       isAvailable: item.isAvailable || "true",
       isEditable: (item as any).isEditable || "false",
       defaultCourse: (item as any).defaultCourse ?? undefined,
+      printInKitchen: item.printInKitchen ?? null,
     });
     const existing = recipes.find(r => r.menuItemId === item.id && r.isActive !== "false");
     if (!existing) {
@@ -382,6 +395,7 @@ export default function RecetasCostosPage() {
         isAvailable: item.isAvailable || "true",
         isEditable: (item as any).isEditable || "false",
         defaultCourse: (item as any).defaultCourse ?? undefined,
+        printInKitchen: item.printInKitchen ?? null,
       });
     } else {
       setIsNewItemWizard(true);
@@ -395,6 +409,7 @@ export default function RecetasCostosPage() {
         isAvailable: "true",
         isEditable: "false",
         defaultCourse: undefined,
+        printInKitchen: null,
       });
     }
     setIsMenuItemDialogOpen(true);
@@ -541,6 +556,7 @@ export default function RecetasCostosPage() {
                 isAvailable: "true",
                 isEditable: "false",
                 defaultCourse: undefined,
+                printInKitchen: null,
               });
               setIsRecipeDialogOpen(true);
             }}
@@ -979,7 +995,7 @@ export default function RecetasCostosPage() {
               {copyPickerOpen&&<>
                 <Input aria-label="Buscar receta para copiar" placeholder="Buscar plato con receta..." value={copySearch} onChange={e=>setCopySearch(e.target.value)}/>
                 <div className="max-h-44 overflow-y-auto space-y-1">
-                {recipes.filter(recipe=>!recipe.isBase&&recipe.menuItemId&&recipe.isActive!=='false'&&recipe.ingredients.length>0).filter(recipe=>{const item=menuItems.find(item=>item.id===recipe.menuItemId);return item&&item.isActive!=='false'&&item.name.toLocaleLowerCase().includes(copySearch.toLocaleLowerCase());}).map(recipe=>{const item=menuItems.find(item=>item.id===recipe.menuItemId)!;return <Button type="button" variant={copySourceId===recipe.id?'secondary':'ghost'} className="w-full justify-start" key={recipe.id} onClick={()=>{setCopySourceId(recipe.id);menuItemForm.reset({name:`${item.name} (copia)`,categoryId:item.categoryId,description:item.description||'',price:Number(item.price),preparationTime:item.preparationTime||0,isAvailable:item.isAvailable||'true',isEditable:item.isEditable||'false',defaultCourse:item.defaultCourse??undefined});}}>{item.name}</Button>;})}
+                {recipes.filter(recipe=>!recipe.isBase&&recipe.menuItemId&&recipe.isActive!=='false'&&recipe.ingredients.length>0).filter(recipe=>{const item=menuItems.find(item=>item.id===recipe.menuItemId);return item&&item.isActive!=='false'&&item.name.toLocaleLowerCase().includes(copySearch.toLocaleLowerCase());}).map(recipe=>{const item=menuItems.find(item=>item.id===recipe.menuItemId)!;return <Button type="button" variant={copySourceId===recipe.id?'secondary':'ghost'} className="w-full justify-start" key={recipe.id} onClick={()=>{setCopySourceId(recipe.id);menuItemForm.reset({name:`${item.name} (copia)`,categoryId:item.categoryId,description:item.description||'',price:Number(item.price),preparationTime:item.preparationTime||0,isAvailable:item.isAvailable||'true',isEditable:item.isEditable||'false',defaultCourse:item.defaultCourse??undefined,printInKitchen:item.printInKitchen??null});}}>{item.name}</Button>;})}
                 </div>
               </>}
               {copySource&&<div className="space-y-2 text-sm">
@@ -1027,6 +1043,7 @@ export default function RecetasCostosPage() {
                                 isAvailable: createdItem.isAvailable || "true",
                                 isEditable: (createdItem as any).isEditable || "false",
                                 defaultCourse: (createdItem as any).defaultCourse ?? undefined,
+                                printInKitchen: createdItem.printInKitchen ?? null,
                               });
                               setIsEditingBasicData(false);
                               const existing = recipes.find(r => r.menuItemId === createdItem.id);
@@ -1124,6 +1141,7 @@ export default function RecetasCostosPage() {
                           )}
                         />
                       </div>
+                      {kitchenPrintingControl}
                       <FormField
                         control={menuItemForm.control}
                         name="defaultCourse"
@@ -1621,6 +1639,7 @@ export default function RecetasCostosPage() {
                   )}
                 />
               </div>
+              {kitchenPrintingControl}
               <FormField
                 control={menuItemForm.control}
                 name="defaultCourse"

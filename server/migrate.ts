@@ -1965,6 +1965,10 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   );
 
   // is_editable en menu_items (puede no existir en producción)
+  await withTimeout("menu_items.print_in_kitchen", T, () =>
+    db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE menu_items ADD COLUMN print_in_kitchen boolean`)))
+  );
+
   await withTimeout("menu_items.is_editable", T, () =>
     db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE menu_items ADD COLUMN is_editable text DEFAULT 'false'`)))
   );

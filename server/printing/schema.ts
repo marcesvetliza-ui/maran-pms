@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 export async function ensureRestaurantPrintingSchema() {
+  await db.execute(sql`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS print_in_kitchen boolean`);
   await db.execute(
     sql`CREATE TABLE IF NOT EXISTS kitchen_print_control(id boolean PRIMARY KEY DEFAULT true CHECK(id),enabled boolean NOT NULL DEFAULT false,enabled_at timestamptz)`,
   );
