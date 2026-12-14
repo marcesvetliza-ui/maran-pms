@@ -71,3 +71,10 @@ it("detecta costos faltantes en elaboraciones aunque el padre conserve un costo 
   expect(r.issues).toContain("Salsa / Semillas: falta costo");
   expect(r.knownSubtotal).toBe(0);
 });
+
+it("no cuenta como subtotal conocido un costo histórico con equivalencia pendiente",()=>{
+ const result=recipeCostStatus({ingredients:[known,{...known,ingredientName:'Salsa panna',unitCost:500,costReviewIssues:['Falta equivalencia: kg → L']}]});
+ expect(result.ready).toBe(false);
+ expect(result.knownSubtotal).toBeCloseTo(169.56818);
+ expect(result.issues).toContain('Salsa panna: Falta equivalencia: kg → L');
+});

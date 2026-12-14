@@ -420,6 +420,53 @@ describe.skipIf(!enabled)(
       expect(response.status).toBe(409);
     });
 
+    it("stores the birthday and vehicle in the guest and in an immutable reception ficha", async () => {
+      const id = await fixture();
+      const profile = { vehicles: [{ id: "old", plate: "OLD123", brand: "Ford", model: "", color: "" }], family: [], pets: [{ id: "pet", name: "Lola", species: "Perro", notes: "" }] };
+      await pool.query("UPDATE guests SET fecha_nacimiento='1990-01-02',stay_profile=$2::jsonb WHERE id=$1", [id, JSON.stringify(profile)]);
+      const record = await getOrCreate(id);
+      const publicUrl = base + "/api/public/web-checkin/" + record.token;
+      const opened = await (await fetch(publicUrl)).json();
+      expect(opened.guest).toMatchObject({ dateOfBirth: "1990-01-02", vehicle: { plate: "OLD123" } });
+      expect(opened.guest.stayProfile).toBeUndefined();
+      const declared = { dateOfBirth: "1991-05-03", vehicle: { plate: "AA123BB", brand: "Toyota", model: "Yaris", color: "Azul" } };
+      const response = await fetch(publicUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmedFirstName: "Ana", confirmedLastName: "Prueba", termsAccepted: true, termsVersion: opened.terms.version, ...declared }) });
+      expect(response.status).toBe(200);
+      const saved = (await pool.query("SELECT fecha_nacimiento::text AS birthday,vehiculo_patente,stay_profile FROM guests WHERE id=$1", [id])).rows[0];
+      expect(saved).toMatchObject({ birthday: declared.dateOfBirth, vehiculo_patente: "AA123BB", stay_profile: { pets: profile.pets } });
+      expect(saved.stay_profile.vehicles.map((row: any) => row.plate)).toEqual(["AA123BB", "OLD123"]);
+      expect((await pool.query("SELECT stay_snapshot FROM web_checkins WHERE id=$1", [record.id])).rows[0].stay_snapshot.guestDetails).toEqual(declared);
+      await pool.query("UPDATE guests SET fecha_nacimiento='1980-01-01',vehiculo_patente='AFTER999',stay_profile=null WHERE id=$1", [id]);
+      const headers = { "x-test-role": "reception" };
+      const inbox = await (await fetch(base + "/api/web-checkin/list", { headers })).json();
+      expect(inbox.find((row: any) => row.formId === record.id)?.guestDetails).toEqual(declared);
+      const rendered = vi.spyOn(PDFDocument.prototype, "text");
+      const pdf = await fetch(base + "/api/web-checkin/" + id + "/ficha.pdf", { headers });
+      expect(pdf.status).toBe(200);
+      const printed = rendered.mock.calls.map(call => String(call[0])).join("\n");
+      expect(printed).toContain("03/05/1991"); expect(printed).toContain("AA123BB"); expect(printed).not.toContain("AFTER999");
+      expect((await pool.query("SELECT status FROM rooms WHERE id=$1", [id])).rows[0].status).toBe("available");
+      expect(smtp.sendMail).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid optional details without changes and preserves saved values for old or blank clients", async () => {
+      const id = await fixture();
+      await pool.query("UPDATE guests SET fecha_nacimiento='1990-01-02',vehiculo_patente='OLD123' WHERE id=$1", [id]);
+      const record = await getOrCreate(id);
+      const publicUrl = base + "/api/public/web-checkin/" + record.token;
+      const opened = await (await fetch(publicUrl)).json();
+      const body = { confirmedFirstName: "Ana", confirmedLastName: "Prueba", termsAccepted: true, termsVersion: opened.terms.version };
+      for (const details of [{ dateOfBirth: "2999-01-01" }, { dateOfBirth: "2001-02-29" }, { vehicle: { plate: "", brand: "Toyota" } }, { vehicle: { plate: "x".repeat(51) } }, { dateOfBirth: {} }]) {
+        const response = await fetch(publicUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, ...details }) });
+        expect(response.status).toBe(400);
+      }
+      expect((await pool.query("SELECT status FROM web_checkins WHERE id=$1", [record.id])).rows[0].status).toBe("pending");
+      expect((await pool.query("SELECT status FROM reservations WHERE id=$1", [id])).rows[0].status).toBe("confirmed");
+      expect((await fetch(publicUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
+      expect((await pool.query("SELECT fecha_nacimiento::text AS birthday,vehiculo_patente FROM guests WHERE id=$1", [id])).rows[0]).toEqual({ birthday: "1990-01-02", vehiculo_patente: "OLD123" });
+      expect((await pool.query("SELECT stay_snapshot FROM web_checkins WHERE id=$1", [record.id])).rows[0].stay_snapshot.guestDetails).toEqual({ dateOfBirth: null, vehicle: null });
+    });
+
     it("versions terms, rejects stale consent without saving it, and serves a private immutable ficha", async () => {
       const id = await fixture();
       const control = await fixture();

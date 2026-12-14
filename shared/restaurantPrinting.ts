@@ -52,6 +52,7 @@ export type TicketLine = {
   amount?: string | null;
   isBeverage?: boolean;
   categoryName?: string;
+  printInKitchen?: boolean | null;
 };
 export type TicketSnapshot = {
   number: string;

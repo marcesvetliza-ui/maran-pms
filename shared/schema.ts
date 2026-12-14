@@ -1423,6 +1423,7 @@ export const menuItems = pgTable("menu_items", {
   allergens: text("allergens").array(),
   displayOrder: integer("display_order").default(0),
   defaultCourse: integer("default_course"),
+  printInKitchen: boolean("print_in_kitchen"), // null = automatic, independent of commercial category
   // Espejo automático en Inventario (inventory_items.item_kind = "plato"). Se crea y
   // sincroniza solo, el usuario no lo edita directamente.
   inventoryItemId: varchar("inventory_item_id"),

@@ -7,13 +7,14 @@ import { recipes, recipeIngredients, inventoryItems, menuItems } from "@shared/s
 
 type Executor = Omit<typeof db, "$client">;
 
-async function recipeUnitFactor(executor:Executor,ingredient:any,from:string,to:string,calculate:()=>number|Promise<number>):Promise<number> {
+async function recipeUnitFactor(executor:Executor,ingredient:any,from:string,to:string,calculate:()=>number|Promise<number>,origin:"articulo"|"elaboracion"="articulo"):Promise<number> {
   try { return await calculate(); }
   catch(error:any) {
     if(error?.statusCode!==409)throw error;
     const [recipe]=await executor.select({name:recipes.name,menuName:menuItems.name}).from(recipes).leftJoin(menuItems,eq(menuItems.id,recipes.menuItemId)).where(eq(recipes.id,ingredient.recipeId));
     const recipeName=recipe?.name || recipe?.menuName || 'Receta sin nombre';
-    error.message=`Revisá la receta "${recipeName}": "${ingredient.ingredientName || 'Ingrediente'}" usa ${from} y su origen está en ${to}. ${error.message}. Corregí la cantidad y unidad de ese ingrediente, o definí una equivalencia real en su artículo de Inventario. No hace falta borrar la receta.`;
+    const guidance=origin==='elaboracion'?'Corregí la cantidad y unidad con que este plato usa la elaboración, o verificá su rendimiento real. Este conflicto no se corrige cambiando las equivalencias de la leche u otro insumo.':'Corregí la cantidad y unidad de ese ingrediente, o definí una equivalencia real en su artículo de Inventario.';
+    error.message=`Revisá la receta "${recipeName}": "${ingredient.ingredientName || 'Ingrediente'}" usa ${from} y su origen está en ${to}. ${error.message}. ${guidance} No hace falta borrar la receta.`;
     error.recipeUnitIssue={recipeId:ingredient.recipeId,recipeName,ingredientId:ingredient.id,ingredientName:ingredient.ingredientName,fromUnit:from,toUnit:to};
     throw error;
   }
@@ -123,7 +124,7 @@ export async function cascadeRecipeCostsFromInventoryItem(
       .where(eq(recipeIngredients.subRecipeId, recipeId));
 
     for (const dep of dependents) {
-      const perDependentUnit=await recipeUnitFactor(executor,dep,dep.unit,producedItem?.unit || recipe.productionUnit || dep.unit,async()=>producedItem ? Number(producedItem.costPrice || 0)*await unitFactor(executor,producedItem.id,dep.unit,producedItem.unit) : newCostPerUnit*inventoryUnitFactor(dep.unit,recipe.productionUnit || dep.unit));
+      const perDependentUnit=await recipeUnitFactor(executor,dep,dep.unit,producedItem?.unit || recipe.productionUnit || dep.unit,async()=>producedItem ? Number(producedItem.costPrice || 0)*await unitFactor(executor,producedItem.id,dep.unit,producedItem.unit) : newCostPerUnit*inventoryUnitFactor(dep.unit,recipe.productionUnit || dep.unit),producedItem?'articulo':'elaboracion');
       const prevCost = parseFloat(String(dep.unitCost || "0"));
       // Comparar redondeado a centavos: la columna es numeric(10,2), así que
       // una diferencia menor nunca se refleja y seguir propagando no aporta

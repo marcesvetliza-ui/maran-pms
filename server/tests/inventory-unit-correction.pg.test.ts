@@ -3,6 +3,7 @@ import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {beforeAll,beforeEach,afterEach,afterAll,describe,it,expect} from 'vitest';
 import {inventoryUnitCorrectionWindow} from '../inventoryUnitCorrection';
+import {recipeLoadingReview} from '@shared/recipeLoadingReview';
 const testUrl=process.env.DATABASE_URL;
 if(testUrl && (!['127.0.0.1','localhost'].includes(new URL(testUrl).hostname) || !/test/.test(new URL(testUrl).pathname)))throw new Error('Solo base local de pruebas');
 const suite=testUrl?describe:describe.skip;
@@ -30,7 +31,7 @@ suite('Temporary inventory base-unit correction on disposable PostgreSQL',()=>{
   await pool.query("INSERT INTO inventory_unit_conversions(item_id,from_unit,factor) VALUES($1::text,'caja',6)",[id]);
  });
  afterEach(async()=>{
-  inventoryUnitCorrectionWindow.enabled=true;await pool.query('DELETE FROM audit_logs WHERE user_id=$1::text',[actor]);
+  inventoryUnitCorrectionWindow.enabled=true;recipeLoadingReview.enabled=true;await pool.query('DELETE FROM audit_logs WHERE user_id=$1::text',[actor]);
   await pool.query('DELETE FROM inventory_consumption_jobs WHERE source_id=$1::text',[id]);
   await pool.query('DELETE FROM recipe_ingredients WHERE recipe_id=$1::text',[id]);await pool.query('DELETE FROM recipes WHERE id=$1::text',[id]);
   await pool.query('DELETE FROM stock_movements WHERE item_id=$1::text',[id]);await pool.query('DELETE FROM warehouse_stock WHERE item_id=$1::text',[id]);
@@ -148,6 +149,7 @@ suite('Temporary inventory base-unit correction on disposable PostgreSQL',()=>{
   expect((await pool.query('SELECT * FROM recipe_ingredients WHERE id=$1',[id])).rows[0]).toEqual(ingredient);
  });
  it('keeps normal equivalence edits strict and never hides SQL errors during a pending repair',async()=>{
+  recipeLoadingReview.enabled=false;
   await pool.query("INSERT INTO recipes(id,name,is_base) VALUES($1,'Receta estricta',false)",[id]);
   await pool.query("INSERT INTO recipe_ingredients(id,recipe_id,inventory_item_id,ingredient_name,quantity,unit,unit_cost) VALUES($1,$1,$1,'Artículo',1,'caja',600)",[id]);
   const before=await snapshot();

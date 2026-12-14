@@ -8,7 +8,7 @@ import {computeBaseRecipeCostPerUnit} from './recipeCostCascade';
 import {inventoryUnitFactor} from './inventoryUnits';
 import {unitFactor} from './inventoryStockEngine';
 import {inventoryUnitCorrectionWindow} from './inventoryUnitCorrection';
-const menu=z.object({name:z.string().trim().min(1).max(200),categoryId:z.string().min(1),description:z.string().max(4000).optional(),price:z.coerce.number().finite().min(0).max(99999999),preparationTime:z.coerce.number().int().min(0).optional(),isAvailable:z.enum(['true','false']).default('true'),isEditable:z.enum(['true','false']).default('false'),defaultCourse:z.coerce.number().int().min(0).max(3).optional()});
+const menu=z.object({name:z.string().trim().min(1).max(200),categoryId:z.string().min(1),description:z.string().max(4000).optional(),price:z.coerce.number().finite().min(0).max(99999999),preparationTime:z.coerce.number().int().min(0).optional(),isAvailable:z.enum(['true','false']).default('true'),isEditable:z.enum(['true','false']).default('false'),defaultCourse:z.coerce.number().int().min(0).max(3).optional(),printInKitchen:z.boolean().nullable().optional()});
 export async function copyDishRecipe(sourceId:string,input:unknown){
  const parsed=menu.safeParse(input);if(!parsed.success)throw Object.assign(new Error('Revisá nombre, categoría y precio del nuevo plato'),{statusCode:400});
  return withDatabaseSavepoint(async()=>{
@@ -19,7 +19,7 @@ export async function copyDishRecipe(sourceId:string,input:unknown){
   if(!sourceMenu||sourceMenu.isActive==='false')throw Object.assign(new Error('El plato de origen está inactivo'),{statusCode:409});
   const ingredients=await storage.getRecipeIngredients(sourceId);
   if(!ingredients.length)throw Object.assign(new Error('La receta de origen no tiene ingredientes'),{statusCode:409});
-  const item=await storage.createMenuItem({...parsed.data,price:String(parsed.data.price)} as any);
+  const item=await storage.createMenuItem({...parsed.data,price:String(parsed.data.price),printInKitchen:parsed.data.printInKitchen===undefined?sourceMenu.printInKitchen:parsed.data.printInKitchen} as any);
   const recipe=await storage.createRecipe({menuItemId:item.id,isBase:false,name:null,notes:source.notes,productionUnit:source.productionUnit,productionYield:source.productionYield,outputInventoryItemId:null});
   const warnings:string[]=[];
   for(const original of ingredients){

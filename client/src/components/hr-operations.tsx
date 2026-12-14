@@ -8,6 +8,7 @@ import { HR_ACCESS, sectors } from "@shared/hr";
 import { parseClockCsv, type ClockRecord } from "@shared/hr-attendance";
 import { addCalendarDays } from "@shared/nightAuditDate";
 import { Button } from "@/components/ui/button";
+import { HrClockIdentityImport } from "./hr-clock-identity-import";
 
 type Person = {
   id: string;
@@ -632,6 +633,7 @@ export function HrAttendance({ busy }: { busy: boolean }) {
     canSetup =
       hasPermission(HR_ACCESS.configure) && hasPermission(HR_ACCESS.global);
   const [date, setDate] = useState(getArgentinaToday);
+  const [linkingCodes, setLinkingCodes] = useState(false);
   const q = useRead<Daily>("/dashboard?date=" + date, true, true),
     sources = useRead<Source[]>("/clock-sources", canSetup || canWrite),
     save = useSave();
@@ -647,7 +649,7 @@ export function HrAttendance({ busy }: { busy: boolean }) {
     canSetup && !!source,
   );
   const people = q.data?.people ?? [];
-  const disabled = busy || save.isPending || q.isError || sources.isError;
+  const disabled = busy || save.isPending || q.isError || sources.isError || linkingCodes;
   const name = (id: string) =>
     people.find((e) => e.id === id)?.name ?? "Colaborador";
   const clearImport = () => {
@@ -946,6 +948,7 @@ export function HrAttendance({ busy }: { busy: boolean }) {
             <select
               className={style}
               aria-label="Origen"
+              disabled={linkingCodes}
               value={source}
               onChange={(e) => {
                 setSource(e.target.value);
@@ -1041,6 +1044,9 @@ export function HrAttendance({ busy }: { busy: boolean }) {
                     Ocultar clave
                   </Button>
                 </div>
+              )}
+              {canSetup && (
+                <HrClockIdentityImport key={source} sourceId={source} people={people} disabled={busy || save.isPending || q.isError || sources.isError || identities.isError || !sources.data?.some(s => s.id === source && s.active)} onRunningChange={setLinkingCodes} />
               )}
               {canSetup && (
                 <form

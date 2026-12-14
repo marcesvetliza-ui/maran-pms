@@ -1,4 +1,7 @@
 import { roomTypes, webCheckins } from "@shared/schema";
+import { randomUUID } from "node:crypto";
+import { getGuestStayProfile } from "@shared/guestStayProfile";
+import { webCheckinGuestDetailsSchema, webCheckinGuestPatch } from "@shared/webCheckinGuestDetails";
 import { WEB_CHECKIN_TERMS_LIMIT, type WebCheckinStaySnapshot } from "@shared/webCheckin";
 import { requirePermission } from "../auth";
 import { latestWebCheckinTerms, saveWebCheckinTerms } from "../lib/webCheckinTerms";
@@ -181,6 +184,8 @@ export function registerWebCheckinRoutes(app: Express) {
           nationality: reservation.guest.nationality,
           phone: reservation.guest.phone,
           email: reservation.guest.email,
+          dateOfBirth: reservation.guest.fechaNacimiento,
+          vehicle: getGuestStayProfile(reservation.guest).vehicles[0] ?? null,
         } : null,
         reservation: reservation ? {
           checkInDate: reservation.checkInDate,
@@ -223,6 +228,9 @@ export function registerWebCheckinRoutes(app: Express) {
           companions,
         } = req.body;
 
+        const guestDetails = webCheckinGuestDetailsSchema.safeParse({ dateOfBirth: req.body.dateOfBirth, vehicle: req.body.vehicle });
+        if (!guestDetails.success) return res.status(400).json({ error: guestDetails.error.issues[0].message });
+
         if (termsAccepted !== true) {
           return res.status(400).json({ error: "Debe aceptar los términos y condiciones" });
         }
@@ -249,6 +257,16 @@ export function registerWebCheckinRoutes(app: Express) {
         }
         const reservation = await storage.getReservation(webCheckin.reservationId);
         if (!reservation) return res.status(404).json({ error: "Reserva no encontrada." });
+        let rememberedDetails: ReturnType<typeof webCheckinGuestPatch> = {};
+        if (reservation.guest) {
+          await db.execute(sql`SELECT id FROM guests WHERE id = ${reservation.guest.id} FOR UPDATE`);
+          const guest = await storage.getGuest(reservation.guest.id);
+          try {
+            rememberedDetails = webCheckinGuestPatch(guest, guestDetails.data, randomUUID());
+          } catch {
+            return res.status(400).json({ error: "No se pudo guardar otro vehículo en la ficha del huésped. Consultá a Recepción o dejá los datos del vehículo vacíos." });
+          }
+        }
         const validCompanions = Array.isArray(companions)
           ? companions.filter((c: any) => c?.firstName?.trim() && c?.lastName?.trim())
           : [];
@@ -281,7 +299,7 @@ export function registerWebCheckinRoutes(app: Express) {
           termsAcceptedAt: completedAt,
           termsVersion: version,
           termsText: text,
-          staySnapshot: await staySnapshot(reservation, declaredCompanions),
+          staySnapshot: { ...await staySnapshot(reservation, declaredCompanions), guestDetails: guestDetails.data },
           requestFacturaA: requestFacturaA || false,
           ipAddress,
           completedAt,
@@ -289,6 +307,7 @@ export function registerWebCheckinRoutes(app: Express) {
 
         if (reservation.guest) {
           await storage.updateGuest(reservation.guest.id, {
+            ...rememberedDetails,
             firstName: confirmedFirstName || reservation.guest.firstName,
             lastName: confirmedLastName || reservation.guest.lastName,
             documentType: confirmedDocumentType || reservation.guest.documentType,

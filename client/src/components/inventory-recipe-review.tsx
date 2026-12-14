@@ -22,6 +22,7 @@ import {
   INVENTORY_UNITS,
 } from "@shared/inventoryUnits";
 import { useToast } from "@/hooks/use-toast";
+import { recipeLoadingReview } from "@shared/recipeLoadingReview";
 
 type ReviewResult = {
   unitCorrectionPending: boolean;
@@ -43,6 +44,7 @@ export function inventoryReviewError(error: unknown) {
 }
 export async function refreshRecipeReviewViews() {
   await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["/api/inventory/recipe-loading-review"] }),
     queryClient.invalidateQueries({ queryKey: ["/api/restaurant/recipes"] }),
     queryClient.invalidateQueries({
       predicate: (q) =>
@@ -114,12 +116,13 @@ type Ingredient = {
 };
 export function RecipeIngredientUnitCorrection({
   ingredient,
+  allowSubRecipeCorrection = false,
 }: {
   ingredient: Ingredient;
+  allowSubRecipeCorrection?: boolean;
 }) {
   const { hasPermission } = useAuth();
-  return ingredient.inventoryItemId &&
-    !ingredient.subRecipeId &&
+  return (ingredient.inventoryItemId && !ingredient.subRecipeId || allowSubRecipeCorrection && recipeLoadingReview.enabled && !ingredient.inventoryItemId && ingredient.subRecipeId) &&
     hasPermission("api:inventory:catalog") ? (
     <UnitCorrection ingredient={ingredient} />
   ) : null;
