@@ -136,6 +136,20 @@ export async function generateReservationConfirmationPdf(
       doc.rect(0, pageH - 90, pageW, 90).fill(FOOTER_BG);
     }
 
+    // The contact sentence is baked into the background image. Replace only
+    // that footer line so the room-confirmation benefit goes to Reservations.
+    // Render the replacement as searchable PDF text, including a mail link.
+    doc.save();
+    const footerBottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    doc.rect(414, 754, 170, 24).fill("#1c96a5");
+    doc.fillColor("#ffffff").font("Helvetica-Oblique").fontSize(8)
+      .text("Solicitar beneficio al sector de Reservas:", 416, 756, { width: 166, lineBreak: false });
+    doc.font("Helvetica-Bold").fontSize(8)
+      .text("reservas@maran.com.ar", 416, 767, { width: 166, lineBreak: false, link: "mailto:reservas@maran.com.ar" });
+    doc.page.margins.bottom = footerBottomMargin;
+    doc.restore();
+
     let y = headerH + 16;
 
     // ── TITLE ROW ─────────────────────────────────────────────────────────
