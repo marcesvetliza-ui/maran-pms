@@ -97,6 +97,15 @@ it("consultar asistencia no habilita importaciones, claves ni aprobación", asyn
   ).not.toBeInTheDocument();
   expect(screen.queryByText("Programar un turno")).not.toBeInTheDocument();
 });
+it("importar fichadas sin configurar RRHH no habilita la carga masiva de identidades", async () => {
+  permissions.add(HR_ACCESS.attendance); permissions.add(HR_ACCESS.attendanceWrite);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/clock-sources") ? [{ id: "clock", name: "Reloj de prueba", active: true }] : data)));
+  mount(<HrAttendance busy={false} />);
+  await screen.findByText("Reloj de prueba");
+  fireEvent.change(screen.getByLabelText("Origen"), { target: { value: "clock" } });
+  expect(screen.queryByRole("button", { name: "Cargar CSV de códigos" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Vincular código" })).not.toBeInTheDocument();
+});
 it("la edición de un contrato conserva expectedVersion y no modifica el legajo", async () => {
   permissions.add(HR_ACCESS.edit);
   const fetch = vi.fn(async (_url: string, options?: RequestInit) =>
