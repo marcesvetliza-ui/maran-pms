@@ -35,7 +35,7 @@ it("reviews explicit legajos, preserves leading zeros, and writes only after con
   expect(writes()).toHaveLength(0);
   await userEvent.click(confirm);
   await screen.findByText("2 de 2 vínculos confirmados.");
-  expect(writes().map(call => call[2])).toEqual([{ code: "001", employeeId: "person1" }, { code: "002", employeeId: "person2" }]);
+  expect(writes().map(call => call[2])).toEqual([{ code: "001", employeeId: "person1", expectedEmployeeId: null }, { code: "002", employeeId: "person2", expectedEmployeeId: null }]);
   expect(writes().every(call => call[1] === "/api/hr/clock-sources/source/identities")).toBe(true);
   expect(busy.mock.calls).toEqual([[true], [false]]);
 });

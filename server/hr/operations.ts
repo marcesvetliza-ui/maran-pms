@@ -544,11 +544,15 @@ export function registerHrOperations(route: Route) {
       globalOnly(ctx);
       const id = sourceId(req),
         input = z
-          .object({ code: z.string().trim().min(1).max(80), employeeId: uuid })
+          .object({ code: z.string().trim().min(1).max(80), employeeId: uuid, expectedEmployeeId: uuid.nullable().optional() })
           .strict()
           .parse(req.body);
       await withDatabaseTransaction(async () => {
         await source(id, true);
+        const [current] = await rows<{ employee_id: string }>(sql`SELECT employee_id FROM hr_private.clock_identities WHERE source_id=${id} AND external_code=${input.code}`);
+        if (input.expectedEmployeeId !== undefined && (current?.employee_id ?? null) !== input.expectedEmployeeId && current?.employee_id !== input.employeeId) {
+          throw new HrError(409, "El vínculo cambió mientras lo revisabas. Volvé a consultar antes de guardar.");
+        }
         const e = await employee(ctx, input.employeeId, { lock: true });
         if (e.endedOn) throw new HrError(409, "El colaborador está de baja");
         const [used] = await rows<any>(

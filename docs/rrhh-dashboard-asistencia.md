@@ -84,7 +84,10 @@ La revisión muestra código, legajo y nombre actual del PMS. **Confirmar víncu
 usa la misma ruta individual, permisos, protección del historial y auditoría de
 la vinculación existente. Antes de escribir vuelve a consultar los vínculos;
 rechaza la carga si algún código está asociado a otra persona. Omite los que ya
-coinciden. No es un lote transaccional: si un vínculo falla, conserva los
+coinciden. Cada alta lleva una condición de vínculo esperado que se comprueba
+bajo el bloqueo del origen: si otro operador lo vinculó entretanto a otra
+persona, se rechaza ese guardado. La edición individual conserva su comportamiento.
+No es un lote transaccional: si un vínculo falla, conserva los
 anteriores e informa cuántos quedaron; reintentar omite los ya guardados.
 Cambiar de origen descarta la revisión; durante el guardado se deshabilita el
 selector. Cerrar o sólo revisar no modifica el PMS. Esta carga no importa

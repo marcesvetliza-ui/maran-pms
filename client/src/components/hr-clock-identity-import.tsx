@@ -79,7 +79,7 @@ export function HrClockIdentityImport({ sourceId, people, disabled, onRunningCha
       for (const link of links) {
         if (!mounted.current) break;
         if (existing.get(link.code) !== link.person.id) {
-          await apiRequest("PUT", path, { code: link.code, employeeId: link.person.id });
+          await apiRequest("PUT", path, { code: link.code, employeeId: link.person.id, expectedEmployeeId: null });
         }
         completed++;
         if (mounted.current) setProgress(`${completed} de ${links.length} vínculos confirmados.`);
