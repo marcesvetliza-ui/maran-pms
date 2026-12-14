@@ -5,6 +5,7 @@ export type CostIngredient = {
   merma?: string | number | null;
   inventoryItemId?: string | null;
   subRecipeId?: string | null;
+  costReviewIssues?: string[];
 };
 type CostRecipe = { ingredients: CostIngredient[] };
 export function recipeCostStatus(
@@ -29,6 +30,10 @@ export function recipeCostStatus(
       waste = Number(ingredient.merma || 0);
     if (!ingredient.inventoryItemId && !ingredient.subRecipeId)
       unlinked.push(name);
+    if (ingredient.costReviewIssues?.length) {
+      issues.push(...ingredient.costReviewIssues.map(issue => `${name}: ${issue}`));
+      continue;
+    }
     if (ingredient.subRecipeId && recipeIndex) {
       if (visited.has(ingredient.subRecipeId)) {
         issues.push(`${name}: revisar ciclo de elaboraciones`);

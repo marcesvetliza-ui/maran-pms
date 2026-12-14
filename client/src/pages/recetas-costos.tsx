@@ -1,7 +1,9 @@
 import {RestaurantDirectStock} from "@/components/restaurant-direct-stock";
 import {isDirectStockRecipe} from "@shared/directStockRecipe";
 import { recipeCostStatus } from "@shared/recipeCostStatus";
-import {InventoryRecipeCostWarning} from "@/components/inventory-recipe-cost-warning";
+import {RecipeLoadingReview} from "@/components/recipe-loading-review";
+import {recipeLoadingReview} from "@shared/recipeLoadingReview";
+import {useAuth} from "@/App";
 import {RecipeIngredientUnitCorrection} from "@/components/inventory-recipe-review";
 import { InlineSearch } from "@/components/inline-search";
 import {RecipeIngredientPicker} from "@/components/recipe-ingredient-picker";
@@ -89,6 +91,7 @@ type MenuItem = {
 };
 
 type RecipeIngredient = {
+  costReviewIssues?: string[];
   id: string;
   recipeId: string;
   inventoryItemId: string | null;
@@ -117,6 +120,8 @@ type Recipe = {
 
 export default function RecetasCostosPage() {
   const { toast } = useToast();
+  const {hasPermission}=useAuth();
+  const canSavePendingCost=recipeLoadingReview.enabled && hasPermission('api:inventory:catalog') && hasPermission('api:inventory:cost');
   const [catalogState, setCatalogState] = useState("active");
   const [baseSearch, setBaseSearch] = useState("");
   const matchesState = (active?: string | null) => catalogState === "all" || (catalogState === "active" ? active !== "false" : active === "false");
@@ -226,7 +231,7 @@ export default function RecetasCostosPage() {
       recipeId: string; ingredientName: string; quantity: string; unit: string; unitCost: string;
       inventoryItemId?: string | null; subRecipeId?: string | null; merma?: string | null
     }) => {
-      const res = await apiRequest("POST", `/api/restaurant/recipes/${data.recipeId}/ingredients`, data);
+      const res = await apiRequest("POST", `/api/restaurant/recipes/${data.recipeId}/ingredients`, { ...data, allowPendingCost: canSavePendingCost });
       return res.json();
     },
     onSuccess: () => {
@@ -243,6 +248,7 @@ export default function RecetasCostosPage() {
       setIngredientSourceType("inventario");
       toast({ title: "Ingrediente agregado" });
     },
+    onError: (error: Error) => toast({ title: "No se pudo agregar el ingrediente", description: error.message, variant: "destructive" }),
   });
 
   // ── Elaboraciones base mutations ─────────────────────────────────────────
@@ -430,6 +436,9 @@ export default function RecetasCostosPage() {
   const currentBaseRecipe = selectedBaseRecipe
     ? recipes.find(r => r.id === selectedBaseRecipe.id) || selectedBaseRecipe
     : null;
+  const reviewCostIds = new Set(inventoryItems.filter(item=>item.unitCorrectionPending).map(item=>String(item.id)));
+  const costRecipeIndex = new Map(recipes.filter(r=>r.isActive!=="false").map(r=>[r.id,r]));
+  const baseCostStatus = (rec: Recipe) => recipeCostStatus(rec, reviewCostIds, costRecipeIndex);
 
   // Helper: costo real de un ingrediente considerando merma
   // Para sub-recetas usa el unitCost almacenado (snapshot del costo por unidad al momento de agregar)
@@ -447,6 +456,7 @@ export default function RecetasCostosPage() {
 
   const baseRecipeCostPerUnit = (rec: Recipe) => {
     if(rec.outputInventoryItemId) return Number(inventoryItems.find(i=>i.id===rec.outputInventoryItemId)?.costPrice || 0);
+    if(!baseCostStatus(rec).ready) return 0;
     const y = parseFloat(String(rec.productionYield || "0"));
     if (y <= 0) return 0;
     return baseRecipeTotalCost(rec) / y;
@@ -474,6 +484,7 @@ export default function RecetasCostosPage() {
     key={ingredientStockItem.id}
     itemId={ingredientStockItem.id} stockUnit={ingredientStockItem.unit}
     stockCost={Number(ingredientStockItem.costPrice || 0)}
+    allowPending={canSavePendingCost}
     unit={newIngredientUnit} quantity={newIngredientQty}
     onChange={value => {
       setNewIngredientUnit(value.unit);
@@ -496,8 +507,6 @@ export default function RecetasCostosPage() {
     setIsBaseRecipeDialogOpen(true);
   };
 
-  const reviewCostIds = new Set(inventoryItems.filter(item=>item.unitCorrectionPending).map(item=>String(item.id)));
-  const costRecipeIndex = new Map(recipes.filter(r=>r.isActive!=="false").map(r=>[r.id,r]));
   const currentCost = recipeCostStatus(currentRecipe, reviewCostIds, costRecipeIndex);
   const currentCostReady = currentCost.ready;
   const recipeCost = currentCost.knownSubtotal;
@@ -510,7 +519,7 @@ export default function RecetasCostosPage() {
 
   return (
     <div className="p-6 space-y-6">
-      <InventoryRecipeCostWarning items={inventoryItems}/>
+      <RecipeLoadingReview items={inventoryItems}/>
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
@@ -887,7 +896,7 @@ export default function RecetasCostosPage() {
                           <div className="text-sm text-muted-foreground mt-0.5">
                             Rinde: <strong>{br.productionYield} {br.productionUnit}</strong>
                             {" · "} Ingredientes: <strong>{br.ingredients.length}</strong>
-                            {" · "} Costo total: <strong>${totalCost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</strong>
+                            {" · "} Costo total: <strong>{baseCostStatus(br).ready ? `$${totalCost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Pendiente de revisión"}</strong>
                             {cpUnit > 0 && <> · Costo/{br.productionUnit}: <strong>${cpUnit.toLocaleString("es-AR", { minimumFractionDigits: 4 })}</strong></>}
                           </div>
                           {br.ingredients.length > 0 && (
@@ -1439,10 +1448,10 @@ export default function RecetasCostosPage() {
                           {merma > 0 ? `${grossQty.toFixed(3)} ${ing.unit}` : "—"}
                         </TableCell>
                         <TableCell className="text-right">
-                          ${parseFloat(ing.unitCost).toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                          {Number(ing.unitCost)>0 && !ing.costReviewIssues?.length ? `$${parseFloat(ing.unitCost).toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Pendiente"}
                         </TableCell>
                         <TableCell className="text-right">
-                          ${subtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                          {Number(ing.unitCost)>0 && !ing.costReviewIssues?.length ? `$${subtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Pendiente"}
                           {merma > 0 && (
                             <div className="text-xs text-amber-600">+merma</div>
                           )}
@@ -2058,10 +2067,10 @@ export default function RecetasCostosPage() {
                           {merma > 0 ? <span className="text-amber-600">{merma.toFixed(1)}%</span> : "—"}
                         </TableCell>
                         <TableCell className="text-right">
-                          ${parseFloat(ing.unitCost).toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                          {Number(ing.unitCost)>0 && !ing.costReviewIssues?.length ? `$${parseFloat(ing.unitCost).toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Pendiente"}
                         </TableCell>
                         <TableCell className="text-right">
-                          ${subtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                          {Number(ing.unitCost)>0 && !ing.costReviewIssues?.length ? `$${subtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Pendiente"}
                         </TableCell>
                         <TableCell>
                           <Button
@@ -2078,7 +2087,7 @@ export default function RecetasCostosPage() {
                   <TableRow className="font-bold">
                     <TableCell colSpan={5} className="text-right">Costo Total del lote:</TableCell>
                     <TableCell className="text-right">
-                      ${baseRecipeTotalCost(currentBaseRecipe).toLocaleString("es-AR", { minimumFractionDigits: 2 })}
+                      {baseCostStatus(currentBaseRecipe).ready ? `$${baseRecipeTotalCost(currentBaseRecipe).toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : "Costo pendiente de revisión"}
                     </TableCell>
                     <TableCell />
                   </TableRow>
@@ -2088,7 +2097,7 @@ export default function RecetasCostosPage() {
                         Costo por {currentBaseRecipe.productionUnit}:
                       </TableCell>
                       <TableCell className="text-right text-sm font-semibold">
-                        ${baseRecipeCostPerUnit(currentBaseRecipe).toLocaleString("es-AR", { minimumFractionDigits: 4 })}
+                        {baseCostStatus(currentBaseRecipe).ready ? `$${baseRecipeCostPerUnit(currentBaseRecipe).toLocaleString("es-AR", { minimumFractionDigits: 4 })}` : "Pendiente"}
                       </TableCell>
                       <TableCell />
                     </TableRow>

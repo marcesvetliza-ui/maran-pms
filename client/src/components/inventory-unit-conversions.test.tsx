@@ -47,3 +47,13 @@ it('a package content changes equivalences, not the stock unit or the price',asy
  fireEvent.click(screen.getByRole('button',{name:'Guardar equivalencias'}));
  await waitFor(()=>expect(apiRequest).toHaveBeenCalledWith('PUT','/api/inventory/items/chicken/unit-conversions',{conversions:[{fromUnit:'unidad',factor:'3'}]}));
 });
+it('uses an explicit kg-to-litro row already entered in the package helper',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:async()=>[{fromUnit:'kg',factor:'0.75'}]}}});
+ render(<QueryClientProvider client={client}><InventoryUnitConversions itemId="milk" stockUnit="litro"/></QueryClientProvider>);
+ await screen.findByLabelText('Factor de equivalencia 1');
+ fireEvent.change(screen.getByLabelText('Contenido del envase'),{target:{value:'2'}});
+ fireEvent.change(screen.getByLabelText('Unidad del contenido'),{target:{value:'kg'}});
+ fireEvent.click(screen.getByRole('button',{name:'Usar este contenido'}));
+ expect(screen.getByRole('status')).toHaveTextContent('Falta guardar');
+ expect(screen.getByText('1 unidad equivale a 1,5 litro')).toBeInTheDocument();
+});

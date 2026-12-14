@@ -23,6 +23,8 @@ import { lockAccountTransferGroup, assertGroupAccountTransferBalance } from "./r
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import { activeSalesRecord } from "./salesArchive";
 import { inventoryUnitCorrectionWindow } from './inventoryUnitCorrection';
+import { recipeLoadingCost } from './recipeLoadingReview';
+import type { RecipeSaveOptions } from '@shared/recipeLoadingReview';
 import { validateInventoryConversions } from './inventoryConversionValidation';
 import { INVENTORY_UNITS } from '@shared/inventoryUnits';
 import {breakfastEligibility,inHouseEligibility} from "./stayEligibility";
@@ -5587,7 +5589,7 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(recipeIngredients).where(eq(recipeIngredients.recipeId, recipeId));
   }
 
-  async createRecipeIngredient(ingredient: InsertRecipeIngredient): Promise<RecipeIngredient> {
+  async createRecipeIngredient(ingredient: InsertRecipeIngredient, options: RecipeSaveOptions = {}): Promise<RecipeIngredient> {
     return db.transaction(async tx => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(173410, 4)`);
       if (ingredient.subRecipeId) {
@@ -5595,18 +5597,13 @@ export class DatabaseStorage implements IStorage {
         if (!sub.rows.length) throw Object.assign(new Error("La elaboración seleccionada está inactiva o no existe"), {statusCode:409});
       }
       await requireActiveInventoryReferences(tx, ingredient.inventoryItemId, ingredient.warehouseId);
-      if (ingredient.inventoryItemId) {
-        const [item] = await tx.select().from(inventoryItems).where(eq(inventoryItems.id, ingredient.inventoryItemId)).for("share");
-        const factor = await unitFactor(tx, item.id, ingredient.unit, item.unit);
-        convertInventoryQuantity(Number(ingredient.quantity), factor);
-        ingredient = { ...ingredient, unitCost: (Number(item.costPrice || 0) * factor).toFixed(4) };
-      }
+      ingredient = await recipeLoadingCost(tx, ingredient, options);
       const [created] = await tx.insert(recipeIngredients).values(ingredient as any).returning();
       return created;
     });
   }
 
-  async updateRecipeIngredient(id: string, ingredient: Partial<InsertRecipeIngredient>): Promise<RecipeIngredient | undefined> {
+  async updateRecipeIngredient(id: string, ingredient: Partial<InsertRecipeIngredient>, options: RecipeSaveOptions = {}): Promise<RecipeIngredient | undefined> {
     return db.transaction(async tx => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(173410, 4)`);
       const [existing] = await tx.select().from(recipeIngredients).where(eq(recipeIngredients.id, id)).for("update");
@@ -5617,12 +5614,8 @@ export class DatabaseStorage implements IStorage {
         if (!sub.rows.length) throw Object.assign(new Error("La elaboración seleccionada está inactiva o no existe"), { statusCode: 409 });
       }
       await requireActiveInventoryReferences(tx, effective.inventoryItemId, effective.warehouseId);
-      if (effective.inventoryItemId) {
-        const [item] = await tx.select().from(inventoryItems).where(eq(inventoryItems.id, effective.inventoryItemId)).for("share");
-        const factor = await unitFactor(tx, item.id, effective.unit, item.unit);
-        convertInventoryQuantity(Number(effective.quantity), factor);
-        ingredient = { ...ingredient, unitCost: (Number(item.costPrice || 0) * factor).toFixed(4) };
-      }
+      const resolved = await recipeLoadingCost(tx, effective, options);
+      ingredient = { ...ingredient, unitCost: resolved.unitCost };
       const [updated] = await tx.update(recipeIngredients).set(ingredient as any).where(eq(recipeIngredients.id, id)).returning();
       return updated;
     });

@@ -604,8 +604,8 @@ export interface IStorage {
 
   // Recipe Ingredients
   getRecipeIngredients(recipeId: string): Promise<RecipeIngredient[]>;
-  createRecipeIngredient(ingredient: InsertRecipeIngredient): Promise<RecipeIngredient>;
-  updateRecipeIngredient(id: string, ingredient: Partial<InsertRecipeIngredient>): Promise<RecipeIngredient | undefined>;
+  createRecipeIngredient(ingredient: InsertRecipeIngredient, options?: {allowPendingCost?: boolean}): Promise<RecipeIngredient>;
+  updateRecipeIngredient(id: string, ingredient: Partial<InsertRecipeIngredient>, options?: {allowPendingCost?: boolean}): Promise<RecipeIngredient | undefined>;
   deleteRecipeIngredient(id: string): Promise<boolean>;
 
   // Order Splits

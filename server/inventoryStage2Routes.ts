@@ -3,7 +3,8 @@ import {validateInventoryConversions} from "./inventoryConversionValidation";
 import {inventoryWritePermission} from "./inventoryAccess";
 import {reverseInventorySource} from "./inventorySourceReversal";
 import type {Express} from 'express';
-import {sql} from 'drizzle-orm';
+import {sql,eq} from 'drizzle-orm';
+import {recipes} from '@shared/schema';
 import {db,withDatabaseTransaction} from './db';
 import {requireAuth,requirePermission} from './auth';
 import {processConsumptionJob,unitFactor} from './inventoryStockEngine';
@@ -14,8 +15,24 @@ import {reviewInventoryRecipeCosts} from './recipeCostCascade';
 import {inventoryUnitCorrectionWindow} from './inventoryUnitCorrection';
 import {INVENTORY_UNITS} from './inventoryUnits';
 import {z} from 'zod';
+import { recipeLoadingReview } from '@shared/recipeLoadingReview';
+import { recipeLoadingIssues, recalculateRecipeLoadingCosts, recipeLoadingCost } from './recipeLoadingReview';
 
 export function registerInventoryStage2Routes(app:Express){
+ app.get('/api/inventory/recipe-loading-review',requireAuth,requirePermission('api:inventory:catalog'),requirePermission('api:inventory:cost'),async(_req,res)=>{
+  if(!recipeLoadingReview.enabled)return res.status(404).json({error:'La ayuda temporal de carga inicial está deshabilitada'});
+  try{res.set('Cache-Control','private, no-store').json(await recipeLoadingIssues());}catch{res.status(500).json({error:'No se pudo revisar la carga de recetas'});}
+ });
+ app.post('/api/inventory/recipe-loading-review/recalculate',requireAuth,requirePermission('api:inventory:catalog'),requirePermission('api:inventory:cost'),async(req,res)=>{
+  if(!recipeLoadingReview.enabled)return res.status(404).json({error:'La ayuda temporal de carga inicial está deshabilitada'});
+  try{const issues=await withDatabaseTransaction(async()=>{
+   await db.execute(sql`SELECT pg_advisory_xact_lock(173410,4)`);
+   await recalculateRecipeLoadingCosts(db);
+   const pending=await recipeLoadingIssues(db);
+   await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','recipe_loading_review','Revisión temporal de costos de recetas',${JSON.stringify({pending:pending.length})},now())`);
+   return pending;
+  });res.json(issues);}catch(e:any){res.status(e.statusCode||500).json({error:e.message||'No se pudo recalcular la revisión'});}
+ });
  app.post('/api/inventory/recipe-stock-preview',requireAuth,inventoryWritePermission,async(req,res)=>{try{
   const multiplier=Number(req.body.multiplier);if(!Number.isFinite(multiplier)||multiplier<=0)throw Object.assign(new Error('Cantidad de porciones inválida'),{statusCode:400});
   const recipe=await storage.getRecipe(String(req.body.recipeId));if(!recipe)throw Object.assign(new Error('Receta no encontrada'),{statusCode:404});
@@ -33,7 +50,7 @@ export function registerInventoryStage2Routes(app:Express){
    const before=await db.execute(sql`SELECT from_unit,factor FROM inventory_unit_conversions WHERE item_id=${req.params.id}`);
    await db.execute(sql`DELETE FROM inventory_unit_conversions WHERE item_id=${req.params.id}`);
    for(const l of lines)await db.execute(sql`INSERT INTO inventory_unit_conversions(item_id,from_unit,factor) VALUES(${req.params.id},${l.fromUnit},${String(l.factor)})`);
-   const current=await storage.getInventoryItem(req.params.id);const review=await reviewInventoryRecipeCosts(db,req.params.id,Number(current?.costPrice || 0),!!current?.unitCorrectionPending);
+   const current=await storage.getInventoryItem(req.params.id);const review=await reviewInventoryRecipeCosts(db,req.params.id,Number(current?.costPrice || 0),!!current?.unitCorrectionPending || recipeLoadingReview.enabled);
    await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','unit_conversion',${req.params.id},'Equivalencias de unidades actualizadas',${JSON.stringify({before:before.rows,after:lines})},now())`);
    return review;
   });res.json({ok:true,...result});
@@ -56,6 +73,18 @@ export function registerInventoryStage2Routes(app:Express){
    // The shared recipe mutex prevents a concurrent ingredient relink.
    const existing:any=(await db.execute(sql`SELECT * FROM recipe_ingredients WHERE id=${req.params.id}`)).rows[0];
    if(!existing)throw Object.assign(new Error('Ingrediente no encontrado'),{statusCode:404});
+   if(!existing.inventory_item_id && existing.sub_recipe_id && recipeLoadingReview.enabled){
+    const [parent]=await db.select().from(recipes).where(eq(recipes.id,existing.recipe_id));
+    if(!parent || parent.isActive==='false')throw Object.assign(new Error('Esta receta está inactiva; revisá su estado antes de corregirla'),{statusCode:409});
+    const resolved=await recipeLoadingCost(db,{recipeId:existing.recipe_id,subRecipeId:existing.sub_recipe_id,ingredientName:existing.ingredient_name,merma:existing.merma,...input},{allowPendingCost:true});
+    const ingredient=await storage.updateRecipeIngredient(req.params.id,{...input,unitCost:resolved.unitCost});
+    await recalculateRecipeLoadingCosts(db,existing.sub_recipe_id);
+    const issues=await recipeLoadingIssues(db);
+    const pending=issues.filter(issue=>issue.ingredientId===existing.id);
+    const review={unitCorrectionPending:pending.length>0,unitCorrectionNote:pending.map(issue=>issue.reason).join('; ')||null};
+    await db.execute(sql`INSERT INTO audit_logs(user_id,action,module,entity_type,entity_id,description,details,timestamp) VALUES(${req.user!.id},'update','inventory','recipe_ingredient_unit',${req.params.id},'Corrección temporal de unidad de elaboración',${JSON.stringify({before:{unit:existing.unit,quantity:existing.quantity},after:input,review})},now())`);
+    return {ingredient,...review};
+   }
    if(!existing.inventory_item_id || existing.sub_recipe_id)throw Object.assign(new Error('Esta corrección requiere un ingrediente vinculado directamente con Inventario'),{statusCode:409});
    const item:any=(await db.execute(sql`SELECT * FROM inventory_items WHERE id=${existing.inventory_item_id} FOR UPDATE`)).rows[0];
    if(!item)throw Object.assign(new Error('El artículo del ingrediente ya no está disponible'),{statusCode:409});
