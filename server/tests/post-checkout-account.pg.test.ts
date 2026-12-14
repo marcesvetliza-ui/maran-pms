@@ -256,4 +256,47 @@ describe.skipIf(!enabled)("financial work after departure is independent of curr
     }
     expect((await pool.query('SELECT id FROM sales_invoices WHERE reserva_id=$1', [f.id])).rows).toHaveLength(0);
   });
+  function roomClosureInvoiceRequest(f: any, amount: number) {
+    return { tipoComprobante: 'FB', cliente: { razonSocial: 'Huésped Anterior', condicionIva: 'Consumidor Final', dni: '12345678' },
+      items: [{ descripcion: 'Alojamiento documentado al cierre', cantidad: 1, precioUnitario: amount, subtotalNeto: Number((amount / 1.21).toFixed(2)), subtotal: amount, alicuotaIva: '21' }],
+      reservaId: f.id, creditOperationId: randomUUID(), closedStayDocumentationOnly: true,
+      sourceChargeIds: ['accommodation'], sourceChargeAmounts: { accommodation: amount }, creditReapplications: [], ordinaryAdvanceApplications: [],
+      prefacturaRecovery: { version: 2, payments: [], checkoutRequested: false } };
+  }
+  it.each(['efectivo','cuenta_corriente'])('invoices a departed room closure without changing its %s settlement or the current guest', async method => {
+    const f = await fixture();
+    await pool.query("UPDATE sales_invoices SET tipo_comprobante='cierre_habitacion' WHERE id=$1", [f.oldInvoice]);
+    await pool.query('UPDATE payments SET method=$1 WHERE id=$2', [method, `${f.id}-paid`]);
+    if (method === 'cuenta_corriente') await pool.query("INSERT INTO account_movements(id,entity_type,entity_id,date,type,description,amount,reservation_id,payment_id,reference) VALUES($1,'guest',$2,CURRENT_DATE,'cargo','Deuda al cierre',100,$3,$4,'PNR-SYNTHETIC')", [randomUUID(), f.guest, f.id, `${f.id}-paid`]);
+    else await pool.query("INSERT INTO cash_movements(id,shift_id,area,source_type,source_id,source_label,payment_method,amount,movement_type,payment_id) VALUES($1,$2,'reception','reservation',$3,'Cobro original','efectivo',100,'income',$4)", [randomUUID(), f.shift, f.id, `${f.id}-paid`]);
+    const before = await financialState(f), body = roomClosureInvoiceRequest(f,100);
+    const responses = await Promise.all([request('/api/billing/invoices',body),request('/api/billing/invoices',body)]);
+    for(const result of responses)expect(result.status,JSON.stringify(result.body)).toBeLessThan(300);
+    expect(responses[0].body.id).toBe(responses[1].body.id);
+    const fiscalId=responses[0].body.id;
+    const row=(await pool.query('SELECT * FROM sales_invoices WHERE id=$1',[fiscalId])).rows[0];
+    expect(row.credit_reapplication_intent).toMatchObject({closedStayDocumentationOnly:true,roomClosureInvoiceIds:[f.oldInvoice],settlement:{destination:'none',status:'completed'}});
+    expect(row.source_charge_amounts).toEqual({accommodation:100});
+    expect(await financialState(f)).toEqual(before);
+    expect((await pool.query("SELECT id FROM cash_movements WHERE source_type='comprobante' AND source_id=$1",[String(fiscalId)])).rows).toHaveLength(0);
+    const duplicate=await request('/api/billing/invoices',{...body,creditOperationId:randomUUID()});expect(duplicate.status,JSON.stringify(duplicate.body)).toBe(409);
+    expect(await financialState(f)).toEqual(before);
+    const summary=(await request(`/api/reservations/${f.id}/folio`)).body.financialSummary;
+    expect(summary).toMatchObject({operationalFolioBalance:0,pendingFiscalInvoicing:0,netInvoiced:100});
+  });
+  it('allows only the fiscal remainder after a partial invoice and retains a closure discount',async()=>{
+    const f=await fixture();
+    const discount={type:'fixed',value:10,amount:10,originalTotal:100,reason:'Descuento al cierre',sourceAmounts:{accommodation:10}};
+    await pool.query("UPDATE sales_invoices SET tipo_comprobante='cierre_habitacion',monto_total=90,source_charge_amounts='{\"accommodation\":90}',credit_reapplication_intent=$2::jsonb WHERE id=$1",[f.oldInvoice,JSON.stringify({status:'completed',settlement:{status:'completed'},checkoutDiscount:discount})]);
+    await pool.query('UPDATE payments SET amount=90 WHERE id=$1',[`${f.id}-paid`]);
+    await pool.query("INSERT INTO charges(id,reservation_id,description,amount,category,date,status) VALUES($1,$2,'Descuento al cierre',-10,'adjustment',CURRENT_DATE,'active')",[`${f.id}-discount`,f.id]);
+    const before=await financialState(f);
+    const first=await request('/api/billing/invoices',roomClosureInvoiceRequest(f,40));expect(first.status,JSON.stringify(first.body)).toBeLessThan(300);
+    expect((await request('/api/billing/invoices',roomClosureInvoiceRequest(f,51))).status).toBe(409);
+    const final=await request('/api/billing/invoices',roomClosureInvoiceRequest(f,50));expect(final.status,JSON.stringify(final.body)).toBeLessThan(300);
+    expect((await request('/api/billing/invoices',roomClosureInvoiceRequest(f,1))).status).toBe(409);
+    expect(await financialState(f)).toEqual(before);
+    expect((await request(`/api/reservations/${f.id}/folio`)).body.financialSummary).toMatchObject({operationalFolioBalance:0,pendingFiscalInvoicing:0,netInvoiced:90});
+  });
+
 });

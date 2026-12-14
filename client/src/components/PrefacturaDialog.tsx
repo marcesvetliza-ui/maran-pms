@@ -36,6 +36,7 @@ import type { ReservationWithDetails, PaymentMethod, Company, InsertCompany } fr
 import {
   getAvailableReservationAdvancePayments,
   isReservationCreditNoteAdjustment,
+  isReservationFiscalInvoice,
   parseReservationInvoiceRef,
 } from "@shared/reservationFolio";
 import {
@@ -90,6 +91,7 @@ interface PrefacturaFolioData {
     availableReleasedCredit?: number;
     pendingGrossInvoice: number;
     pendingInvoicing?: number;
+    pendingFiscalInvoicing?: number;
     operationalFolioBalance?: number;
     appliedCreditForSelection?: number;
     newCollectionNeeded: number;
@@ -166,13 +168,16 @@ function getSourceIds(invoice: InvoiceSource): string[] {
  * Returns the still-active invoiced amount per source charge. New invoices
  * persist this mapping explicitly. For invoices issued before the mapping
  * existed, the saved item order is used as a backwards-compatible fallback.
+ * Closed-stay fiscal documentation excludes room-voucher amounts while
+ * retaining the original commercial discount. Operational closure uses both.
  */
-export function getInvoicedAmountsByCharge(invoices: InvoiceSource[]): Record<string, number> {
+export function getInvoicedAmountsByCharge(invoices: InvoiceSource[], fiscalOnly = false): Record<string, number> {
   const amounts: Record<string, number> = {};
 
   for (const invoice of invoices) {
     if (invoice.tipo_comprobante === "cierre_habitacion" && invoice.estado === "anulada") continue;
     for (const [id, amount] of Object.entries(checkoutDiscountFromInvoice(invoice)?.sourceAmounts || {})) amounts[id] = (amounts[id] || 0) + Number(amount);
+    if (fiscalOnly && !isReservationFiscalInvoice(invoice)) continue;
     const total = parseFloat(String(invoice.monto_total || 0)) || 0;
     const credited = parseFloat(String(invoice.monto_acreditado || 0)) || 0;
     const explicit = parseJsonValue(invoice.source_charge_amounts);
@@ -521,8 +526,9 @@ function newRowId() { return `row_${++rowIdCounter}`; }
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function PrefacturaDialog({
-  open, onClose, reservationId, reservation, mode, onCheckoutComplete, postCheckoutOnly = false, closedStayOnly = false,
+  open, onClose, reservationId, reservation, mode, onCheckoutComplete, postCheckoutOnly = false, closedStayOnly: requestedClosedStayOnly = false,
 }: PrefacturaDialogProps) {
+  const closedStayOnly = requestedClosedStayOnly || (mode === "billing" && !postCheckoutOnly && reservation?.status === "checked_out");
   const { toast } = useToast();
   const { user } = useAuth();
 
@@ -1289,7 +1295,7 @@ export function PrefacturaDialog({
   const originalBillableItems = folio
     ? getAllBillableFolioItems(folio, itemDescriptions)
     : [];
-  const invoicedAmountsByCharge = expandChargeUnitCoverage(expandAccommodationCoverage(getInvoicedAmountsByCharge(coverageInvoices),folio?.accommodationNights||[]), (folio?.charges||[]).flatMap(chargeUnits));
+  const invoicedAmountsByCharge = expandChargeUnitCoverage(expandAccommodationCoverage(getInvoicedAmountsByCharge(coverageInvoices, closedStayOnly),folio?.accommodationNights||[]), (folio?.charges||[]).flatMap(chargeUnits));
   const remainingAmountsByCharge = getRemainingChargeAmounts(
     originalBillableItems,
     invoicedAmountsByCharge,
@@ -2320,7 +2326,7 @@ export function PrefacturaDialog({
       // source IDs and accidentally issue the same charge twice.
       const freshFolio = refreshed.data;
       const nextSelection = new Set<string>();
-      const freshInvoicedAmounts = getInvoicedAmountsByCharge(refreshedInvoices.data || []);
+      const freshInvoicedAmounts = getInvoicedAmountsByCharge(refreshedInvoices.data || [], closedStayOnly);
       let hasRemainingConcepts = false;
       if (freshFolio) {
         const items=getAllBillableFolioItems(freshFolio,itemDescriptions);
@@ -2810,14 +2816,14 @@ export function PrefacturaDialog({
                   </TableHeader>
                   <TableBody>
                     {folio.accommodationNights?.some(n=>n.derived) && <TableRow><TableCell colSpan={5} className="text-xs text-muted-foreground">Reserva anterior: detalle distribuido desde el total contratado; no representa tarifas históricas por fecha.</TableCell></TableRow>}
-                    {!!folio.accommodationNights?.length && (getInvoicedAmountsByCharge(coverageInvoices).accommodation||0)>0 && <TableRow><TableCell colSpan={5} className="text-xs text-muted-foreground">Facturación anterior agrupada: la cobertura se aplica por orden de fechas para calcular el saldo disponible. No acredita qué noche se facturó históricamente; la edición de importes permanece bloqueada.</TableCell></TableRow>}
+                    {!!folio.accommodationNights?.length && (getInvoicedAmountsByCharge(coverageInvoices, closedStayOnly).accommodation||0)>0 && <TableRow><TableCell colSpan={5} className="text-xs text-muted-foreground">Facturación anterior agrupada: la cobertura se aplica por orden de fechas para calcular el saldo disponible. No acredita qué noche se facturó históricamente; la edición de importes permanece bloqueada.</TableCell></TableRow>}
                     {!!folio.accommodationNights?.length && folio.accommodationNights.map(night=>{
                       const item={id:night.id,originalAmount:night.amount,description:itemDescriptions[night.id]||`Alojamiento Hab. ${folio.roomNumber} · noche ${night.date.split('-').reverse().join('/')}`};
                       return <ChargeRow key={item.id} selectionDisabled={night.amount<=0} id={item.id} amount={item.originalAmount} description={item.description}
                         alreadyPaid={Math.max(0,item.originalAmount-(remainingAmountsByCharge[item.id]??item.originalAmount))} alreadyInvoiced={fullyInvoicedChargeIds.has(item.id)} selected={selectedIds.has(item.id)}
                         onToggle={()=>{if(fullyInvoicedChargeIds.has(item.id))return;setSelectedIds(prev=>{const next=new Set(prev);next.has(item.id)?next.delete(item.id):next.add(item.id);return next;});}}
                         editing={editingId===item.id} editingValue={editingValue} onStartEdit={()=>startEdit(item.id,item.description)} onEditChange={setEditingValue} onSaveEdit={saveEdit} onCancelEdit={()=>setEditingId(null)}
-                        editAction={!closedStayOnly && <PrefacturaNightEdit reservationId={String(reservationId)} date={night.date} amount={night.amount} total={folio.roomTotal} revision={folio.pricingRevision||0} disabled={isSubmitting||hasPendingSubmission||!!serverAttempt||discoveringOperation||!!operationDiscoveryError||(getInvoicedAmountsByCharge(coverageInvoices).accommodation||0)>0.005||(invoicedAmountsByCharge[item.id]||0)>0.005} onSaved={async()=>{await refetchFolio();await refetchEmittedInvoices();setItemDescriptions(prev=>{const next={...prev};delete next[item.id];return next;});}}/>}/>;
+                        editAction={!closedStayOnly && <PrefacturaNightEdit reservationId={String(reservationId)} date={night.date} amount={night.amount} total={folio.roomTotal} revision={folio.pricingRevision||0} disabled={isSubmitting||hasPendingSubmission||!!serverAttempt||discoveringOperation||!!operationDiscoveryError||(getInvoicedAmountsByCharge(coverageInvoices, closedStayOnly).accommodation||0)>0.005||(invoicedAmountsByCharge[item.id]||0)>0.005} onSaved={async()=>{await refetchFolio();await refetchEmittedInvoices();setItemDescriptions(prev=>{const next={...prev};delete next[item.id];return next;});}}/>}/>;
                     })}
                     {/* Accommodation row */}
                     {folio.roomTotal > 0 && !folio.accommodationNights?.length && (
@@ -2838,7 +2844,7 @@ export function PrefacturaDialog({
                         onTransfer={readOnlyStay ? undefined : () => { setTransferCharge({ id: "accommodation", description: `Alojamiento Hab. ${folio.roomNumber}`, maxAmount: transferRemaining?.accommodation ?? folio.roomTotal, originalAmount: folio.roomTotal }); setTransferDialogOpen(true); }}
                       />
                     )}
-                    {(folio.charges || []).some((charge:any)=>chargeUnits(charge).length>1 && (getInvoicedAmountsByCharge(coverageInvoices)[String(charge.id)]||0)>0.005) && <TableRow><TableCell colSpan={6} className="text-sm text-muted-foreground">Los importes facturados antes de separar unidades se distribuyen sobre las unidades disponibles, conservando el saldo pendiente del cargo original.</TableCell></TableRow>}
+                    {(folio.charges || []).some((charge:any)=>chargeUnits(charge).length>1 && (getInvoicedAmountsByCharge(coverageInvoices, closedStayOnly)[String(charge.id)]||0)>0.005) && <TableRow><TableCell colSpan={6} className="text-sm text-muted-foreground">Los importes facturados antes de separar unidades se distribuyen sobre las unidades disponibles, conservando el saldo pendiente del cargo original.</TableCell></TableRow>}
                     {/* Extra charges */}
                     {(() => {
                       // Build set of already-reversed charge IDs by scanning [rev:X] tags
