@@ -6,12 +6,15 @@ import {hasLegacyEventPreload} from '@shared/restaurant-event-legacy';
 import { registerRestaurantAreaSettingsRoutes } from './restaurantAreaSettings';
 import {registerRestaurantLayoutRoutes} from './restaurantLayout';
 import {copyDishRecipe} from "../copyDishRecipe";
+import { recipeLoadingReview } from "@shared/recipeLoadingReview";
+import { recipeLoadingIssues } from "../recipeLoadingReview";
 import {selectRestaurantItemQuantities} from "../restaurantItemQuantities";
 import { restaurantCashPosting } from "@shared/restaurant-settlement";
 import { nonFiscalCollectionError } from "@shared/cash-document-classification";
 import type { Express } from "express";
 import { storage } from "../db-storage";
 import { requireAuth, requirePermission } from "../auth";
+import { hasPermission } from "../permissions";
 import { advanceCourseRequest, PRINT_PERMISSION } from "@shared/restaurantPrinting";
 import { emitirFactura } from "../billing/invoiceService";
 import { restaurantPaymentTransaction, afterRestaurantPaymentCommit } from "../restaurantPaymentTransaction";
@@ -1793,7 +1796,9 @@ export function registerRestaurantRoutes(app: Express) {
   app.get("/api/restaurant/recipes", async (req, res) => {
     try {
       const recipes = await storage.getRecipes();
-      res.json(recipes);
+      if (!recipeLoadingReview.enabled) return res.json(recipes);
+      const issues = await recipeLoadingIssues();
+      res.json(recipes.map(recipe => ({ ...recipe, ingredients: recipe.ingredients.map(ingredient => ({ ...ingredient, costReviewIssues: issues.filter(issue => issue.ingredientId === ingredient.id && issue.reason !== "Ingrediente sin vínculo").map(issue => issue.reason) })) })));
     } catch (error) {
       res.status(500).json({ error: "Error fetching recipes" });
     }
@@ -1863,10 +1868,11 @@ export function registerRestaurantRoutes(app: Express) {
 
   app.post("/api/restaurant/recipes/:recipeId/ingredients", async (req, res) => {
     try {
+      const { allowPendingCost, ...body } = req.body;
       const ingredient = await storage.createRecipeIngredient({
-        ...req.body,
+        ...body,
         recipeId: req.params.recipeId,
-      });
+      }, { allowPendingCost: allowPendingCost === true && hasPermission(req.user?.role || '', 'api:inventory:catalog') && hasPermission(req.user?.role || '', 'api:inventory:cost') });
       res.status(201).json(ingredient);
     } catch (error) {
       res.status((error as any)?.statusCode || 500).json({ error: (error as Error).message || "Error creating ingredient" });
@@ -1875,7 +1881,8 @@ export function registerRestaurantRoutes(app: Express) {
 
   app.patch("/api/restaurant/recipe-ingredients/:id", async (req, res) => {
     try {
-      const ingredient = await storage.updateRecipeIngredient(req.params.id, req.body);
+      const { allowPendingCost, ...body } = req.body;
+      const ingredient = await storage.updateRecipeIngredient(req.params.id, body, { allowPendingCost: allowPendingCost === true && hasPermission(req.user?.role || '', 'api:inventory:catalog') && hasPermission(req.user?.role || '', 'api:inventory:cost') });
       if (!ingredient) return res.status(404).json({ error: "Ingredient not found" });
       res.json(ingredient);
     } catch (error) {

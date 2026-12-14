@@ -27,7 +27,8 @@ export function InventoryUnitConversions({itemId,stockUnit,value,onChange}:{item
  <div className="flex flex-wrap items-center gap-2"><span>1</span><select aria-label="Tipo de envase" value={selectedPackage} disabled={stockIsPackage} onChange={e=>setPackageUnit(e.target.value)}>{['unidad','caja','paquete'].map(u=><option key={u}>{u}</option>)}</select><span>contiene</span><Input aria-label="Contenido del envase" className="w-28" inputMode="decimal" value={content} onChange={e=>{setContent(e.target.value);setContentMessage('');}}/><select aria-label="Unidad del contenido" value={contentUnit} onChange={e=>setContentUnit(e.target.value)}>{['g','kg','ml','litro'].map(u=><option key={u}>{u}</option>)}</select>
  <Button permission="catalog" type="button" variant="outline" onClick={()=>{
   try {
-   const converted=packageConversions(stockUnit,selectedPackage,contentUnit,Number(content.replace(',','.')));
+   const configured=rows.find(row=>row.fromUnit===contentUnit);
+   const converted=packageConversions(stockUnit,selectedPackage,contentUnit,Number(content.replace(',','.')),configured?Number(configured.factor):undefined);
    setRows([...rows.filter(row=>!converted.some(next=>next.fromUnit===row.fromUnit)),...converted]);
    setContentMessage('Contenido aplicado a las equivalencias. Falta guardar.');
   } catch(error) { setContentMessage((error as Error).message); }
