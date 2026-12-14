@@ -171,8 +171,8 @@ export function ReservationFolioSummary({ lodging, consumptions, payments, total
     </div>
     <div className="wf-outstanding-grid">
       <div><span>{payments > total ? "Saldo a favor" : "Pendiente de cobro"}<small>Saldo luego de pagos</small></span><strong>{display(payments > total ? payments - total : pendingCollection)}</strong></div>
-      <div><span>{hasRoomVoucher ? "Pendiente de comprobante" : "Pendiente de facturación"}<small>{hasRoomVoucher ? "Importe sin documentar" : "Importe sin factura emitida"}</small></span><strong>{pendingBillingKnown?display(pendingBilling):"Consultar cobertura grupal"}</strong></div>
+      <div><span>Pendiente de facturación<small>Importe sin factura emitida</small></span><strong>{pendingBillingKnown?display(pendingBilling):"Consultar cobertura grupal"}</strong></div>
     </div>
-    <div className="wf-invoice-state"><FileText size={16}/><span>{hasRoomVoucher ? "Comprobantes" : "Facturación"}<small>{!pendingBillingKnown?"Consultar cobertura grupal":pendingBilling > 0 ? `Pendiente ${display(pendingBilling)}` : "Sin importe pendiente"}</small></span><span className="wf-account-badge">{!pendingBillingKnown?"Revisar cobertura":total === 0 ? "Sin cargos" : pendingBilling <= 0 ? (hasRoomVoucher ? "Documentado" : "Facturado") : pendingBilling < total ? "Parcial" : "Sin facturar"}</span></div>
+    <div className="wf-invoice-state"><FileText size={16}/><span>Facturación<small>{!pendingBillingKnown?"Consultar cobertura grupal":pendingBilling > 0 ? (hasRoomVoucher ? `Cierre no fiscal · Pendiente ${display(pendingBilling)}` : `Pendiente ${display(pendingBilling)}`) : "Sin importe pendiente"}</small></span><span className="wf-account-badge">{!pendingBillingKnown?"Revisar cobertura":total === 0 ? "Sin cargos" : pendingBilling <= 0 ? "Facturado" : pendingBilling < total ? "Parcial" : "Sin facturar"}</span></div>
   </aside>;
 }

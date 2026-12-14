@@ -73,6 +73,16 @@ export async function annulNonFiscalInvoice(pool: Pool, invoiceId: number, reaso
     if (['reserva_id','group_id','spa_account_id','restaurant_order_id','folio_id'].some(key => (invoice[key] ?? null) !== (expectedOwner[key] ?? null))) throw fail('El propietario del comprobante cambió. Actualizá la pantalla.');
     const archived = (await c.query("SELECT 1 FROM sales_control_archive WHERE kind='invoice' AND record_id=$1", [String(invoiceId)])).rows;
     if (archived.length) throw fail('El comprobante pertenece a un archivo histórico. No se modificó.');
+    // Issuance and this route share the reservation financial lock. Releasing
+    // this voucher's original payment would otherwise expose it as an advance
+    // while a later fiscal invoice still documents that same closed stay.
+    const fiscalFollowers = (await c.query(`SELECT id FROM sales_invoices
+      WHERE reserva_id=$1 AND tipo_comprobante IN ('FA','FB','FC','FT','FM','FMB')
+        AND estado IN ('emitida','parcial','autorizacion_pendiente')
+        AND coalesce(monto_total,0)>coalesce(monto_acreditado,0)
+        AND credit_reapplication_intent->'roomClosureInvoiceIds' @> $2::jsonb LIMIT 1`,
+      [invoice.reserva_id, JSON.stringify([invoiceId])])).rows;
+    if (fiscalFollowers.length) throw fail('El cierre tiene una factura posterior vinculada. Se conservan el cierre y sus aplicaciones de cobro; revisá primero la factura desde Facturación.');
     const adjustments = (await c.query("SELECT id FROM sales_invoices WHERE nota_credito_id=$1 AND estado IS DISTINCT FROM 'anulada' LIMIT 1", [invoiceId])).rows;
     if (adjustments.length) throw fail('Hay un intento de NC/ND vinculado. Resolvé primero esa conciliación para poder borrar el voucher.');
     const intent = invoice.credit_reapplication_intent;
