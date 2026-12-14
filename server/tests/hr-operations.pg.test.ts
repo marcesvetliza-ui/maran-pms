@@ -493,6 +493,27 @@ describe.skipIf(!enabled)("Dashboard, contratos y fichadas RRHH", () => {
     ).text();
     expect(csv).toContain("' =1+1");
   });
+  it("la carga revisada no pisa un vínculo que otra persona guardó y conserva la edición individual", async () => {
+    const created = await call("/clock-sources", "full", "POST", { name: "Reloj de revisión sintético" });
+    expect(created.status).toBe(201);
+    const id = (await created.json()).id;
+    const path = `/clock-sources/${id}/identities`;
+    expect((await call(path,"full","PUT",{code:"GUARD-1",employeeId:first,expectedEmployeeId:null})).status).toBe(204);
+    expect((await call(path,"full","PUT",{code:"GUARD-1",employeeId:first,expectedEmployeeId:null})).status).toBe(204);
+    expect((await call(path,"full","PUT",{code:"GUARD-1",employeeId:other,expectedEmployeeId:null})).status).toBe(409);
+    expect(await (await call(path)).json()).toEqual([{code:"GUARD-1",employeeId:first}]);
+    expect((await call(path,"full","PUT",{code:"GUARD-1",employeeId:other})).status).toBe(204);
+  });
+  it("serializa dos altas simultáneas del mismo código sin reasignarlo silenciosamente", async () => {
+    const created = await call("/clock-sources", "full", "POST", { name: "Reloj concurrente sintético" });
+    const id = (await created.json()).id;
+    const path = `/clock-sources/${id}/identities`;
+    const result = await Promise.all([first,other].map(employeeId=>call(path,"full","PUT",{code:"GUARD-RACE",employeeId,expectedEmployeeId:null})));
+    expect(result.map(r=>r.status).sort()).toEqual([204,409]);
+    const identities = await (await call(path)).json();
+    expect(identities).toHaveLength(1);
+    expect([first,other]).toContain(identities[0].employeeId);
+  });
   it("incluye las 21 tablas en respaldo v5 y verifica también las copias anteriores v1", async () => {
     await backup.runHrBackupNow();
     const files = (await readdir(directory))

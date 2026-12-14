@@ -70,6 +70,30 @@ La repetición de exportaciones solapadas es segura. Se comparan referencia y co
 
 **Pendiente para la puesta en marcha física:** confirmar modelo del lector, ubicación/formato real de su archivo, zona horaria y significado exacto de sus códigos de entrada/salida. Si el programa no exporta, hará falta un adaptador específico a su base o al SDK del fabricante. No se ha validado el hardware del hotel ni se presume esa conexión como activa.
 
+## Vincular varios códigos con legajos existentes
+
+En **Fichador e importación**, después de elegir un origen activo, quienes ya
+pueden configurar fichadores con acceso global pueden abrir **Cargar CSV de
+códigos**. El archivo debe tener las columnas `codigo_fichador` y `legajo_pms`;
+se permiten otras columnas, pero no se usan para buscar personas.
+Se conservan ceros iniciales y se requiere una correspondencia única
+por número de legajo del padrón disponible. No se crean colaboradores ni se
+atribuyen identidades por nombre.
+
+La revisión muestra código, legajo y nombre actual del PMS. **Confirmar vínculos**
+usa la misma ruta individual, permisos, protección del historial y auditoría de
+la vinculación existente. Antes de escribir vuelve a consultar los vínculos;
+rechaza la carga si algún código está asociado a otra persona. Omite los que ya
+coinciden. Cada alta lleva una condición de vínculo esperado que se comprueba
+bajo el bloqueo del origen: si otro operador lo vinculó entretanto a otra
+persona, se rechaza ese guardado. La edición individual conserva su comportamiento.
+No es un lote transaccional: si un vínculo falla, conserva los
+anteriores e informa cuántos quedaron; reintentar omite los ya guardados.
+Cambiar de origen descarta la revisión; durante el guardado se deshabilita el
+selector. Cerrar o sólo revisar no modifica el PMS. Esta carga no importa
+fichadas, cambia turnos ni calcula horas extras. No requiere migración ni amplía
+roles. Las escrituras conservan la exigencia del respaldo privado verificado.
+
 ## Respaldo y despliegue
 
 Se agregan seis tablas exclusivas en `hr_private`: contratos, turnos, orígenes, códigos, fichadas y correcciones. El formato de respaldo de datos pasa a versión 2 e incluye las trece tablas. Se mantiene el contenedor de cifrado AES-GCM y se siguen verificando las copias de versión 1, que contienen las siete tablas anteriores. La recuperación real exige que todas las tablas RRHH estén vacías; nunca reemplaza legajos existentes ni datos operativos del PMS.
