@@ -10,6 +10,8 @@ import {useHousekeepingDay} from "@/hooks/use-housekeeping-day";
 import { formatDisplayDate } from "@shared/date-display";
 import {HousekeepingPreparationControl} from "@/components/housekeeping-preparation";
 import {HousekeepingPlanningView} from "@/components/housekeeping-planning";
+import {HousekeepingBlockNotice, useHousekeepingBlocks} from "@/components/housekeeping-block-notice";
+import type {MaintenanceBlock} from "@shared/schema";
 import {type TaskEditor, HousekeepingTaskManager} from "@/components/housekeeping-task-manager";
 import {HousekeepingInventory} from "@/components/housekeeping-inventory";
 import { PrintShippingLabelButton } from "@/components/print-shipping-label-button";
@@ -158,6 +160,8 @@ export function RoomCard({
   onUpdateStatus,
   onOpenDetails,
   onEditBedConfig,
+  blocks = [],
+  onEditBlock,
 }: { 
   room: RoomWithType;
   tasks: HousekeepingTaskWithRoom[];
@@ -168,6 +172,8 @@ export function RoomCard({
   onUpdateStatus: (roomId: string, status: RoomStatus) => void;
   onOpenDetails: (roomId: string) => void;
   onEditBedConfig: (roomId: string, currentConfig: string) => void;
+  blocks?: MaintenanceBlock[];
+  onEditBlock?: (block: MaintenanceBlock) => void;
 }) {
   const { label: getBedConfigLabel } = useBedCatalog();
   const [, navigate] = useLocation();
@@ -272,6 +278,7 @@ export function RoomCard({
           <Icon className={`h-4 w-4 shrink-0 mt-0.5 ${config.className}`} /><span>
           {hasDailyHousekeepingPending(room.status,room.housekeepingServiceDate,getArgentinaToday()) ? "Ocupada · limpieza pendiente" : config.label}</span>
         </div>
+        <HousekeepingBlockNotice blocks={blocks} roomNumber={room.roomNumber} date={getArgentinaToday()} onEdit={onEditBlock} />
         <button className="hk-room-camaje" onClick={()=>onEditBedConfig(room.id,room.bedConfig||"")} aria-label={`Cambiar camaje físico de habitación ${room.roomNumber}`}>
           <Bed className="h-4 w-4 shrink-0 text-primary" />
           <span className="min-w-0"><span className="hk-room-camaje-label">Camaje físico</span><span className="hk-room-camaje-value">{room.bedConfig ? getBedConfigLabel(room.bedConfig) : "Sin registrar"}</span></span>
@@ -1111,6 +1118,8 @@ export function MobileRoomCard({
   onQuickStart,
   isUpdating,
   canManage,
+  blocks = [],
+  onEditBlock,
 }: {
   room: RoomWithType;
   tasks: HousekeepingTaskWithRoom[];
@@ -1124,6 +1133,8 @@ export function MobileRoomCard({
   onQuickStart: (roomId: string) => void;
   isUpdating: boolean;
   canManage: boolean;
+  blocks?: MaintenanceBlock[];
+  onEditBlock?: (block: MaintenanceBlock) => void;
 }) {
   const { label: getBedConfigLabel } = useBedCatalog();
   const [, navigate] = useLocation();
@@ -1196,6 +1207,7 @@ export function MobileRoomCard({
           </div>
         </div>
 
+        <HousekeepingBlockNotice blocks={blocks} roomNumber={room.roomNumber} date={getArgentinaToday()} onEdit={canManage ? onEditBlock : undefined} />
         {/* Task info + cronómetro */}
         {currentTask && (
           <div className={`rounded-lg px-3 py-2 text-sm ${
@@ -1438,12 +1450,21 @@ export default function Housekeeping() {
   const [blockConflicts, setBlockConflicts] = useState<BlockConflictRes[]>([]);
   const [pendingBlockAction, setPendingBlockAction] = useState<
     | { type: "add"; payload: { roomId: string; blockFrom: string; blockTo: string; blockedBy: string; notes: string | null } }
-    | { type: "edit"; payload: { blockId: string; blockFrom: string; blockTo: string } }
+    | { type: "edit"; payload: { blockId: string; blockFrom: string; blockTo: string; notes: string } }
     | null
   >(null);
   // Edición de fechas de un bloqueo ya existente (distinto de blockEnabled,
   // que es para crear uno nuevo). Guarda el id del bloqueo en edición.
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const handleEditBlock = (block: MaintenanceBlock) => {
+    setSelectedRoomId(block.roomId);
+    setBlockEnabled(false);
+    setEditingBlockId(block.id);
+    setBlockFrom(block.blockFrom);
+    setBlockTo(block.blockTo);
+    setBlockNotes(block.notes || "");
+    setBlocksDialogOpen(true);
+  };
 
   const { data: rooms, isLoading: roomsLoading } = useQuery<RoomWithType[]>({
     queryKey: ["/api/rooms"],
@@ -1451,6 +1472,7 @@ export default function Housekeeping() {
   });
 
   const today = useHousekeepingDay();
+  const todayBlocks = useHousekeepingBlocks(today, { includeUpcoming: true });
   const { data: tasks, isLoading: tasksLoading } = useQuery<HousekeepingTaskWithRoom[]>({
     queryKey: ["/api/housekeeping", today],
     queryFn: () =>
@@ -1622,8 +1644,8 @@ export default function Housekeeping() {
   });
 
   const updateRoomBlockMutation = useMutation({
-    mutationFn: (payload: { blockId: string; blockFrom: string; blockTo: string }) =>
-      apiRequest("PATCH", `/api/maintenance/blocks/${payload.blockId}`, { blockFrom: payload.blockFrom, blockTo: payload.blockTo }),
+    mutationFn: (payload: { blockId: string; blockFrom: string; blockTo: string; notes: string }) =>
+      apiRequest("PATCH", `/api/maintenance/blocks/${payload.blockId}`, { blockFrom: payload.blockFrom, blockTo: payload.blockTo, notes: payload.notes }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance/blocks"] });
       queryClient.invalidateQueries({ queryKey: ["/api/planning"] });
@@ -1633,7 +1655,8 @@ export default function Housekeeping() {
       setEditingBlockId(null);
       setBlockFrom("");
       setBlockTo("");
-      toast({ title: "Bloqueo actualizado", description: "Las fechas del bloqueo fueron modificadas." });
+      setBlockNotes("");
+      toast({ title: "Bloqueo actualizado", description: "Se guardaron las fechas y el motivo del bloqueo." });
     },
     onError: (error: any) => {
       toast({ title: "Error", description: error?.message || "No se pudo actualizar el bloqueo.", variant: "destructive" });
@@ -1874,13 +1897,14 @@ export default function Housekeeping() {
           )}
         </TabsList>
 
-        {isSupervisor&&<TabsContent value="planning"><HousekeepingPlanningView onManageBlocks={date=>{setSelectedRoomId(null);setBlockEnabled(false);setEditingBlockId(null);setBlockFrom(date);setBlockTo(date);setBlockNotes("");setBlocksDialogOpen(true);}} onCreateTask={(roomId,date)=>{setPlannerRooms(roomId ? [roomId] : []);setPlannerTask(null);setPlannerDate(date);setTaskPlannerOpen(true);}} onEditTask={task=>{setPlannerTask(task);setPlannerRooms([task.roomId]);setPlannerDate(task.scheduledDate);setTaskPlannerOpen(true);}}/></TabsContent>}
+        {isSupervisor&&<TabsContent value="planning"><HousekeepingPlanningView onEditBlock={handleEditBlock} onManageBlocks={date=>{setSelectedRoomId(null);setBlockEnabled(false);setEditingBlockId(null);setBlockFrom(date);setBlockTo(date);setBlockNotes("");setBlocksDialogOpen(true);}} onCreateTask={(roomId,date)=>{setPlannerRooms(roomId ? [roomId] : []);setPlannerTask(null);setPlannerDate(date);setTaskPlannerOpen(true);}} onEditTask={task=>{setPlannerTask(task);setPlannerRooms([task.roomId]);setPlannerDate(task.scheduledDate);setTaskPlannerOpen(true);}}/></TabsContent>}
         <TabsContent value="inventory"><HousekeepingInventory /></TabsContent>
         {hasPermission("sidebar:/housekeeping-daily-report") && (
           <TabsContent value="daily-report"><HousekeepingDailyReportPage /></TabsContent>
         )}
 
         <TabsContent value="rooms">
+          {todayBlocks.isError && <p role="alert">No se pudieron consultar los bloqueos por fechas. <Button variant="outline" onClick={() => void todayBlocks.refetch()}>Reintentar bloqueos</Button></p>}
           <div className="space-y-6 mt-2">
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 bg-muted/30 rounded-lg border">
@@ -2076,6 +2100,8 @@ export default function Housekeeping() {
             .map(room => (
               <MobileRoomCard
                 canManage={isSupervisor}
+                blocks={(todayBlocks.data || []).filter(block => block.roomId === room.id)}
+                onEditBlock={isSupervisor ? handleEditBlock : undefined}
                 key={room.id}
                 room={room}
                 tasks={getTasksForRoom(room.id)}
@@ -2116,6 +2142,8 @@ export default function Housekeeping() {
                     .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber))
                     .map(room => (
                       <RoomCard
+                        blocks={(todayBlocks.data || []).filter(block => block.roomId === room.id)}
+                        onEditBlock={isSupervisor ? handleEditBlock : undefined}
                         key={room.id}
                         room={room}
                         tasks={getTasksForRoom(room.id)}
@@ -2410,6 +2438,8 @@ export default function Housekeeping() {
                               } else {
                                 setBlockFrom(block.blockFrom);
                                 setBlockTo(block.blockTo);
+                                setBlockNotes(block.notes || "");
+                                setBlockEnabled(false);
                                 setEditingBlockId(block.id);
                               }
                             }}
@@ -2437,8 +2467,9 @@ export default function Housekeeping() {
                         <div className="space-y-2 pt-1">
                           <div className="grid grid-cols-2 gap-3">
                             <div>
-                              <Label className="text-xs text-muted-foreground mb-1 block">Desde</Label>
+                              <Label htmlFor={`edit-block-from-${block.id}`} className="text-xs text-muted-foreground mb-1 block">Desde</Label>
                               <Input
+                                id={`edit-block-from-${block.id}`}
                                 type="date"
                                 value={blockFrom}
                                 onChange={(e) => setBlockFrom(e.target.value)}
@@ -2446,8 +2477,9 @@ export default function Housekeeping() {
                               />
                             </div>
                             <div>
-                              <Label className="text-xs text-muted-foreground mb-1 block">Hasta</Label>
+                              <Label htmlFor={`edit-block-to-${block.id}`} className="text-xs text-muted-foreground mb-1 block">Hasta</Label>
                               <Input
+                                id={`edit-block-to-${block.id}`}
                                 type="date"
                                 value={blockTo}
                                 onChange={(e) => setBlockTo(e.target.value)}
@@ -2459,14 +2491,16 @@ export default function Housekeeping() {
                           {blockFrom && blockTo && blockTo < blockFrom && (
                             <p className="text-xs text-destructive">La fecha de fin debe ser posterior al inicio.</p>
                           )}
+                          <label className="block text-xs font-medium" htmlFor={`edit-block-notes-${block.id}`}>Motivo del bloqueo</label>
+                          <Textarea id={`edit-block-notes-${block.id}`} value={blockNotes} onChange={event => setBlockNotes(event.target.value)} data-testid="input-edit-block-notes" />
                           <Button
                             size="sm"
-                            disabled={!blockFrom || !blockTo || blockTo < blockFrom || updateRoomBlockMutation.isPending}
+                            disabled={!blockFrom || !blockTo || blockTo < blockFrom || !blockNotes.trim() || updateRoomBlockMutation.isPending}
                             onClick={() => {
                               if (!selectedRoomId) return;
                               checkBlockConflictsAndProceed(selectedRoomId, blockFrom, blockTo, {
                                 type: "edit",
-                                payload: { blockId: block.id, blockFrom, blockTo },
+                                payload: { blockId: block.id, blockFrom, blockTo, notes: blockNotes.trim() },
                               });
                             }}
                             data-testid="button-save-edit-room-block"
@@ -2486,7 +2520,7 @@ export default function Housekeeping() {
                 </div>
                 <Switch
                   checked={blockEnabled}
-                  onCheckedChange={(v) => { setBlockEnabled(v); setBlockFrom(""); setBlockTo(""); setBlockNotes(""); }}
+                  onCheckedChange={(v) => { setBlockEnabled(v); setEditingBlockId(null); setBlockFrom(""); setBlockTo(""); setBlockNotes(""); }}
                   data-testid="switch-block-room"
                 />
               </div>

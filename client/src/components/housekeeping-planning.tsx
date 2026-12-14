@@ -1,5 +1,7 @@
 import { useBedCatalog } from "@/hooks/use-bed-catalog";
 import {HousekeepingBedSummary} from "./housekeeping-bed-summary";
+import {HousekeepingBlockNotice, useHousekeepingBlocks} from "./housekeeping-block-notice";
+import type { MaintenanceBlock } from "@shared/schema";
 import {hasDailyHousekeepingPending} from "@shared/housekeepingService";
 import {
   BedDouble,
@@ -66,10 +68,12 @@ export function HousekeepingPlanningView({
   onCreateTask,
   onEditTask,
   onManageBlocks,
+  onEditBlock,
 }: {
   onCreateTask: (roomId: string | null, date: string) => void;
   onManageBlocks?: (date: string) => void;
   onEditTask?: (task: PlanningTask) => void;
+  onEditBlock?: (block: MaintenanceBlock) => void;
 }) {
   const { toast } = useToast();
   const bedCatalog = useBedCatalog();
@@ -77,6 +81,7 @@ export function HousekeepingPlanningView({
     [floor, setFloor] = useState("all"),
     [filter, setFilter] = useState("all");
   const [reviewed, setReviewed] = useState(false);
+  const blocks = useHousekeepingBlocks(date, { enabled: !!onEditBlock || !!onManageBlocks });
   const [now, setNow] = useState(Date.now),
     [confirmation, setConfirmation] = useState<{
       room: PlanningRoom;
@@ -231,6 +236,7 @@ export function HousekeepingPlanningView({
           </Button>
         )}
         {onManageBlocks && <Button variant="outline" className="gap-2" onClick={()=>onManageBlocks(date)}><Lock className="h-4 w-4" />Bloqueos por fechas</Button>}
+        {blocks.isError && <p role="alert">No se pudieron consultar los bloqueos por fechas. <Button variant="outline" onClick={() => void blocks.refetch()}>Reintentar bloqueos</Button></p>}
         <div className="flex flex-wrap gap-3 items-end">
           <label className="text-sm font-medium">
             Fecha de planificación
@@ -424,6 +430,7 @@ export function HousekeepingPlanningView({
                       </p>
                     </header>
                     <div className="p-4 space-y-3 flex-1">
+                      <HousekeepingBlockNotice blocks={(blocks.data || []).filter(block => block.roomId === room.id)} roomNumber={room.roomNumber} date={date} onEdit={onEditBlock} />
                       {room.requests.map((r) => renderRequest(r, room))}
                       {!room.requests.length && (
                         <p className="text-xs text-muted-foreground">
