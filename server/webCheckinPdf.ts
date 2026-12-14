@@ -65,6 +65,18 @@ export function renderWebCheckinPdf(form: WebCheckin, stay: WebCheckinStaySnapsh
       field("Nacionalidad", form.confirmedNationality);
       field("Teléfono", form.confirmedPhone);
       field("Correo electrónico", form.confirmedEmail);
+      field("Fecha de nacimiento / cumpleaños", stay.guestDetails?.dateOfBirth ? formatDisplayDate(stay.guestDetails.dateOfBirth) : null);
+      doc.moveDown();
+      heading("Vehículo declarado");
+      const vehicle = stay.guestDetails?.vehicle;
+      if (vehicle) {
+        field("Patente", vehicle.plate);
+        field("Marca", vehicle.brand);
+        field("Modelo", vehicle.model);
+        field("Color", vehicle.color);
+      } else {
+        doc.font("Helvetica").fontSize(10).fillColor("#263543").text("No registrado en este formulario.");
+      }
       doc.moveDown();
       heading("Acompañantes");
       if (!stay.companions.length) {

@@ -1,4 +1,5 @@
 import type { WebCheckinTerms } from "@shared/webCheckin";
+import { webCheckinGuestDetailsSchema, webCheckinToday } from "@shared/webCheckinGuestDetails";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { format, parseISO } from "date-fns";
 import { useRoute } from "wouter";
@@ -218,6 +219,9 @@ export default function WebCheckinPublicPage() {
   const [nationality, setNationality] = useState("Argentina");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [vehicle, setVehicle] = useState({ plate: "", brand: "", model: "", color: "" });
+  const guestDetails = webCheckinGuestDetailsSchema.safeParse({ dateOfBirth, vehicle });
 
   // Step 2 — foto documento
   const [documentPhoto, setDocumentPhoto] = useState<string | null>(null);
@@ -277,6 +281,8 @@ export default function WebCheckinPublicPage() {
       setNationality(wc?.confirmedNationality || g?.nationality || "Argentina");
       setPhone(wc?.confirmedPhone || g?.phone || "");
       setEmail(wc?.confirmedEmail || g?.email || "");
+      setDateOfBirth(g?.dateOfBirth || "");
+      setVehicle({ plate: g?.vehicle?.plate || "", brand: g?.vehicle?.brand || "", model: g?.vehicle?.model || "", color: g?.vehicle?.color || "" });
       if (data.existingCompanions?.length > 0) {
         setCompanions(data.existingCompanions.map((c: any) => ({
           firstName: c.firstName,
@@ -291,6 +297,7 @@ export default function WebCheckinPublicPage() {
 
   const submitMutation = useMutation({
     mutationFn: async () => {
+      if (!guestDetails.success) throw new Error(guestDetails.error.issues[0].message);
       const res = await fetch(`/api/public/web-checkin/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -302,6 +309,7 @@ export default function WebCheckinPublicPage() {
           confirmedNationality: nationality,
           confirmedPhone: phone,
           confirmedEmail: email,
+          ...guestDetails.data,
           documentPhotoUrl: documentPhoto,
           signatureImage,
           estimatedArrivalTime: arrivalTime,
@@ -351,7 +359,7 @@ export default function WebCheckinPublicPage() {
   };
 
   const canGoNext = (s: number) => {
-    if (s === 1) return firstName.trim() && lastName.trim() && documentNumber.trim();
+    if (s === 1) return firstName.trim() && lastName.trim() && documentNumber.trim() && guestDetails.success;
     if (s === 2) return true;
     if (s === 3) return true;
     if (s === 4) return !!signatureImage;
@@ -510,6 +518,21 @@ export default function WebCheckinPublicPage() {
                   <Input id="email" type="email" value={email} onChange={e => setEmail(e.target.value)} data-testid="input-wc-email" />
                 </div>
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="dateOfBirth">Fecha de nacimiento / cumpleaños (opcional)</Label>
+                <Input id="dateOfBirth" type="date" max={webCheckinToday()} autoComplete="bday" value={dateOfBirth} onChange={e => setDateOfBirth(e.target.value)} data-testid="input-wc-birthdate" />
+              </div>
+              <fieldset className="space-y-3 rounded-lg border p-3">
+                <legend className="px-1 text-sm font-medium">Vehículo (opcional)</legend>
+                <p className="text-xs text-muted-foreground">Completá los datos del vehículo con el que vas a llegar. Si no venís en vehículo, dejalos vacíos.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {([ ["plate", "Patente", 50], ["brand", "Marca", 150], ["model", "Modelo", 150], ["color", "Color", 150] ] as const).map(([key, label, maxLength]) => <div key={key} className="space-y-1.5">
+                    <Label htmlFor={"vehicle-" + key}>{label}</Label>
+                    <Input id={"vehicle-" + key} maxLength={maxLength} value={vehicle[key]} onChange={e => setVehicle(current => ({ ...current, [key]: e.target.value }))} data-testid={"input-wc-vehicle-" + key} />
+                  </div>)}
+                </div>
+              </fieldset>
+              {!guestDetails.success && <p role="alert" className="text-sm text-destructive">{guestDetails.error.issues[0].message}</p>}
               <div className="flex items-start gap-3 p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg">
                 <Checkbox
                   id="requestFacturaA"
