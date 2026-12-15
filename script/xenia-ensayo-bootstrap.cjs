@@ -19,7 +19,8 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
   assert.ok(process.env.ENSAYO_PASSWORD?.length >= 32);
   assert.ok(process.env.ENSAYO_PUBLIC_KEY?.startsWith("-----BEGIN PUBLIC KEY-----"));
   progress("browser_start");
-  browser = await chromium.launch({headless:true,executablePath:"/usr/bin/chromium",args:["--no-sandbox","--disable-dev-shm-usage"]});
+  const proxy=process.env.HTTPS_PROXY||process.env.https_proxy||process.env.HTTP_PROXY||process.env.http_proxy;
+  browser = await chromium.launch({headless:true,executablePath:"/usr/bin/chromium",...(proxy?{proxy:{server:proxy}}:{}),args:["--no-sandbox","--disable-dev-shm-usage"]});
   const context = await browser.newContext({locale:"es-AR",timezoneId:"America/Argentina/Buenos_Aires",viewport:{width:1440,height:1000}});
   const page = await context.newPage(); page.setDefaultTimeout(20000);
   let pageErrors = 0; page.on("pageerror", () => pageErrors++);
@@ -34,11 +35,15 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
   const liveRevision=(await health.json()).revision;
   console.log(JSON.stringify({status:"ensayo_central_revision",revision:/^[a-f0-9]{40}$/.test(liveRevision||"")?liveRevision:"unknown"}));
   assert.equal(liveRevision,"04c58427d484a8d48de59148f49c1fe9e57dd6e1");
-  progress("owner_login");
+  progress("owner_login_page");
   await page.goto(CONTROL,{waitUntil:"domcontentloaded",timeout:30000});
+  progress("owner_username_field");
   await page.locator("#username").fill(process.env.OWNER_USERNAME);
+  progress("owner_password_field");
   await page.locator("#password").fill(process.env.OWNER_PASSWORD);
+  progress("owner_login_submit");
   await page.locator("#login-form .primary").click();
+  progress("owner_login_result");
   await expect(page.locator("#workspace")).toBeVisible();
   await expect(page.locator("#admin-tab")).toBeVisible();
   await page.locator("#admin-tab").click();
@@ -109,4 +114,4 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
   await expect(page.locator("#pms-connection-sheet")).toHaveValue("");
   assert.equal(pageErrors,0);
   console.log(JSON.stringify({status:"xenia_ensayo_bootstrap_verified",organizationId:organization.id,propertyId:property.id,propertyName:PROPERTY,username:USER,mode:"commercial_validation",createdUsingNativePanel:true,sourceDatabaseWrites:0,providerCalls:0,secretsDisclosed:false,sealedSetup}));
-})().catch(()=>{console.log(JSON.stringify({status:"xenia_ensayo_bootstrap_needs_attention",step}));process.exitCode=1;}).finally(async()=>{await browser?.close();});
+})().catch(error=>{const code=String(error?.message||"").match(/\b(?:net::ERR_[A-Z0-9_]+|ECONN[A-Z]+|ENOTFOUND)\b/)?.[0]||"check_failed";console.log(JSON.stringify({status:"xenia_ensayo_bootstrap_needs_attention",step,code}));process.exitCode=1;}).finally(async()=>{await browser?.close();});

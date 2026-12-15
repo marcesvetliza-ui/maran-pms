@@ -17,5 +17,5 @@ for(const [name,change] of [
   const context={process:p,Buffer,URL,console:{log:s=>messages.push(JSON.parse(s))},require:n=>n==="playwright"?{chromium:{launch:()=>{starts++;throw Error("must not start");}},expect:{}}:require(n)};
   await vm.runInNewContext(source,context,{timeout:1000});
   assert.equal(starts,0);assert.equal(p.exitCode,1);
-  assert.deepEqual(messages,[{status:"xenia_ensayo_bootstrap_needs_attention",step:"preflight"}]);
+  assert.deepEqual(messages,[{status:"xenia_ensayo_bootstrap_needs_attention",step:"preflight",code:"check_failed"}]);
 });
