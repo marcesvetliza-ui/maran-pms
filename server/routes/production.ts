@@ -1,3 +1,4 @@
+import { productionRecipeCatalog, recordDailyProduction, dailyProductionHistory } from "../productionDaily";
 import {savePreparation} from "../productionPreparations";
 import {submitProduction,retryProduction,cancelPendingProduction} from "../productionPending";
 import {db} from "../db";
@@ -15,6 +16,9 @@ export function registerProductionRoutes(app: Express) {
   app.use("/api/production", requireAuth, inventoryAccess);
   app.post('/api/production/preparations',requirePermission('api:inventory:catalog'),async(req,res)=>{try{res.status(201).json(await savePreparation(req.body,undefined,req.user!.id));}catch(e:any){res.status(400).json({error:e.message});}});
   app.put('/api/production/preparations/:id',requirePermission('api:inventory:catalog'),async(req,res)=>{try{res.json(await savePreparation(req.body,req.params.id,req.user!.id));}catch(e:any){res.status(400).json({error:e.message});}});
+  app.get('/api/production/recipes',async(_req,res)=>{try{res.json(await productionRecipeCatalog());}catch{res.status(500).json({error:'No se pudieron consultar las recetas cargadas'});}});
+  app.get('/api/production/daily-records',async(_req,res)=>{try{res.json(await dailyProductionHistory());}catch{res.status(500).json({error:'No se pudo consultar la producción diaria'});}});
+  app.post('/api/production/daily-records',requirePermission('api:inventory:operate'),async(req,res)=>{try{res.status(201).json(await recordDailyProduction(req.body,req.user!.id,req.user!.username||req.user!.id));}catch(e:any){res.status(400).json({error:e.name==='ZodError'?'Revisá la fecha y la cantidad elaborada (hasta tres decimales)':e.message});}});
   app.get("/api/production/formulas", requireAuth, async (req, res) => {
     try {
       const formulas = await getProducibleFormulas();

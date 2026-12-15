@@ -38,6 +38,15 @@ suite("Sessions reflect the current account state", () => {
     app.get("/__test/permission", auth.requirePermission("api:admin:security"), (_req, res) => res.json({ ok: true }));
     app.post("/__test/pending", auth.requireAuth, (req, res) => {
       req.session.pending2FA = true;
+      // Exercise a slower store too: express-session may send headers and most
+      // of the JSON body before its asynchronous save has finished.
+      if (req.get("x-test-delayed-save") === "true") {
+        const save = req.session.save.bind(req.session);
+        req.session.save = callback => {
+          setTimeout(() => save(callback), 50);
+          return req.session;
+        };
+      }
       res.json({ ok: true });
     });
     server = app.listen(0, "127.0.0.1");
@@ -139,10 +148,13 @@ suite("Sessions reflect the current account state", () => {
     expect(await statuses(cookie)).toEqual([200, 403, 403]);
   });
 
-  it("keeps a pending second factor blocked at every authorization gate", async () => {
+  it.each([false, true])("keeps a pending second factor blocked at every authorization gate (delayed save: %s)", async delayed => {
     const user = await account(), cookie = await login(user);
-    const pending = await fetch(baseUrl + "/__test/pending", { method: "POST", headers: { Cookie: cookie } });
-    expect(pending.status).toBe(200); await pending.body?.cancel();
+    const pending = await fetch(baseUrl + "/__test/pending", { method: "POST", headers: { Cookie: cookie, "x-test-delayed-save": String(delayed) } });
+    expect(pending.status).toBe(200);
+    // Consume the response through its end. Cancelling at the headers races
+    // the PostgreSQL session save and can test the old, pre-pending session.
+    expect(await pending.json()).toEqual({ ok: true });
     expect(await statuses(cookie)).toEqual([401, 401, 401]);
   });
 });

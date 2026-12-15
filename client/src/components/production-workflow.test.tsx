@@ -26,3 +26,40 @@ it('un plato sin ingredientes muestra costo pendiente y no un margen del 100%',a
 });
 
 it('ofrece los depósitos con el formato real de la API en producción',async()=>{mount(<ProductionTab/>);await userEvent.click(screen.getByRole('tab',{name:'Registrar producción'}));await userEvent.click(await screen.findByTestId('select-production-formula'));await userEvent.click(screen.getByRole('option',{name:/Sorrentinos/}));const triggers=screen.getAllByRole('combobox');await userEvent.click(triggers.find(t=>t.textContent?.includes('Elegir depósito'))!);expect(await screen.findByRole('option',{name:'Cocina'})).toBeInTheDocument();});
+
+it('busca un plato ya cargado por varias palabras sin tildes y guarda cantidad sin crear receta ni consumir stock',async()=>{
+ fixtures['/api/production/recipes']=[{recipeId:'dish',name:'Ravioles de jamón y ricota',kind:'dish',unit:'unidad',productionYield:null}];
+ try{
+  mount(<ProductionTab/>);await userEvent.click(screen.getByRole('tab',{name:'Registrar producción'}));
+  await userEvent.type(await screen.findByLabelText('Buscar receta cargada'),'ravioles jamon');
+  await userEvent.click(screen.getByTestId('select-production-formula'));
+  expect(screen.queryByRole('option',{name:/Sorrentinos/})).toBeNull();
+  await userEvent.click(screen.getByRole('option',{name:/Ravioles de jamón y ricota/}));
+  expect(screen.getByRole('status')).toHaveTextContent('sin movimiento de stock');
+  await userEvent.type(screen.getByLabelText('Cantidad elaborada en esta carga (unidad)'),'20');
+  const user=userEvent.setup();await user.clear(screen.getByTestId('input-production-date'));await user.type(screen.getByTestId('input-production-date'),'2026-12-15');
+  await userEvent.click(screen.getByRole('button',{name:'Guardar producción diaria'}));
+  await waitFor(()=>expect(calls.some(c=>c.url==='/api/production/daily-records'&&c.method==='POST')).toBe(true));
+  const write=calls.find(c=>c.method==='POST');expect(write).toMatchObject({url:'/api/production/daily-records',body:{recipeId:'dish',date:'2026-12-15',quantity:20}});
+  expect(write.body.requestId).toMatch(/^[0-9a-f-]{36}$/);expect(write.body).not.toHaveProperty('lines');expect(calls.filter(c=>c.method==='POST')).toHaveLength(1);
+ }finally{delete fixtures['/api/production/recipes'];}
+});
+it('registra una elaboración al momento en su unidad original sin pedir de nuevo los ingredientes',async()=>{
+ fixtures['/api/production/recipes']=[{recipeId:'sauce',name:'Salsa Panna',kind:'base',unit:'litro',productionYield:2}];
+ try{
+  mount(<ProductionTab/>);await userEvent.click(screen.getByRole('tab',{name:'Registrar producción'}));
+  await userEvent.click(await screen.findByTestId('select-production-formula'));await userEvent.click(screen.getByRole('option',{name:/Salsa Panna/}));
+  expect(screen.queryByRole('button',{name:'Agregar ingrediente'})).toBeNull();
+  const amount=screen.getByLabelText('Cantidad elaborada en esta carga (litro)');await userEvent.type(amount,'1.5');
+  await userEvent.click(screen.getByRole('button',{name:'Guardar producción diaria'}));
+  await waitFor(()=>expect(calls.some(c=>c.method==='POST'&&c.body.quantity===1.5&&c.body.recipeId==='sauce')).toBe(true));
+ }finally{delete fixtures['/api/production/recipes'];}
+});
+it('muestra fecha, receta y cantidad en el historial diario separado del stock',async()=>{
+ fixtures['/api/production/daily-records']=[{id:'day-record',date:'2026-12-15',recipeName:'Milanesas',quantity:25,unit:'unidad',registeredBy:'Cocina',notes:'Turno mañana'}];
+ try{mount(<ProductionTab/>);await userEvent.click(screen.getByRole('tab',{name:'Historial'}));expect(await screen.findByText('Milanesas')).toBeInTheDocument();expect(screen.getByText('25 unidad')).toBeInTheDocument();expect(screen.getByText('Turno mañana')).toBeInTheDocument();expect(screen.getByText('Lotes de preparaciones con movimiento de stock')).toBeInTheDocument();}
+ finally{delete fixtures['/api/production/daily-records'];}
+});
+it('explica cuándo la búsqueda de recetas no tiene resultados',async()=>{
+ mount(<ProductionTab/>);await userEvent.click(screen.getByRole('tab',{name:'Registrar producción'}));await userEvent.type(await screen.findByLabelText('Buscar receta cargada'),'inexistente');await userEvent.click(screen.getByTestId('select-production-formula'));expect(await screen.findByText('No hay recetas para esa búsqueda.')).toBeInTheDocument();
+});

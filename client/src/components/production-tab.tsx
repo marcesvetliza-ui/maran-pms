@@ -1,3 +1,4 @@
+import { dailyProductionSchema, productionSearch, type ProductionRecipeOption } from "@shared/production-recipes";
 import { isActiveWarehouse } from "@/lib/inventory-warehouse";
 import { formatDisplayDate } from "@shared/date-display";
 import {ProductionStock} from "./production-stock";
@@ -77,6 +78,7 @@ function RegisterRunTab() {
   const { toast } = useToast();
   const [date, setDate] = useState(getArgentinaToday());
   const [recipeId, setRecipeId] = useState<string>("");
+  const [recipeSearch, setRecipeSearch] = useState("");
   const [outputQuantity, setOutputQuantity] = useState<string>("");
   const [plannedBatches,setPlannedBatches]=useState("1");
   const [actuals, setActuals] = useState<Record<string, string>>({});
@@ -87,14 +89,24 @@ function RegisterRunTab() {
   const {data: warehouses=[],isError:warehouseError,isLoading:warehouseLoading}=useQuery<Array<{id:string;name:string;isActive:string}>>({queryKey:["/api/inventory/warehouses"]});
 
   const { data: formulas = [], isLoading } = useQuery<Formula[]>({ queryKey: ["/api/production/formulas"] });
+  const { data: catalog = [], isLoading: catalogLoading, isError: catalogError } = useQuery<ProductionRecipeOption[]>({ queryKey: ["/api/production/recipes"] });
+  const options = [...formulas.filter(f => f.isActive !== "false").map(f => ({recipeId:f.recipeId,name:f.name,kind:"stock" as const,unit:f.outputUnit,productionYield:f.productionYield})), ...catalog.filter(r => !formulas.some(f => f.recipeId===r.recipeId))];
+  const selected = options.find(r => r.recipeId === recipeId);
+  const dailyRecipe = selected && selected.kind !== "stock" ? selected : null;
   const formula = formulas.find(f => f.recipeId === recipeId) || null;
+  const clearForm = () => { setRequestId(crypto.randomUUID());setRecipeId("");setOutputQuantity("");setActuals({});setNotes(""); };
+  const dailyMutation = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/production/daily-records", { requestId, recipeId, unit:dailyRecipe?.unit, date, quantity:Number(outputQuantity), notes:notes||null })).json(),
+    onSuccess: () => { queryClient.invalidateQueries({queryKey:["/api/production/daily-records"]});clearForm();toast({title:"Cantidad elaborada registrada",description:"El consumo de ingredientes conserva su circuito de venta."}); },
+    onError: (e:Error) => toast({title:"No se pudo registrar la cantidad elaborada",description:e.message,variant:"destructive"}),
+  });
 
   const pickFormula = (id: string) => {
     setRecipeId(id);
     setPlannedBatches("1");
     setRequestId(crypto.randomUUID());
     const f = formulas.find(x => x.recipeId === id);
-    if (!f) return;
+    if (!f) { setOutputQuantity("");setActuals({});return; }
     setOutputQuantity(f.productionYield > 0 && f.productionUnit===f.outputUnit ? String(f.productionYield) : "");
     setInputWarehouses({});
     const nextActuals: Record<string, string> = {};
@@ -153,16 +165,16 @@ function RegisterRunTab() {
     },
   });
 
-  if (isLoading) return <Loader2 className="h-6 w-6 animate-spin mx-auto my-8" />;
+  if (isLoading || catalogLoading) return <Loader2 className="h-6 w-6 animate-spin mx-auto my-8" />;
 
-  if (formulas.length === 0) {
+  if (options.length === 0 && !catalogError) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center py-10 text-center">
           <Factory className="h-10 w-10 text-muted-foreground mb-3 opacity-40" />
-          <h3 className="text-base font-semibold mb-1">Sin fórmulas de producción</h3>
+          <h3 className="text-base font-semibold mb-1">Sin recetas cargadas</h3>
           <p className="text-sm text-muted-foreground">
-            Creá una preparación con sus ingredientes en la pestaña "Preparaciones" para empezar.
+            Las recetas de platos y elaboraciones ya cargadas aparecerán acá. Solo creá una preparación nueva cuando todavía no exista.
           </p>
         </CardContent>
       </Card>
@@ -171,27 +183,38 @@ function RegisterRunTab() {
 
   return (
     <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">Buscá una receta ya cargada y registrá cuánto elaboraron en el día. No hace falta volver a cargar sus ingredientes.</p>
+      {catalogError && <p role="alert">No se pudieron cargar todas las recetas. Las preparaciones con stock disponibles se conservan.</p>}
+      <div className="space-y-1"><Label htmlFor="production-recipe-search">Buscar receta cargada</Label><Input id="production-recipe-search" placeholder="Nombre del plato o preparación…" value={recipeSearch} disabled={dailyMutation.isPending || registerMutation.isPending} onChange={e=>setRecipeSearch(e.target.value)}/></div>
       <div className="flex flex-wrap items-end gap-4">
         <div className="space-y-1">
           <Label>Fecha</Label>
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-testid="input-production-date" />
+          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} disabled={dailyMutation.isPending || registerMutation.isPending} data-testid="input-production-date" />
           <p className="text-xs text-muted-foreground">Se puede elegir cualquier día pasado para cargar con atraso.</p>
         </div>
         <div className="space-y-1 min-w-64">
-          <Label>Preparación</Label>
-          <Select value={recipeId} onValueChange={pickFormula}>
-            <SelectTrigger data-testid="select-production-formula"><SelectValue placeholder="Elegí una preparación" /></SelectTrigger>
+          <Label>Receta o preparación</Label>
+          <Select disabled={dailyMutation.isPending || registerMutation.isPending} value={recipeId} onValueChange={pickFormula}>
+            <SelectTrigger data-testid="select-production-formula"><SelectValue placeholder="Elegí una receta cargada" /></SelectTrigger>
             <SelectContent>
-              {formulas.filter(f=>f.isActive !== "false").map(f => (
-                <SelectItem key={f.recipeId} value={f.recipeId}>
-                  {f.name} → {f.outputItemName}
+              {options.filter(r => productionSearch(recipeSearch).split(/\s+/).every(word => productionSearch(r.name).includes(word))).map(r => (
+                <SelectItem key={r.recipeId} value={r.recipeId} disabled={r.kind==="stock"&&!formulas.some(f=>f.recipeId===r.recipeId)}>
+                  {r.name} · {r.kind === "stock" ? "Preparación con stock" : r.kind === "dish" ? "Plato" : "Elaboración al momento"}
                 </SelectItem>
               ))}
+              {!options.some(r=>productionSearch(recipeSearch).split(/\s+/).every(word=>productionSearch(r.name).includes(word)))&&<p className="p-3 text-sm text-muted-foreground">No hay recetas para esa búsqueda.</p>}
             </SelectContent>
           </Select>
         </div>
       </div>
 
+      {selected && <p className="text-sm font-medium">Receta seleccionada: {selected.name}</p>}
+      {dailyRecipe && <Card><CardContent className="space-y-4 pt-4">
+        <div><h3 className="font-semibold">{dailyRecipe.name}</h3><p className="text-sm text-muted-foreground" role="status">Registro diario sin movimiento de stock. La receta conserva el consumo de ingredientes al vender. Este registro no vuelve a descontarlos ni agrega existencias.</p></div>
+        <div className="space-y-1"><Label htmlFor="daily-production-quantity">Cantidad elaborada en esta carga ({dailyRecipe.unit})</Label><Input id="daily-production-quantity" type="number" min="0.001" step="0.001" value={outputQuantity} disabled={dailyMutation.isPending} onChange={e=>setOutputQuantity(e.target.value)}/></div>
+        <div className="space-y-1"><Label htmlFor="daily-production-notes">Observaciones (opcional)</Label><Textarea id="daily-production-notes" maxLength={2000} value={notes} disabled={dailyMutation.isPending} onChange={e=>setNotes(e.target.value)}/></div>
+        <Button permission="operate" onClick={()=>dailyMutation.mutate()} disabled={dailyMutation.isPending||!dailyProductionSchema.safeParse({requestId,recipeId,unit:dailyRecipe.unit,date,quantity:Number(outputQuantity),notes:notes||null}).success}>Guardar producción diaria</Button>
+      </CardContent></Card>}
       {formula && (
         <>
           <div className="max-w-xs space-y-2"><Label>Recetas planificadas</Label><Input aria-label="Recetas planificadas" type="number" min="0.001" step="0.001" value={plannedBatches} onChange={e=>{setPlannedBatches(e.target.value);const batches=Number(e.target.value);if(batches>0){setActuals(Object.fromEntries(formula.lines.map(l=>[l.recipeIngredientId,String(Math.round(l.grossQuantity*batches*1000)/1000)])));if(formula.productionUnit===formula.outputUnit)setOutputQuantity(String(Math.round(formula.productionYield*batches*1000)/1000));}}}/><p className="text-xs text-muted-foreground">Escala los insumos sugeridos. Después ajustá lo usado y lo obtenido realmente.</p></div>
@@ -286,7 +309,7 @@ function RegisterRunTab() {
   );
 }
 
-function HistoryTab() {
+function StockHistoryTab() {
   const { data: history = [], isLoading } = useQuery<HistoryRow[]>({ queryKey: ["/api/production/runs"] });
 
   if (isLoading) return <Loader2 className="h-6 w-6 animate-spin mx-auto my-8" />;
@@ -322,6 +345,13 @@ function HistoryTab() {
       </TableBody>
     </Table>
   );
+}
+
+function HistoryTab() {
+  const {data:daily=[],isLoading,isError}=useQuery<Array<{id:string;date:string;recipeName:string;quantity:number;unit:string;registeredBy:string|null;notes:string|null}>>({queryKey:["/api/production/daily-records"]});
+  return <div className="space-y-6"><section className="space-y-3"><h3 className="font-semibold">Cantidades elaboradas · registro diario</h3><p className="text-sm text-muted-foreground">Cada fila corresponde a una carga. Estos registros no descuentan ingredientes ni suman stock.</p>
+    {isLoading?<p>Cargando producción diaria…</p>:isError?<p role="alert">No se pudo consultar la producción diaria.</p>:!daily.length?<p className="text-muted-foreground">Todavía no hay cantidades elaboradas registradas.</p>:<Table><TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Receta</TableHead><TableHead>Cantidad elaborada</TableHead><TableHead>Registrado por</TableHead><TableHead>Observaciones</TableHead></TableRow></TableHeader><TableBody>{daily.map(row=><TableRow key={row.id}><TableCell>{formatDisplayDate(row.date)}</TableCell><TableCell>{row.recipeName}</TableCell><TableCell>{row.quantity.toLocaleString("es-AR")} {row.unit}</TableCell><TableCell>{row.registeredBy||"—"}</TableCell><TableCell>{row.notes||"—"}</TableCell></TableRow>)}</TableBody></Table>}
+  </section><section className="space-y-3"><h3 className="font-semibold">Lotes de preparaciones con movimiento de stock</h3><StockHistoryTab/></section></div>;
 }
 
 export function ProductionTab() {
