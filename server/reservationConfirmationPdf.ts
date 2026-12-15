@@ -36,6 +36,97 @@ function nightCount(checkIn: string, checkOut: string): number {
     (new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86400000,
   );
 }
+
+/** Keep variable-length conditions and the entire closing above the artwork. */
+function drawConfirmationClosing(
+  doc: PDFKit.PDFDocument,
+  terms: string[],
+  guestName: string,
+  startY: number,
+  nextPage: () => void,
+) {
+  const left = 40;
+  const width = 515;
+  const textWidth = width - 28;
+  // The promotional banner starts at y ≈ 705 in the full-page template.
+  const contentBottom = 694;
+  const continuationY = 181;
+  const greeting = `Estimado/a ${guestName}, gracias por elegirnos. Le esperamos con mucho gusto en nuestro establecimiento.\nAnte cualquier consulta no dude en contactarnos.`;
+  const sustainability = "Recomendamos no imprimir esta información por políticas de sustentabilidad.";
+  const greetingH = doc.font("Helvetica").fontSize(9).heightOfString(greeting, { width });
+  const noteH = doc.font("Helvetica-Oblique").fontSize(7.5).heightOfString(sustainability, { width });
+  const closingH = greetingH + 6 + noteH;
+  const height = (text: string) => doc.font("Helvetica").fontSize(8).heightOfString(text, { width: textWidth });
+  const pending = terms.map((text, i) => `${i + 1}.  ${text}`);
+  const termsHeight = pending.reduce((sum, text) => sum + height(text), 0);
+  // Recover whitespace for fuller reservations, without shrinking the text.
+  const roomy = startY + 36 + termsHeight + (terms.length - 1) * 6 + 20 + closingH <= contentBottom;
+  const gap = roomy ? 6 : 3;
+  const closingGap = roomy ? 20 : 10;
+  let y = startY;
+  const advance = () => {
+    nextPage();
+    y = continuationY;
+  };
+
+  while (pending.length) {
+    const capacity = contentBottom - y - 36;
+    const lines: { text: string; height: number }[] = [];
+    let used = 0;
+    while (pending.length) {
+      const text = pending[0];
+      const h = height(text);
+      const available = capacity - used - (lines.length ? gap : 0);
+      if (h <= available) {
+        lines.push({ text: pending.shift()!, height: h });
+        used += h + (lines.length > 1 ? gap : 0);
+        continue;
+      }
+      // Keep a condition together when it fits on a fresh page. Only split a
+      // single condition if it is taller than a complete content area.
+      if (lines.length || y !== continuationY) break;
+      let low = 0;
+      let high = text.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (height(text.slice(0, mid)) <= available) low = mid;
+        else high = mid - 1;
+      }
+      if (!low) throw new Error("No hay espacio para los términos de la confirmación");
+      const wordEnd = text.lastIndexOf(" ", low);
+      const cut = wordEnd > 0 ? wordEnd : low;
+      const prefix = text.slice(0, cut).trimEnd();
+      lines.push({ text: prefix, height: height(prefix) });
+      used += height(prefix);
+      pending[0] = text.slice(cut).trimStart();
+      break;
+    }
+    if (!lines.length) {
+      advance();
+      continue;
+    }
+
+    doc.roundedRect(left, y, width, 36 + used, 6).stroke("#e0e0e0");
+    doc.roundedRect(left, y, width, 22, 6).fill("#1a3a6c");
+    doc.rect(left, y + 12, width, 10).fill("#1a3a6c");
+    doc.fillColor("#ffffff").fontSize(7.5).font("Helvetica-Bold")
+      .text("TÉRMINOS Y CONDICIONES", left + 14, y + 8, { characterSpacing: 1.5, width: textWidth });
+    let ty = y + 26;
+    for (const line of lines) {
+      doc.fillColor("#333333").fontSize(8).font("Helvetica")
+        .text(line.text, left + 14, ty, { width: textWidth });
+      ty += line.height + gap;
+    }
+    y += 36 + used;
+    if (pending.length) advance();
+  }
+  y += closingGap;
+  if (y + closingH > contentBottom) advance();
+  doc.fillColor("#666666").fontSize(9).font("Helvetica")
+    .text(greeting, left, y, { width, align: "center" });
+  doc.fillColor("#8a8a8a").fontSize(7.5).font("Helvetica-Oblique")
+    .text(sustainability, left, y + greetingH + 6, { width, align: "center" });
+}
 /** Shared by the authenticated download and the automatic confirmation email. */
 export async function generateReservationConfirmationPdf(
   reservationId: string,
@@ -128,13 +219,35 @@ export async function generateReservationConfirmationPdf(
     // so all branding elements appear correctly without needing to draw them manually.
     const headerH = 165;
     const headerImgPath = assetPath("confirmacion-header.jpg");
-    if (fs.existsSync(headerImgPath)) {
-      doc.image(headerImgPath, 0, 0, { width: pageW, height: pageH });
-    } else {
-      doc.rect(0, 0, pageW, headerH).fill(NAVY);
-      doc.rect(0, headerH - 6, pageW, 6).fill(ORANGE);
-      doc.rect(0, pageH - 90, pageW, 90).fill(FOOTER_BG);
-    }
+    const drawBackground = () => {
+      if (fs.existsSync(headerImgPath)) {
+        doc.image(headerImgPath, 0, 0, { width: pageW, height: pageH });
+      } else {
+        doc.rect(0, 0, pageW, headerH).fill(NAVY);
+        doc.rect(0, headerH - 6, pageW, 6).fill(ORANGE);
+        doc.rect(0, pageH - 90, pageW, 90).fill(FOOTER_BG);
+      }
+
+      // The contact sentence is baked into the background image. Replace only
+      // that footer line so the room-confirmation benefit goes to Reservations.
+      // Render the replacement as searchable PDF text, including a mail link.
+      doc.save();
+      const footerBottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
+      doc.rect(414, 754, 170, 24).fill("#1c96a5");
+      doc.fillColor("#ffffff").font("Helvetica-Oblique").fontSize(8)
+        .text("Solicitar beneficio al sector de Reservas:", 416, 756, { width: 166, lineBreak: false });
+      doc.font("Helvetica-Bold").fontSize(8)
+        .text("reservas@maran.com.ar", 416, 767, { width: 166, lineBreak: false, link: "mailto:reservas@maran.com.ar" });
+      doc.page.margins.bottom = footerBottomMargin;
+      doc.restore();
+    };
+    const drawGenerationStamp = () => {
+      doc.fontSize(6).font("Helvetica").fillColor("#aaaaaa")
+        .text(`Generado el ${formatArgentinaDate(new Date())} | Maran Suites & Towers`,
+          margin, pageH - 20, { align: "center", width: contentW });
+    };
+    drawBackground();
 
     let y = headerH + 16;
 
@@ -561,78 +674,12 @@ export async function generateReservationConfirmationPdf(
       // fallback to default
     }
 
-    // Pre-calculate T&C body height using the same font, width and numbered
-    // text that will be rendered below. This keeps the border tight around
-    // the terms instead of extending into the greeting area.
-    const termTextWidth = contentW - 28;
-    doc.font("Helvetica").fontSize(8);
-    let tcBodyH = 10;
-    for (const [i, t] of terminos.entries()) {
-      const termLine = `${i + 1}.  ${t}`;
-      tcBodyH += doc.heightOfString(termLine, { width: termTextWidth }) + 6;
-    }
-    const tcH = 22 + tcBodyH + 8;
-
-    // Box border
-    doc.roundedRect(margin, y, contentW, tcH, 6).stroke("#e0e0e0");
-    // Navy header band
-    doc.roundedRect(margin, y, contentW, 22, 6).fill(NAVY);
-    doc.rect(margin, y + 12, contentW, 10).fill(NAVY); // fill bottom corners of header
-    doc
-      .fillColor("#ffffff")
-      .fontSize(7.5)
-      .font("Helvetica-Bold")
-      .text("TÉRMINOS Y CONDICIONES", margin + 14, y + 8, {
-        characterSpacing: 1.5,
-        width: contentW - 28,
-      });
-
-    let ty = y + 26;
-    terminos.forEach((t, i) => {
-      const termLine = `${i + 1}.  ${t}`;
-      doc
-        .fillColor("#333333")
-        .fontSize(8)
-        .font("Helvetica")
-        .text(termLine, margin + 14, ty, { width: termTextWidth });
-      ty += doc.heightOfString(termLine, { width: termTextWidth }) + 6;
+    drawConfirmationClosing(doc, terminos, guestName, y, () => {
+      drawGenerationStamp();
+      doc.addPage();
+      drawBackground();
     });
-    // Deja un renglón de aire entre el borde inferior del recuadro de
-    // Términos y el saludo — sin esto ambos quedan pegados (ver reporte de
-    // usuario: el texto "choca" contra el recuadro de arriba).
-    y = ty + 14 + 14;
-
-    // ── GREETING ─────────────────────────────────────────────────────────
-    if (y < pageH - 88) {
-      const greetingText = `Estimado/a ${guestName}, gracias por elegirnos. Le esperamos con mucho gusto en nuestro establecimiento.\nAnte cualquier consulta no dude en contactarnos.`;
-      doc
-        .fillColor("#666666")
-        .fontSize(9)
-        .font("Helvetica")
-        .text(greetingText, margin, y, { width: contentW, align: "center" });
-      const greetingH = doc.heightOfString(greetingText, { width: contentW });
-      doc
-        .fillColor("#8a8a8a")
-        .fontSize(7.5)
-        .font("Helvetica-Oblique")
-        .text(
-          "Recomendamos no imprimir esta información por políticas de sustentabilidad.",
-          margin,
-          y + greetingH + 6,
-          { width: contentW, align: "center" },
-        );
-    }
-    const _confTs = formatArgentinaDate(new Date());
-    doc
-      .fontSize(6)
-      .font("Helvetica")
-      .fillColor("#aaaaaa")
-      .text(
-        `Generado el ${_confTs} | Maran Suites & Towers`,
-        margin,
-        pageH - 20,
-        { align: "center", width: contentW },
-      );
+    drawGenerationStamp();
 
     doc.end();
     return {

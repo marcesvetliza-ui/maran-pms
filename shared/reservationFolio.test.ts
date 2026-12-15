@@ -180,3 +180,13 @@ it.each(["FB", "cierre_habitacion"])("an issued %s does not hide an unpaid balan
     documentedTotal: 144000, pendingInvoicing: 0, operationalFolioBalance: 94000, newCollectionNeeded: 94000,
   });
 });
+
+
+it.each(['efectivo', 'cuenta_corriente'])('a room voucher leaves fiscal pending separate from collection (%s)', method => {
+  const voucher = { id: 1204, tipo_comprobante: 'cierre_habitacion', monto_total: 100, estado: 'emitida' };
+  const payment = { amount: 100, status: 'active', method, invoiceRef: JSON.stringify({ id: 1204 }) };
+  expect(getReservationFinancialSummary(100, [], [payment], [voucher])).toMatchObject({ operationalFolioBalance: 0, newCollectionNeeded: 0, pendingInvoicing: 0, pendingFiscalInvoicing: 100, netInvoiced: 0 });
+  const fiscal = { id: 1205, tipo_comprobante: 'FB', monto_total: 40, estado: 'emitida' };
+  expect(getReservationFinancialSummary(100, [], [payment], [voucher, fiscal])).toMatchObject({ pendingFiscalInvoicing: 60, operationalFolioBalance: 0 });
+  expect(getReservationFinancialSummary(100, [], [payment], [voucher, { ...fiscal, monto_total: 100 }])).toMatchObject({ pendingFiscalInvoicing: 0, operationalFolioBalance: 0 });
+});

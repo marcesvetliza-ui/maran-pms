@@ -2,6 +2,7 @@ import { roomGuests } from "./roomDetails";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { addDays, daysBetween } from "./ari";
+import { otaExclusiveVatDownwardRoundingCents, otaNightlyRoundingCents } from "@shared/otaSourcePricing";
 
 export class BookingReviewError extends Error { constructor(readonly code: string) { super(code); } }
 export const review = (code: string): never => { throw new BookingReviewError(code); };
@@ -54,24 +55,40 @@ const roomSchema = z.object({
 });
 /** Channex can send nightly net rates and an explicit room total including VAT.
  * The tax's inclusion flag describes the room total, not necessarily `days`.
- * Reconcile only declared VAT to an exact cent; never infer a tax percentage. */
-function roomPrices(room: z.infer<typeof roomSchema>, dates: string[]) {
+ * Reconcile declared VAT without inferring a tax percentage. Bounded rounding
+ * without taxes, or the observed one-cent downward net + exclusive VAT shape,
+ * is recorded separately and never changes the declared VAT. */
+function roomPrices(room: z.infer<typeof roomSchema>, dates: string[], currency: string): {
+  nights: { date: string; rateCents: number; discountCents: number }[];
+  totalCents: number; sourceNetCents: number; sourceVatCents: number; sourceRoundingCents?: number;
+} {
   const sourceNetCents = dates.reduce((sum, date) => sum + room.days[date], 0);
   const totalCents = room.amount ?? sourceNetCents;
   const sourceVatCents = totalCents - sourceNetCents;
   const prices = dates.map(date => ({ date, rateCents: room.days[date], discountCents: 0 }));
   if (sourceVatCents === 0) return { nights: prices, totalCents, sourceNetCents, sourceVatCents };
+  const sourceRoundingCents = otaNightlyRoundingCents(prices.map(night => night.rateCents), room.amount ?? null, room.taxes);
+  if (sourceRoundingCents !== null) {
+    // Reconcile the first nonzero night deterministically. The raw revision and
+    // channel total remain immutable; this is an adjustment, never invented VAT.
+    prices.find(night => night.rateCents > 0)!.rateCents += sourceRoundingCents;
+    return { nights: prices, totalCents, sourceNetCents, sourceVatCents: 0, sourceRoundingCents };
+  }
   const taxes = z.array(z.object({ is_inclusive: z.boolean(), type: z.string(), total_price: money })).safeParse(room.taxes);
   if (sourceVatCents < 0 || !taxes.success || taxes.data.some(t => !t.is_inclusive && t.type !== 'Value Added Tax (VAT)')) {
     return review('ROOM_TAX_TOTAL_REQUIRES_REVIEW');
   }
   const exclusiveVatCents = taxes.data.filter(t => !t.is_inclusive).reduce((sum, tax) => sum + tax.total_price, 0);
   const declaredVatCents = taxes.data.reduce((sum, tax) => sum + tax.total_price, 0);
+  const vatRoundingCents = otaExclusiveVatDownwardRoundingCents(
+    prices.map(night => night.rateCents), room.amount ?? null, room.taxes, currency,
+  );
   // Keep the existing gross-nightly + exclusive-VAT case. Booking also sends
   // net nightly rates with VAT included in `amount`; accept that shape only
   // when every declared tax is VAT and the complete VAT explains the gap.
   if (sourceVatCents !== exclusiveVatCents &&
-      !(taxes.data.every(t => t.type === 'Value Added Tax (VAT)') && sourceVatCents === declaredVatCents)) {
+      !(taxes.data.every(t => t.type === 'Value Added Tax (VAT)') && sourceVatCents === declaredVatCents) &&
+      vatRoundingCents === null) {
     return review('ROOM_TAX_TOTAL_REQUIRES_REVIEW');
   }
   const weight = BigInt(sourceNetCents || dates.length);
@@ -83,8 +100,11 @@ function roomPrices(room: z.infer<typeof roomSchema>, dates: string[]) {
   for (const piece of [...pieces].sort((a, b) => a.remainder === b.remainder ? 0 : a.remainder > b.remainder ? -1 : 1)) {
     if (extra-- > 0n) piece.cents++;
   }
+  // Allocate the actual gross-minus-net amount (VAT plus any explicit cent
+  // adjustment), while retaining the full declared VAT separately for review.
   return { nights: prices.map((night, i) => ({ ...night, rateCents: night.rateCents + Number(pieces[i].cents) })),
-    totalCents, sourceNetCents, sourceVatCents };
+    totalCents, sourceNetCents, sourceVatCents: sourceVatCents - (vatRoundingCents ?? 0),
+    ...(vatRoundingCents !== null ? { sourceRoundingCents: vatRoundingCents } : {}) };
 }
 
 export function parseBookingRevision(raw: any, property: string) {
@@ -120,7 +140,7 @@ export function parseBookingRevision(raw: any, property: string) {
       guests: roomGuests(room.guests),
       key: keys[index], remoteType: room.room_type_id, remotePlan: room.rate_plan_id,
       occupancy: room.occupancy.adults + room.occupancy.children + room.occupancy.infants,
-      ...roomPrices(room, dates)
+      ...roomPrices(room, dates, b.currency)
     };
   });
   if (rooms.reduce((sum, room) => sum + room.totalCents, 0) !== b.amount) return review("TOTAL_REQUIRES_REVIEW");

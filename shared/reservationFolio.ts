@@ -1,5 +1,9 @@
 const SALE_INVOICE_TYPES = new Set(["FA", "FB", "FC", "FT", "FM", "FMB"]);
 
+export function isReservationFiscalInvoice(invoice: { tipo_comprobante?: string | null; tipoComprobante?: string | null }): boolean {
+  return SALE_INVOICE_TYPES.has(String(invoice.tipo_comprobante ?? invoice.tipoComprobante ?? ""));
+}
+
 export type ReservationChargeLike = {
   amount?: string | number | null;
   category?: string | null;
@@ -277,6 +281,8 @@ export function getReservationFinancialSummary(
     availableReleasedCredit: Number(releasedAvailableAdvance.toFixed(2)),
     pendingGrossInvoice: Number(pendingGrossInvoice.toFixed(2)),
     pendingInvoicing: Number(pendingGrossInvoice.toFixed(2)),
+    // A room voucher settles commercial documentation, not fiscal issuance.
+    pendingFiscalInvoicing: Number(Math.max(0, operationalServices - netInvoiced).toFixed(2)),
     operationalFolioBalance: Number(Math.max(0, operationalServices - historicalPayments).toFixed(2)),
     appliedCreditForSelection: 0,
     // This is the operational balance before applying a released advance.

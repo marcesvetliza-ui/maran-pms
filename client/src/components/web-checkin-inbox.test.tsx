@@ -39,3 +39,10 @@ it("combina filtros para todos los estados y abre la ficha seleccionada sin gene
   await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
   expect(screen.getByText("3 resultados")).toBeInTheDocument();
 });
+
+it("shows the declared birthday and vehicle without populating historical forms", () => {
+  render(<WebCheckinInbox items={[{ ...items[0], guestDetails: { dateOfBirth: "1991-05-03", vehicle: { plate: "AA123BB", brand: "Toyota", model: "Yaris", color: "Azul" } } }, items[1]]} loading={false} error={false} generate={vi.fn()} busy={false} />);
+  expect(screen.getByText("Nacimiento / cumpleaños: 03/05/1991")).toBeInTheDocument();
+  expect(screen.getByText("Vehículo: AA123BB · Toyota · Yaris · Azul")).toBeInTheDocument();
+  expect(screen.getAllByText(/Vehículo:/)).toHaveLength(1);
+});

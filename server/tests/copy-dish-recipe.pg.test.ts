@@ -30,6 +30,13 @@ suite('Independent dish recipe copy',()=>{
   expect((await db.execute(sql`SELECT id FROM menu_items WHERE name='Copia inválida'`)).rows).toHaveLength(0);
   expect((await db.execute(sql`SELECT id FROM inventory_items WHERE name='Copia inválida'`)).rows).toHaveLength(0);
  }));
+ it.each([true,false,null])('preserves printInKitchen=%s on a copied dish and allows an explicit automatic override',value=>fixture(async f=>{
+  await storage.updateMenuItem(f.original.id,{printInKitchen:value});
+  const result=await copy(f.recipe.id,{name:'Copia con impresión',categoryId:f.category,price:0});
+  expect(result.menuItem.printInKitchen).toBe(value);
+  const automatic=await copy(f.recipe.id,{name:'Copia automática',categoryId:f.category,price:0,printInKitchen:null});
+  expect(automatic.menuItem.printInKitchen).toBeNull();
+ }));
  it('keeps base preparation references and computes their current cost for the copied dish',()=>fixture(async f=>{
   const base=await storage.createRecipe({menuItemId:null,isBase:true,name:'Salsa',productionYield:'2',productionUnit:'kg'});
   await storage.createRecipeIngredient({recipeId:base.id,inventoryItemId:f.inventory,ingredientName:'Carne',quantity:'1',unit:'kg',unitCost:'1'});

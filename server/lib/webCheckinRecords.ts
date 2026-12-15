@@ -28,16 +28,17 @@ export async function webCheckinInbox(): Promise<WebCheckinInboxItem[]> {
       coalesce(w.confirmed_first_name, g.first_name, '') AS "firstName",
       coalesce(w.confirmed_last_name, g.last_name, '') AS "lastName",
       rm.room_number AS "roomNumber", r.check_in_date AS "checkInDate", r.check_out_date AS "checkOutDate",
-      w.status AS "formStatus", to_char(w.completed_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "completedAt", r.status AS "reservationStatus"
+      w.status AS "formStatus", to_char(w.completed_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "completedAt", r.status AS "reservationStatus",
+      CASE WHEN w.status = 'completed' THEN w.stay_snapshot->'guestDetails' END AS "guestDetails"
     FROM reservations r
     LEFT JOIN guests g ON g.id = r.guest_id
     LEFT JOIN rooms rm ON rm.id = r.room_id
     LEFT JOIN LATERAL (
-      SELECT id, status, completed_at,
+      SELECT id, status, completed_at, stay_snapshot,
         CASE WHEN status = 'completed' THEN confirmed_first_name END AS confirmed_first_name,
         CASE WHEN status = 'completed' THEN confirmed_last_name END AS confirmed_last_name
       FROM (
-        SELECT id, status, completed_at, confirmed_first_name, confirmed_last_name,
+        SELECT id, status, completed_at, confirmed_first_name, confirmed_last_name, stay_snapshot,
           row_number() OVER (ORDER BY CASE WHEN status = 'completed' THEN 0 ELSE 1 END,
             created_at DESC NULLS LAST, id DESC) AS position
         FROM web_checkins WHERE reservation_id = r.id

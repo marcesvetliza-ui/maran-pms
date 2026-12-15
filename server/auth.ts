@@ -248,7 +248,9 @@ export function setupAuth(app: Express) {
     try {
       const [user] = await db.select().from(systemUsers).where(eq(systemUsers.id, id));
 
-      if (!user) return done(null, false);
+      // Recheck account activation for every existing session, just as login
+      // does. Passport removes the stored identity when this check rejects it.
+      if (!user || user.isActive !== "true") return done(null, false);
 
       // Si la cuenta fue bloqueada permanentemente, invalida la sesión activa
       if (user.lockPermanent === "true") return done(null, false);

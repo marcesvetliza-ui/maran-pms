@@ -122,4 +122,13 @@ suite('Baja de vouchers sin devolver cobros — PostgreSQL aislado',()=>{
   expect(await nonFiscalAnnulmentArea(pool,{id:15,punto_venta:5,tipo_comprobante:'cierre_spa'})).toBe('spa');
   await expect(nonFiscalAnnulmentArea(pool,{id:16,punto_venta:999,tipo_comprobante:'ticket'})).rejects.toThrow('Caja de origen');
  });
+ it.each(['emitida','parcial','autorizacion_pendiente'])('does not release the original voucher payment while a later fiscal invoice remains %s',async state=>{
+  const before=await snapshot();
+  await pool.query(`INSERT INTO sales_invoices(id,tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,reserva_id,estado,modo_ficticio,credit_reapplication_intent)
+    VALUES(15,'FB',5,15,'2026-11-06','Prueba','Consumidor Final',100,100,'reservation-test','emitida',true,'{"closedStayDocumentationOnly":true,"roomClosureInvoiceIds":[14]}')`);
+  await pool.query('UPDATE sales_invoices SET estado=$1 WHERE id=15',[state]);
+  await expect(run('Eliminar cierre anterior')).rejects.toThrow('factura posterior vinculada');
+  expect(await snapshot()).toEqual(before);
+ });
+
 });

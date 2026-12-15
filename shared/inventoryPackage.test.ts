@@ -18,3 +18,7 @@ it('rejects missing content and mass/volume conversions', () => {
   expect(()=>packageConversions('kg','unidad','litro',3)).toThrow();
   expect(inventoryUnitFactor('g','kg',3000)).toBe(0.001);
 });
+it('uses a deliberately configured mass/volume factor without inventing one',()=>{
+ expect(packageConversions('litro','unidad','kg',2,0.75)).toEqual([{fromUnit:'unidad',factor:'1.5'}]);
+ expect(()=>packageConversions('litro','unidad','kg',2)).toThrow(/equivalencia/);
+});

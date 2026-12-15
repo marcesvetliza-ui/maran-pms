@@ -36,6 +36,7 @@ export function OtaSourcePriceSummary({
           </dd>
         </div>
       </dl>
+      {amounts.roundingCents != null && <p className="text-xs text-muted-foreground">Ajuste por redondeo de tarifas: {price(amounts.roundingCents, currency)}. Ya incluido en el total; no corresponde a un impuesto.</p>}
       {amounts.status !== "reported" && (
         <p className="text-xs text-muted-foreground">
           {amounts.status === "review"

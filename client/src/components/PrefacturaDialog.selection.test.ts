@@ -249,3 +249,18 @@ describe("discounted source capacity", () => {
       .toEqual({ accommodation: 10 });
   });
 });
+
+
+describe('fiscal coverage after a non-fiscal room closure', () => {
+  const voucher = { id: 91, tipo_comprobante: 'cierre_habitacion', estado: 'emitida', monto_total: '100', source_charge_amounts: { accommodation: 100 } };
+  it('retains operational closure coverage but exposes all sources for fiscal documentation', () => {
+    expect(getInvoicedAmountsByCharge([voucher])).toEqual({ accommodation: 100 });
+    expect(getInvoicedAmountsByCharge([voucher], true)).toEqual({});
+    const partial = { ...voucher, id: 92, tipo_comprobante: 'FB', monto_total: '40', source_charge_amounts: { accommodation: 40 } };
+    expect(getInvoicedAmountsByCharge([voucher, partial], true)).toEqual({ accommodation: 40 });
+  });
+  it('preserves an existing closure discount without calling the voucher a fiscal invoice', () => {
+    const discounted = { ...voucher, monto_total: '90', source_charge_amounts: { accommodation: 90 }, credit_reapplication_intent: { checkoutDiscount: { amount: 10, sourceAmounts: { accommodation: 10 } } } };
+    expect(getInvoicedAmountsByCharge([discounted], true)).toEqual({ accommodation: 10 });
+  });
+});

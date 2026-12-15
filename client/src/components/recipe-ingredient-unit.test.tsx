@@ -28,3 +28,10 @@ it('does not offer unrelated dimensions or unconfigured packages', () => {
   expect(ingredientUnits('kg',[]).map(row=>row.unit)).toEqual(['kg','g']);
   expect(ingredientUnits('litro',[]).map(row=>row.unit)).toEqual(['litro','ml']);
 });
+
+it('permite una unidad pendiente solo durante la carga inicial y conserva la cantidad sin inventar una conversión',()=>{
+ const change=vi.fn();const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:async()=>[]}}});
+ render(<QueryClientProvider client={client}><RecipeIngredientUnit itemId="leche" stockUnit="litro" stockCost={1000} unit="litro" quantity="0.250" onChange={change} allowPending/></QueryClientProvider>);
+ fireEvent.change(screen.getByLabelText('Unidad del ingrediente'),{target:{value:'kg'}});
+ expect(change).toHaveBeenCalledWith({unit:'kg',quantity:'0.250',cost:'0'});
+});

@@ -1943,7 +1943,7 @@ export function registerBillingRoutes(app: Express) {
         }
 
         const priorInvoices = await db.execute(sql`
-          SELECT source_charge_ids, source_charge_amounts, credit_reapplication_intent, items, monto_total, monto_acreditado,
+          SELECT si.id, si.tipo_comprobante, si.estado, source_charge_ids, source_charge_amounts, credit_reapplication_intent, items, monto_total, monto_acreditado,
                  COALESCE((
                    SELECT jsonb_agg(nc.source_charge_amounts)
                    FROM sales_invoices nc
@@ -1977,7 +1977,18 @@ export function registerBillingRoutes(app: Express) {
             )
         `);
         let alreadyInvoiced: Record<string, number> = {};
+        // A closed-stay fiscal invoice documents the existing operation; a
+        // room voucher still protects operational pricing and collection, but
+        // cannot consume fiscal source capacity.
+        const roomClosureInvoiceIds: number[] = [];
         for (const invoice of priorInvoices.rows) {
+          if (closedStayDocumentationOnly && invoice.tipo_comprobante === "cierre_habitacion") {
+            if (invoice.estado !== "anulada") roomClosureInvoiceIds.push(Number(invoice.id));
+            for (const [id, amount] of Object.entries(checkoutDiscountFromInvoice(invoice)?.sourceAmounts || {})) {
+              alreadyInvoiced[id] = (alreadyInvoiced[id] || 0) + Number(amount);
+            }
+            continue;
+          }
           const coverage = parseInvoiceSourceAmounts(invoice);
           if ((requestsNights || requestsUnits) && !Object.keys(coverage).length && Number((invoice as any).monto_total||0)>Number((invoice as any).monto_acreditado||0)) throw new FolioInvoiceValidationError('Hay comprobantes anteriores sin detalle de cargos. Revisá la cobertura antes de facturar por noche o unidad.',409);
           for (const [id, amount] of Object.entries(coverage)) {
@@ -1985,6 +1996,9 @@ export function registerBillingRoutes(app: Express) {
           }
         }
 
+        if (closedStayDocumentationOnly && creditIntent && roomClosureInvoiceIds.length) {
+          creditIntent.roomClosureInvoiceIds = roomClosureInvoiceIds.sort((a,b) => a-b);
+        }
         alreadyInvoiced = requestsNights ? expandAccommodationCoverage(alreadyInvoiced,nights) : { ...alreadyInvoiced, accommodation: accommodationCoverageTotal(alreadyInvoiced) };
 
         const projectedUnits=charges.filter(isInvoiceableReservationCharge).flatMap(chargeUnits);

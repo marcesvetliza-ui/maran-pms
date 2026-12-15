@@ -37,7 +37,7 @@ import {
   canInvoiceReservationPayment,
   getAvailableReservationAdvancePayments,
   getAvailableReservationAdvanceTotal,
-  getNetReservationDocumentedTotal,
+  getNetReservationInvoicedTotal,
   isReservationCreditNoteAdjustment,
   parseReservationInvoiceRef,
 } from "@shared/reservationFolio";
@@ -3267,7 +3267,7 @@ export function ReservationDetailDialog({
   const availableAdvancePayments = isGroupReservation?[]:getAvailableReservationAdvancePayments(safePayments, folioInvoices || []);
   const pendingCollection = Math.max(0, totalToPay - totalPayments);
   const groupFiscalKnown=!isGroupReservation || typeof detailGroupAccount.data?.pendingInvoice==='number';
-  const totalDocumented = isGroupReservation&&groupFiscalKnown ? Math.max(0,totalToPay-Number(detailGroupAccount.data.pendingInvoice)) : getNetReservationDocumentedTotal(folioInvoices || []);
+  const totalDocumented = isGroupReservation&&groupFiscalKnown ? Math.max(0,totalToPay-Number(detailGroupAccount.data.pendingInvoice)) : getNetReservationInvoicedTotal(folioInvoices || []);
   const hasRoomVoucher = (folioInvoices || []).some((invoice: any) => invoice.tipo_comprobante === "cierre_habitacion" && invoice.estado !== "anulada");
   const pendingBilling = Math.max(0, totalToPay - totalDocumented);
   const paidPendingInvoice = isGroupReservation&&groupFiscalKnown?Math.max(0,totalPayments-totalDocumented):getAvailableReservationAdvanceTotal(safePayments, folioInvoices || []);
@@ -4632,9 +4632,9 @@ export function ReservationDetailDialog({
               })()}
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 p-3 border-t text-sm">
-                <div className="flex justify-between gap-2"><span className="text-muted-foreground">{hasRoomVoucher ? "Comprobantes emitidos (neto)" : "Facturado neto"}</span><span>{groupFiscalKnown?`$${fmtMoney(totalDocumented)}`:"Consultar cobertura grupal"}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Facturado neto</span><span>{groupFiscalKnown?`$${fmtMoney(totalDocumented)}`:"Consultar cobertura grupal"}</span></div>
                 <div className="flex justify-between gap-2"><span className="text-muted-foreground">Cobros registrados</span><span className="text-green-600" data-testid="text-total-payments">${fmtMoney(totalPayments)}</span></div>
-                <div className="flex justify-between gap-2"><span className="text-muted-foreground">{hasRoomVoucher ? "Pendiente de comprobante" : "Pendiente de facturación"}</span><span className="text-blue-700 dark:text-blue-300">{groupFiscalKnown?`$${fmtMoney(pendingBilling)}`:"Consultar cobertura grupal"}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Pendiente de facturación</span><span className="text-blue-700 dark:text-blue-300">{groupFiscalKnown?`$${fmtMoney(pendingBilling)}`:"Consultar cobertura grupal"}</span></div>
                 <div className="flex justify-between gap-2"><span className="text-muted-foreground">Anticipos disponibles</span><span className="text-amber-600">${fmtMoney(paidPendingInvoice)}</span></div>
               </div>
             </div>
@@ -4688,7 +4688,7 @@ export function ReservationDetailDialog({
                   </span>
                 </div>
                 <div className={`flex justify-between mt-2 rounded-md border border-blue-200 bg-blue-50/70 px-3 py-2 text-blue-800 dark:border-blue-800 dark:bg-blue-950/20 dark:text-blue-200 ${pendingBilling > 0.01 ? "font-bold text-lg" : "font-medium text-sm"}`}>
-                  <span>{hasRoomVoucher ? "PENDIENTE DE COMPROBANTE" : "PENDIENTE DE FACTURACIÓN"}</span>
+                  <span>PENDIENTE DE FACTURACIÓN</span>
                   <span>{groupFiscalKnown?`$${fmtMoney(pendingBilling)}`:"Consultar cobertura grupal"}</span>
                 </div>
                 {pendingBilling > 0.01 && !showAddPayment && !isLocked && (

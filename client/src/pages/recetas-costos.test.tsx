@@ -118,3 +118,15 @@ it('previews a copied recipe and creates a zero-price MP dish only after explici
  await waitFor(()=>expect(apiRequest).toHaveBeenCalledWith('POST','/api/restaurant/recipes/dish/copy-dish',expect.objectContaining({name:'Pollo con salsa MP',price:'0',categoryId:'category'})));
  await screen.findByText('Receta — Pollo con salsa MP');expect(vi.mocked(apiRequest).mock.calls).toHaveLength(1);
 });
+it.each([['auto',null],['send',true],['skip',false]])('guarda la decisión de comanda %s como booleano o automático',async(value,expected)=>{
+ const menus:any[]=[{id:'menu',categoryId:'category',name:'Pollo con salsa',price:'10000',isAvailable:'true',printInKitchen:false}];
+ queryClient.setQueryData(['/api/restaurant/menu/items'],menus);
+ queryClient.setDefaultOptions({queries:{retry:false,staleTime:Infinity,queryFn:async({queryKey})=>String(queryKey[0]).includes('/menu/items')?menus:recipeRows},mutations:{retry:false}});
+ const dialog=await openDish();
+ fireEvent.click(dialog.getByTestId('button-toggle-basic-data'));
+ expect(dialog.getByLabelText('Comanda a cocina')).toHaveValue('skip');
+ fireEvent.change(dialog.getByLabelText('Comanda a cocina'),{target:{value}});
+ vi.mocked(apiRequest).mockImplementation(async(_method,_path,data:any)=>{Object.assign(menus[0],data);return {json:async()=>menus[0]} as Response;});
+ fireEvent.click(dialog.getByTestId('button-save-recipe-item-basic-data'));
+ await waitFor(()=>expect(apiRequest).toHaveBeenCalledWith('PATCH','/api/restaurant/menu/items/menu',expect.objectContaining({printInKitchen:expected})));
+});

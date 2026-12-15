@@ -1,6 +1,7 @@
 export type WebCheckinTerms = { version: number; text: string; savedAt: string; savedBy: string | null };
 
 export type WebCheckinStaySnapshot = {
+  guestDetails?: import("./webCheckinGuestDetails").WebCheckinGuestDetails;
   code: string;
   checkInDate: string;
   checkOutDate: string;
@@ -16,6 +17,7 @@ export type WebCheckinStaySnapshot = {
 };
 
 export type WebCheckinInboxItem = {
+  guestDetails?: import("./webCheckinGuestDetails").WebCheckinGuestDetails | null;
   reservationId: string;
   formId: string | null;
   code: string;

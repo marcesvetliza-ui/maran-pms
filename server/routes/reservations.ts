@@ -1177,7 +1177,7 @@ export function registerReservationsRoutes(app: Express) {
         availableAdvance,
         documentedTotal: financialSummary.documentedTotal,
         hasRoomVoucher: emittedInvoices.some(invoice => invoice.tipo_comprobante === "cierre_habitacion" && invoice.estado !== "anulada"),
-        pendingBilling: financialSummary.pendingInvoicing,
+        pendingBilling: financialSummary.pendingFiscalInvoicing,
         historicalPayments: financialSummary.historicalPayments,
         newCollectionNeeded: financialSummary.newCollectionNeeded,
         printedAt,

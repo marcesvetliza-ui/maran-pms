@@ -99,6 +99,8 @@ export function WebCheckinInbox({ items, loading, error, generate, view, busy }:
           <div className="min-w-0 space-y-1 break-words">
             <p className="font-medium">{row.firstName} {row.lastName}</p>
             <p className="text-sm text-muted-foreground">{row.code} · {formatDisplayDate(row.checkInDate)} · {row.roomNumber ? "Hab. " + row.roomNumber : "Sin habitación asignada"}</p>
+            {row.guestDetails?.dateOfBirth && <p className="text-sm">Nacimiento / cumpleaños: {formatDisplayDate(row.guestDetails.dateOfBirth)}</p>}
+            {row.guestDetails?.vehicle && <p className="text-sm">Vehículo: {[row.guestDetails.vehicle.plate, row.guestDetails.vehicle.brand, row.guestDetails.vehicle.model, row.guestDetails.vehicle.color].filter(Boolean).join(" · ")}</p>}
             <div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{states[row.status]}</Badge>
               {row.status === "completed" && row.completedAt && <span className="text-xs">{formatDisplayDateTime(row.completedAt)} (Argentina)</span>}
             </div>

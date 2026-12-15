@@ -143,9 +143,9 @@ describe("Folio con información operativa", () => {
 });
 
 
-it("labels a fully paid non-fiscal room closure as documented, not as a fiscal invoice", () => {
-  render(<ReservationFolioSummary lodging={144000} consumptions={0} payments={144000} total={144000} pendingCollection={0} pendingBilling={0} hasRoomVoucher />);
-  expect(screen.getByText("Documentado")).toBeInTheDocument();
-  expect(screen.getByText("Pendiente de comprobante")).toBeInTheDocument();
+it("keeps fiscal pending visible after a fully settled non-fiscal room closure", () => {
+  render(<ReservationFolioSummary lodging={144000} consumptions={0} payments={144000} total={144000} pendingCollection={0} pendingBilling={144000} hasRoomVoucher />);
+  expect(screen.getByText("Sin facturar")).toBeInTheDocument();
+  expect(screen.getByText("Pendiente de facturación")).toBeInTheDocument();
   expect(screen.queryByText("Facturado")).not.toBeInTheDocument();
 });

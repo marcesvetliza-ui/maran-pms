@@ -54,6 +54,22 @@ superpuestas y se detiene el guardado cuando falla la consulta de conflictos.
 Crear un bloqueo requiere motivo. Retirar uno no promete liberar una habitación
 ocupada ni retirar otros bloqueos.
 
+Las tarjetas de **Habitaciones · Hoy** muestran un aviso con las fechas y el
+motivo de los bloqueos vigentes y futuros; los futuros se identifican como
+«Próximo bloqueo». El aviso también aparece en la vista móvil. Planificación por
+fecha muestra los bloqueos que abarcan el día consultado. Los datos se refrescan
+cada 30 segundos y después de crear, editar o retirar un bloqueo. Una falla de
+consulta muestra un aviso y permite reintentar.
+
+Supervisión puede usar **Editar bloqueo** desde ese aviso para abrir el mismo
+registro con habitación, fechas y motivo precargados. Guardar permite corregir
+las fechas y el motivo (obligatorio), mantiene el ID y conserva la consulta y
+confirmación de reservas superpuestas. Cancelar o fallar la consulta de
+conflictos no guarda cambios. El personal sin supervisión ve el aviso sin el
+botón de edición. Se conservan los permisos existentes y los endpoints de
+Mantenimiento; no se cambian los estados de limpieza ni las reglas de
+disponibilidad de los bloqueos. Las tareas de limpieza siguen su propio circuito.
+
 El camaje distingue la solicitud de la reserva, el estado físico actual y la
 preparación confirmada para esa reserva. Una confirmación obsoleta se marca para
 revisión; una solicitud no se presenta como trabajo realizado. En la tarjeta

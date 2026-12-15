@@ -1,5 +1,13 @@
 # Reseñas de Google Business Profile
 
+## Estado de la habilitación
+
+El hotel compartió la confirmación de Google: el proyecto **989284243403** (`maran-pms-resenas`) fue aprobado para Google Business Profile API con cuota predeterminada de **300 consultas por minuto**. La cuenta administradora del perfil y el alcance OAuth `business.manage` ya se confirmaron durante la preparación.
+
+En Railway figuran las cuatro variables `GOOGLE_BUSINESS_CLIENT_ID`, `GOOGLE_BUSINESS_CLIENT_SECRET`, `GOOGLE_BUSINESS_REDIRECT_URI` y `GOOGLE_BUSINESS_ENCRYPTION_KEY`, sin cambios pendientes de aplicar. Se comprobó su presencia, sin leer ni copiar los secretos. Esto no confirma por sí solo el contenido de la configuración ni una conexión real.
+
+Queda verificar que las tres API estén habilitadas en el proyecto aprobado, publicar la integración, autorizarla desde la cuenta del hotel, elegir su ficha y cotejar la primera consulta de reseñas. La aprobación del proyecto y la autorización OAuth del usuario son pasos distintos. No se consultaron reseñas reales ni se publicaron respuestas durante esta preparación.
+
 ## Alcance de esta primera integración
 
 Nueva pestaña **Reseñas → Google**. Consulta el perfil elegido por un administrador, con autor público, estrellas, comentario, fecha de publicación/actualización y respuesta del hotel ya publicada en Google. Permite recorrer todas las páginas y actualizar la consulta. El buscador de texto indica que filtra solamente la página visible.
@@ -8,21 +16,21 @@ La cuenta se autoriza mediante OAuth de Google Business Profile, con acceso perm
 
 Las opiniones remotas se muestran en vivo, sin persistir su texto, nombre público, estrellas o respuestas en `guest_reviews`, sin mezclarlas con encuestas o cargas manuales ni inferir una reserva por coincidencia de nombres. Los resúmenes y el seguimiento interno actuales conservan sus fuentes actuales. No hay importación histórica, programación de consultas, mensajería, análisis por IA ni dependencia del complemento pago de Channex en esta etapa.
 
-## Lo que falta obtener del hotel
+## Comprobaciones antes de la conexión real
 
-1. Confirmar la cuenta de Google que tiene acceso de propietario/administrador al Perfil de Empresa verificado de Maran Suites & Towers. No pedir contraseña, códigos de acceso ni tokens por chat o correo.
-2. Confirmar si el hotel/agencia ya dispone de un proyecto de Google Cloud con acceso aprobado a las API de Business Profile. Si existe, usar ese proyecto con autorización del hotel; si no existe, el responsable debe crear uno del hotel y tramitar el acceso de Google. El acceso al perfil y la habilitación del proyecto son requisitos distintos.
-3. Revisar los requisitos, términos y políticas vigentes de Google antes de la activación. En este entorno, `developers.google.com` está bloqueado por la política de red; la solicitud de ampliación fue rechazada porque el dominio no está permitido en la configuración publicada. **No se verificaron en vivo las políticas, la elegibilidad ni la cuota de un proyecto real.** No considerar este documento una aprobación de Google.
+1. Autorizar desde la cuenta de Google que tiene acceso de propietario/administrador al Perfil de Empresa verificado de Maran Suites & Towers. No pedir contraseña, códigos de acceso ni tokens por chat o correo.
+2. Usar el cliente OAuth del proyecto aprobado **989284243403**, comprobar las API activadas y cotejar la cuota concedida en Google Cloud. El acceso al perfil y la habilitación del proyecto son requisitos distintos; ya no es necesario presentar otra solicitud de acceso para este proyecto.
+3. Revisar los requisitos, términos y políticas vigentes de Google antes de la conexión real. En este entorno, `developers.google.com` sigue bloqueado por la política de red. La aprobación del proyecto y la cuota de 300 consultas por minuto constan en el correo compartido por el hotel; no se comprobaron directamente en Google Cloud ni se pudieron consultar en vivo las políticas actuales. Los enlaces oficiales quedan al final del documento para que el responsable los revise.
 
-Mensaje inicial para la persona que administra el perfil:
+Mensaje para la persona que administra el perfil:
 
-> Queremos mostrar las reseñas de Google del hotel dentro de Maran PMS. ¿Con qué cuenta administrás el Perfil de Empresa de Maran Suites & Towers, y figurás como propietaria o administradora? ¿Ya existe algún proyecto de Google Cloud o integración que use las API de Google Business Profile? No necesitamos tu contraseña; cuando esté preparada la aplicación, vas a poder autorizarla directamente desde Google.
+> Google aprobó el proyecto del hotel para mostrar sus reseñas dentro de Maran PMS. Cuando la integración esté publicada, abrí Reseñas → Google y autorizá la aplicación con la cuenta que administra el perfil de Maran Suites & Towers. Después elegí explícitamente la ficha del hotel. No necesitamos tu contraseña ni códigos por chat.
 
 ## Preparación de la aplicación de Google
 
 Completar con el responsable del proyecto, después de confirmar el punto anterior:
 
-- Solicitar/verificar el acceso a Business Profile API y la cuota utilizable del proyecto. Una cuota cero o una API no habilitada debe resolverse con Google; conectar el usuario no lo resuelve.
+- Verificar en Google Cloud la activación y cuota utilizable del proyecto ya aprobado. Si la cuota sigue en cero o una API no está habilitada, revisar su activación; conectar el usuario no resuelve ese estado.
 - Habilitar las API necesarias: **My Business Account Management**, **My Business Business Information** y la API de reseñas de **Google My Business v4** que corresponda al proyecto aprobado.
 - Preparar la pantalla de consentimiento de Google con identidad del hotel, dominio autorizado, política de privacidad y condiciones aplicables. Elegir el tipo de audiencia correcto para las cuentas que autorizarán; completar la verificación que Google requiera. El modo de prueba de OAuth puede limitar usuarios y duración de autorizaciones: no tratarlo como conexión permanente de producción.
 - Crear un cliente OAuth de tipo **Aplicación web**, con URI de redirección exacta:
