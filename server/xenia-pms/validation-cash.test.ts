@@ -132,6 +132,7 @@ test('upgrading a version-two panel adds validation without rotating old QA link
     const binding=(await old.store.central.query('SELECT * FROM xenia_control.pms_installations')).rows;
     // Reconstruct v2, including removal of tables introduced by subsequent migrations.
     await old.store.central.query(`DELETE FROM xenia_control.customer_schema_migrations WHERE version>=3;
+      DROP TABLE xenia_control.operations_signals;
       DROP TABLE xenia_control.supervision_signals;
       DROP TABLE xenia_control.pms_recovery_points;
       ALTER TABLE xenia_control.pms_installations DROP COLUMN active_runtime_id;
@@ -141,7 +142,7 @@ test('upgrading a version-two panel adds validation without rotating old QA link
     assert.deepEqual((await old.store.central.query('SELECT * FROM xenia_control.principals ORDER BY id')).rows,accounts);
     assert.deepEqual((await old.store.central.query('SELECT * FROM xenia_control.pms_installations')).rows,binding);
     assert.equal((await old.pms.authenticate(link.clientId,link.clientSecret)).mode,'qa');
-    assert.deepEqual((await old.store.central.query('SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5]);
+    assert.deepEqual((await old.store.central.query('SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6]);
   } finally {if(old)await old.close();legacy.close();}
 });
 
