@@ -1,3 +1,4 @@
+import { ensureDailyProductionSchema } from "./productionDaily";
 import {GROUP_PAYMENT_REQUEST_SCHEMA_SQL} from './groupPaymentRequest';
 import { GROUP_ASSIGNMENT_SCHEMA_SQL } from './groupAssignmentSchema';
 import { RATE_PLAN_MISSING_CURRENCY_SQL } from "./ratePlanCurrencyMigration";
@@ -5097,6 +5098,7 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   await ensureGuestStaySchema();
   await ensureInventoryLocationSchema();
   await ensureProductionPendingSchema();
+  await ensureDailyProductionSchema();
   await ensureInventoryCountWarehouseSchema();
   try {
     await ensureAgreedInventoryTaxonomy();
