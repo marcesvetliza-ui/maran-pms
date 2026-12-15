@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { randomBytes, publicEncrypt, createCipheriv } = require("node:crypto");
-const { chromium, expect } = require("playwright");
+const { chromium, expect } = require("@playwright/test");
 
 const CONTROL = "https://app.xeniapms.com";
 const PMS = "https://ensayo.qa.xeniapms.com";
@@ -42,8 +42,12 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
   progress("owner_password_field");
   await page.locator("#password").fill(process.env.OWNER_PASSWORD);
   progress("owner_login_submit");
+  const loginPending=page.waitForResponse(r=>r.url()===CONTROL+"/api/login" && r.request().method()==="POST");
   await page.locator("#login-form .primary").click();
   progress("owner_login_result");
+  const loginResponse=await loginPending;
+  console.log(JSON.stringify({status:"ensayo_login_response",http:loginResponse.status()}));
+  assert.equal(loginResponse.status(),200);
   await expect(page.locator("#workspace")).toBeVisible();
   await expect(page.locator("#admin-tab")).toBeVisible();
   await page.locator("#admin-tab").click();
@@ -113,5 +117,5 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
   await page.locator("#pms-hide-credentials").click();
   await expect(page.locator("#pms-connection-sheet")).toHaveValue("");
   assert.equal(pageErrors,0);
-  console.log(JSON.stringify({status:"xenia_ensayo_bootstrap_verified",organizationId:organization.id,propertyId:property.id,propertyName:PROPERTY,username:USER,mode:"commercial_validation",createdUsingNativePanel:true,sourceDatabaseWrites:0,providerCalls:0,secretsDisclosed:false,sealedSetup}));
+  console.log(JSON.stringify({status:"xenia_ensayo_bootstrap_verified",organizationId:organization.id,propertyId:property.id,propertyName:PROPERTY,username:USER,mode:"commercial_validation",createdUsingNativePanel:true,existingPmsDatabaseWrites:0,providerCalls:0,secretsDisclosed:false,sealedSetup}));
 })().catch(error=>{const code=String(error?.message||"").match(/\b(?:net::ERR_[A-Z0-9_]+|ECONN[A-Z]+|ENOTFOUND)\b/)?.[0]||"check_failed";console.log(JSON.stringify({status:"xenia_ensayo_bootstrap_needs_attention",step,code}));process.exitCode=1;}).finally(async()=>{await browser?.close();});
