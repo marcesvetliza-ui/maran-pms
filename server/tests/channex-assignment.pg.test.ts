@@ -165,6 +165,37 @@ describe.skipIf(!enabled)('manual OTA inbox assignment with category warning and
   expect((await pool.query('SELECT count(*)::int AS n FROM payments WHERE reservation_id=$1',[stays[0].id])).rows[0].n).toBe(0);
   expect((await pool.query('SELECT count(*)::int AS n FROM sales_invoices WHERE reserva_id=$1',[stays[0].id])).rows[0].n).toBe(0);
  });
+ it('retries and assigns Booking net plus explicit VAT with a downward cent, preserving source and one audited reservation',async()=>{
+  const f=await fixture(),raw:any=payload(f);
+  Object.assign(raw.attributes,{ota_name:'BookingCom',amount:'89.75'});
+  Object.assign(raw.attributes.rooms[0],{amount:'89.75',days:{[arrival]:'74.18'},
+   taxes:[{type:'Value Added Tax (VAT)',is_inclusive:false,total_price:'15.58'}]});
+  await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);
+  await pool.query('UPDATE channex_inbound_settings SET settlement_exchange_rate=1545 WHERE connection_id=$1',[f.id]);
+  await service.persistInboundRevision(pool,f.id,raw);
+  await pool.query("UPDATE channex_inbound_revisions SET status='review',review_code='ROOM_TAX_TOTAL_REQUIRES_REVIEW' WHERE connection_id=$1",[f.id]);
+  const original=(await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0];
+  identity=actor;
+  const retried=await fetch(`${base}/api/channex/connections/${f.id}/inbound/retry`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({revisionId:f.rev})});
+  expect(retried.status).toBe(200);
+  await service.applyInboundRevision(f.id,f.rev);
+  expect(await state(f)).toHaveLength(0);
+  expect((await pool.query('SELECT review_code FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0].review_code).toBe('MANUAL_ASSIGNMENT_REQUIRED');
+  const response=await fetch(`${base}/api/channex/connections/${f.id}/inbound/assignment/${f.rev}`);
+  expect(response.status).toBe(200);
+  const preview=await response.json() as InboundAssignmentOptions;
+  expect(preview).toMatchObject({currency:'USD',amount:'89.75',settlementTotal:'138663.75',rooms:[{sourceTotal:'89.75',sourceNetAmount:'74.18',sourceVatAmount:'15.58',sourceRoundingAmount:'-0.01'}]});
+  const body=request(preview,`${f.type}-0`,{canOverrideScope:false});
+  await service.applyInboundRevision(f.id,f.rev,body);
+  await service.applyInboundRevision(f.id,f.rev,body);
+  const stays=await state(f);expect(stays).toHaveLength(1);
+  expect(stays[0]).toMatchObject({room_id:`${f.type}-0`,total_room_amount:'138663.75',nightly_pricing:[{rateCents:13866375}]});
+  expect((await pool.query('SELECT source_total,source_nights,settlement_total FROM channex_inbound_settlements WHERE connection_id=$1',[f.id])).rows).toEqual([{source_total:'89.75',source_nights:[{date:arrival,rateCents:8975,discountCents:0}],settlement_total:'138663.75'}]);
+  expect((await pool.query('SELECT payload,payload_hash FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0]).toEqual(original);
+  const audit=(await pool.query("SELECT details FROM audit_logs WHERE entity_type='channex_manual_assignment' AND entity_id=$1",[f.rev])).rows;
+  expect(audit).toHaveLength(1);expect(JSON.parse(audit[0].details)).toMatchObject({sourceTotal:'89.75',changes:[{sourceRoundingAmount:'-0.01'}]});
+  for(const table of ['payments','sales_invoices'])expect((await pool.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${table==='payments'?'reservation_id':'reserva_id'}=$1`,[stays[0].id])).rows[0].n).toBe(0);
+ });
  it('explains an unreconciled tax total at the lookup API and creates no reservation',async()=>{
   const f=await fixture(1,true),raw=payload(f);raw.attributes.rooms[0].taxes![0].total_price='24.64';
   await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);

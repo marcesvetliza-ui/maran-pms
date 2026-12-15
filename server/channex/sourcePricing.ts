@@ -3,7 +3,7 @@ import type {
   OtaSourceRoomPricing,
 } from "@shared/otaSourcePricing";
 import { addDays, daysBetween } from "./ari";
-import { otaNightlyRoundingCents } from "@shared/otaSourcePricing";
+import { otaExclusiveVatDownwardRoundingCents, otaNightlyRoundingCents } from "@shared/otaSourcePricing";
 const money = (v: unknown): number | null => {
   if (typeof v !== "string" && typeof v !== "number") return null;
   const text = String(v);
@@ -94,6 +94,14 @@ export function channelSourcePricing(
         stayDates.every(date => nights.some(night => night.date === date))) {
       const roundingCents = otaNightlyRoundingCents(nights.map(night => night.amountCents), amount, rawTaxes);
       if (roundingCents !== null) return { ...base, roundingCents, status: "incomplete" };
+      const vatRoundingCents = otaExclusiveVatDownwardRoundingCents(
+        nights.map(night => night.amountCents), amount, rawTaxes, a.currency,
+      );
+      if (vatRoundingCents !== null) return {
+        ...base, roundingCents: vatRoundingCents, status: "reported",
+        netCents: nights.reduce((sum, night) => sum + night.amountCents, 0),
+        taxCents: taxes.reduce((sum, tax) => sum + tax.amountCents, 0),
+      };
     }
     if (!key || amount === null || !validDays || !validTaxes)
       return {
@@ -133,6 +141,8 @@ export function channelSourcePricing(
     totalCents: total,
     netCents: reported ? rooms.reduce((s, r) => s + r.netCents!, 0) : null,
     taxCents: reported ? rooms.reduce((s, r) => s + r.taxCents!, 0) : null,
+    ...(reported && rooms.some(room => room.roundingCents != null)
+      ? { roundingCents: rooms.reduce((sum, room) => sum + (room.roundingCents ?? 0), 0) } : {}),
     status: reported
       ? "reported"
       : complete || rooms.some((r) => r.status === "review")
