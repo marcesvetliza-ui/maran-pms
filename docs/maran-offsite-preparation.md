@@ -20,7 +20,7 @@ PostgreSQL: cliente 18.7 privado en `/opt/postgresql18`; el control comprueba ve
 
 1. Dump PostgreSQL custom comprimido de todos los esquemas de usuario: estructura, datos, secuencias y permisos declarados en el dump. Snapshot exportado desde una transacción de lectura repetible y de sólo lectura; no se filtra a `public`. Un fallo de lectura/privilegios cancela la copia. No incluye roles globales, configuración del servidor ni contraseñas de infraestructura.
 2. Archivo tar.gz del volumen declarado completo, con directorios vacíos y objetos históricos. Rechaza symlinks, hardlinks de archivos, tipos especiales, tamaños excesivos y cambios detectados. Excluye sólo `.maran-offsite-state/` y los patrones temporales atómicos de RRHH documentados en el código. Los nombres/checksums de cada archivo quedan dentro de la cápsula cifrada, no en logs ni en el manifiesto público. Se compara el tar con los archivos presentes y se contrasta el inventario antes/después. No se leen otras rutas del contenedor.
-3. Cápsula cifrada: inventario privado, cantidades por tabla en el snapshot, pruebas de integridad y las claves existentes HR/TOTP/Channex necesarias para descifrar datos históricos. Sólo esas tres claves: no se serializa el entorno, claves R2, URL PostgreSQL, claves OpenAI o contraseñas de proveedores. La raíz de cifrado independiente nunca va dentro de la cápsula.
+3. Cápsula cifrada: inventario privado, cantidades por tabla en el snapshot, pruebas de integridad y las claves de datos existentes HR/TOTP/Channex y las efectivas de pagos en línea y Google necesarias para descifrar datos históricos. El alcance es una lista explícita de esas claves: no se serializa el entorno, claves R2, URL PostgreSQL, claves OpenAI o contraseñas de proveedores. La raíz de cifrado independiente nunca va dentro de la cápsula.
 4. Manifiesto autenticado por HMAC, publicado **después** de subir/descargar/autenticar los tres componentes. Cada componente usa AES-256-GCM con sal, nonce aleatorios y derivación HKDF separada; la cabecera enlaza instalación, ejecución, tipo y versión de clave. Se verifican tamaño, SHA-256, etiqueta de autenticación y contenido descifrado. La carga usa nombres irrepetibles y `If-None-Match: *`.
 
 El estado `stored_verified` significa almacenado, leído y autenticado. **No significa restaurado.** El manifiesto conserva `restorationVerified=false`. Si se publica el manifiesto pero no se puede actualizar el diario, se distingue `stored_state_unconfirmed`. Si una operación queda incierta no se reintenta ni se borran objetos protegidos; corresponde revisar ese intento y su UUID. El control diario es persistente, cuenta ejecuciones iniciadas y sobrevive reinicios.
@@ -71,3 +71,20 @@ La alerta de **USD 5/mes** fue confirmada por el propietario; sólo avisa. Esta 
 `node --test script/maran-offsite.test.mjs` comprueba guardas, cifrado, alteraciones, inventario, contador diario y cliente R2 con transporte simulado. `script/maran-offsite-fixture.py` crea una base PG18 **propia y sólo con socket Unix**, nunca lee `DATABASE_URL` ambiental, inventa esquemas privados/relaciones/blob/secuencias y archivos, usa exactamente el productor candidato y restaura los componentes autenticados en otra base vacía del laboratorio. También prueba descarga alterada sin manifiesto final, bucket lleno e intentos agotados; elimina el clúster al terminar.
 
 `Dockerfile.maran-backup-test` y el workflow dedicado ejecutan el laboratorio con `--network none`, sin secretos ni configuración de producción. Un job separado compila la imagen candidata y verifica que el comando queda deshabilitado; no publica imagen ni inicia el PMS. Las pruebas no acreditan acceso/tamaños de la instalación efectiva, entrega productiva, custodia humana, monitorización externa o RPO/RTO reales.
+## Claves de datos de integraciones
+
+Las nuevas capturas incluyen las claves efectivas de pagos en línea y Google
+Business dentro de `recovery.json.enc`, junto a las de RR. HH., TOTP y Channex.
+Se guardan como `ONLINE_PAYMENTS_ENCRYPTION_KEY` y
+`GOOGLE_BUSINESS_ENCRYPTION_KEY`. Si un proveedor usa el fallback histórico de
+`SESSION_SECRET`, se conserva ese material bajo el nombre propio del proveedor;
+al recuperar, se puede generar una clave de sesión nueva y asignar los valores
+recuperados a las variables de datos correspondientes. No se incorpora una
+variable `SESSION_SECRET` ni credenciales OAuth/API de ejecución a la cápsula.
+
+Las claves opcionales ausentes sin fallback mantienen compatible el perfil
+anterior; una clave efectiva inválida detiene la captura antes de consultar la
+base o R2. El contenedor mantiene el cifrado independiente, los límites y el
+formato de cápsula existente. Este cambio cubre capturas futuras: no modifica
+los archivos ya guardados. Custodiar también las versiones históricas y las
+credenciales de infraestructura/proveedores en el gestor privado.

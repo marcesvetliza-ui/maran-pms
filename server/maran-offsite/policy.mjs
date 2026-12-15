@@ -53,6 +53,16 @@ export function readConfig(env) {
     if (typeof value !== 'string' || value.length < 32 || value.length > 4096) fail('RECOVERY_KEYS_MISSING');
     recoveryKeys[name] = value;
   }
+  // These providers can use SESSION_SECRET as a legacy encryption fallback.
+  // Save the effective data key under its dedicated name: a restored service
+  // can rotate its session signer without losing access to encrypted tokens.
+  // Runtime OAuth/API credentials still need separate reprovisioning.
+  for (const name of ['ONLINE_PAYMENTS_ENCRYPTION_KEY', 'GOOGLE_BUSINESS_ENCRYPTION_KEY']) {
+    const value = env[name] || env.SESSION_SECRET;
+    if (value === undefined || value === '') continue;
+    if (typeof value !== 'string' || value.length < 32 || value.length > 4096) fail('RECOVERY_KEYS_MISSING');
+    recoveryKeys[name] = value;
+  }
   const hr = masterKey(recoveryKeys.HR_BACKUP_KEY); hr.fill(0);
   const version = env.MARAN_BACKUP_KEY_VERSION || 'maran-20261209-v1';
   if (!/^[a-z0-9-]{1,64}$/.test(version)) fail('KEY_VERSION_INVALID');
