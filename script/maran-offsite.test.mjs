@@ -22,6 +22,8 @@ const fixtureEnv = () => ({
   MARAN_R2_SECRET_ACCESS_KEY: credentials.secretAccessKey, MARAN_BACKUP_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   HR_BACKUP_KEY: randomBytes(32).toString('base64'), TOTP_ENCRYPTION_KEY: 'invented-totp-key-'.repeat(3),
   CHANNEX_CREDENTIALS_ENCRYPTION_KEY: 'invented-channex-key-'.repeat(3),
+  ONLINE_PAYMENTS_ENCRYPTION_KEY: 'invented-payment-data-key-'.repeat(3),
+  GOOGLE_BUSINESS_ENCRYPTION_KEY: 'invented-google-data-key-'.repeat(3),
 });
 const meta = () => ({ system: 'maran', project: TARGET.project, bucket: TARGET.bucket, run: randomUUID(), keyVersion: 'fixture-v1', component: 'database' });
 async function directory(fn) {
@@ -86,6 +88,33 @@ test('canonical key, destination and recovery-key guards fail closed', () => {
     { AWS_ENDPOINT_URL: 'https://unreviewed.invalid' }, { HR_BACKUP_STORAGE_DURABLE: 'false' },
     { HR_BACKUP_KEY: '' }, { TOTP_ENCRYPTION_KEY: '' }, { CHANNEX_CREDENTIALS_ENCRYPTION_KEY: '' }, { RAILWAY_GIT_COMMIT_SHA: '' }]) {
     assert.throws(() => readConfig({ ...env, ...changes }));
+  }
+});
+test('the capsule preserves provider data keys, including their legacy fallback, without copying API credentials', () => {
+  const env=fixtureEnv(), session='invented-session-fallback-'.repeat(3);
+  const config=readConfig({...env,SESSION_SECRET:session,OPENAI_API_KEY:'invented-runtime-provider',GOOGLE_BUSINESS_CLIENT_SECRET:'invented-oauth-client'});
+  try {
+    assert.equal(config.recoveryKeys.ONLINE_PAYMENTS_ENCRYPTION_KEY === env.ONLINE_PAYMENTS_ENCRYPTION_KEY,true);
+    assert.equal(config.recoveryKeys.GOOGLE_BUSINESS_ENCRYPTION_KEY === env.GOOGLE_BUSINESS_ENCRYPTION_KEY,true);
+    for(const name of ['SESSION_SECRET','OPENAI_API_KEY','GOOGLE_BUSINESS_CLIENT_SECRET']) assert.equal(Object.hasOwn(config.recoveryKeys,name),false);
+  } finally {config.key.fill(0);}
+  const legacy={...env,SESSION_SECRET:session}; delete legacy.ONLINE_PAYMENTS_ENCRYPTION_KEY;legacy.GOOGLE_BUSINESS_ENCRYPTION_KEY='';
+  const fallback=readConfig(legacy);
+  try {
+    assert.equal(fallback.recoveryKeys.ONLINE_PAYMENTS_ENCRYPTION_KEY === session,true);
+    assert.equal(fallback.recoveryKeys.GOOGLE_BUSINESS_ENCRYPTION_KEY === session,true);
+    assert.equal(Object.hasOwn(fallback.recoveryKeys,'SESSION_SECRET'),false);
+  } finally {fallback.key.fill(0);}
+});
+test('unconfigured optional providers keep the old capsule profile; malformed effective keys fail before I/O',async()=>{
+  const old=fixtureEnv();delete old.ONLINE_PAYMENTS_ENCRYPTION_KEY;delete old.GOOGLE_BUSINESS_ENCRYPTION_KEY;
+  const config=readConfig(old);
+  try {assert.equal(Object.keys(config.recoveryKeys).length,3);}finally{config.key.fill(0);}
+  for(const changes of [{ONLINE_PAYMENTS_ENCRYPTION_KEY:'short'},{GOOGLE_BUSINESS_ENCRYPTION_KEY:'short'},
+    {ONLINE_PAYMENTS_ENCRYPTION_KEY:'x'.repeat(4097)},{GOOGLE_BUSINESS_ENCRYPTION_KEY:'',ONLINE_PAYMENTS_ENCRYPTION_KEY:'',SESSION_SECRET:'short'}]){
+    let calls=0;const result=await capture({...fixtureEnv(),...changes},{clientFactory:()=>{calls++;throw Error('no SQL');},fetchImpl:()=>{calls++;throw Error('no HTTP');}});
+    assert.equal(result.error,'RECOVERY_KEYS_MISSING');assert.equal(calls,0);
+    assert.equal(JSON.stringify(result).includes('short'),false);
   }
 });
 test('daily counter uses Argentina boundary and interrupted attempts survive restart', async () => directory(async root => {
@@ -276,6 +305,8 @@ test('complete PG18 capture, private schemas, files and recovery capsule restore
       assert.equal(capsule.keys.HR_BACKUP_KEY === env.HR_BACKUP_KEY, true);
       assert.equal(capsule.keys.TOTP_ENCRYPTION_KEY === env.TOTP_ENCRYPTION_KEY, true);
       assert.equal(capsule.keys.CHANNEX_CREDENTIALS_ENCRYPTION_KEY === env.CHANNEX_CREDENTIALS_ENCRYPTION_KEY, true);
+      assert.equal(capsule.keys.ONLINE_PAYMENTS_ENCRYPTION_KEY === env.ONLINE_PAYMENTS_ENCRYPTION_KEY, true);
+      assert.equal(capsule.keys.GOOGLE_BUSINESS_ENCRYPTION_KEY === env.GOOGLE_BUSINESS_ENCRYPTION_KEY, true);
       assert.equal(capsule.tables.some(t => t.schema === 'hr_private'), true);
       assert.equal(capsule.tables.some(t => t.schema === 'payment_funding'), true);
       const dump = path.join(root, 'authenticated-fixture.dump'); await writeFile(dump, recovered.database, { mode: 0o600 });
