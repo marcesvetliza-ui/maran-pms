@@ -4,11 +4,13 @@ on:
     branches: [main, feat/xenia-pms-integration-20261118, release/xenia-control]
     paths:
       - "server/xenia-control/**"
+      - "server/xenia-operations/**"
       - "server/xenia-backup/**"
       - "server/xenia-pms/**"
       - "shared/xeniaModules.ts"
       - "shared/xeniaInstallationProfile*.ts"
       - "shared/xeniaSupervision.ts"
+      - "shared/xeniaOperations.ts"
       - "script/*xenia-control*"
       - "Dockerfile.xenia-control"
       - "railway.xenia-control.json"
@@ -73,6 +75,7 @@ jobs:
         run: |
           npm run xenia:test
           npm run xenia:supervision:test
+          node --import tsx --test server/xenia-control/operations.test.ts
           npm run xenia:pms:supervision:test
           npm run xenia:assistant-evidence:test
           npm run xenia:profiles:test

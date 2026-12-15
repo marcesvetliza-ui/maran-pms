@@ -6,10 +6,12 @@ COPY script/build-xenia-control.mjs script/build-xenia-control.mjs
 COPY server/xenia-control server/xenia-control
 COPY server/xenia-backup server/xenia-backup
 COPY server/xenia-pms server/xenia-pms
+COPY server/xenia-operations server/xenia-operations
 COPY server/buildRevision.ts server/buildRevision.ts
 COPY shared/xeniaPms.ts shared/xeniaPms.ts
 COPY shared/xeniaModules.ts shared/xeniaModules.ts
 COPY shared/xeniaSupervision.ts shared/xeniaSupervision.ts
+COPY shared/xeniaOperations.ts shared/xeniaOperations.ts
 COPY shared/xeniaInstallationProfile.ts shared/xeniaInstallationProfile.ts
 ARG RAILWAY_GIT_COMMIT_SHA
 ENV RAILWAY_GIT_COMMIT_SHA=$RAILWAY_GIT_COMMIT_SHA

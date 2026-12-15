@@ -57,6 +57,12 @@ test("supervision shows evidence honestly, fits mobile and discards responses af
     await page.goto(config.origin);
     await page.locator("[data-persona=owner]").click();
     await page.locator("#supervision-tab").click();
+    const core = page.locator('[data-operation-source="control"]');
+    await expect(core).toContainText("Xenia Control");
+    await expect(core).toContainText("Disponible");
+    await expect(core).toContainText("Sin información");
+    await expect(page.locator('[data-operation-source="maran"]')).toContainText("Sin señal");
+    await expect(page.locator('[data-operation-source="assistant"]')).not.toContainText("0,00");
     const reporting = page.locator(`[data-property-id="${property.id}"]`);
     await expect(reporting).toContainText("Disponible");
     await expect(reporting).toContainText("Copia verificada informada");

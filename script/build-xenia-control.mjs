@@ -13,6 +13,7 @@ await build({
     index: "server/xenia-control/index.ts",
     setup: "server/xenia-control/setup.ts",
     recovery: "server/xenia-control/recovery-cli.ts",
+    operations: "server/xenia-operations/cli.ts",
   },
   outdir: out,
   bundle: true,
