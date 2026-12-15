@@ -110,13 +110,49 @@ function renderCenter() {
   );
 }
 describe("Reseñas: filtros del servidor y seguimiento separado de la respuesta", () => {
-  it("abre en las encuestas de ayer y permite pasar a hoy y a otra fecha", async () => {
+  it("identifica Google en la bandeja y abre su contenido sin seguimiento ni reserva inferida", async () => {
+    const baseline = state.request.getMockImplementation()!;
+    const remote = { ...review, id: "google:remote", source: "google_live", guestName: "Autor público", roomNumber: null,
+      content: "Comentario público", areaRatings: {}, nps: null, contactRequested: false,
+      external: { provider: "google", reviewId: "remote", updatedAt: "2026-12-15T12:00:00Z", reply: "Respuesta del hotel" } };
+    state.request.mockImplementation(async (method: string, url: string, ...rest: any[]) => method === "GET" && url.startsWith("/api/reviews?")
+      ? { json: async () => ({ items: [remote], total: 1, pageSize: 50, google: { state: "included", count: 1, manualGoogleSeparate: true } }) }
+      : baseline(method, url, ...rest));
+    renderCenter();
+    await screen.findByText("Autor público");
+    expect(screen.getByText("Publicada en Google")).toBeInTheDocument();
+    expect(screen.getByText(/Las cargas manuales de Google/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Ver reseña de Google de Autor público" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Comentario público")).toBeInTheDocument();
+    expect(within(dialog).getByText("Respuesta del hotel")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Ver encuesta completa" })).not.toBeInTheDocument();
+    expect(state.request.mock.calls.some(([method]) => method !== "GET")).toBe(false);
+    expect(state.request.mock.calls.some(([, url]) => url.includes("google:remote"))).toBe(false);
+  });
+  it("avisa en recibidas y resumen cuando Google no pudo completar el total", async () => {
+    const baseline = state.request.getMockImplementation()!;
+    state.request.mockImplementation(async (method: string, url: string, ...rest: any[]) => {
+      const response = await baseline(method, url, ...rest);
+      if (method === "GET" && (url.startsWith("/api/reviews?") || url.startsWith("/api/reviews/analytics"))) {
+        const data = await response.json();
+        return { json: async () => ({ ...data, google: { state: "error", message: "Actualizá más tarde." } }) };
+      }
+      return response;
+    });
+    renderCenter();
+    await screen.findByRole("alert");
+    expect(screen.getByText(/El total muestra solo las opiniones disponibles del PMS/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Resumen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Actualizá más tarde.");
+  });
+  it("abre en todas las opiniones de ayer y permite pasar a hoy y a otra fecha", async () => {
     renderCenter();
     const user = userEvent.setup(),
       today = reviewToday(),
       yesterday = moveReviewDay(today, -1);
     expect(
-      screen.getByRole("tab", { name: "Encuestas recibidas" }),
+      screen.getByRole("tab", { name: "Opiniones recibidas" }),
     ).toHaveAttribute("data-state", "active");
     expect(screen.getByRole("button", { name: "Ayer" })).toHaveAttribute(
       "aria-pressed",
@@ -131,7 +167,7 @@ describe("Reseñas: filtros del servidor y seguimiento separado de la respuesta"
             u.startsWith("/api/reviews?") &&
             u.includes("from=" + yesterday) &&
             u.includes("to=" + yesterday) &&
-            u.includes("source=survey"),
+            !new URLSearchParams(u.split("?")[1]).has("source"),
         ),
       ).toBe(true),
     );
@@ -223,7 +259,7 @@ describe("Reseñas: filtros del servidor y seguimiento separado de la respuesta"
   it("abre el original y guarda una nota de seguimiento sin enviar cambios al comentario ni los puntajes", async () => {
     renderCenter();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("tab", { name: "Encuestas recibidas" }));
+    await user.click(screen.getByRole("tab", { name: "Opiniones recibidas" }));
     await user.click(
       await screen.findByRole("button", {
         name: "Ver encuesta de Huésped Prueba",

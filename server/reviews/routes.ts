@@ -1,5 +1,6 @@
 import rateLimit from "express-rate-limit";
 import { registerGoogleReviewRoutes } from "./googleRoutes";
+import { listUnifiedReviews, unifiedAnalyticsRows } from "./unified";
 import QRCode from "qrcode";
 import {
   surveySectorSchema,
@@ -28,7 +29,6 @@ import {
   reviewAreas,
   notifyReviewFollowup,
   listReviews,
-  reviewAnalyticsRows,
   publicSurvey,
   submitSurvey,
   ReviewError,
@@ -384,7 +384,7 @@ export function registerReviewRoutes(app: Express) {
     ...read,
     wrap(async (req, res) => {
       const filters = reviewFiltersSchema.parse(req.query),
-        rows = await reviewAnalyticsRows(filters, scopeFor(req));
+        combined = await unifiedAnalyticsRows(filters, scopeFor(req)), rows = combined.rows;
       const applicable =
         (!scopeFor(req) || scopeFor(req)!.includes("hotel")) &&
         (!filters.sector || filters.sector === "hotel") &&
@@ -401,6 +401,7 @@ export function registerReviewRoutes(app: Express) {
       ).rows as any[];
       res.json({
         ...summarizeReviews(rows),
+        ...(combined.google ? { google: combined.google } : {}),
         invitations: {
           applicable,
           ...mail,
@@ -463,10 +464,9 @@ export function registerReviewRoutes(app: Express) {
         .default(1)
         .parse(req.query.page);
       res.json(
-        await listReviews(
+        await listUnifiedReviews(
           reviewFiltersSchema.parse(req.query),
           page,
-          undefined,
           scopeFor(req),
         ),
       );

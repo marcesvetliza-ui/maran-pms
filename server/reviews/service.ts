@@ -369,8 +369,9 @@ export async function listReviews(
   page = 1,
   id?: string,
   scope?: SurveySector[],
+  options: { limit?: number; excludeManualGoogle?: boolean } = {},
 ) {
-  const where = sql`${reviewWhere(filters, scope)} AND (${id || null}::text IS NULL OR r.id=${id || null})`;
+  const where = sql`${reviewWhere(filters, scope)} AND (${id || null}::text IS NULL OR r.id=${id || null}) AND ${options.excludeManualGoogle ? sql`r.source<>'google'` : sql`true`}`;
   const [count] = (
     await db.execute(
       sql`SELECT count(*)::int AS count ${reviewJoins} WHERE ${where}`,
@@ -386,18 +387,19 @@ export async function listReviews(
     COALESCE(r.survey_sector,CASE WHEN r.source='survey' THEN 'hotel' END) AS sector,
     CASE WHEN r.generic_response_id IS NOT NULL THEN 'generic' WHEN r.source='survey' THEN 'personal' END AS "surveyKind",
     p.visit_date::text AS "visitDate",p.event_name AS "eventName",COALESCE(p.contact_email,g.email) AS "contactEmail",COALESCE(p.contact_phone,g.phone) AS "contactPhone"
-    ${reviewJoins} WHERE ${where} ORDER BY r.review_date DESC,r.id DESC LIMIT 50 OFFSET ${(page - 1) * 50}`)
+    ${reviewJoins} WHERE ${where} ORDER BY r.review_date DESC,r.id DESC LIMIT ${options.limit ?? 50} OFFSET ${(page - 1) * 50}`)
   ).rows as unknown as ReviewItem[];
   return { items: rows, total: count.count, page, pageSize: 50 };
 }
 export async function reviewAnalyticsRows(
   filters: ReviewFilters,
   scope?: SurveySector[],
+  excludeManualGoogle = false,
 ): Promise<ReviewItem[]> {
   return (
     await db.execute(sql`SELECT r.rating,r.review_date::text AS "reviewDate",r.area_ratings AS "areaRatings",r.nps,
     r.followup_status AS "followupStatus",r.contact_requested AS "contactRequested",COALESCE(r.survey_sector,CASE WHEN r.source='survey' THEN 'hotel' END) AS sector,
     CASE WHEN r.generic_response_id IS NOT NULL THEN 'generic' WHEN r.source='survey' THEN 'personal' END AS "surveyKind"
-    ${reviewJoins} WHERE ${reviewWhere(filters, scope)}`)
+    ${reviewJoins} WHERE ${reviewWhere(filters, scope)} AND ${excludeManualGoogle ? sql`r.source<>'google'` : sql`true`}`)
   ).rows as any;
 }

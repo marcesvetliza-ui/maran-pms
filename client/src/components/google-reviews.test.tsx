@@ -90,6 +90,18 @@ function mount(canConfigure = true) {
   );
 }
 describe("Google reviews within the PMS", () => {
+  it("descarta las vistas combinadas al desconectar el perfil", async () => {
+    mount();
+    await screen.findByText("Primera persona");
+    const client = clients[0];
+    client.setQueryData(["/api/reviews", "list", "period"], { items: ["old profile"] });
+    client.setQueryData(["/api/reviews", "analytics", "period"], { count: 9 });
+    await userEvent.click(screen.getByRole("button", { name: "Desconectar" }));
+    await userEvent.click(screen.getByRole("button", { name: "Desconectar" }));
+    await waitFor(() => expect(client.getQueryData(["/api/reviews", "list", "period"])).toBeUndefined());
+    expect(client.getQueryData(["/api/reviews", "analytics", "period"])).toBeUndefined();
+  });
+
   it("explains pending setup without offering a nonfunctional connect button", async () => {
     status = {
       ...status,

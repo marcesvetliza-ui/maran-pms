@@ -3,7 +3,7 @@ export function redactGoogleReviewEvent<
   T extends { request?: { url?: string } },
 >(event: T): T {
   const raw = event.request?.url;
-  if (raw && /\/api\/reviews\/google(?:\/|\?|$)/.test(raw)) {
+  if (raw && /\/api\/reviews(?:\/|\?|$)/.test(raw)) {
     event.request = { url: raw.split("?")[0].split("#")[0] };
   }
   return event;
@@ -14,7 +14,7 @@ export function isGoogleReviewBreadcrumb(
   const url = data?.url;
   return (
     typeof url === "string" &&
-    (/\/api\/reviews\/google(?:\/|\?|$)/.test(url) ||
+    (/\/api\/reviews(?:\/|\?|$)/.test(url) ||
       /^https:\/\/(?:oauth2|mybusiness|mybusinessaccountmanagement|mybusinessbusinessinformation)\.googleapis\.com\//.test(
         url,
       ))

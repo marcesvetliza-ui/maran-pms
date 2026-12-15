@@ -80,13 +80,22 @@ export function GoogleReviews({ canConfigure }: { canConfigure: boolean }) {
   });
   const [configure, setConfigure] = useState(false),
     [confirm, setConfirm] = useState(false);
+  const clearCombined = async () => {
+    for (const view of ["list", "analytics"]) {
+      const queryKey = ["/api/reviews", view];
+      await client.cancelQueries({ queryKey });
+      client.removeQueries({ queryKey });
+    }
+  };
   const refresh = async () => {
+    await clearCombined();
     client.removeQueries({ queryKey: ["google-reviews", "opinions"] });
     await client.invalidateQueries({ queryKey: ["google-reviews", "status"] });
   };
   const connect = useMutation({
     mutationFn: () => request<{ url: string }>("connect", {}),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      await clearCombined();
       const url = new URL(data.url);
       if (url.origin === "https://accounts.google.com")
         window.location.assign(url.toString());
@@ -95,6 +104,7 @@ export function GoogleReviews({ canConfigure }: { canConfigure: boolean }) {
   const disconnect = useMutation({
     mutationFn: () => request("disconnect", {}),
     onSuccess: async () => {
+      await clearCombined();
       client.removeQueries({ queryKey: ["google-reviews"] });
       setConfigure(false);
       setConfirm(false);
