@@ -14,7 +14,8 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
 
 (async () => {
   assert.equal(process.env.ENSAYO_AUTHORIZATION, "XENIA_ENSAYO_20261215");
-  assert.ok(process.env.OWNER_USERNAME && process.env.OWNER_PASSWORD);
+  assert.match(process.env.OWNER_USERNAME || "",/^[a-z0-9][a-z0-9._-]{2,59}$/);
+  assert.ok(process.env.OWNER_PASSWORD?.length >= 12);
   assert.ok(process.env.ENSAYO_PASSWORD?.length >= 32);
   assert.ok(process.env.ENSAYO_PUBLIC_KEY?.startsWith("-----BEGIN PUBLIC KEY-----"));
   progress("browser_start");
@@ -26,10 +27,14 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
     const u = new URL(route.request().url());
     return [CONTROL,PMS].includes(u.origin) ? route.continue() : route.abort();
   });
-  progress("owner_login");
+  progress("central_health");
   const health=await context.request.get(CONTROL+"/healthz");
+  console.log(JSON.stringify({status:"ensayo_central_health",http:health.status()}));
   assert.equal(health.status(),200);
-  assert.equal((await health.json()).revision,"04c58427d484a8d48de59148f49c1fe9e57dd6e1");
+  const liveRevision=(await health.json()).revision;
+  console.log(JSON.stringify({status:"ensayo_central_revision",revision:/^[a-f0-9]{40}$/.test(liveRevision||"")?liveRevision:"unknown"}));
+  assert.equal(liveRevision,"04c58427d484a8d48de59148f49c1fe9e57dd6e1");
+  progress("owner_login");
   await page.goto(CONTROL,{waitUntil:"domcontentloaded",timeout:30000});
   await page.locator("#username").fill(process.env.OWNER_USERNAME);
   await page.locator("#password").fill(process.env.OWNER_PASSWORD);
