@@ -4,6 +4,7 @@ import { operationSource, type OperationSignal } from "../../shared/xeniaOperati
 import { assistantSupervisionSource } from "../xenia-pms/supervision-assistant";
 import { assistantBackupStorageSource } from "../xenia-backup/assistant-evidence";
 import { boundedJson, publishOperation } from "./publisher";
+import { noticeConfig, notifyAssistantBackup, backupNeedsNotice, expectedAssistantSlot } from "./alerts";
 // Reviewed read-only Maran monitor, copied without changes from main c46c5f6.
 // @ts-expect-error JavaScript module retains the existing monitor implementation.
 import { checkRemoteCopies } from "./maran/monitor.mjs";
@@ -19,6 +20,7 @@ async function run(env: NodeJS.ProcessEnv) {
   const expected = source === "maran" ? ["538cff63-57db-4ec8-bee2-515a86bd9431","fda7f455-8e45-40ab-94d8-8b9a8104ce43"] :
     ["04d6392e-514a-4a35-963e-1322c0671eb7","4d702160-f43b-4fb4-b47d-d5531cfae523"];
   if (env.RAILWAY_PROJECT_ID !== expected[0] || env.RAILWAY_ENVIRONMENT_ID !== expected[1]) throw Error("source_environment");
+  const alerts = source === "assistant" ? noticeConfig(env) : undefined;
   let client: S3Client | undefined;
   try {
     let read: (signal: AbortSignal, now: Date) => Promise<Observation>;
@@ -52,7 +54,23 @@ async function run(env: NodeJS.ProcessEnv) {
             method:copy.backup.lastVerifiedAt ? "archive_readback_verified" : null,lastVerifiedAt:copy.backup.lastVerifiedAt}};
       };
     }
-    return await publishOperation({source,origin:env.XENIA_OPERATIONS_CENTRAL_ORIGIN ?? "",secret:env.XENIA_OPERATIONS_SECRET ?? "",read});
+    let latest: Observation | undefined;
+    try {
+      const report = await publishOperation({source,origin:env.XENIA_OPERATIONS_CENTRAL_ORIGIN ?? "",secret:env.XENIA_OPERATIONS_SECRET ?? "",
+        read: async (signal,now) => {
+          latest = await read(signal,now);
+          if (source === "assistant" && latest.backup.state === "current" && backupNeedsNotice(now,expectedAssistantSlot(now),latest))
+            latest.backup.state="stale";
+          return latest;
+        }});
+      const notice = await notifyAssistantBackup({config:alerts,observation:latest,now:new Date()});
+      if (notice.status === "failed") process.exitCode=1;
+      return {...report,alerts:notice.status};
+    } catch {
+      const notice = await notifyAssistantBackup({config:alerts,now:new Date()});
+      console.log(JSON.stringify({status:"operations_monitor_unavailable",source,alerts:notice.status}));
+      throw Error("operations_publish_failed");
+    }
   } finally { client?.destroy(); }
 }
 run(process.env).then(result => console.log(JSON.stringify(result))).catch(() => {

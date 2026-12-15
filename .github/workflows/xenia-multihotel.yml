@@ -75,7 +75,7 @@ jobs:
         run: |
           npm run xenia:test
           npm run xenia:supervision:test
-          node --import tsx --test server/xenia-control/operations.test.ts
+          node --import tsx --test server/xenia-control/operations.test.ts server/xenia-operations/alerts.test.ts server/xenia-operations/assistant-schedule.test.cjs
           npm run xenia:pms:supervision:test
           npm run xenia:assistant-evidence:test
           npm run xenia:profiles:test
