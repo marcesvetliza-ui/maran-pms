@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   reviewInboxState,
+  reviewSources,
   type ReviewArea,
   type ReviewItem,
 } from "@shared/reviews";
@@ -282,6 +283,7 @@ export function ReviewInboxTable({
                           />
                         )}
                       </div>
+                      <p className="mt-1 text-[11px] font-medium text-muted-foreground">{reviewSources[r.source as keyof typeof reviewSources] || r.source}</p>
                       <p className="mt-1 text-[11px] text-muted-foreground">
                         {r.surveyKind === "generic"
                           ? `Visita: ${formatDisplayDate(r.visitDate)}`
@@ -294,7 +296,7 @@ export function ReviewInboxTable({
                           ` · ${formatDisplayDate(r.checkIn)}–${formatDisplayDate(r.checkOut)}`}
                       </p>
                       <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-                        {r.followupStatus === "resolved" ? (
+                        {r.external ? <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">Publicada en Google</span> : r.followupStatus === "resolved" ? (
                           <span className="inline-flex items-center gap-1 text-muted-foreground">
                             <CheckCircle2 className="h-3 w-3" />
                             Resuelto
@@ -371,8 +373,8 @@ export function ReviewInboxTable({
                         size="icon"
                         variant="ghost"
                         className="h-8 w-8 rounded-lg text-muted-foreground"
-                        aria-label={`Ver encuesta de ${r.guestName}`}
-                        title="Ver encuesta y seguimiento"
+                        aria-label={`${r.external ? "Ver reseña de Google de" : "Ver encuesta de"} ${r.guestName}`}
+                        title={r.external ? "Ver reseña de Google" : "Ver encuesta y seguimiento"}
                         onClick={() => onView(r.id)}
                       >
                         <ChevronRight className="h-4 w-4" />
@@ -441,7 +443,7 @@ export function ReviewComment({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-lg">
               <Eye className="h-5 w-5 text-primary" />
-              Comentario del huésped
+              {review.external ? "Reseña de Google" : "Comentario del huésped"}
             </DialogTitle>
             <DialogDescription>
               {review.guestName}
@@ -452,8 +454,9 @@ export function ReviewComment({
         </div>
         <div className="px-6 py-5">
           <blockquote className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-            {review.content}
+            {review.content || "Sin comentario escrito."}
           </blockquote>
+          {review.external?.reply && <section className="mt-4 rounded-lg border p-3"><h3 className="font-medium text-sm">Respuesta publicada en Google</h3><p className="mt-2 whitespace-pre-wrap break-words text-sm">{review.external.reply}</p></section>}
           {Object.entries(review.areaTextAnswers || {}).map(([key, answer]) => (
             <div key={key} className="mt-4">
               <p className="text-sm font-medium">
@@ -469,7 +472,7 @@ export function ReviewComment({
               Calificación general:{" "}
               <strong className="text-foreground">{review.rating}/5</strong>
             </span>
-            <Button
+            {!review.external && <Button
               variant="outline"
               size="sm"
               className="gap-1.5 rounded-lg"
@@ -477,7 +480,7 @@ export function ReviewComment({
             >
               Ver encuesta completa
               <ChevronRight className="h-3.5 w-3.5" />
-            </Button>
+            </Button>}
           </div>
         </div>
       </DialogContent>

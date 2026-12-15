@@ -77,7 +77,7 @@ export function ReviewInboxControls({
     ([key, value]) =>
       !["from", "to", "search", "sector", "sectorMode"].includes(key) &&
       (key === "source"
-        ? value !== "survey"
+        ? Boolean(value)
         : key === "dateField"
           ? value !== "response"
           : Boolean(value)),
@@ -88,8 +88,8 @@ export function ReviewInboxControls({
       : mode === "today"
         ? "Recibidas hoy"
         : from === to
-          ? "Encuestas del día"
-          : "Encuestas del período";
+          ? "Opiniones del día"
+          : "Opiniones del período";
   return (
     <section
       className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm"
@@ -280,7 +280,7 @@ export function ReviewInboxControls({
             onChange={(v) => onChange("source", v)}
           >
             <option value="">Todas las opiniones</option>
-            {Object.entries(reviewSources).map(([key, label]) => (
+            {Object.entries(reviewSources).filter(([key]) => key !== "google_live" || !options?.scopes).map(([key, label]) => (
               <option key={key} value={key}>
                 {label}
               </option>

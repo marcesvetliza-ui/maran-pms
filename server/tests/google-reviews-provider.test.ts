@@ -60,6 +60,11 @@ describe("Google Business Profile read-only provider", () => {
       isGoogleReviewBreadcrumb({ url: "/api/reviews/google/opinions" }),
     ).toBe(true);
     expect(isGoogleReviewBreadcrumb({ url: "/api/health" })).toBe(false);
+    for (const path of ["/api/reviews?search=private", "/api/reviews/analytics?search=private"]) {
+      expect(isGoogleReviewBreadcrumb({ url: path })).toBe(true);
+      expect(redactGoogleReviewEvent({ request: { url: path, data: "private", headers: { Cookie: "private" } } }).request)
+        .toEqual({ url: path.split("?")[0] });
+    }
   });
   it("encrypts tokens with randomized authenticated envelopes bound to their purpose", () => {
     const first = encryptGoogleToken("private-refresh", "connection:1");

@@ -1,5 +1,6 @@
 import { SurveySectorLinks, PersonalSurveySharing } from "./survey-sharing";
 import { GoogleReviews } from "./google-reviews";
+import type { GoogleReviewCoverage } from "@shared/unified-google-reviews";
 import {
   surveySectors,
   permittedReviewSectors,
@@ -88,7 +89,7 @@ const emptyFilters: Filters = {
   from: "",
   to: "",
   dateField: "response",
-  source: "survey",
+  source: "",
   sector: "",
   sectorMode: "all",
   surveyKind: "",
@@ -163,6 +164,17 @@ function useMarkReviewRead(id: string | undefined) {
     if (id) mutate(id);
   }, [id, mutate]);
 }
+function GoogleCoverage({ coverage }: { coverage?: GoogleReviewCoverage }) {
+  if (!coverage) return null;
+  if (coverage.state === "error") return <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
+    <p className="font-medium">Google no pudo sumarse a esta consulta. El total muestra solo las opiniones disponibles del PMS.</p>
+    <p>{coverage.message}</p>
+  </div>;
+  return <div className="rounded-lg border bg-muted/20 p-3 text-sm" role="status">
+    <p>Google incluido: <strong>{coverage.count ?? 0}</strong> opiniones del período.{coverage.checkedAt && ` Consultado ${formatHotelDateTime(coverage.checkedAt)}.`}</p>
+    {coverage.manualGoogleSeparate && <p className="mt-1 text-xs text-muted-foreground">Las cargas manuales de Google se consultan con su filtro para evitar duplicados en el total.</p>}
+  </div>;
+}
 export function ReviewsCenter() {
   const { hasPermission, user } = useAuth(),
     { toast } = useToast();
@@ -185,7 +197,7 @@ export function ReviewsCenter() {
   const [today, setToday] = useState(reviewToday);
   const [dayMode, setDayMode] = useState<ReviewDayMode>("yesterday");
   const [comment, setComment] = useState<ReviewItem | null>(null);
-  useMarkReviewRead(comment?.id);
+  useMarkReviewRead(comment?.external ? undefined : comment?.id);
   useEffect(() => {
     const timer = setInterval(() => setToday(reviewToday()), 60_000);
     return () => clearInterval(timer);
@@ -231,15 +243,20 @@ export function ReviewsCenter() {
     items: ReviewItem[];
     total: number;
     pageSize: number;
+    google?: GoogleReviewCoverage;
   }>({
     queryKey: ["/api/reviews", "list", urlParams],
     queryFn: () => get("/api/reviews?" + urlParams),
     refetchInterval: 30_000,
+    gcTime: 0,
+    enabled: tab === "opinions" || tab === "overview",
   });
   const analytics = useQuery<any>({
     queryKey: ["/api/reviews", "analytics", urlParams],
     queryFn: () => get("/api/reviews/analytics?" + urlParams),
     refetchInterval: 30_000,
+    gcTime: 0,
+    enabled: tab === "opinions" || tab === "overview",
   });
   const schedule = useQuery<any>({
     queryKey: ["/api/reviews", "schedule"],
@@ -346,7 +363,7 @@ export function ReviewsCenter() {
         <div className="max-w-full overflow-x-auto">
           <TabsList className="h-auto w-max min-w-full justify-start gap-5 rounded-none border-b bg-transparent p-0">
             {[
-              ["opinions", "Encuestas recibidas"],
+              ["opinions", "Opiniones recibidas"],
               ["overview", "Resumen"],
               ...(!scopes ? [["google", "Google"]] : []),
               ...(!scopes ? [["invitations", "Envíos"]] : []),
@@ -426,6 +443,7 @@ export function ReviewsCenter() {
           </div>
         )}
         <TabsContent value="overview" className="space-y-4">
+          <GoogleCoverage coverage={analytics.data?.google} />
           {analytics.isError && (
             <p role="alert">
               No se pudo cargar el resumen.{" "}
@@ -596,6 +614,7 @@ export function ReviewsCenter() {
           </Card>
         </TabsContent>
         <TabsContent value="opinions" className="min-w-0 space-y-4">
+          <GoogleCoverage coverage={reviews.data?.google} />
           <ReviewInboxTable
             items={reviews.data?.items || []}
             areas={(areas.data || []).filter((a) =>
@@ -608,7 +627,11 @@ export function ReviewsCenter() {
             loading={reviews.isLoading}
             error={reviews.isError}
             stats={stats}
-            onView={setSelected}
+            onView={(id) => {
+              const item = reviews.data?.items.find(item => item.id === id);
+              if (item?.external) setComment(item);
+              else setSelected(id);
+            }}
             onComment={setComment}
             onPage={setPage}
             onRetry={() => reviews.refetch()}
@@ -1492,7 +1515,7 @@ function ManualReview({
           onChange={setSource}
         >
           {Object.entries(reviewSources)
-            .filter(([k]) => k !== "survey")
+            .filter(([k]) => k !== "survey" && k !== "google_live")
             .map(([k, v]) => (
               <option key={k} value={k}>
                 {v}

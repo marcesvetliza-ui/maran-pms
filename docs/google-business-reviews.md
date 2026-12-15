@@ -6,15 +6,25 @@ El hotel compartió la confirmación de Google: el proyecto **989284243403** (`m
 
 En Railway figuran las cuatro variables `GOOGLE_BUSINESS_CLIENT_ID`, `GOOGLE_BUSINESS_CLIENT_SECRET`, `GOOGLE_BUSINESS_REDIRECT_URI` y `GOOGLE_BUSINESS_ENCRYPTION_KEY`, sin cambios pendientes de aplicar. Se comprobó su presencia, sin leer ni copiar los secretos. Esto no confirma por sí solo el contenido de la configuración ni una conexión real.
 
-Queda verificar que las tres API estén habilitadas en el proyecto aprobado, publicar la integración, autorizarla desde la cuenta del hotel, elegir su ficha y cotejar la primera consulta de reseñas. La aprobación del proyecto y la autorización OAuth del usuario son pasos distintos. No se consultaron reseñas reales ni se publicaron respuestas durante esta preparación.
+La integración fue publicada y el hotel confirmó que las reseñas reales ya aparecen después de habilitar `mybusiness.googleapis.com` en ese mismo proyecto. La aprobación del proyecto y la autorización OAuth del usuario son pasos distintos. No se publicaron respuestas.
 
-## Alcance de esta primera integración
+## Opiniones recibidas y resumen
 
-Nueva pestaña **Reseñas → Google**. Consulta el perfil elegido por un administrador, con autor público, estrellas, comentario, fecha de publicación/actualización y respuesta del hotel ya publicada en Google. Permite recorrer todas las páginas y actualizar la consulta. El buscador de texto indica que filtra solamente la página visible.
+**Opiniones recibidas** abre en **Todas las opiniones**. Con un perfil conectado, combina las encuestas y opiniones del PMS con las reseñas de Google del período elegido. Cada fila identifica su origen. **Google conectado** permite ver solo las remotas; **Google (carga manual)** conserva las cargas históricas sin modificarlas.
 
-La cuenta se autoriza mediante OAuth de Google Business Profile, con acceso permanente y PKCE. El permiso que ofrece Google es `https://www.googleapis.com/auth/business.manage`: es un permiso de administración amplio. La implementación usa únicamente consultas GET a las API de cuentas, perfiles y reseñas, además del intercambio OAuth de tokens. **No publica ni modifica respuestas, reseñas o perfiles.**
+El total general usa Google conectado como fuente de Google y deja las cargas manuales fuera de ese total para evitar duplicarlas. No intenta emparejar autores por nombre. Al desconectar el perfil, la consulta vuelve a las fuentes locales, incluidas las cargas manuales. Un fallo temporal de Google muestra un aviso de total incompleto y conserva las demás fuentes locales; no sustituye silenciosamente Google conectado por las cargas manuales.
 
-Las opiniones remotas se muestran en vivo, sin persistir su texto, nombre público, estrellas o respuestas en `guest_reviews`, sin mezclarlas con encuestas o cargas manuales ni inferir una reserva por coincidencia de nombres. Los resúmenes y el seguimiento interno actuales conservan sus fuentes actuales. No hay importación histórica, programación de consultas, mensajería, análisis por IA ni dependencia del complemento pago de Channex en esta etapa.
+**Resumen** incluye sus estrellas en el promedio y las distribuciones generales. NPS, respuestas por área, invitaciones y pendientes de seguimiento usan las respuestas locales que corresponden. Las reseñas públicas de Google no se convierten en casos internos pendientes ni en encuestas.
+
+Los filtros de período usan la fecha de publicación en Argentina. También funcionan búsqueda por autor/comentario, estrellas y sentimiento. Los filtros de estancia, habitación, canal, encuesta, área y seguimiento solo muestran datos locales: Google no informa esos datos. No se infiere una reserva ni un huésped interno por coincidencia de nombres.
+
+La pestaña **Google** conserva la consulta paginada del perfil: autor público, estrellas, comentario, fechas y respuesta del hotel ya publicada. El buscador de esa pestaña filtra solo su página visible. Las opiniones remotas abren su comentario y respuesta en modo consulta, sin acciones de seguimiento local.
+
+La cuenta se autoriza mediante OAuth de Google Business Profile, con acceso permanente y PKCE. El alcance `https://www.googleapis.com/auth/business.manage` es amplio; la implementación usa únicamente GET a las API de cuentas, perfiles y reseñas, además del intercambio OAuth de tokens. **No publica ni modifica respuestas, reseñas o perfiles.**
+
+Las reseñas no se guardan en `guest_reviews`. Para combinar y paginar correctamente, bandeja y resumen comparten una consulta completa con caché temporal en memoria durante dos minutos (treinta segundos si falla). Se invalida al conectar, elegir otro perfil, actualizar desde Google o desconectar; también se descartan las vistas combinadas del navegador. No hay persistencia del contenido ni tarea programada de importación.
+
+La descarga completa se limita a cien páginas, cinco mil reseñas y cinco millones de caracteres, con plazo de 45 segundos comprobado entre páginas y límite de quince segundos por solicitud. Si Google repite una página, cambia el total o devuelve un historial incompleto, se informa el error sin presentar una suma parcial como completa. Cada ID se cuenta una sola vez, tomando su última actualización.
 
 ## Comprobaciones antes de la conexión real
 
@@ -53,7 +63,7 @@ El servidor requiere HTTPS y la ruta fija de callback. Nunca deriva esa URI de c
 4. Consultar la primera página de reseñas. Verificar con la responsable del hotel perfil, autores, puntuaciones y fechas. Probar las páginas siguientes y cotejar el total comunicado por Google.
 5. Verificar actualización de una reseña existente, una reseña sin comentario y respuestas ya publicadas. No publicar ninguna respuesta de prueba.
 
-Las lecturas remotas requieren acceso global a Reseñas; los roles con acceso limitado a un sector no reciben automáticamente las opiniones públicas del hotel. La configuración requiere además su permiso específico. Límite local de consultas, sin reintentos automáticos ni consultas periódicas en segundo plano. Un 403 puede indicar permisos del usuario, API no habilitada o aprobación del proyecto; un 429 requiere esperar antes de consultar de nuevo.
+Las lecturas remotas requieren acceso global a Reseñas; los roles con acceso limitado a un sector no reciben automáticamente las opiniones públicas del hotel. La configuración requiere además su permiso específico. Límite local de consultas y sin reintentos automáticos del proveedor. Bandeja y resumen refrescan mientras están abiertos, reutilizando la caché temporal; no hay consultas programadas fuera de esas vistas. Un 403 puede indicar permisos del usuario, API no habilitada o aprobación del proyecto; un 429 requiere esperar antes de consultar de nuevo.
 
 ## Datos y seguridad
 
@@ -62,7 +72,7 @@ Las lecturas remotas requieren acceso global a Reseñas; los roles con acceso li
 - Mutaciones protegidas por sesión, permisos y cabecera no simple, sin aceptar solicitudes de navegador `cross-site`. El callback valida estado/sesión y vuelve a una ruta local fija.
 - Endpoints remotos fijos, nombres de recursos validados, cursores acotados y escapados, tiempo límite y tamaño máximo de respuesta. No se siguen redirecciones con credenciales.
 - Respuestas API locales con `Cache-Control: private, no-store`. React Query mantiene datos solo mientras la vista los usa (`gcTime: 0`), sin persistencia del contenido remoto. No se cargan fotos/URLs de terceros desde la reseña.
-- Los endpoints Google se excluyen del registro de cuerpos de respuesta. El reporte de errores elimina la solicitud sensible y las breadcrumbs de Google; las respuestas al cliente no incluyen errores crudos del proveedor.
+- Los endpoints de Reseñas se excluyen del registro de cuerpos de respuesta. El reporte de errores elimina la solicitud sensible y las breadcrumbs de Reseñas; las respuestas al cliente no incluyen errores crudos del proveedor.
 - **Desconectar** borra localmente tokens, estados y perfil seleccionado. No revoca automáticamente la concesión remota: la persona puede quitarla también en los permisos de su cuenta de Google.
 
 ## Fuentes y verificación pendiente
@@ -74,4 +84,4 @@ Las lecturas remotas requieren acceso global a Reseñas; los roles con acceso li
 - [Ejemplos oficiales](https://github.com/google/google-my-business-samples)
 - Contratos públicos oficiales de [Account Management](https://github.com/googleapis/google-api-python-client/blob/main/googleapiclient/discovery_cache/documents/mybusinessaccountmanagement.v1.json) y [Business Information](https://github.com/googleapis/google-api-python-client/blob/main/googleapiclient/discovery_cache/documents/mybusinessbusinessinformation.v1.json), consultados en la preparación.
 
-Las pruebas automatizadas usan respuestas simuladas y una base PostgreSQL descartable. No demuestran la aprobación de Google ni que un perfil real del hotel esté conectado. La prueba real requiere el proyecto aprobado, sus credenciales y la autorización del hotel.
+Las pruebas automatizadas usan respuestas simuladas y una base PostgreSQL descartable. No demuestran la aprobación de Google ni que un perfil real del hotel esté conectado. El hotel confirmó la consulta real de la pestaña Google. La combinación de bandeja y resumen se verifica con pruebas simuladas, sin modificar datos reales.

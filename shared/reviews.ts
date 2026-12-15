@@ -10,6 +10,7 @@ export const reviewSources = {
   survey: "Encuesta interna",
   direct: "Carga manual",
   google: "Google (carga manual)",
+  google_live: "Google conectado",
   booking: "Booking (carga manual)",
   other: "Otro",
 } as const;
@@ -43,7 +44,7 @@ export const reviewFiltersSchema = z.object({
   from: reviewDateKey.optional(),
   to: reviewDateKey.optional(),
   dateField: z.enum(["response", "stay"]).default("response"),
-  source: z.enum(["survey", "direct", "google", "booking", "other"]).optional(),
+  source: z.enum(["survey", "direct", "google", "google_live", "booking", "other"]).optional(),
   sector: surveySectorSchema.optional(),
   sectorMode: z.enum(["all", "origin", "assigned"]).default("all"),
   surveyKind: z.enum(["personal", "generic"]).optional(),
@@ -70,6 +71,7 @@ export interface ReviewArea {
   notificationArea: string;
 }
 export interface ReviewItem {
+  external?: { provider: "google"; reviewId: string; updatedAt: string; reply: string | null };
   sector?: SurveySector | null;
   surveyKind?: "personal" | "generic" | null;
   visitDate?: string | null;
@@ -125,8 +127,9 @@ export function missingRequiredSurveyAnswers<
   });
 }
 export function reviewInboxState(
-  review: Pick<ReviewItem, "followupStatus" | "readAt">,
+  review: Pick<ReviewItem, "followupStatus" | "readAt" | "external">,
 ) {
+  if (review.external) return "Publicada en Google";
   return review.followupStatus === "new"
     ? review.readAt
       ? "Leído"
@@ -186,7 +189,7 @@ export function summarizeReviews(reviews: ReviewItem[]) {
     generic: reviews.filter((r) => r.surveyKind === "generic").length,
     count: reviews.length,
     average: mean(reviews.map((r) => r.rating)),
-    pending: reviews.filter((r) => r.followupStatus !== "resolved").length,
+    pending: reviews.filter((r) => !r.external && r.followupStatus !== "resolved").length,
     areas,
     months,
     nps: npsValues.length
