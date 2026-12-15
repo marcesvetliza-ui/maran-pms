@@ -22,6 +22,7 @@ import { offsiteStatus } from '../xenia-backup/journal';
 import { XENIA_MODULE_IDS, XENIA_MODULE_LABELS } from "../../shared/xeniaModules";
 import { createBaseInstallationProfile, reviewInstallationProfile } from "../../shared/xeniaInstallationProfile";
 import { Supervision } from "./supervision";
+import { Operations } from "./operations";
 
 declare module "express-session" {
   interface SessionData {
@@ -97,6 +98,7 @@ export async function createControlApp(config: ControlConfig) {
   const pms = new PmsBroker(store);
   const customers = new CustomerManagement(store);
   const supervision = new Supervision(store);
+  const operations = new Operations(store, config.operationsSecrets);
   // Startup checks presence only. All schema/provisioning changes belong to the explicit setup command.
   try {
     await store.central.query(
@@ -134,6 +136,22 @@ export async function createControlApp(config: ControlConfig) {
   });
   // Back-channel endpoints authenticate the installation, never a browser
   // cookie. Register before browser sessions and their Origin/CSRF middleware.
+  const operationsLimit = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false });
+  const operationsClient: RequestHandler = (req, res, next) => {
+    try {
+      const identity = operations.authenticate(req.params.source, req.get("Authorization"), req.get("Origin"));
+      res.locals.operationsIdentity = identity;
+      next();
+    } catch (error) { next(error); }
+  };
+  app.get("/api/operations/:source/challenge", operationsLimit, operationsClient, route(async (_req, res) => {
+    res.json(await operations.challenge());
+  }));
+  app.post("/api/operations/:source", operationsLimit, operationsClient, route(async (req, res) => {
+    if (!req.is("application/json")) throw new ControlError(400, "La señal requiere JSON.");
+    const identity = res.locals.operationsIdentity;
+    res.json(await operations.record(identity.source, identity.credentialHash, req.body));
+  }));
   const pmsLimit = rateLimit({
     windowMs: 60_000,
     limit: 1200,
@@ -546,7 +564,7 @@ export async function createControlApp(config: ControlConfig) {
     store.requireAdmin(actor(res));const s=await centralRecoveryState(store.central);res.json(await offsiteStatus(store.central,'xenia_control',s.runtime_id));
   }));
   app.get("/api/admin/supervision", authorize, route(async (req, res) => {
-    res.json(await supervision.list(actor(res), req.query));
+    res.json({ ...await supervision.list(actor(res), req.query), core: await operations.list(actor(res)) });
   }));
   app.post("/api/admin/installation-profile/review", authorize, route(async (req, res) => {
     store.requireAdmin(actor(res));

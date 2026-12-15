@@ -1,4 +1,6 @@
+import type { OperationSecrets } from "./operations";
 export type ControlConfig = {
+  operationsSecrets?: OperationSecrets;
   controlUrl: string;
   propertyUrls: Record<string, string>;
   sessionSecret: string;
@@ -125,7 +127,14 @@ export function readControlConfig(
   const port = Number(env.XENIA_CONTROL_PORT ?? env.PORT ?? 4186);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Puerto de Xenia inválido.");
+  const operationsSecrets: OperationSecrets = {};
+  for (const source of ["maran", "assistant"] as const) {
+    const value = env["XENIA_OPERATIONS_" + source.toUpperCase() + "_SECRET"];
+    if (value && !/^[a-zA-Z0-9_-]{43,128}$/.test(value)) throw Error("Credencial de supervisión inválida: " + source);
+    if (value) operationsSecrets[source] = value;
+  }
   return {
+    operationsSecrets,
     controlUrl,
     propertyUrls,
     sessionSecret,

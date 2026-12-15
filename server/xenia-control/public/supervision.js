@@ -39,8 +39,40 @@ window.createXeniaSupervision = function ({ api, getUser }) {
     if (text) section.append(el("p", text, "muted"));
     return section;
   }
+  function renderCore() {
+    const list = $("#operations-list");
+    list.replaceChildren();
+    for (const item of result.core?.items || []) {
+      const fresh = item.signal === "fresh" && Date.parse(item.expiresAt) > Date.now();
+      const card = el("article", undefined, "card supervision-card");
+      card.dataset.operationSource = item.source;
+      const heading = el("div", undefined, "supervision-card-heading");
+      heading.append(el("h3", item.name), badge(fresh ? "fresh" : item.signal === "missing" ? "missing" : "stale"));
+      card.append(heading, el("p", "Última observación: " + date(item.observedAt), "muted"));
+      const metrics = el("div", undefined, "supervision-metrics");
+      metrics.append(cell("Servicio", fresh ? item.health.status : "unknown"));
+      const copy = item.backup;
+      const copyFresh = fresh && (!copy.expiresAt || Date.parse(copy.expiresAt) > Date.now());
+      const state = !copyFresh && copy.state !== "unknown" ? "stale" : copy.state;
+      const backupLabels = { current: "reported_verified", failed: "error" };
+      const backup = cell(item.source === "control" ? "Copia externa" : "Respaldo", backupLabels[state] || state,
+        copy.lastVerifiedAt ? "Última verificación: " + date(copy.lastVerifiedAt) : "Todavía no hay una verificación informada.");
+      if (copy.method) backup.append(el("p", copy.method === "manifest_authenticated" ? "Manifiesto autenticado. Recuperación pendiente de comprobar por separado." : "Archivo leído y autenticado al guardarlo. La recuperación se comprueba por separado.", "muted"));
+      if (item.source === "control") backup.append(el("p", "Esta señal corresponde a copias externas. Los snapshots de Railway se revisan por separado.", "muted"));
+      metrics.append(backup);
+      if (item.source === "assistant") {
+        const usage = fresh && item.usage?.day === day() ? item.usage : null;
+        const status = !usage ? "unknown" : usage.uncertain ? "uncertain" : usage.spentUSD + usage.reservedUSD >= usage.limitUSD ? "exhausted" : "available";
+        metrics.append(cell("Consumo de IA de hoy", status, usage ? dollars.format(usage.spentUSD) + " consumidos · " + dollars.format(usage.reservedUSD) + " reservados · Límite " + dollars.format(usage.limitUSD) : "Falta una señal de consumo de hoy."));
+      }
+      card.append(metrics);
+      if (item.health.revision) card.append(el("p", "Revisión: " + item.health.revision, "supervision-revision"));
+      list.append(card);
+    }
+  }
   function render() {
     if (!visible || !getUser()?.platformAdmin || !result) return;
+    renderCore();
     const list = $("#supervision-list");
     list.replaceChildren();
     $("#supervision-updated").textContent = "Última consulta: " + date(result.generatedAt) + " · Hora de Argentina";
@@ -88,6 +120,7 @@ window.createXeniaSupervision = function ({ api, getUser }) {
     const current = () => visible && generation === version && getUser()?.id === principalId && getUser()?.platformAdmin;
     result = null;
     $("#supervision-list").replaceChildren();
+    $("#operations-list").replaceChildren();
     $("#supervision-empty").hidden = true;
     $("#supervision-error").hidden = true;
     $("#supervision-updated").textContent = "Consultando señales…";
@@ -118,6 +151,7 @@ window.createXeniaSupervision = function ({ api, getUser }) {
   function clear() {
     leave(); result = null; cursor = undefined; previous = [];
     $("#supervision-list").replaceChildren();
+    $("#operations-list").replaceChildren();
     $("#supervision-view").hidden = true;
     $("#supervision-tab").hidden = true;
     $("#supervision-updated").textContent = "";
