@@ -31,7 +31,7 @@ Se ejecuta por la administración técnica, con secretos en custodia privada, no
 
 `npm run xenia:recovery -- status` muestra el estado sin secretos. `cancel-source` permite cancelar un congelamiento **antes** de retirar el origen; eso invalida la activación de una copia preparada para ese punto. Después de retirarlo, el comando no permite reactivarlo. Un destino parcialmente restaurado no se limpia automáticamente: se investiga el error y se usa otro destino vacío.
 
-Los límites del formato son los del PMS: dump de 128 MiB, archivos individuales de 8 MiB, 32 MiB en total, 1.000 archivos. Se verifica compatibilidad de versiones PostgreSQL antes de cargar datos. La imagen incorpora clientes 17, por lo que requiere destino PostgreSQL 17 o posterior; las pruebas también cubren clientes/servidores 14 compatibles en CI.
+Los límites del formato son los del PMS: dump de 128 MiB, archivos individuales de 8 MiB, 32 MiB en total, 1.000 archivos. Se verifica compatibilidad de versiones PostgreSQL antes de cargar datos. La imagen incorpora clientes 18, por lo que requiere destino PostgreSQL 18 o posterior. CI agrega un clúster descartable PostgreSQL 18 para probar la recuperación central, la del PMS y el respaldo cifrado; conserva además las pruebas con herramientas compatibles de la distribución. Las pruebas usan datos ficticios y no habilitan copias ni restauraciones operativas.
 
 ## Pruebas
 
