@@ -1,4 +1,5 @@
 import rateLimit from "express-rate-limit";
+import { registerGoogleReviewRoutes } from "./googleRoutes";
 import QRCode from "qrcode";
 import {
   surveySectorSchema,
@@ -145,6 +146,7 @@ const genericSubmitLimit = rateLimit({
 });
 
 export function registerReviewRoutes(app: Express) {
+  registerGoogleReviewRoutes(app);
   app.get(
     "/api/survey/general/:sector",
     genericReadLimit,

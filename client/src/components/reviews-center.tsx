@@ -1,4 +1,5 @@
 import { SurveySectorLinks, PersonalSurveySharing } from "./survey-sharing";
+import { GoogleReviews } from "./google-reviews";
 import {
   surveySectors,
   permittedReviewSectors,
@@ -175,7 +176,7 @@ export function ReviewsCenter() {
     canConfigure = hasPermission("api:reviews:configure");
   const canManageHotel =
     hasPermission("sidebar:/reviews") && hasPermission("api:reviews:manage");
-  const [tab, setTab] = useState("opinions"),
+  const [tab, setTab] = useState(() => !scopes && new URLSearchParams(window.location.search).has("google") ? "google" : "opinions"),
     [filters, setFilters] = useState<Filters>(() => {
       const day = moveReviewDay(reviewToday(), -1);
       return { ...emptyFilters, from: day, to: day };
@@ -347,6 +348,7 @@ export function ReviewsCenter() {
             {[
               ["opinions", "Encuestas recibidas"],
               ["overview", "Resumen"],
+              ...(!scopes ? [["google", "Google"]] : []),
               ...(!scopes ? [["invitations", "Envíos"]] : []),
               ["links", "Enlaces para compartir"],
               ["areas", "Áreas y preguntas"],
@@ -785,6 +787,7 @@ export function ReviewsCenter() {
               </Card>
             ))}
         </TabsContent>
+        {!scopes && <TabsContent value="google"><GoogleReviews canConfigure={canConfigure} /></TabsContent>}
       </Tabs>
       {comment && (
         <ReviewComment
@@ -1426,8 +1429,8 @@ function ManualReview({
           <DialogTitle>Cargar opinión</DialogTitle>
         </DialogHeader>
         <p className="text-xs text-muted-foreground">
-          Google y Booking se registran manualmente. Esto no publica ni descarga
-          opiniones de esos sitios.
+          Esta carga es manual: no publica ni descarga opiniones de Google o
+          Booking. Las reseñas del perfil conectado se consultan en la pestaña Google.
         </p>
         {!scopes && (
           <>

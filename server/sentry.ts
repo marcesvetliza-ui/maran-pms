@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/node";
+import { redactGoogleReviewEvent, isGoogleReviewBreadcrumb } from "./reviews/googlePrivacy";
 
 export function initSentry() {
   const dsn = process.env.SENTRY_DSN;
@@ -13,8 +14,10 @@ export function initSentry() {
     tracesSampleRate: 0.2,
     beforeSend(event) {
       if (process.env.NODE_ENV !== "production") return null;
-      return event;
+      return redactGoogleReviewEvent(event);
     },
+    beforeSendTransaction: event => redactGoogleReviewEvent(event),
+    beforeBreadcrumb: breadcrumb => isGoogleReviewBreadcrumb(breadcrumb.data) ? null : breadcrumb,
   });
 
   console.log("[sentry] Monitoreo de errores activo");
