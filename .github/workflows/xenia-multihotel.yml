@@ -18,6 +18,30 @@ on:
 permissions:
   contents: read
 jobs:
+  recovery-pg18:
+    runs-on: ubuntu-22.04
+    container: postgres:18-bookworm
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /opt/xenia-playwright
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Instalar dependencias existentes
+        run: npm ci --no-audit --no-fund
+      - name: Preparar navegador para verificar la revisión de recuperación
+        run: npx playwright install --with-deps chromium
+      - name: Probar recuperación y respaldo cifrado en PostgreSQL 18
+        # The fixture owns fresh Unix-socket-only clusters. No service URL or secret is supplied.
+        # PostgreSQL refuses initdb as root; the image already provides the postgres user.
+        run: |
+          /usr/lib/postgresql/18/bin/postgres --version
+          /usr/lib/postgresql/18/bin/pg_dump --version
+          /usr/lib/postgresql/18/bin/pg_restore --version
+          runuser -u postgres -- env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" XENIA_PG_BIN=/usr/lib/postgresql/18/bin node --import tsx --test --test-concurrency=1 server/xenia-control/recovery.test.ts server/xenia-pms/recovery.test.ts server/xenia-backup/offsite.test.ts
   isolated-control:
     # Keep the OS within the existing Playwright version's supported platforms.
     runs-on: ubuntu-22.04
