@@ -99,3 +99,11 @@ it('shows an original-currency rounding adjustment separately from VAT without c
  expect(screen.getByText("USD 162,97",{selector:"strong"})).toBeInTheDocument();
  expect(apiRequestWithGroupInventoryWarning).not.toHaveBeenCalled();
 });
+it('shows Booking declared VAT and the negative cent before confirming assignment',async()=>{
+ const rounded={...options,amount:'89.75',settlementTotal:'138663.75',exchangeRate:'1545.000000',rooms:[{...options.rooms[0],sourceTotal:'89.75',sourceNetAmount:'74.18',sourceVatAmount:'15.58',sourceRoundingAmount:'-0.01'}]};
+ vi.mocked(apiRequest).mockResolvedValue(new Response(JSON.stringify(rounded)));mount();
+ expect(await screen.findByText(/Ajuste por redondeo de tarifas: USD -0,01/)).toBeInTheDocument();
+ expect(screen.getByText(/Tarifa base: USD 74,18 \+ IVA informado: USD 15,58/)).toBeInTheDocument();
+ expect(screen.getByText('USD 89,75',{selector:'strong'})).toBeInTheDocument();
+ expect(apiRequestWithGroupInventoryWarning).not.toHaveBeenCalled();
+});

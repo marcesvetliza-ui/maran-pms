@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getReservationFinancialSummary } from '@shared/reservationFolio';
+import { getArgentinaOperationalDate } from '../utils/argentinaDateTime';
 const actor = 'early-charge-test';
 vi.mock('../auth', () => ({
   requireAuth: (req: any, _res: any, next: () => void) => { req.user = { id: 'early-charge-test', username: 'Synthetic reception', role: 'jefe_recepcion' }; next(); },
@@ -23,7 +24,7 @@ async function fixture(options: { early?: boolean; fee?: string; status?: string
   await pool!.query("INSERT INTO rooms(id,room_number,room_type_id,status) VALUES($1::text,$1::text,$1::text,'clean')", [id]);
   await pool!.query("INSERT INTO guests(id,first_name,last_name) VALUES($1::text,'Synthetic','Early')", [id]);
   await pool!.query(`INSERT INTO reservations(id,reservation_code,guest_id,room_type_id,room_id,check_in_date,check_out_date,nights,status,total_room_amount,base_rate_per_night,final_rate_per_night,early_check_in,early_check_in_charge,early_check_in_time,created_at,pricing_scheme,nightly_pricing,pricing_revision)
-    VALUES($1::text,$1::text,$1::text,$1::text,$1::text,CURRENT_DATE,CURRENT_DATE+1,1,$2,136000,136000,136000,$3,$4,'07:00',now(),'nightly_v1',jsonb_build_array(jsonb_build_object('date',CURRENT_DATE::text,'rateCents',13600000,'discountCents',0)),0)`, [id, options.status ?? 'checked_in', options.early ?? true, options.fee ?? '68000']);
+    VALUES($1::text,$1::text,$1::text,$1::text,$1::text,$5::date,$5::date+1,1,$2,136000,136000,136000,$3,$4,'07:00',now(),'nightly_v1',jsonb_build_array(jsonb_build_object('date',$5::date::text,'rateCents',13600000,'discountCents',0)),0)`, [id, options.status ?? 'checked_in', options.early ?? true, options.fee ?? '68000', getArgentinaOperationalDate()]);
   const lodging = options.lodging !== false;
   await pool!.query("INSERT INTO folios(id,codigo,entity_type,entity_id,status,total_charges,total_payments,balance) VALUES($1::text,$1::text,'reservation',$2,'open',$3,0,$3)", [folio,id,lodging ? 136000 : 0]);
   if(lodging) await pool!.query("INSERT INTO folio_movements(id,folio_id,type,amount,description,source_type,source_id) VALUES($1::text,$2,'charge',136000,'Alojamiento','room',$3)", [id+'-lodging',folio,id]);
@@ -89,11 +90,17 @@ describe.skipIf(!enabled)('Early check-in: agreed price, operational charge and 
       expect(r.status,JSON.stringify(r.body)).toBe(201);created={id:r.body.id,folio:''};const after=await facts(created);expect(after.charges).toHaveLength(1);expect(after.movements).toHaveLength(1);expect(after.folio.total_charges).toBe('68000.00');
     }finally{if(created){await pool!.query('DELETE FROM reservation_changelog WHERE reservation_id=$1::text',[created.id]);await pool!.query('DELETE FROM audit_logs WHERE entity_id=$1::text',[created.id]);await pool!.query("DELETE FROM folio_movements WHERE folio_id IN(SELECT id FROM folios WHERE entity_id=$1::text)",[created.id]);await pool!.query('DELETE FROM folios WHERE entity_id=$1::text',[created.id]);await pool!.query('DELETE FROM charges WHERE reservation_id=$1::text',[created.id]);await pool!.query('DELETE FROM reservations WHERE id=$1::text',[created.id]);}await clean(f);}
   });
-  it('records a previously agreed early at check-in and does not duplicate it on another check-in',async()=>{
-    const f=await fixture({status:'confirmed',lodging:false});try{
+  it.each(['2026-12-15T01:30:00Z','2026-12-15T15:30:00Z'])('records a previously agreed early at check-in and does not duplicate it on another check-in (%s)',async now=>{
+    // Exercise both sides of the UTC/Buenos Aires calendar boundary, while
+    // keeping actual timers for HTTP and PostgreSQL I/O.
+    vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date(now));
+    let f:Fixture|undefined;try{
+      f=await fixture({status:'confirmed',lodging:false});
+      const expectedDay=now.includes('01:30')?'2026-12-14':'2026-12-15';
+      expect((await pool!.query('SELECT check_in_date::text AS day FROM reservations WHERE id=$1',[f.id])).rows[0].day).toBe(expectedDay);
       for(let i=0;i<2;i++){const r=await request(`/api/reservations/${f.id}/check-in`,{},'POST');expect(r.status,JSON.stringify(r.body)).toBe(200);}
       const after=await facts(f);expect(after.charges).toHaveLength(1);expect(after.movements.filter(m=>m.source_type==='early_checkin')).toHaveLength(1);expect(after.folio.total_charges).toBe('204000.00');
-    }finally{await clean(f);}
+    }finally{try{if(f)await clean(f);}finally{vi.useRealTimers();}}
   });
   it('operational flag/hour requests and courtesy do not initialize financial charges',async()=>{
     const f=await fixture({early:false,fee:'0'});try{
