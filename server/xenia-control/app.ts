@@ -21,6 +21,7 @@ import { centralRecoveryState,requireReadyCentral,CENTRAL_RECOVERY_LOCK } from '
 import { offsiteStatus } from '../xenia-backup/journal';
 import { XENIA_MODULE_IDS, XENIA_MODULE_LABELS } from "../../shared/xeniaModules";
 import { createBaseInstallationProfile, reviewInstallationProfile } from "../../shared/xeniaInstallationProfile";
+import { Supervision } from "./supervision";
 
 declare module "express-session" {
   interface SessionData {
@@ -95,6 +96,7 @@ export async function createControlApp(config: ControlConfig) {
   const store = new ControlStore(config);
   const pms = new PmsBroker(store);
   const customers = new CustomerManagement(store);
+  const supervision = new Supervision(store);
   // Startup checks presence only. All schema/provisioning changes belong to the explicit setup command.
   try {
     await store.central.query(
@@ -184,6 +186,11 @@ export async function createControlApp(config: ControlConfig) {
     res.json(await pms.recoveryPoint(res.locals.pmsClientId,res.locals.pmsCredentialVersion,input));
   }));
   const opaqueToken = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
+  app.post("/api/pms/supervision", pmsLimit, pmsClient, route(async (req, res) => {
+    if (req.get("X-Xenia-PMS-Instance") !== req.body?.runtimeId)
+      throw new ControlError(403, "La instancia no corresponde a la señal.");
+    res.json(await supervision.record(res.locals.pmsClientId, res.locals.pmsCredentialVersion, req.body));
+  }));
   app.post(
     "/api/pms/exchange",
     pmsLimit,
@@ -537,6 +544,9 @@ export async function createControlApp(config: ControlConfig) {
   }));
   app.get('/api/admin/backup-status',authorize,route(async(_req,res)=>{
     store.requireAdmin(actor(res));const s=await centralRecoveryState(store.central);res.json(await offsiteStatus(store.central,'xenia_control',s.runtime_id));
+  }));
+  app.get("/api/admin/supervision", authorize, route(async (req, res) => {
+    res.json(await supervision.list(actor(res), req.query));
   }));
   app.post("/api/admin/installation-profile/review", authorize, route(async (req, res) => {
     store.requireAdmin(actor(res));

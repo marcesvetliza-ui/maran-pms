@@ -7,13 +7,14 @@ export async function pmsControlRequest(
   runtimeId: string | undefined,
   path: string,
   body: unknown,
+  signal?: AbortSignal,
 ) {
   let response: globalThis.Response;
   try {
     response = await fetch(new URL(path, config.controlOrigin), {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(5000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
       headers: {
         "Content-Type": "application/json",
         "X-Xenia-PMS-Mode": pmsInstallationMode(config),

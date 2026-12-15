@@ -60,6 +60,14 @@ const recoveryMigration = `
     activated_at timestamptz, cancelled_at timestamptz);
 `;
 export const RECOVERY_CONTROL_DIGEST = createHash('sha256').update(recoveryMigration).digest('hex');
+const supervisionMigration = `
+  CREATE TABLE xenia_control.supervision_signals (
+    client_id uuid PRIMARY KEY REFERENCES xenia_control.pms_installations(client_id),
+    credential_hash text NOT NULL, database_id uuid NOT NULL, runtime_id uuid NOT NULL,
+    revision text NOT NULL, observed_at timestamptz NOT NULL, received_at timestamptz NOT NULL,
+    payload jsonb NOT NULL CHECK (jsonb_typeof(payload)='object'));
+`;
+export const SUPERVISION_SCHEMA_DIGEST = createHash('sha256').update(supervisionMigration).digest('hex');
 type Connection = Pick<pg.PoolClient, "query">;
 
 export async function prepareCustomerSchema(connection: Connection) {
@@ -93,6 +101,13 @@ export async function prepareCustomerSchema(connection: Connection) {
     await connection.query(recoveryMigration);
     await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(4,$1)', [RECOVERY_CONTROL_DIGEST]);
   }
+  const supervision = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=5')).rows[0];
+  if (supervision) {
+    if (supervision.digest !== SUPERVISION_SCHEMA_DIGEST) throw Error('La supervisión requiere una migración explícita nueva.');
+  } else {
+    await connection.query(supervisionMigration);
+    await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(5,$1)', [SUPERVISION_SCHEMA_DIGEST]);
+  }
 }
 
 export async function assertCustomerSchema(connection: Connection) {
@@ -104,4 +119,6 @@ export async function assertCustomerSchema(connection: Connection) {
   if (validation?.digest !== VALIDATION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la validación comercial.');
   const recovery = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=4')).rows[0];
   if (recovery?.digest !== RECOVERY_CONTROL_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la recuperación.');
+  const supervision = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=5')).rows[0];
+  if (supervision?.digest !== SUPERVISION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la supervisión.');
 }
