@@ -24,7 +24,8 @@ runtime o de credencial invalida señales anteriores. Repetir un envío no renue
 su fecha de recepción. Sólo un administrador de plataforma puede leer el resumen.
 
 Las señales vencen a los 15 minutos. Las copias verificadas vencen a las 18 horas;
-el monitor de Maran además exige el último turno programado. Datos desconocidos
+los monitores de Maran y del asistente además exigen el último turno programado
+(con 30 minutos de gracia para el asistente). Datos desconocidos
 no se convierten en consumo cero. La interfaz también envejece señales sin
 necesidad de otra consulta y descarta respuestas pendientes al salir de sesión.
 
@@ -62,3 +63,50 @@ límites. Estos límites no son un tope de facturación. No hay modelos, correo,
 La custodia de claves, los avisos de fallos y el ensayo de recuperación siguen
 siendo controles separados. Un manifiesto o un recibo correcto no acredita por
 sí solo que una aplicación haya sido recuperada y probada funcionalmente.
+
+## Avisos del respaldo del asistente
+
+`XENIA_OPERATIONS_ALERTS_ENABLED=true` habilita avisos al operador existente.
+Requiere `XENIA_OPERATIONS_ALERT_FROM`, `XENIA_OPERATIONS_ALERT_TO`,
+`XENIA_OPERATIONS_ALERT_API_KEY` y `XENIA_OPERATIONS_ALERTS_START` (primer turno
+UTC, por ejemplo `2026-12-15T18`). Las direcciones se toman de la configuración
+ya aprobada del asistente; no se aceptan destinatarios en una petición al panel.
+Las variables se validan antes de hacer consultas. No hay correos al importar
+el módulo o cuando el indicador está deshabilitado.
+
+El monitor espera copias a las 06 y 18 UTC (03 y 15 de Argentina), con 30 minutos
+de gracia. Avisa si no puede confirmar una copia del turno más reciente, incluso
+si la copia anterior tiene menos de 18 horas, o si falla el acceso al receptor.
+No avisa por copias anteriores al primer turno habilitado. Cada aviso tiene
+texto estable sin datos del sistema, conversaciones, adjuntos o claves, un único
+destinatario y la misma clave de idempotencia de Resend durante todo el turno.
+La idempotencia del proveedor evita duplicados de los controles cada diez minutos;
+no sustituye el seguimiento de entrega del correo. Hay una sola solicitud de
+hasta cinco segundos, sin reintentos dentro de la ejecución. El worker con avisos
+usa un timeout externo de 40 segundos y conserva los límites de CPU y memoria.
+
+El primer ensayo usa un proveedor ficticio. Un resultado `accepted` sólo prueba
+que el proveedor aceptó la solicitud, no que el operador recibió el mensaje.
+Una copia correcta no envía correo de prueba ni de éxito. El monitor necesita
+que Railway ejecute el worker; un observador en otro proveedor sería una capa
+adicional para detectar una interrupción completa de ese plano de ejecución.
+
+## Copia automática del asistente
+
+Después de acreditar una copia real y su recuperación técnica aislada, el worker
+existente puede programarse con `0 6,18 * * *`. El envoltorio revisado es
+`server/xenia-operations/assistant-schedule.cjs`; se instala con sus bytes exactos
+en el comando de arranque de la imagen de respaldo existente, sin descargar código
+al ejecutar. Requiere `XENIA_ASSISTANT_AUTOMATIC_ENABLED=true`; la bandera original
+`XENIA_ASSISTANT_BACKUP_ENABLED` permanece en `false` y sólo el hijo recibe `true`.
+Deshabilitar la bandera automática o retirar el cron detiene futuras copias.
+
+El envoltorio limita el inicio a los primeros diez minutos de las 06 y 18 UTC,
+valida proyecto, entorno, servicio, instalación, bucket, modo, archivos y revisión.
+Mantiene el único intento atómico por turno, el límite de 16 MiB de volcado y
+1 GiB de almacenamiento, sin borrar copias. `already_attempted` y `busy` se
+informan como saltos, nunca como copias verificadas. Sólo un resultado validado
+`stored_verified` acredita que se escribió y autenticó el archivo remoto. El
+plazo interno es 120 s; el comando externo usa 125 s y 5 s de terminación.
+La revisión esperada está fijada: actualizar el asistente exige revisar también
+esta configuración. El monitor y los avisos deben comprobarse antes de programar.
