@@ -93,7 +93,11 @@ function progress(name) { step = name; console.log(JSON.stringify({status:"ensay
     await page.locator("#property-form .primary").click();
     const response=await pending; assert.ok([200,201].includes(response.status())); property=await response.json();
     assert.equal(property.status,"provisioning");
+    await expect(page.locator("#property-form .primary")).toBeEnabled();
   }
+  console.log(JSON.stringify({status:"ensayo_catalog_created",organizationId:organization.id,propertyId:property.id}));
+  await expect(page.locator("#property-selector")).toHaveValue(property.id);
+  await expect(page.locator("#pms-configuration-title")).toContainText(PROPERTY);
   progress("connection_sheet_from_panel");
   await page.locator("#admin-tab").click();
   await expect(page.locator("#pms-template")).toHaveValue("custom");
