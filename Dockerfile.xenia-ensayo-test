@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-cer
 COPY script/xenia-ensayo-runner/package.json script/xenia-ensayo-runner/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY script/xenia-ensayo-bootstrap.cjs ./bootstrap.cjs
-RUN node --check bootstrap.cjs
+COPY script/xenia-ensayo-circuit.cjs ./circuit.cjs
+RUN node --check bootstrap.cjs && node --check circuit.cjs
 USER node
 CMD ["timeout", "-k", "5s", "180s", "node", "bootstrap.cjs"]
