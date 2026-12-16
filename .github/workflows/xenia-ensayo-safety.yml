@@ -1,0 +1,29 @@
+name: Xenia - seguridad del ejecutor de ensayo
+on:
+  pull_request:
+    paths:
+      - 'script/xenia-ensayo-*'
+      - 'Dockerfile.xenia-ensayo-test'
+      - '.github/workflows/xenia-ensayo-safety.yml'
+permissions:
+  contents: read
+concurrency:
+  group: xenia-ensayo-safety-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Comprobar sintaxis sin ejecutar el circuito
+        run: |
+          node --check script/xenia-ensayo-circuit.cjs
+          node --check script/xenia-ensayo-preflight.cjs
+      - name: Probar aislamiento, permisos previos y diagnóstico sin secretos
+        run: node --test script/xenia-ensayo-preflight.test.cjs script/xenia-ensayo-entry.test.cjs
