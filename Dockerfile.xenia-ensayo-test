@@ -5,6 +5,7 @@ COPY script/xenia-ensayo-runner/package.json script/xenia-ensayo-runner/package-
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY script/xenia-ensayo-bootstrap.cjs ./bootstrap.cjs
 COPY script/xenia-ensayo-circuit.cjs ./circuit.cjs
-RUN node --check bootstrap.cjs && node --check circuit.cjs
+COPY script/xenia-ensayo-renew-access.cjs ./renew-access.cjs
+RUN node --check bootstrap.cjs && node --check circuit.cjs && node --check renew-access.cjs
 USER node
 CMD ["timeout", "-k", "5s", "180s", "node", "bootstrap.cjs"]
