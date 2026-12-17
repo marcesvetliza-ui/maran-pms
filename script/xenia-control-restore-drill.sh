@@ -247,9 +247,28 @@ CREATE DATABASE :"review_db" TEMPLATE template0;
 SQL
 review_created=true
 phase=restore
-target_exec "$review_db" timeout -k 2s 65s pg_restore --no-password --no-owner --no-acl --no-security-labels \
+if ! target_exec "$review_db" timeout -k 2s 65s pg_restore --no-password --no-owner --no-acl --no-security-labels \
  --no-publications --no-subscriptions --no-tablespaces --exit-on-error --single-transaction \
- --dbname="$review_db" "$scratch/archive.dump" >"$scratch/restore-output" 2>"$scratch/restore-error"
+ --dbname="$review_db" "$scratch/archive.dump" >"$scratch/restore-output" 2>"$scratch/restore-error"; then
+ # Classify known PostgreSQL failures without copying SQL, connection strings,
+ # identifiers, row values or arbitrary stderr into the report.
+ restore_error=$(<"$scratch/restore-error")
+ case $restore_error in
+  *"unrecognized configuration parameter"*) phase=restore_unsupported_setting ;;
+  *"unsupported version"*|*"unsupported compression"*) phase=restore_unsupported_archive ;;
+  *"permission denied"*) phase=restore_permission ;;
+  *"already exists"*) phase=restore_object_exists ;;
+  *"does not exist"*) phase=restore_dependency_missing ;;
+  *"bloqueadas"*) phase=restore_recovery_fence ;;
+  *"violates"*) phase=restore_constraint ;;
+  *"syntax error"*) phase=restore_sql_syntax ;;
+  *"collation"*|*"locale"*) phase=restore_locale ;;
+  *"cannot execute"*"read-only"*) phase=restore_read_only_target ;;
+  *"could not connect"*|*"connection"*closed*|*"server closed"*) phase=restore_connection ;;
+  *) phase=restore_unclassified ;;
+ esac
+ exit 1
+fi
 phase=compare
 { printf 'BEGIN READ ONLY;\n'; cat "$scratch/compare-body.sql"; printf 'ROLLBACK;\n'; } >"$scratch/target-compare.sql"
 dst "$review_db" -f "$scratch/target-compare.sql" | head -c 16777217 >"$scratch/target-fingerprint"
