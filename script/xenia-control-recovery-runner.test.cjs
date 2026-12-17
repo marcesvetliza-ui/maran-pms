@@ -73,3 +73,16 @@ test("an initialization failure removes its temporary files and reports no secre
   assert.equal(rows.at(-1).sourceWrites, 0);
  } finally { rmSync(bin, { recursive: true, force: true }); }
 });
+
+test("a different PostgreSQL patch cannot reach the source or announce a started runner", () => {
+ const bin = mkdtempSync(join(tmpdir(), "xenia-runner-version-fixture-"));
+ try {
+  for (const name of ["initdb", "pg_ctl", "createdb"])
+   writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  for (const name of ["pg_dump", "pg_restore"])
+   writeFileSync(join(bin, name), "#!/bin/sh\nprintf '%s\\n' 'PostgreSQL) 18.6'\n", { mode: 0o700 });
+  const rows = run({ ...identity, ...source }, bin + ":" + process.env.PATH);
+  assert.equal(rows[0].check, "postgres_client_patch_version");
+  assert.equal(rows.at(-1).temporaryPostgresRemoved, true);
+ } finally { rmSync(bin, { recursive: true, force: true }); }
+});

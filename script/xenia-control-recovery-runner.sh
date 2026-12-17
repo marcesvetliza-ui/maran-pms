@@ -52,5 +52,8 @@ pg_ctl -D "$runtime_dir/data" -l "$runtime_dir/postgres.log" -o "-h 127.0.0.1 -p
 started=true
 createdb -h 127.0.0.1 -p 5432 -U postgres railway >/dev/null 2>&1 || fail create_isolated_target
 export PGUSER=postgres PGDATABASE=railway
-printf '%s\n' '{"status":"central_recovery_runner_started","readOnlySource":true,"isolatedTarget":true,"loopbackOnly":true}'
+export XENIA_RECOVERY_TARGET_LOG_FILE="$runtime_dir/postgres.log"
+[[ $(pg_dump --version) =~ PostgreSQL\)\ 18\.7([[:space:]]|$) &&
+   $(pg_restore --version) =~ PostgreSQL\)\ 18\.7([[:space:]]|$) ]] || fail postgres_client_patch_version
+printf '%s\n' '{"status":"central_recovery_runner_started","readOnlySource":true,"isolatedTarget":true,"loopbackOnly":true,"clientVersion":"18.7"}'
 bash "$(dirname -- "${BASH_SOURCE[0]}")/xenia-control-restore-drill.sh" --target-service xenia-control-recovery-test-20261217 --confirm ISOLATED_REVIEW_ONLY

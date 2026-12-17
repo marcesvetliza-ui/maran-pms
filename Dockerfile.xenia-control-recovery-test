@@ -1,4 +1,4 @@
-FROM postgres@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+FROM postgres@sha256:d61945156bb80d74caf2b77220d826eca2c1bc4e28fc8d9a4b3b7addd490ad3d
 WORKDIR /app
 COPY --chown=postgres:postgres script/xenia-control-restore-drill.sh script/xenia-control-recovery-runner.sh ./
 RUN bash -n xenia-control-restore-drill.sh && bash -n xenia-control-recovery-runner.sh

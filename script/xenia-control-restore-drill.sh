@@ -48,7 +48,7 @@ target_exec() (
   export PGHOST=127.0.0.1 PGHOSTADDR=127.0.0.1 PGPORT=5432
   export PGUSER="$target_user" PGDATABASE="$db" PGCONNECT_TIMEOUT=5
   export PGAPPNAME=xenia-central-isolated-restore-target
-  export PGOPTIONS='-c statement_timeout=60000 -c lock_timeout=1000 -c timezone=UTC -c datestyle=ISO,MDY -c intervalstyle=postgres -c extra_float_digits=3 -c bytea_output=hex -c search_path=pg_catalog'
+  export PGOPTIONS='-c log_error_verbosity=verbose -c log_min_error_statement=panic -c statement_timeout=60000 -c lock_timeout=1000 -c timezone=UTC -c datestyle=ISO,MDY -c intervalstyle=postgres -c extra_float_digits=3 -c bytea_output=hex -c search_path=pg_catalog'
   exec "$@"
 )
 src() { source_exec timeout -k 2s 65s psql -X -w -qAt -v ON_ERROR_STOP=1 "$@" 2>"$scratch/source-error"; }
@@ -258,10 +258,16 @@ else
  restore_error=$(<"$scratch/restore-error")
  restore_lower=${restore_error,,}
  restore_flags=""
- for word in option argument symbol lookup library query sql header input file archive version format bytes end short read permission denied exists syntax encoding database relation column function memory timeout connection transaction multiple commands prepared statement; do
+ for word in option argument symbol lookup library query sql header input file archive version format bytes end short read permission denied exists syntax encoding database relation column function memory timeout connection transaction multiple commands prepared statement default generated identity value reference insert copy duplicate null check cannot use constraint select create alter set table profile data block index; do
   [[ $restore_lower != *"$word"* ]] || restore_flags+=" $word"
  done
- printf '{"status":"central_restore_client_diagnostic","clientExit":%s,"knownWordFlags":"%s"}\n' "$restore_exit" "$restore_flags" >&"$report_fd"
+ restore_sqlstate=unavailable
+ if [[ ${XENIA_RECOVERY_TARGET_LOG_FILE:-} == /tmp/xenia-central-runtime.*/postgres.log && -f $XENIA_RECOVERY_TARGET_LOG_FILE ]]; then
+  while IFS= read -r error_line; do
+   if [[ $error_line =~ ERROR:[[:space:]]+([0-9A-Z]{5}): ]]; then restore_sqlstate=${BASH_REMATCH[1]}; fi
+  done <"$XENIA_RECOVERY_TARGET_LOG_FILE"
+ fi
+ printf '{"status":"central_restore_client_diagnostic","clientExit":%s,"sqlstate":"%s","knownWordFlags":"%s"}\n' "$restore_exit" "$restore_sqlstate" "$restore_flags" >&"$report_fd"
  case $restore_lower in
   *"symbol lookup"*|*"undefined symbol"*) phase=restore_client_library ;;
   *"unrecognized option"*|*"invalid option"*|*"too many command-line"*) phase=restore_client_arguments ;;
