@@ -165,4 +165,25 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
     expect((await post(`/api/admin/booking-engine/reservations/${unrelated}/assign`, { roomId: rooms[0] })).status).toBe(404);
     expect((await post(`/api/admin/booking-engine/reservations/${unrelated}/reject`)).status).toBe(404);
   });
+  it('saves category bed options, exposes them publicly and rejects stale selections before creating a request', async () => {
+    const body = { ratePlanId: plan, discountPercent: 0, publicDescription: null, amenities: [], photos: [], sortOrder: 0, showInBooking: true };
+    const patch = (data: unknown) => fetch(base + `/api/admin/room-types/${type}/booking-config`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-role': 'reception' }, body: JSON.stringify(data) });
+    const available = async () => (await (await fetch(base + '/api/public/booking/availability?' + new URLSearchParams({ ...stay, adults: '2' }))).json()).results.find((row: any) => row.roomTypeId === type);
+    try {
+      let result = await patch({ ...body, bedPreferences: ['Doble matrimonial', 'Camas separadas'] });
+      expect(result.status, await result.text()).toBe(200);
+      expect(await available()).toMatchObject({ bedPreferences: ['Doble matrimonial', 'Camas separadas'], totalPrice: 1500 });
+      result = await patch(body); expect(result.status, await result.text()).toBe(200);
+      expect((await pool.query('SELECT bed_preferences FROM booking_engine_configs WHERE room_type_id=$1', [type])).rows[0].bed_preferences).toEqual(['Doble matrimonial', 'Camas separadas']);
+      const email = `${randomUUID()}@synthetic.invalid`; emails.add(email);
+      const rejected = await post('/api/public/booking/confirm', { ...request(email), bedPreference: 'Tres camas separadas' });
+      expect(rejected.status).toBe(409); expect((await rejected.json()).error).toMatch(/camaje.*habilitado/);
+      expect((await pool.query('SELECT id FROM guests WHERE email=$1', [email])).rows).toEqual([]);
+      const accepted = await confirm(); expect(accepted.saved.bed_type_notes).toBe('Matrimonial');
+      expect(accepted.receipt.original_request.bedPreference).toBe('Matrimonial');
+      result = await patch({ ...body, bedPreferences: [] }); expect(result.status, await result.text()).toBe(200);
+      expect((await available()).bedPreferences).toEqual([]);
+    } finally { await pool.query('UPDATE booking_engine_configs SET bed_preferences=NULL WHERE room_type_id=$1', [type]); }
+  });
+
 });

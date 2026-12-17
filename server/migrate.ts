@@ -1,4 +1,5 @@
 import { ensureDailyProductionSchema } from "./productionDaily";
+import { BOOKING_HOTEL_INFO_CORRECTION_SQL } from './bookingHotelInfoCorrection';
 import { CHANNEX_ASSIGNMENT_PERMISSION_SEED_SQL } from "./channex/assignmentPermissionSeed";
 import {GROUP_PAYMENT_REQUEST_SCHEMA_SQL} from './groupPaymentRequest';
 import { GROUP_ASSIGNMENT_SCHEMA_SQL } from './groupAssignmentSchema';
@@ -1736,6 +1737,10 @@ export async function runMigrations() {
       logger.info("Charge types seeded with default presets.");
     }
   });
+
+  await withTimeout("booking hotel information correction", T, () =>
+    db.execute(sql.raw(BOOKING_HOTEL_INFO_CORRECTION_SQL))
+  );
 
   await withTimeout("confirmation_terms (seed)", T, async () => {
     const existing = await db.execute(sql`SELECT COUNT(*) FROM system_settings WHERE key = 'confirmation_terms'`);

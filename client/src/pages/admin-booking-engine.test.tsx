@@ -124,3 +124,16 @@ it('lets an operator replace a retired reference even when only one valid plan r
  await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='PATCH')).toBe(true));
  expect(JSON.parse(String(fetcher.mock.calls.find(([,init])=>init?.method==='PATCH')![1]?.body))).toMatchObject({otaReferencePlans:{remote:'current'}});
 });
+
+it('saves the allowed bed preferences for this category, including hiding the selector', async () => {
+  const user = await settings();
+  expect(screen.getByRole('checkbox', { name: 'Ofrecer Doble matrimonial' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Ofrecer Tres camas separadas' })).not.toBeChecked();
+  await user.click(screen.getByRole('checkbox', { name: 'Ofrecer Doble matrimonial' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Ofrecer Camas separadas' }));
+  await user.click(screen.getByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true));
+  const saved = JSON.parse(String(fetcher.mock.calls.find(([, init]) => init?.method === 'PATCH')![1]?.body));
+  expect(saved.bedPreferences).toEqual([]);
+  expect(saved.ratePlanId).toBe('rack');
+});

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BOOKING_BED_PREFERENCE_VALUES } from './bookingBedPreferences';
 import { calendarDay, calendarDays, calendarEffective } from "./rate-calendar";
 import { moneyCents, type PricedNight } from "./nightlyPricing";
 
@@ -19,6 +20,8 @@ export const bookingStaySchema = z.object({
 });
 export const bookingOccupancy = (stay: { adults: number; children?: number }) => stay.adults + (stay.children ?? 0);
 export const bookingConfigSchema = z.object({
+  bedPreferences: z.array(z.enum(BOOKING_BED_PREFERENCE_VALUES)).max(4)
+    .refine(values => new Set(values).size === values.length).optional(),
   ratePlanId: z.string().min(1).max(100).nullable(),
   discountPercent: z.number().min(0).max(99.99).multipleOf(0.01),
   publicDescription: z.string().max(4000).nullable(),

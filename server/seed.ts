@@ -390,11 +390,11 @@ export async function seedDatabase() {
   console.log("Seeding system settings...");
   await db.insert(systemSettings).values([
     { id: "ss1", key: "hotel_name", value: "Maran Suites & Towers", category: "general", description: "Nombre del hotel", updatedAt: now, updatedBy: "admin" },
-    { id: "ss2", key: "hotel_address", value: "Alameda de la Federacion 343, Parana, Entre Rios", category: "general", description: "Direccion del hotel", updatedAt: now, updatedBy: "admin" },
+    { id: "ss2", key: "hotel_address", value: "Alameda de la Federación 698, Paraná, Entre Ríos", category: "general", description: "Direccion del hotel", updatedAt: now, updatedBy: "admin" },
     { id: "ss3", key: "hotel_phone", value: "+54 343 400-0000", category: "general", description: "Telefono principal", updatedAt: now, updatedBy: "admin" },
     { id: "ss4", key: "hotel_email", value: "info@maransuites.com", category: "general", description: "Email de contacto", updatedAt: now, updatedBy: "admin" },
     { id: "ss5", key: "check_in_time", value: "15:00", category: "reservations", description: "Hora de check-in", updatedAt: now, updatedBy: "admin" },
-    { id: "ss6", key: "check_out_time", value: "11:00", category: "reservations", description: "Hora de check-out", updatedAt: now, updatedBy: "admin" },
+    { id: "ss6", key: "check_out_time", value: "10:00", category: "reservations", description: "Hora de check-out", updatedAt: now, updatedBy: "admin" },
     { id: "ss7", key: "default_currency", value: "ARS", category: "billing", description: "Moneda predeterminada", updatedAt: now, updatedBy: "admin" },
     { id: "ss8", key: "tax_rate", value: "21", category: "billing", description: "Tasa de IVA (%)", updatedAt: now, updatedBy: "admin" },
     { id: "ss9", key: "breakfast_included", value: "true", category: "amenities", description: "Desayuno incluido por defecto", updatedAt: now, updatedBy: "admin" },
