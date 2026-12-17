@@ -494,6 +494,13 @@ test("restoration retains both observation tables byte-for-byte and fences write
     );
   }
   assert.notEqual((await centralRecoveryState(targetPool)).runtime_id, archivedOperation.centralRuntimeId);
+  // Execute the exact SQL shipped in the remote shell helper, including its
+  // dollar-quoted block, against the populated recovered fixture.
+  const remoteScript = await readFile(new URL("../../script/xenia-control-restore-drill.sh", import.meta.url), "utf8");
+  const block = remoteScript.match(/<<\x27SQL\x27 >"\$scratch\/supervision-fences"\n([\s\S]*?)\nSQL/);
+  assert.ok(block, "remote observation-fence SQL must be present");
+  const sqlResults: any = await targetPool.query(block[1]);
+  assert.equal(sqlResults.at(-1).rows[0].observations_fenced, true);
 });
 
 test("freezing blocks both HTTP authority and SQL writers, including transactions with an older snapshot", async () => {

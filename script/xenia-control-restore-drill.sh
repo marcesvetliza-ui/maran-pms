@@ -317,7 +317,7 @@ SQL
 [[ $(dst "$review_db" -c "SELECT NOT EXISTS(SELECT 1 FROM xenia_control.principals WHERE active) AND NOT EXISTS(SELECT 1 FROM xenia_control.organization_people WHERE active) AND NOT EXISTS(SELECT 1 FROM xenia_control.pms_installations WHERE enabled) AND EXISTS(SELECT 1 FROM xenia_control.recovery_state WHERE singleton AND state='restored' AND maintenance_pid IS NULL AND review_required) AND NOT EXISTS(SELECT 1 FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='xenia_control' AND NOT c.convalidated)") == t ]] || fail restored_access_not_disabled
 phase=supervision_recovery_fences
 dst "$review_db" <<'SQL' >"$scratch/supervision-fences"
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN
   UPDATE xenia_control.operations_signals SET payload=payload WHERE false;
   RAISE EXCEPTION 'operations recovery fence missing';
@@ -328,13 +328,13 @@ DO $ BEGIN
   RAISE EXCEPTION 'supervision recovery fence missing';
  EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
  END;
-END $;
+END $$;
 SELECT NOT EXISTS(
  SELECT 1 FROM xenia_control.operations_signals s JOIN xenia_control.recovery_state r
  ON r.singleton AND s.central_runtime_id=r.runtime_id)
  AND NOT EXISTS(
  SELECT 1 FROM xenia_control.supervision_signals s JOIN xenia_control.pms_installations i
- ON i.client_id=s.client_id AND i.enabled AND i.secret_hash=s.credential_hash);
+ ON i.client_id=s.client_id AND i.enabled AND i.secret_hash=s.credential_hash) AS observations_fenced;
 SQL
 [[ $(cat "$scratch/supervision-fences") == t ]] || fail restored_observation_authority
 verified=true
