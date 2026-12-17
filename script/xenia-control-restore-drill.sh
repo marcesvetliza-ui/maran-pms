@@ -247,13 +247,25 @@ CREATE DATABASE :"review_db" TEMPLATE template0;
 SQL
 review_created=true
 phase=restore
-if ! target_exec "$review_db" timeout -k 2s 65s pg_restore --no-password --no-owner --no-acl --no-security-labels \
+if target_exec "$review_db" timeout -k 2s 65s pg_restore --no-password --no-owner --no-acl --no-security-labels \
  --no-publications --no-subscriptions --no-tablespaces --exit-on-error --single-transaction \
  --dbname="$review_db" "$scratch/archive.dump" >"$scratch/restore-output" 2>"$scratch/restore-error"; then
+ :
+else
+ restore_exit=$?
  # Classify known PostgreSQL failures without copying SQL, connection strings,
  # identifiers, row values or arbitrary stderr into the report.
  restore_error=$(<"$scratch/restore-error")
- case $restore_error in
+ restore_lower=${restore_error,,}
+ restore_flags=""
+ for word in option argument symbol lookup library query sql header input file archive version format bytes end short read permission denied exists syntax encoding database relation column function memory timeout connection transaction multiple commands prepared statement; do
+  [[ $restore_lower != *"$word"* ]] || restore_flags+=" $word"
+ done
+ printf '{"status":"central_restore_client_diagnostic","clientExit":%s,"knownWordFlags":"%s"}\n' "$restore_exit" "$restore_flags" >&"$report_fd"
+ case $restore_lower in
+  *"symbol lookup"*|*"undefined symbol"*) phase=restore_client_library ;;
+  *"unrecognized option"*|*"invalid option"*|*"too many command-line"*) phase=restore_client_arguments ;;
+  *"input file"*|*"archive"*|*"end of file"*) phase=restore_archive_input ;;
   *"unrecognized configuration parameter"*) phase=restore_unsupported_setting ;;
   *"unsupported version"*|*"unsupported compression"*) phase=restore_unsupported_archive ;;
   *"permission denied"*) phase=restore_permission ;;
