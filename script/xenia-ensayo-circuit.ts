@@ -41,13 +41,15 @@ async function newSession(username: string, password: string) {
   mark('scoped_login_submit', { username });
   const pending = p.waitForResponse(r => r.url() === CONTROL + '/api/login' && r.request().method() === 'POST');
   await p.locator('#login-form .primary').click();
-  assert.equal((await pending).status(), 200);
+  const loginResponse = await pending;
+  assert.equal(loginResponse.status(), 200);
+  const principalId = policy.assertScopedPrincipal((await loginResponse.json()).user, username);
   await expect(p.locator('#workspace')).toBeVisible();
   mark('scoped_login_access', { username });
   const properties = await json(context, CONTROL, '/api/properties');
   const globalBackupStatus = (await context.request.get(CONTROL + '/api/admin/backup-status')).status();
   policy.assertTenantScope(properties, globalBackupStatus);
-  return { context, p };
+  return { context, p, principalId };
 }
 async function enterPms(p: Page) {
   mark('trial_sso');
@@ -120,10 +122,13 @@ async function configure(p: Page) {
   assert.equal(concepts.length, 1); assert.equal(concepts[0].label, 'Agua Costa Norte'); assert.equal(Number(concepts[0].defaultAmount), 1100.25);
   mark('native_configuration_verified', { roomTypes: 1, rooms: 2, rate: 50000, shiftsPerDay: 3, conceptAmount: 1100.25, persistedAfterReload: true });
 }
-async function operate(p: Page) {
+async function operate(p: Page, principalId: string) {
+  mark('reception_identity');
   const context = p.context(), request = context.request, headers = { Origin: PMS };
   const actor = await json(context, PMS, '/api/auth/me');
-  assert.equal(actor.username, STAFF); const actorName = actor.fullName || actor.username;
+  policy.assertReceptionIdentity(actor, principalId);
+  const actorName = actor.fullName || actor.username;
+  mark('reception_identity_verified', { centralAccount: STAFF, nativePrincipalMatches: true, role: 'reception' });
   assert.equal((await request.post(PMS + '/api/room-types', { headers, data: { code: 'NO', name: 'No autorizado' } })).status(), 403);
   assert.equal((await request.patch(PMS + '/api/xenia/preparation/reception-cash', { headers, data: { areaLabel: 'No autorizado', shiftsPerDay: 1 } })).status(), 403);
   mark('reception_configuration_permissions_verified');
@@ -177,7 +182,7 @@ async function operate(p: Page) {
   const openedPending = p.waitForResponse(r => new URL(r.url()).pathname === '/api/cash/shifts/open' && r.request().method() === 'POST');
   await p.getByTestId('btn-confirm-open-shift-reception').click();
   const openedResponse = await openedPending; assert.equal(openedResponse.status(), 201); const shift = await openedResponse.json();
-  assert.equal(shift.openedBy, STAFF);
+  assert.equal(shift.openedBy, actor.username);
   assert.equal((await request.post(PMS + '/api/cash/shifts/open', { headers, data: openedResponse.request().postDataJSON() })).status(), 200);
   mark('native_reception_shift_verified', { shiftId: shift.id, openingFund: 10000, identicalRetry: 'replayed' });
 
@@ -238,7 +243,7 @@ async function operate(p: Page) {
   await p.getByTestId('btn-confirm-close-shift-reception').click();
   const closingResponse = await closingPending; assert.equal(closingResponse.status(), 200); const closing = await closingResponse.json();
   assert.equal(Number(closing.summary.totalCash), 61100.25); assert.equal(Number(closing.summary.totalTransfer), 0);
-  assert.equal(Number(closing.summary.totalGeneral), 61100.25); assert.equal(closing.shift.closedBy, STAFF);
+  assert.equal(Number(closing.summary.totalGeneral), 61100.25); assert.equal(closing.shift.closedBy, actor.username);
   assert.equal(Number(closingResponse.request().postDataJSON().efectivoContado) - Number(closing.summary.totalCash), 0);
   await expect(p.getByTestId('validation-cash-reconciliation')).toContainText('Efectivo esperado');
   await expect(p.getByRole('dialog', { name: 'Resumen de Cierre' })).toContainText('FONDOS Y COBROS NETOS');
@@ -279,7 +284,7 @@ async function checkViewer() {
     await admin.context.close();
     mark('reception_session');
     const staff = await newSession(STAFF, process.env.ENSAYO_STAFF_PASSWORD!);
-    await enterPms(staff.p); await operate(staff.p); await staff.context.close(); await checkViewer();
+    await enterPms(staff.p); await operate(staff.p, staff.principalId); await staff.context.close(); await checkViewer();
   } else await admin.context.close();
   console.log(JSON.stringify({ status: 'xenia_ensayo_phase_verified', phase, propertyId: PROPERTY, revision: REVISION, providerCalls: 0, productionReady: false, nativePanel: true }));
 })().catch(async error => {

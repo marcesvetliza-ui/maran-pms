@@ -17,7 +17,7 @@ const SECRET_NAMES = ["ENSAYO_PASSWORD", "ENSAYO_STAFF_PASSWORD", "ENSAYO_VIEWER
 const CODES = new Set(["ENSAYO_ENVIRONMENT", "ENSAYO_SERVICE", "ENSAYO_AUTHORIZATION", "ENSAYO_PHASE",
   "ENSAYO_BROAD_CREDENTIALS", "ENSAYO_TLS_DISABLED", "ENSAYO_CREDENTIALS_MISSING", "ENSAYO_HEALTH_HTTP",
   "ENSAYO_HEALTH_INVALID", "ENSAYO_WRONG_PROPERTY", "ENSAYO_WRONG_REVISION", "ENSAYO_WRONG_MODE",
-  "ENSAYO_WRONG_TEMPLATE", "ENSAYO_SCOPE", "ENSAYO_GLOBAL_ACCESS", "ENSAYO_EXISTING_OPERATIONS"]);
+  "ENSAYO_WRONG_TEMPLATE", "ENSAYO_SCOPE", "ENSAYO_GLOBAL_ACCESS", "ENSAYO_EXISTING_OPERATIONS", "ENSAYO_PRINCIPAL", "ENSAYO_RECEPTION_IDENTITY"]);
 const NETWORK_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT",
   "ABORT_ERR", "UND_ERR_CONNECT_TIMEOUT", "ERR_TLS_CERT_ALTNAME_INVALID", "DEPTH_ZERO_SELF_SIGNED_CERT",
   "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"]);
@@ -63,6 +63,18 @@ function assertTenantScope(properties, globalBackupStatus) {
     properties[0].name === TARGET.propertyName && properties[0].status === "active", "ENSAYO_SCOPE");
   requireCheck(globalBackupStatus === 403, "ENSAYO_GLOBAL_ACCESS");
 }
+const PRINCIPAL_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function assertScopedPrincipal(user, expectedUsername) {
+  requireCheck(user && typeof user === "object" && user.username === expectedUsername &&
+    user.platformAdmin === false && typeof user.id === "string" && PRINCIPAL_ID.test(user.id), "ENSAYO_PRINCIPAL");
+  return user.id;
+}
+function assertReceptionIdentity(actor, principalId) {
+  // The PMS binds the central UUID to a native account; central login names are
+  // never used as native usernames. Keep the exact identity and role checks.
+  requireCheck(typeof principalId === "string" && PRINCIPAL_ID.test(principalId) &&
+    actor && actor.username === "xenia." + principalId && actor.role === "reception", "ENSAYO_RECEPTION_IDENTITY");
+}
 function assertFreshOperations(reservations, shift) {
   requireCheck(Array.isArray(reservations) && reservations.length === 0 && shift === null, "ENSAYO_EXISTING_OPERATIONS");
 }
@@ -95,4 +107,4 @@ function safeLocation(value) {
     return { origin: url.origin, path: known.has(url.pathname) ? url.pathname : "other" };
   } catch { return { origin: "unavailable", path: "unavailable" }; }
 }
-module.exports = { TARGET, assertEnvironment, assertHealth, checkHealth, assertTenantScope, assertFreshOperations, canBrowserRequest, safeFailure, safeLocation };
+module.exports = { TARGET, assertEnvironment, assertHealth, checkHealth, assertTenantScope, assertScopedPrincipal, assertReceptionIdentity, assertFreshOperations, canBrowserRequest, safeFailure, safeLocation };

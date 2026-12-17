@@ -226,13 +226,15 @@ async function newSession(username, password) {
   mark("scoped_login_submit", { username });
   const pending = p.waitForResponse((r) => r.url() === CONTROL + "/api/login" && r.request().method() === "POST");
   await p.locator("#login-form .primary").click();
-  import_strict3.default.equal((await pending).status(), 200);
+  const loginResponse = await pending;
+  import_strict3.default.equal(loginResponse.status(), 200);
+  const principalId = policy.assertScopedPrincipal((await loginResponse.json()).user, username);
   await (0, import_test3.expect)(p.locator("#workspace")).toBeVisible();
   mark("scoped_login_access", { username });
   const properties = await json(context, CONTROL, "/api/properties");
   const globalBackupStatus = (await context.request.get(CONTROL + "/api/admin/backup-status")).status();
   policy.assertTenantScope(properties, globalBackupStatus);
-  return { context, p };
+  return { context, p, principalId };
 }
 async function enterPms(p) {
   mark("trial_sso");
@@ -313,11 +315,13 @@ async function configure(p) {
   import_strict3.default.equal(Number(concepts[0].defaultAmount), 1100.25);
   mark("native_configuration_verified", { roomTypes: 1, rooms: 2, rate: 5e4, shiftsPerDay: 3, conceptAmount: 1100.25, persistedAfterReload: true });
 }
-async function operate(p) {
+async function operate(p, principalId) {
+  mark("reception_identity");
   const context = p.context(), request = context.request, headers = { Origin: PMS };
   const actor = await json(context, PMS, "/api/auth/me");
-  import_strict3.default.equal(actor.username, STAFF);
+  policy.assertReceptionIdentity(actor, principalId);
   const actorName = actor.fullName || actor.username;
+  mark("reception_identity_verified", { centralAccount: STAFF, nativePrincipalMatches: true, role: "reception" });
   import_strict3.default.equal((await request.post(PMS + "/api/room-types", { headers, data: { code: "NO", name: "No autorizado" } })).status(), 403);
   import_strict3.default.equal((await request.patch(PMS + "/api/xenia/preparation/reception-cash", { headers, data: { areaLabel: "No autorizado", shiftsPerDay: 1 } })).status(), 403);
   mark("reception_configuration_permissions_verified");
@@ -378,7 +382,7 @@ async function operate(p) {
   const openedResponse = await openedPending;
   import_strict3.default.equal(openedResponse.status(), 201);
   const shift = await openedResponse.json();
-  import_strict3.default.equal(shift.openedBy, STAFF);
+  import_strict3.default.equal(shift.openedBy, actor.username);
   import_strict3.default.equal((await request.post(PMS + "/api/cash/shifts/open", { headers, data: openedResponse.request().postDataJSON() })).status(), 200);
   mark("native_reception_shift_verified", { shiftId: shift.id, openingFund: 1e4, identicalRetry: "replayed" });
   await p.goto(PMS + "/check-in");
@@ -446,7 +450,7 @@ async function operate(p) {
   import_strict3.default.equal(Number(closing.summary.totalCash), 61100.25);
   import_strict3.default.equal(Number(closing.summary.totalTransfer), 0);
   import_strict3.default.equal(Number(closing.summary.totalGeneral), 61100.25);
-  import_strict3.default.equal(closing.shift.closedBy, STAFF);
+  import_strict3.default.equal(closing.shift.closedBy, actor.username);
   import_strict3.default.equal(Number(closingResponse.request().postDataJSON().efectivoContado) - Number(closing.summary.totalCash), 0);
   await (0, import_test3.expect)(p.getByTestId("validation-cash-reconciliation")).toContainText("Efectivo esperado");
   await (0, import_test3.expect)(p.getByRole("dialog", { name: "Resumen de Cierre" })).toContainText("FONDOS Y COBROS NETOS");
@@ -493,7 +497,7 @@ async function checkViewer() {
     mark("reception_session");
     const staff = await newSession(STAFF, process.env.ENSAYO_STAFF_PASSWORD);
     await enterPms(staff.p);
-    await operate(staff.p);
+    await operate(staff.p, staff.principalId);
     await staff.context.close();
     await checkViewer();
   } else await admin.context.close();

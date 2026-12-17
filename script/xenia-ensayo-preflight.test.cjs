@@ -91,3 +91,21 @@ test("diagnostics do not copy password fills, URL queries, fragments or foreign 
   for (const url of [`https://${secret}@app.xeniapms.com/`, `https://${secret}.example/`, `data:text/plain,${secret}`])
     assert.deepEqual(p.safeLocation(url), { origin: "unavailable", path: "unavailable" });
 });
+
+test("a scoped central login must return the requested account and a valid principal UUID", () => {
+  const id = "12345678-1234-4567-890a-123456789abc";
+  const user = { id, username: "recepcion.ensayo.20261216b", platformAdmin: false };
+  assert.equal(p.assertScopedPrincipal(user, user.username), id);
+  for (const change of [{ username: "other" }, { id: "not-a-uuid" }, { id: "" }, { platformAdmin: true }, { platformAdmin: undefined }])
+    rejected(() => p.assertScopedPrincipal({ ...user, ...change }, user.username), "ENSAYO_PRINCIPAL");
+  rejected(() => p.assertScopedPrincipal(null, user.username), "ENSAYO_PRINCIPAL");
+});
+test("reception SSO must bind the exact central UUID to its native account and role", () => {
+  const id = "12345678-1234-4567-890a-123456789abc";
+  const actor = { username: "xenia." + id, role: "reception" };
+  p.assertReceptionIdentity(actor, id);
+  for (const change of [{ username: "recepcion.ensayo.20261216b" }, { username: "xenia.87654321-1234-4567-890a-123456789abc" }, { role: "admin" }, { role: "viewer" }, { role: undefined }])
+    rejected(() => p.assertReceptionIdentity({ ...actor, ...change }, id), "ENSAYO_RECEPTION_IDENTITY");
+  rejected(() => p.assertReceptionIdentity(actor, "not-a-uuid"), "ENSAYO_RECEPTION_IDENTITY");
+  rejected(() => p.assertReceptionIdentity(null, id), "ENSAYO_RECEPTION_IDENTITY");
+});
