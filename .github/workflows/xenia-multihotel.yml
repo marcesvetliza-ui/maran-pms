@@ -70,6 +70,8 @@ jobs:
           node --check server/xenia-control/public/app.js
           node --check server/xenia-control/public/supervision.js
           node -e 'JSON.parse(require("node:fs").readFileSync("railway.xenia-control.json", "utf8"))'
+      - name: Comprobar límites del ejecutor de recuperación sin credenciales reales
+        run: node --test script/xenia-control-recovery-runner.test.cjs
       - name: Probar aislamiento, sesiones y permisos sobre bases independientes
         # The fixture creates a new Unix-socket-only cluster. No operational URL or secret is configured.
         run: |
@@ -99,3 +101,12 @@ jobs:
           name: xenia-multihotel-capturas
           path: artifacts/xenia-multihotel
           if-no-files-found: ignore
+  recovery-runner-image:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compilar el ejecutor aislado sin acceso de red en sus instrucciones RUN
+        run: docker build --network none -f Dockerfile.xenia-control-recovery-test -t xenia-central-recovery-review .

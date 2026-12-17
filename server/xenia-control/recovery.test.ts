@@ -1,6 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Server } from "node:http";
@@ -13,6 +13,9 @@ import { readControlConfig, type ControlConfig } from "./config";
 import { setupControl } from "./setup";
 import { createControlApp } from "./app";
 import { pkceChallenge } from "./pms";
+import { Operations } from "./operations";
+import { Supervision } from "./supervision";
+import { supervisionDay } from "../../shared/xeniaSupervision";
 import {
   centralRecoveryState,
   CENTRAL_RECOVERY_DIGEST,
@@ -47,7 +50,13 @@ let oldCookie = "",
   sourceUsers: any[],
   oldMemberships: any[],
   oldAdmins: any[],
-  oldAudit: any[];
+  oldAudit: any[],
+  oldOperations: any[],
+  oldSupervision: any[];
+const operationSecrets = { maran: "m".repeat(64), assistant: "a".repeat(64) };
+const signalIdentity = { databaseId: randomUUID(), runtimeId: randomUUID() };
+let archivedOperation: any, archivedSupervision: any;
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const key = randomBytes(32),
   revision = "d".repeat(40),
   password = "Clave ficticia de recuperación 2026";
@@ -108,6 +117,7 @@ before(
   async () => {
     fixture = createDisposableXeniaPostgres();
     sourceConfig = readControlConfig(fixture.env);
+    sourceConfig.operationsSecrets = operationSecrets;
     await setupControl(sourceConfig);
     source = await createControlApp(sourceConfig);
     sourceServer = source.app.listen(0, "127.0.0.1");
@@ -185,6 +195,38 @@ before(
         "SELECT * FROM xenia_control.audit ORDER BY id",
       )
     ).rows;
+    // Seed both schema-5/6 tables through their real validators. The reports
+    // are current before backup, so "missing" after recovery cannot pass merely
+    // because a table was empty, a credential was absent, or the report aged.
+    await source.store.central.query(
+      "UPDATE xenia_control.pms_installations SET database_binding_id=$1,active_runtime_id=$2,verified_revision=$3 WHERE client_id=$4",
+      [signalIdentity.databaseId, signalIdentity.runtimeId, revision, sheet.clientId],
+    );
+    const observedAt = new Date().toISOString();
+    archivedSupervision = {
+      ...signalIdentity, revision, observedAt,
+      assistant: { state: "ready", revision },
+      backups: {
+        pms: { state: "verified", lastAttemptAt: observedAt, lastVerifiedAt: observedAt,
+          verificationId: randomUUID(), archiveDigest: "c".repeat(64), archiveBytes: 128 },
+        assistant: null,
+      },
+      usage: { day: supervisionDay(new Date(observedAt)), spentUSD: 0.25, reservedUSD: 0.1, limitUSD: 5, uncertain: false },
+    };
+    await new Supervision(source.store).record(sheet.clientId, digest(sheet.clientSecret), archivedSupervision);
+    const centralRuntimeId = (await centralRecoveryState(source.store.central)).runtime_id;
+    archivedOperation = {
+      centralRuntimeId, observedAt, health: { status: "ready", revision },
+      backup: { state: "current", method: "archive_readback_verified", lastVerifiedAt: observedAt },
+      usage: archivedSupervision.usage,
+    };
+    const ops = new Operations(source.store, operationSecrets);
+    await ops.record("assistant", digest(operationSecrets.assistant), archivedOperation);
+    await ops.record("maran", digest(operationSecrets.maran), {
+      ...archivedOperation, backup: { ...archivedOperation.backup, method: "manifest_authenticated" }, usage: null,
+    });
+    oldOperations = (await source.store.central.query("SELECT * FROM xenia_control.operations_signals ORDER BY source")).rows;
+    oldSupervision = (await source.store.central.query("SELECT * FROM xenia_control.supervision_signals ORDER BY client_id")).rows;
     sourceRoot = join(fixture.base, "central-files");
     targetRoot = join(fixture.base, "restored-files");
     archive = join(fixture.base, "control.enc");
@@ -213,6 +255,32 @@ after(async () => {
   if (source) await source.close();
   for (const p of pools) await p.end();
   if (fixture) fixture.close();
+});
+
+test("the current central catalog has 19 tables and nonempty fresh supervision from schema versions 5 and 6", async () => {
+  const tables = (await source.store.central.query(
+    "SELECT tablename FROM pg_tables WHERE schemaname='xenia_control' ORDER BY tablename",
+  )).rows.map(row => row.tablename);
+  assert.deepEqual(tables, [
+    "audit", "customer_schema_migrations", "memberships", "offsite_backups", "offsite_schema",
+    "operations_signals", "organization_administrators", "organization_people", "organizations",
+    "pms_grants", "pms_installations", "pms_leases", "pms_recovery_points", "principals",
+    "properties", "recovery_schema", "recovery_state", "sessions", "supervision_signals",
+  ]);
+  const versions = (await source.store.central.query(
+    "SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version",
+  )).rows.map(row => row.version);
+  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
+  assert.equal(oldOperations.length, 2);
+  assert.equal(oldSupervision.length, 1);
+  const summaries = await new Operations(source.store, operationSecrets).list(owner);
+  for (const sourceName of ["maran", "assistant"]) {
+    const item = summaries.items.find(item => item.source === sourceName)!;
+    assert.equal(item.signal, "fresh");
+    assert.equal(item.backup.state, "current");
+  }
+  const signals = await new Supervision(source.store).list(owner, {});
+  assert.equal(signals.items.filter(item => item.signal === "fresh").length, 1);
 });
 
 test("online central backups are encrypted and leave the running panel and writers available", async () => {
@@ -416,6 +484,25 @@ test("restoration preserves the customer catalog, memberships and history but di
     /retirar el panel de origen/,
   );
 });
+test("restoration retains both observation tables byte-for-byte and fences writes to each", async () => {
+  assert.deepEqual((await targetPool.query("SELECT * FROM xenia_control.operations_signals ORDER BY source")).rows, oldOperations);
+  assert.deepEqual((await targetPool.query("SELECT * FROM xenia_control.supervision_signals ORDER BY client_id")).rows, oldSupervision);
+  for (const table of ["operations_signals", "supervision_signals"]) {
+    await assert.rejects(
+      targetPool.query("UPDATE xenia_control." + table + " SET payload=payload WHERE false"),
+      (error: any) => error.code === "55000",
+    );
+  }
+  assert.notEqual((await centralRecoveryState(targetPool)).runtime_id, archivedOperation.centralRuntimeId);
+  // Execute the exact SQL shipped in the remote shell helper, including its
+  // dollar-quoted block, against the populated recovered fixture.
+  const remoteScript = await readFile(new URL("../../script/xenia-control-restore-drill.sh", import.meta.url), "utf8");
+  const block = remoteScript.match(/<<\x27SQL\x27 >"\$scratch\/supervision-fences"\n([\s\S]*?)\nSQL/);
+  assert.ok(block, "remote observation-fence SQL must be present");
+  const sqlResults: any = await targetPool.query(block[1]);
+  assert.equal(sqlResults.at(-1).rows[0].observations_fenced, true);
+});
+
 test("freezing blocks both HTTP authority and SQL writers, including transactions with an older snapshot", async () => {
   const reader = await source.store.central.connect();
   await reader.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
@@ -442,6 +529,11 @@ test("freezing blocks both HTTP authority and SQL writers, including transaction
     await reader.query("ROLLBACK");
   } finally {
     reader.release();
+  }
+  for (const table of ["operations_signals", "supervision_signals"]) {
+    await assert.rejects(source.store.central.query(
+      "UPDATE xenia_control." + table + " SET payload=payload WHERE false",
+    ), (error: any) => error.code === "55000");
   }
   await cancelCentralFreeze(sourceConfig);
   assert.equal((await fetch(sourceConfig.origin + "/healthz")).status, 200);
@@ -594,6 +686,63 @@ test("the restored panel rejects old cookies, passwords, PMS credentials and pub
     400,
   );
 });
+test("the recovered dashboard hides archived healthy reports and rejects a fresh report for the old runtime", async () => {
+  const admin = new Client();
+  assert.equal((await admin.request("/api/login", "POST", {
+    username: initialOwner.username, password: initialOwner.password,
+  })).status, 200);
+  const dashboard = await admin.request("/api/admin/supervision");
+  assert.equal(dashboard.status, 200);
+  for (const sourceName of ["maran", "assistant"]) {
+    const item = dashboard.data.core.items.find((item: any) => item.source === sourceName);
+    assert.equal(item.signal, "missing");
+    assert.equal(item.health.status, "unknown");
+    assert.equal(item.backup.state, "unknown");
+    assert.equal(item.usage, null);
+  }
+  for (const item of dashboard.data.items) {
+    assert.equal(item.signal, "missing");
+    assert.equal(item.administrativeStatus, "provisioning");
+    assert.equal(item.usage, null);
+  }
+  const freshOldRuntime = { ...archivedOperation, observedAt: new Date().toISOString() };
+  const response = await fetch(targetConfig.origin + "/api/operations/assistant", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + operationSecrets.assistant },
+    body: JSON.stringify(freshOldRuntime),
+  });
+  assert.equal(response.status, 403, "the old runtime must fail even with a current timestamp and accepted source credential");
+  await assert.rejects(
+    new Supervision(target.store).record(sheet.clientId, digest(sheet.clientSecret), {
+      ...archivedSupervision, observedAt: new Date().toISOString(),
+    }),
+    (error: any) => error.status === 403,
+  );
+  assert.deepEqual((await targetPool.query("SELECT * FROM xenia_control.operations_signals ORDER BY source")).rows, oldOperations);
+  assert.deepEqual((await targetPool.query("SELECT * FROM xenia_control.supervision_signals ORDER BY client_id")).rows, oldSupervision);
+});
+
+test("a new observation becomes current only when it names the recovered runtime", async () => {
+  const headers = { Authorization: "Bearer " + operationSecrets.assistant, "Content-Type": "application/json" };
+  const challenge = await fetch(targetConfig.origin + "/api/operations/assistant/challenge", { headers });
+  assert.equal(challenge.status, 200);
+  const { centralRuntimeId } = await challenge.json();
+  assert.equal(centralRuntimeId, restored.runtimeId);
+  assert.notEqual(centralRuntimeId, archivedOperation.centralRuntimeId);
+  const report = { ...archivedOperation, centralRuntimeId, observedAt: new Date().toISOString() };
+  const accepted = await fetch(targetConfig.origin + "/api/operations/assistant", { method: "POST", headers, body: JSON.stringify(report) });
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).replayed, false);
+  const recoveredOwner = (await target.store.credentials(initialOwner.username))!;
+  const summary = await new Operations(target.store, operationSecrets).list(recoveredOwner);
+  const assistant = summary.items.find(item => item.source === "assistant")!;
+  assert.equal(assistant.signal, "fresh");
+  assert.equal(assistant.backup.state, "current");
+  assert.equal(assistant.usage?.spentUSD, 0.25);
+  const replay = await fetch(targetConfig.origin + "/api/operations/assistant", { method: "POST", headers, body: JSON.stringify(report) });
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).replayed, true);
+});
+
 test("the recovery owner sees the review notice; confirming it does not enable any account or hotel", async () => {
   const browser = await chromium.launch({
     headless: true,
