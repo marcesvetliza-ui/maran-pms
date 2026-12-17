@@ -1,3 +1,4 @@
+import { BOOKING_BED_PREFERENCES, bookingBedPreferences } from '@shared/bookingBedPreferences';
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { format, addDays } from "date-fns";
@@ -45,7 +46,7 @@ type HotelInfo = {
 
 type RoomTypeResult = {
   roomTypeId: string; code: string; name: string; description: string | null;
-  publicDescription: string | null; baseOccupancy: number; maxOccupancy: number;
+  publicDescription: string | null; baseOccupancy: number; maxOccupancy: number; bedPreferences?: string[];
   amenities: string[]; photos: string[]; availableRooms: number;
   ratePlanId: string;
   offerId?: string; ratePlanName: string; pricePerNight: number;
@@ -242,6 +243,7 @@ export default function ReservarPage() {
   const [bedPreference, setBedPreference] = useState("");
 
   const [confirmationData, setConfirmationData] = useState<any>(null);
+  const bedOptions = BOOKING_BED_PREFERENCES.filter(option => bookingBedPreferences(selectedRoomType?.bedPreferences, selectedRoomType?.maxOccupancy).includes(option.value));
 
   const { data: hotelInfo } = useQuery<HotelInfo>({
     queryKey: ["/api/public/booking/hotel-info"],
@@ -284,6 +286,7 @@ export default function ReservarPage() {
     refetchAvail();
     setStep(1);
     setSelectedRoomType(null);
+    setBedPreference("");
   }
 
   function handleStep2Submit() {
@@ -492,7 +495,7 @@ export default function ReservarPage() {
                   key={rt.roomTypeId}
                   rt={rt}
                   selected={selectedRoomType?.roomTypeId === rt.roomTypeId}
-                  onSelect={() => setSelectedRoomType(rt)}
+                  onSelect={() => { setSelectedRoomType(rt); setBedPreference(""); }}
                 />
               ))}
             </div>
@@ -588,18 +591,13 @@ export default function ReservarPage() {
           </div>
 
           {/* ── Preferencia de camaje ─────────────────────────────── */}
-          <div className="space-y-2">
+          {bedOptions.length > 0 && <div className="space-y-2">
             <Label className="text-sm font-['Montserrat'] flex items-center gap-1">
               <BedDouble className="h-3.5 w-3.5" />
               Preferencia de camaje <span className="text-gray-400 font-normal">(opcional)</span>
             </Label>
             <div className="grid grid-cols-2 gap-2">
-              {([
-                { value: "Doble matrimonial",          icon: "🛏️",  desc: "1 cama doble" },
-                { value: "Camas separadas",             icon: "🛏 🛏", desc: "2 camas individuales" },
-                { value: "Cama grande + camas chicas",  icon: "🛏️➕", desc: "1 doble + individuales" },
-                { value: "Tres camas separadas",        icon: "🛏🛏🛏", desc: "3 camas individuales" },
-              ] as const).map(opt => {
+              {bedOptions.map(opt => {
                 const selected = bedPreference === opt.value;
                 return (
                   <button
@@ -622,7 +620,7 @@ export default function ReservarPage() {
                 );
               })}
             </div>
-          </div>
+          </div>}
 
           <div className="space-y-1">
             <Label className="text-sm font-['Montserrat']">Comentarios o pedidos especiales</Label>

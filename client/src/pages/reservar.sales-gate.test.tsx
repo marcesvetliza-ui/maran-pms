@@ -41,3 +41,23 @@ it('sends the selected opaque variant offer back with confirmation',async()=>{
  const request=fetcher.mock.calls.find(([,init])=>init?.method==='POST');expect(request).toBeDefined();expect(JSON.parse(String(request![1]?.body))).toMatchObject({offerId:offer.offerId,ratePlanId:'own',expectedTotalAmount:200});
  expect(screen.queryByText(offer.offerId)).not.toBeInTheDocument();
 });
+
+it.each([['only two layouts', ['Doble matrimonial', 'Camas separadas']], ['no preference selector', []]])('uses the selected category bed preferences: %s', async (_label, bedPreferences) => {
+  const offer = { roomTypeId: 'executive', name: 'Ejecutiva', maxOccupancy: 2, bedPreferences, availableRooms: 1, ratePlanId: 'own', totalPrice: 200, pricePerNight: 100, nights: 2, currency: 'ARS', discountPercent: 0, amenities: [], photos: [] };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).includes('hotel-info') ? { ...hotel, bookingSalesEnabled: true, address: 'Alameda de la Federación 698', checkInTime: '15:00', checkOutTime: '10:00' } : { results: [offer], nights: 2 })));
+  render(<QueryClientProvider client={client}><ReservarPage /></QueryClientProvider>);
+  const user = userEvent.setup();
+  await screen.findByTestId('input-checkin');
+  expect(screen.getByText(/Check-out hasta las 10:00 hs/)).toBeInTheDocument();
+  expect(screen.getByText('Alameda de la Federación 698')).toBeInTheDocument();
+  await user.click(screen.getByTestId('btn-buscar-habitaciones'));
+  await user.click(await screen.findByTestId('card-room-type-executive'));
+  await user.click(screen.getByTestId('btn-continuar-datos'));
+  expect(screen.queryByRole('button', { name: /Cama grande \+ camas chicas/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Tres camas separadas/ })).not.toBeInTheDocument();
+  if (!bedPreferences.length) expect(screen.queryByText(/Preferencia de camaje/)).not.toBeInTheDocument();
+  if (bedPreferences.length) {
+    expect(screen.getByRole('button', { name: /Doble matrimonial/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Camas separadas/ })).toBeInTheDocument();
+  }
+});

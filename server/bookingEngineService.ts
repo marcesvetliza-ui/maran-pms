@@ -16,6 +16,7 @@ export function assertFutureStay(stay: BookingStay) {
 type OwnPlan = BookingPlan & {
   name: string;
   discount_percent: string; max_occupancy: number; inherit_ota_ranges: boolean;
+  bed_preferences: string[] | null;
   ota_adjustment_percent: string; ota_reference_plans: Record<string, string>;
 };
 export type BookingQuote = ReturnType<typeof quoteBookingWithOta> & {
@@ -28,7 +29,7 @@ export async function loadBookingQuote(roomTypeId: string, stay: BookingStay,
   assertFutureStay(stay);
   const result = await db.execute(sql`
     SELECT p.*,p.valid_from::text,p.valid_to::text,c.discount_percent,rt.max_occupancy,
-      c.inherit_ota_ranges,c.ota_adjustment_percent,c.ota_reference_plans
+      c.inherit_ota_ranges,c.ota_adjustment_percent,c.ota_reference_plans,c.bed_preferences
     FROM booking_engine_configs c JOIN rate_plans p ON p.id=c.rate_plan_id
     JOIN room_types rt ON rt.id=c.room_type_id
     WHERE c.room_type_id=${roomTypeId} AND p.room_type_id=rt.id AND rt.show_in_booking=true

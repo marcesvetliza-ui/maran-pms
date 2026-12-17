@@ -5,13 +5,13 @@ import { PgDialect } from "drizzle-orm/pg-core";
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(), select: vi.fn(), update: vi.fn(), quote: vi.fn(), available: vi.fn(),
   create: vi.fn(), future: vi.fn(), insert: vi.fn(),
-  sales: vi.fn(),
+  sales: vi.fn(), settings: vi.fn(),
 }));
 vi.mock("../db", () => ({ db: { execute: mocks.execute, select: mocks.select, update: mocks.update, insert: mocks.insert },
   pool: {}, withDatabaseTransaction: (run: any) => run(), withReadOnlyDatabaseTransaction: (run: any) => run(), withRepeatableReadDatabaseTransaction: (run: any) => run() }));
 vi.mock("../permissions", () => ({ hasPermission: (role: string, permission: string) =>
   ["admin", "comercial", "reception"].includes(role) && permission === "sidebar:/admin/booking-engine" }));
-vi.mock("../db-storage", () => ({ storage: { createReservation: mocks.create, generateReservationCode: () => "WEB-test" } }));
+vi.mock("../db-storage", () => ({ storage: { createReservation: mocks.create, generateReservationCode: () => "WEB-test", getSystemSettings: mocks.settings } }));
 vi.mock("../bookingEngineService", () => ({ loadBookingQuote: mocks.quote, bookingAvailableRooms: mocks.available, assertFutureStay: mocks.future }));
 vi.mock("../inventoryMutationLock", () => ({ withLodgingInventoryMutationLock: (run: any) => run() }));
 vi.mock("../bookingEngineSales", () => ({ assertBookingSalesEnabled: mocks.sales, bookingSalesEnabled: async () => true }));
@@ -28,6 +28,7 @@ const confirmation = { checkIn: "2027-01-02", checkOut: "2027-01-04", adults: 2,
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.sales.mockResolvedValue(undefined);
+  mocks.settings.mockResolvedValue([]);
   mocks.execute.mockResolvedValue({ rows: [] });
   mocks.quote.mockResolvedValue({ plan: { id: "rack" }, nights: 2, pricePerNight: 90000, totalAmount: 180000,
     discountPercent: 10, nightlyPricing: [{ date: "2027-01-02", rateCents: 10000000, discountCents: 1000000 }] });
@@ -141,4 +142,20 @@ it('requires authentication and motor configuration permission for changing its 
  expect(mocks.execute).not.toHaveBeenCalled();
  expect((await send('/api/admin/booking-engine/ota-source',{connectionId:null,salesEnabled:true},'admin','PATCH')).status).toBe(400);
  expect(mocks.execute).not.toHaveBeenCalled();
+});
+
+it('returns the corrected public hotel defaults and respects explicitly saved settings', async () => {
+  let response = await fetch(base + '/api/public/booking/hotel-info');
+  expect(await response.json()).toMatchObject({ checkOutTime: '10:00', address: 'Alameda de la Federación 698, Paraná, Entre Ríos' });
+  mocks.settings.mockResolvedValue([{ key: 'check_out_time', value: '12:00' }, { key: 'hotel_address', value: 'Dirección configurada' }]);
+  response = await fetch(base + '/api/public/booking/hotel-info');
+  expect(await response.json()).toMatchObject({ checkOutTime: '12:00', address: 'Dirección configurada' });
+});
+it('rejects a bed preference removed from the category before creating a guest or booking', async () => {
+  mocks.quote.mockResolvedValue({ plan: { id: 'rack', max_occupancy: 2, bed_preferences: ['Doble matrimonial', 'Camas separadas'] }, nights: 2, totalAmount: 180000 });
+  const response = await send('/api/public/booking/confirm', { ...confirmation, bedPreference: 'Tres camas separadas' });
+  expect(response.status).toBe(409);
+  expect((await response.json()).error).toMatch(/camaje.*habilitado/);
+  expect(mocks.insert).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
 });

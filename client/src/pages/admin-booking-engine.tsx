@@ -1,3 +1,4 @@
+import { BOOKING_BED_PREFERENCES, bookingBedPreferences } from '@shared/bookingBedPreferences';
 import { BookingOtaSourcePanel } from "@/components/booking-ota-source-panel";
 import { BookingEngineInbox } from '@/components/booking-engine-inbox';
 import { Checkbox } from "@/components/ui/checkbox";
@@ -39,6 +40,7 @@ type RoomTypeWithBooking = RoomType & {
   sortOrder?: number | null;
   showInBooking?: boolean | null;
   bookingRatePlanId?: string | null;
+  bookingBedPreferences?: string[] | null;
   bookingDiscountPercent?: number | null;
   bookingInheritOtaRanges?: boolean;
   bookingOtaAdjustmentPercent?: number;
@@ -83,6 +85,7 @@ function RoomTypeEditor({ rt, ratePlans, onSave }: {
   const [showInBooking, setShowInBooking] = useState(rt.showInBooking !== false);
   const [sortOrder, setSortOrder] = useState(rt.sortOrder || 0);
   const [ratePlanId, setRatePlanId] = useState(rt.bookingRatePlanId || "");
+  const [bedPreferences, setBedPreferences] = useState<string[]>(() => bookingBedPreferences(rt.bookingBedPreferences, rt.maxOccupancy));
   const [discountPercent, setDiscountPercent] = useState(String(rt.bookingDiscountPercent ?? 0));
   const [discountError, setDiscountError] = useState("");
   const [inheritOtaRanges, setInheritOtaRanges] = useState(rt.bookingInheritOtaRanges === true);
@@ -106,6 +109,7 @@ function RoomTypeEditor({ rt, ratePlans, onSave }: {
   const saveMutation = useMutation({
     mutationFn: () => apiRequest("PATCH", `/api/admin/room-types/${rt.id}/booking-config`, {
       publicDescription: publicDesc || null,
+      bedPreferences,
       amenities: amenities.length ? amenities : null,
       photos: photos.length ? photos : null,
       showInBooking,
@@ -351,6 +355,19 @@ function RoomTypeEditor({ rt, ratePlans, onSave }: {
             data-testid={`textarea-public-desc-${rt.id}`}
           />
         </div>
+
+        <fieldset className="space-y-2 rounded-lg border p-3">
+          <legend className="px-1 text-sm font-medium">Camajes ofrecidos en el motor</legend>
+          <p className="text-xs text-muted-foreground">Marcá las preferencias que admite esta categoría. Si no marcás ninguna, el motor no mostrará el selector. Es un pedido de preparación que recepción debe confirmar.</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {BOOKING_BED_PREFERENCES.map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
+              <Checkbox aria-label={`Ofrecer ${option.value}`} checked={bedPreferences.includes(option.value)} onCheckedChange={checked => {
+                setBedPreferences(current => checked === true ? [...current, option.value] : current.filter(value => value !== option.value));
+                setEditing(true);
+              }}/>{option.value}
+            </label>)}
+          </div>
+        </fieldset>
 
         <div className="space-y-2">
           <Label className="text-xs text-muted-foreground">Amenities destacados</Label>

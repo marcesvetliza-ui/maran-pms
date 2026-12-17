@@ -21,7 +21,8 @@ export function registerBookingEngineAdminRoutes(app: Express) {
         COALESCE(c.discount_percent,0)::float AS "bookingDiscountPercent",
         COALESCE(c.inherit_ota_ranges,false) AS "bookingInheritOtaRanges",
         COALESCE(c.ota_adjustment_percent,0)::float AS "bookingOtaAdjustmentPercent",
-        COALESCE(c.ota_reference_plans,'{}'::jsonb) AS "bookingOtaReferencePlans"
+        COALESCE(c.ota_reference_plans,'{}'::jsonb) AS "bookingOtaReferencePlans",
+        c.bed_preferences AS "bookingBedPreferences"
         FROM room_types rt LEFT JOIN booking_engine_configs c ON c.room_type_id=rt.id
         ORDER BY rt.sort_order,rt.name`);
       // ORM mapping preserves the existing client RoomType/RatePlan contract.
@@ -37,6 +38,7 @@ export function registerBookingEngineAdminRoutes(app: Express) {
           bookingInheritOtaRanges: (config.get(rt.id) as any)?.bookingInheritOtaRanges ?? false,
           bookingOtaAdjustmentPercent: (config.get(rt.id) as any)?.bookingOtaAdjustmentPercent ?? 0,
           bookingOtaReferencePlans: (config.get(rt.id) as any)?.bookingOtaReferencePlans ?? {},
+          bookingBedPreferences: (config.get(rt.id) as any)?.bookingBedPreferences ?? null,
           bookingOtaVariants: source ? bookingCategoryVariants(source, rt.id, (config.get(rt.id) as any)?.bookingRatePlanId ?? null,
             (config.get(rt.id) as any)?.bookingOtaReferencePlans ?? {}) : [],
         }))
@@ -103,13 +105,14 @@ export function registerBookingEngineAdminRoutes(app: Express) {
           publicDescription: v.publicDescription, amenities: v.amenities, photos: v.photos,
           showInBooking: v.showInBooking, sortOrder: v.sortOrder,
         }).where(eq(roomTypes.id, req.params.id));
-        await db.execute(sql`INSERT INTO booking_engine_configs(room_type_id,rate_plan_id,discount_percent,inherit_ota_ranges,ota_adjustment_percent,ota_reference_plans)
-          VALUES(${req.params.id},${v.ratePlanId},${v.discountPercent},${v.inheritOtaRanges ?? false},${v.otaAdjustmentPercent ?? 0},${JSON.stringify(v.otaReferencePlans ?? {})}::jsonb)
+        await db.execute(sql`INSERT INTO booking_engine_configs(room_type_id,rate_plan_id,discount_percent,inherit_ota_ranges,ota_adjustment_percent,ota_reference_plans,bed_preferences)
+          VALUES(${req.params.id},${v.ratePlanId},${v.discountPercent},${v.inheritOtaRanges ?? false},${v.otaAdjustmentPercent ?? 0},${JSON.stringify(v.otaReferencePlans ?? {})}::jsonb,${v.bedPreferences === undefined ? null : JSON.stringify(v.bedPreferences)}::jsonb)
           ON CONFLICT(room_type_id) DO UPDATE SET rate_plan_id=excluded.rate_plan_id,
           discount_percent=excluded.discount_percent,
           inherit_ota_ranges=CASE WHEN ${v.inheritOtaRanges !== undefined} THEN excluded.inherit_ota_ranges ELSE booking_engine_configs.inherit_ota_ranges END,
           ota_adjustment_percent=CASE WHEN ${v.otaAdjustmentPercent !== undefined} THEN excluded.ota_adjustment_percent ELSE booking_engine_configs.ota_adjustment_percent END,
           ota_reference_plans=CASE WHEN ${v.otaReferencePlans !== undefined} THEN excluded.ota_reference_plans ELSE booking_engine_configs.ota_reference_plans END,
+          bed_preferences=CASE WHEN ${v.bedPreferences !== undefined} THEN excluded.bed_preferences ELSE booking_engine_configs.bed_preferences END,
           updated_at=now()`);
         // Blobs removed from the gallery are no longer public. Keep unused drafts
         // briefly so another open editor does not lose its just-uploaded files.

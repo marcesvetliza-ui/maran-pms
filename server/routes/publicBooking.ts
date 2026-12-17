@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { bookingBedPreferences, bookingBedPreferenceAllowed } from '@shared/bookingBedPreferences';
 import { db, withDatabaseTransaction, withReadOnlyDatabaseTransaction, withRepeatableReadDatabaseTransaction } from "../db";
 import { requireAuth, requirePermission } from '../auth';
 import { storage } from "../db-storage";
@@ -60,6 +61,7 @@ export function registerPublicBookingRoutes(app: Express) {
           publicDescription: rt.publicDescription,
           baseOccupancy: rt.baseOccupancy,
           maxOccupancy: rt.maxOccupancy,
+          bedPreferences: bookingBedPreferences(quote.plan.bed_preferences, rt.maxOccupancy),
           amenities: rt.amenities || [],
           photos: rt.photos || [],
           // Do not advertise a physical count which ignores group commitments.
@@ -106,9 +108,9 @@ export function registerPublicBookingRoutes(app: Express) {
         tagline: settingsMap["booking_tagline"] || "Tu estadía perfecta en el centro",
         phone: settingsMap["hotel_phone"] || "",
         email: settingsMap["hotel_email"] || "",
-        address: settingsMap["hotel_address"] || "",
+        address: settingsMap["hotel_address"] || "Alameda de la Federación 698, Paraná, Entre Ríos",
         checkInTime: settingsMap["check_in_time"] || "14:00",
-        checkOutTime: settingsMap["check_out_time"] || "11:00",
+        checkOutTime: settingsMap["check_out_time"] || "10:00",
         currency: settingsMap["currency"] || "ARS",
         logoUrl: settingsMap["booking_logo_url"] || "",
         heroImageUrl: settingsMap["booking_hero_url"] || "",
@@ -139,7 +141,7 @@ export function registerPublicBookingRoutes(app: Express) {
     documentNumber: z.string().optional(),
     nationality: z.string().optional(),
     notes: z.string().optional(),
-  bedPreference: z.string().optional(),
+    bedPreference: z.string().max(100).optional(),
     paymentMethod: z.string().default("hotel"), // "hotel" = pay at hotel
     expectedTotalAmount: z.number().positive(),
     offerId: z.string().min(1).max(250).optional(),
@@ -161,6 +163,8 @@ export function registerPublicBookingRoutes(app: Express) {
       await db.execute(sql`SELECT p.id FROM booking_engine_configs c JOIN rate_plans p ON p.id=c.rate_plan_id
         WHERE c.room_type_id=${data.roomTypeId} FOR SHARE OF c,p`);
       const quote = await loadBookingQuote(data.roomTypeId, stay, { lockSource: true, offerId: data.offerId });
+      if (!bookingBedPreferenceAllowed(data.bedPreference, quote.plan.bed_preferences, quote.plan.max_occupancy))
+        throw new BookingRuleError("Ese camaje ya no está habilitado para esta categoría. Volvé a elegir entre las opciones disponibles");
       if (quote.plan.id !== data.ratePlanId || Math.round(data.expectedTotalAmount * 100) !== Math.round(quote.totalAmount * 100))
         throw new BookingRuleError("La tarifa cambió. Volvé a consultar disponibilidad antes de confirmar");
       const { nights, pricePerNight, totalAmount } = quote;

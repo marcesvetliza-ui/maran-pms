@@ -1,3 +1,11 @@
+export const BOOKING_BED_PREFERENCES_SCHEMA_SQL = `
+ALTER TABLE booking_engine_configs ADD COLUMN IF NOT EXISTS bed_preferences jsonb CHECK(bed_preferences IS NULL OR jsonb_typeof(bed_preferences)='array');
+INSERT INTO booking_engine_configs(room_type_id,bed_preferences)
+ SELECT id,'["Doble matrimonial","Camas separadas"]'::jsonb FROM room_types WHERE lower(btrim(name))='ejecutiva'
+ ON CONFLICT(room_type_id) DO UPDATE SET bed_preferences=excluded.bed_preferences,updated_at=now()
+ WHERE booking_engine_configs.bed_preferences IS NULL;
+`;
+
 // Additive migration only: no automatic selection of commercial plans.
 export const BOOKING_ENGINE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS booking_engine_sales (
@@ -41,6 +49,7 @@ CREATE TRIGGER booking_engine_original_readonly BEFORE UPDATE ON booking_engine_
 ALTER TABLE booking_engine_configs ADD COLUMN IF NOT EXISTS inherit_ota_ranges boolean NOT NULL DEFAULT false;
 ALTER TABLE booking_engine_configs ADD COLUMN IF NOT EXISTS ota_adjustment_percent numeric(6,2) NOT NULL DEFAULT 0 CHECK(ota_adjustment_percent BETWEEN -99.99 AND 1000);
 ALTER TABLE booking_engine_configs ADD COLUMN IF NOT EXISTS ota_reference_plans jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(ota_reference_plans)='object');
+${BOOKING_BED_PREFERENCES_SCHEMA_SQL}
 CREATE TABLE IF NOT EXISTS booking_engine_ota_source (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
  connection_id varchar,
