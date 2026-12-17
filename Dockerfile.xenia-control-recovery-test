@@ -1,0 +1,7 @@
+FROM postgres@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+WORKDIR /app
+COPY --chown=postgres:postgres script/xenia-control-restore-drill.sh script/xenia-control-recovery-runner.sh ./
+RUN bash -n xenia-control-restore-drill.sh && bash -n xenia-control-recovery-runner.sh
+USER postgres
+ENTRYPOINT []
+CMD ["timeout","-k","5s","300s","bash","/app/xenia-control-recovery-runner.sh"]
