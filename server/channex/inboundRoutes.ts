@@ -90,7 +90,7 @@ export function registerChannexInboundRoutes(app: Express, pool: Pool) {
     if (req.params.revisionId.length > 160) return res.sendStatus(400);
     try {
       const access = await channexAccess(req.user!.id);
-      res.json(await getInboundAssignmentOptions(req.params.id, req.params.revisionId, access.config));
+      res.json(await getInboundAssignmentOptions(req.params.id, req.params.revisionId, access.assignmentExceptions));
     } catch (error) { assignmentError(res, error); }
   });
   app.post(`${root}/assign/:revisionId`, requireChannex('bookings'), async (req, res) => {
@@ -99,7 +99,7 @@ export function registerChannexInboundRoutes(app: Express, pool: Pool) {
     try {
       const access = await channexAccess(req.user!.id);
       const result = await applyInboundRevision(req.params.id, req.params.revisionId, {...parsed.data,
-        actor: {id:req.user!.id,name:req.user!.username || req.user!.fullName || 'Sistema',ip:req.ip},canOverrideScope:access.config});
+        actor: {id:req.user!.id,name:req.user!.username || req.user!.fullName || 'Sistema',ip:req.ip},canOverrideScope:access.assignmentExceptions});
       if (!result?.applied) return res.status(409).json({error:'La reserva cambió. Actualizá la bandeja antes de asignarla.'});
       res.json(result);
     } catch (error) { assignmentError(res, error); }

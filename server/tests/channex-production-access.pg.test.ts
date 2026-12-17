@@ -38,7 +38,7 @@ suite('Production preparation and actual per-user access',()=>{
  it('uses the role matrix, denies reception operations, and retires per-user edits',async()=>{
   expect(await channexAccess(admin)).toMatchObject({owner:true,entry:true,read:true,status:true,config:true,bookings:true,sync:true});
   expect(await channexAccess(operator)).toMatchObject({owner:false,entry:true,read:true,status:true,config:true,bookings:true,sync:true});
-  expect(await channexAccess(reader)).toMatchObject({owner:false,entry:true,read:true,status:false,config:false,bookings:false,sync:false});
+  expect(await channexAccess(reader)).toMatchObject({owner:false,entry:true,read:true,status:false,config:false,bookings:false,sync:false,assignmentExceptions:true});
   expect((await request('GET','/api/channex/connections',reader)).status).toBe(200);
   expect((await request('GET','/api/channex/connections/unknown/ari',reader)).status).toBe(403);
   expect((await request('POST','/api/channex/connections',reader,{})).status).toBe(403);
@@ -60,6 +60,7 @@ suite('Production preparation and actual per-user access',()=>{
   const entries=Object.entries(CHANNEX_ROLE_DEFAULTS).flatMap(([key,roles])=>roles.map(role=>({role,resourceKey:`api:ota:${key}`})));
   setRolePermissionsCacheForTests(entries.filter(e=>!(e.role==='manager'&&e.resourceKey==='api:ota:config')));
   expect((await channexAccess(operator)).config).toBe(false);
+  expect((await channexAccess(operator)).assignmentExceptions).toBe(true);
   expect((await channexAccess(operator)).sync).toBe(true);
   setRolePermissionsCacheForTests(entries);
   await pool.query("UPDATE system_users SET is_active='false' WHERE id=$1",[operator]);
