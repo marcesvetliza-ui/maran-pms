@@ -3,12 +3,12 @@ import { mkdir } from 'node:fs/promises';
 import { chromium, expect, type BrowserContext, type Page } from '@playwright/test';
 import { exerciseNativeCustomerConfiguration } from '../server/xenia-pms/customer-configuration.acceptance';
 import { exerciseReceptionPreparation } from '../server/xenia-pms/reception-configuration.acceptance';
+const policy = require('./xenia-ensayo-preflight.cjs');
 
 // This is a separate remote trial. The disposable-database acceptance helpers
 // retain their localhost guards and are never invoked by this runner.
 const CONTROL = 'https://app.xeniapms.com';
 const PMS = 'https://ensayo.qa.xeniapms.com';
-const PRIVATE = 'http://xenia-ensayo-pms.railway.internal:3000';
 const PROPERTY = 'd779ecbf-b470-45e3-999f-102b1e3d7c98';
 const ORGANIZATION = '6c84c933-e131-4e05-a3a2-8d2925767e36';
 const REVISION = '04c58427d484a8d48de59148f49c1fe9e57dd6e1';
@@ -31,31 +31,36 @@ async function json(context: BrowserContext, origin: string, path: string) {
 }
 async function newSession(username: string, password: string) {
   const context = await browser!.newContext({ locale: 'es-AR', timezoneId: 'America/Argentina/Buenos_Aires', viewport: { width: 1440, height: 1000 } });
-  await context.route('**/*', route => [CONTROL, PMS].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+  await context.route('**/*', route => policy.canBrowserRequest(route.request().url(), route.request().method()) ? route.continue() : route.abort());
   const p = await context.newPage();
   p.setDefaultTimeout(20000); p.setDefaultNavigationTimeout(30000); page = p;
+  mark('scoped_login_page', { username });
   await p.goto(CONTROL, { waitUntil: 'domcontentloaded' });
   await p.locator('#username').fill(username);
   await p.locator('#password').fill(password);
+  mark('scoped_login_submit', { username });
   const pending = p.waitForResponse(r => r.url() === CONTROL + '/api/login' && r.request().method() === 'POST');
   await p.locator('#login-form .primary').click();
-  assert.equal((await pending).status(), 200);
+  const loginResponse = await pending;
+  assert.equal(loginResponse.status(), 200);
+  const principalId = policy.assertScopedPrincipal((await loginResponse.json()).user, username);
   await expect(p.locator('#workspace')).toBeVisible();
+  mark('scoped_login_access', { username });
   const properties = await json(context, CONTROL, '/api/properties');
-  assert.equal(properties.length, 1); assert.equal(properties[0].id, PROPERTY);
-  assert.equal(properties[0].name, 'Xenia Ensayo Integral'); assert.equal(properties[0].status, 'active');
-  assert.equal((await context.request.get(CONTROL + '/api/admin/backup-status')).status(), 403);
-  return { context, p };
+  const globalBackupStatus = (await context.request.get(CONTROL + '/api/admin/backup-status')).status();
+  policy.assertTenantScope(properties, globalBackupStatus);
+  return { context, p, principalId };
 }
 async function enterPms(p: Page) {
+  mark('trial_sso');
   await expect(p.locator('#property-selector')).toHaveValue(PROPERTY);
   await p.locator('#open-pms').click();
   await expect(p).toHaveURL(PMS + '/planning');
+  mark('trial_context');
   await expect(p.getByTestId('xenia-pms-context')).toContainText('DATOS FICTICIOS');
   await expect(p.getByTestId('xenia-pms-context')).toContainText('Validación comercial');
   const h = await json(p.context(), PMS, '/healthz');
-  assert.equal(h.revision, REVISION); assert.equal(h.propertyId, PROPERTY);
-  assert.equal(h.mode, 'commercial_validation'); assert.equal(h.readyForProduction, false);
+  policy.assertHealth(200, h);
   const installation = await json(p.context(), PMS, '/api/xenia/installation');
   assert.equal(installation.operationsEnabled, true);
 }
@@ -117,17 +122,22 @@ async function configure(p: Page) {
   assert.equal(concepts.length, 1); assert.equal(concepts[0].label, 'Agua Costa Norte'); assert.equal(Number(concepts[0].defaultAmount), 1100.25);
   mark('native_configuration_verified', { roomTypes: 1, rooms: 2, rate: 50000, shiftsPerDay: 3, conceptAmount: 1100.25, persistedAfterReload: true });
 }
-async function operate(p: Page) {
+async function operate(p: Page, principalId: string) {
+  mark('reception_identity');
   const context = p.context(), request = context.request, headers = { Origin: PMS };
   const actor = await json(context, PMS, '/api/auth/me');
-  assert.equal(actor.username, STAFF); const actorName = actor.fullName || actor.username;
+  policy.assertReceptionIdentity(actor, principalId);
+  const actorName = actor.fullName || actor.username;
+  mark('reception_identity_verified', { centralAccount: STAFF, nativePrincipalMatches: true, role: 'reception' });
   assert.equal((await request.post(PMS + '/api/room-types', { headers, data: { code: 'NO', name: 'No autorizado' } })).status(), 403);
   assert.equal((await request.patch(PMS + '/api/xenia/preparation/reception-cash', { headers, data: { areaLabel: 'No autorizado', shiftsPerDay: 1 } })).status(), 403);
   mark('reception_configuration_permissions_verified');
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
   const tomorrow = new Date(new Date(today + 'T12:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
   const initialReservations = await json(context, PMS, '/api/reservations');
-  assert.equal(initialReservations.length, 0, 'Resume from observed trial state; never create a second trial reservation blindly');
+  const initialShift = await json(context, PMS, '/api/cash/shifts/current?area=reception');
+  policy.assertFreshOperations(initialReservations, initialShift);
+  mark('fresh_trial_operations_verified');
   mark('native_guest_form');
   await p.goto(PMS + '/guests');
   await p.getByTestId('button-new-guest').click();
@@ -172,7 +182,7 @@ async function operate(p: Page) {
   const openedPending = p.waitForResponse(r => new URL(r.url()).pathname === '/api/cash/shifts/open' && r.request().method() === 'POST');
   await p.getByTestId('btn-confirm-open-shift-reception').click();
   const openedResponse = await openedPending; assert.equal(openedResponse.status(), 201); const shift = await openedResponse.json();
-  assert.equal(shift.openedBy, STAFF);
+  assert.equal(shift.openedBy, actor.username);
   assert.equal((await request.post(PMS + '/api/cash/shifts/open', { headers, data: openedResponse.request().postDataJSON() })).status(), 200);
   mark('native_reception_shift_verified', { shiftId: shift.id, openingFund: 10000, identicalRetry: 'replayed' });
 
@@ -233,7 +243,7 @@ async function operate(p: Page) {
   await p.getByTestId('btn-confirm-close-shift-reception').click();
   const closingResponse = await closingPending; assert.equal(closingResponse.status(), 200); const closing = await closingResponse.json();
   assert.equal(Number(closing.summary.totalCash), 61100.25); assert.equal(Number(closing.summary.totalTransfer), 0);
-  assert.equal(Number(closing.summary.totalGeneral), 61100.25); assert.equal(closing.shift.closedBy, STAFF);
+  assert.equal(Number(closing.summary.totalGeneral), 61100.25); assert.equal(closing.shift.closedBy, actor.username);
   assert.equal(Number(closingResponse.request().postDataJSON().efectivoContado) - Number(closing.summary.totalCash), 0);
   await expect(p.getByTestId('validation-cash-reconciliation')).toContainText('Efectivo esperado');
   await expect(p.getByRole('dialog', { name: 'Resumen de Cierre' })).toContainText('FONDOS Y COBROS NETOS');
@@ -256,14 +266,13 @@ async function checkViewer() {
 }
 
 (async () => {
-  assert.equal(process.env.ENSAYO_AUTHORIZATION, 'XENIA_ENSAYO_20261215');
-  assert.equal(process.env.RAILWAY_SERVICE_NAME, 'xenia-ensayo-validacion-20261216');
-  for (const name of ['ENSAYO_PASSWORD', 'ENSAYO_STAFF_PASSWORD', 'ENSAYO_VIEWER_PASSWORD']) assert.ok((process.env[name] || '').length >= 32);
-  for (const name of ['OWNER_USERNAME', 'OWNER_PASSWORD', 'DATABASE_URL', 'CONTROL_DATABASE_URL']) assert.ok(!process.env[name], 'No owner or database credentials belong in this runner');
-  const phase = process.env.ENSAYO_PHASE || 'team'; assert.ok(['team', 'configure', 'operate'].includes(phase));
-  const h = await fetch(PRIVATE + '/healthz', { signal: AbortSignal.timeout(8000) }); assert.equal(h.status, 200);
-  const health = await h.json(); assert.equal(health.propertyId, PROPERTY); assert.equal(health.revision, REVISION);
-  assert.equal(health.mode, 'commercial_validation'); assert.equal(health.readyForProduction, false);
+  const phase = policy.assertEnvironment(process.env);
+  mark('strict_target_preflight', { phase });
+  const target = await policy.checkHealth();
+  if (phase === 'inspect') {
+    console.log(JSON.stringify({ status: 'xenia_ensayo_preflight_verified', ...target, authenticated: false, operationalWrites: 0, providerCalls: 0 }));
+    return;
+  }
   await mkdir(CAPTURES, { recursive: true });
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
   browser = await chromium.launch({ headless: true, executablePath: '/usr/bin/chromium', ...(proxy ? { proxy: { server: proxy } } : {}), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -275,13 +284,14 @@ async function checkViewer() {
     await admin.context.close();
     mark('reception_session');
     const staff = await newSession(STAFF, process.env.ENSAYO_STAFF_PASSWORD!);
-    await enterPms(staff.p); await operate(staff.p); await staff.context.close(); await checkViewer();
+    await enterPms(staff.p); await operate(staff.p, staff.principalId); await staff.context.close(); await checkViewer();
   } else await admin.context.close();
   console.log(JSON.stringify({ status: 'xenia_ensayo_phase_verified', phase, propertyId: PROPERTY, revision: REVISION, providerCalls: 0, productionReady: false, nativePanel: true }));
 })().catch(async error => {
-  const code = String(error?.message || '').match(/\b(?:net::ERR_[A-Z0-9_]+|ECONN[A-Z]+|ENOTFOUND)\b/)?.[0] || 'check_failed';
+  const code = policy.safeFailure(error);
+  const location = policy.safeLocation(page?.url() || '');
   // Never print Playwright call logs: fill() failures can contain credentials.
   const visible = page && !page.isClosed() ? await page.locator('[data-testid]').evaluateAll(nodes => nodes.filter(n => n.getClientRects().length).map(n => n.getAttribute('data-testid')).slice(0, 35)).catch(() => []) : [];
-  console.log(JSON.stringify({ status: 'xenia_ensayo_circuit_needs_attention', step, code, visibleTestIds: visible }));
+  console.log(JSON.stringify({ status: 'xenia_ensayo_circuit_needs_attention', step, code, location, visibleTestIds: visible }));
   process.exitCode = 1;
 }).finally(async () => { await browser?.close(); });

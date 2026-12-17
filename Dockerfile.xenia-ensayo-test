@@ -3,9 +3,8 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY script/xenia-ensayo-runner/package.json script/xenia-ensayo-runner/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force
-COPY script/xenia-ensayo-bootstrap.cjs ./bootstrap.cjs
 COPY script/xenia-ensayo-circuit.cjs ./circuit.cjs
-COPY script/xenia-ensayo-renew-access.cjs ./renew-access.cjs
-RUN node --check bootstrap.cjs && node --check circuit.cjs && node --check renew-access.cjs
+COPY script/xenia-ensayo-preflight.cjs ./xenia-ensayo-preflight.cjs
+RUN node --check circuit.cjs && node --check xenia-ensayo-preflight.cjs
 USER node
-CMD ["timeout", "-k", "5s", "180s", "node", "bootstrap.cjs"]
+CMD ["timeout", "-k", "5s", "240s", "node", "circuit.cjs"]

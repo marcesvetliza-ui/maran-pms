@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -23,12 +22,12 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // script/xenia-ensayo-circuit.ts
-var import_strict3 = __toESM(require("node:assert/strict"), 1);
+var import_strict3 = __toESM(require("node:assert/strict"));
 var import_promises3 = require("node:fs/promises");
 var import_test3 = require("@playwright/test");
 
 // server/xenia-pms/customer-configuration.acceptance.ts
-var import_strict = __toESM(require("node:assert/strict"), 1);
+var import_strict = __toESM(require("node:assert/strict"));
 var import_promises = require("node:fs/promises");
 var import_test = require("@playwright/test");
 async function exerciseNativeCustomerConfiguration(page2, origin, captureDir) {
@@ -112,7 +111,7 @@ async function exerciseNativeCustomerConfiguration(page2, origin, captureDir) {
 }
 
 // server/xenia-pms/reception-configuration.acceptance.ts
-var import_strict2 = __toESM(require("node:assert/strict"), 1);
+var import_strict2 = __toESM(require("node:assert/strict"));
 var import_promises2 = require("node:fs/promises");
 var import_test2 = require("@playwright/test");
 async function exerciseReceptionPreparation(page2, origin, captureDir) {
@@ -190,9 +189,9 @@ async function exerciseReceptionPreparation(page2, origin, captureDir) {
 }
 
 // script/xenia-ensayo-circuit.ts
+var policy = require("./xenia-ensayo-preflight.cjs");
 var CONTROL = "https://app.xeniapms.com";
 var PMS = "https://ensayo.qa.xeniapms.com";
-var PRIVATE = "http://xenia-ensayo-pms.railway.internal:3000";
 var PROPERTY = "d779ecbf-b470-45e3-999f-102b1e3d7c98";
 var ORGANIZATION = "6c84c933-e131-4e05-a3a2-8d2925767e36";
 var REVISION = "04c58427d484a8d48de59148f49c1fe9e57dd6e1";
@@ -215,37 +214,38 @@ async function json(context, origin, path) {
 }
 async function newSession(username, password) {
   const context = await browser.newContext({ locale: "es-AR", timezoneId: "America/Argentina/Buenos_Aires", viewport: { width: 1440, height: 1e3 } });
-  await context.route("**/*", (route) => [CONTROL, PMS].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+  await context.route("**/*", (route) => policy.canBrowserRequest(route.request().url(), route.request().method()) ? route.continue() : route.abort());
   const p = await context.newPage();
   p.setDefaultTimeout(2e4);
   p.setDefaultNavigationTimeout(3e4);
   page = p;
+  mark("scoped_login_page", { username });
   await p.goto(CONTROL, { waitUntil: "domcontentloaded" });
   await p.locator("#username").fill(username);
   await p.locator("#password").fill(password);
+  mark("scoped_login_submit", { username });
   const pending = p.waitForResponse((r) => r.url() === CONTROL + "/api/login" && r.request().method() === "POST");
   await p.locator("#login-form .primary").click();
-  import_strict3.default.equal((await pending).status(), 200);
+  const loginResponse = await pending;
+  import_strict3.default.equal(loginResponse.status(), 200);
+  const principalId = policy.assertScopedPrincipal((await loginResponse.json()).user, username);
   await (0, import_test3.expect)(p.locator("#workspace")).toBeVisible();
+  mark("scoped_login_access", { username });
   const properties = await json(context, CONTROL, "/api/properties");
-  import_strict3.default.equal(properties.length, 1);
-  import_strict3.default.equal(properties[0].id, PROPERTY);
-  import_strict3.default.equal(properties[0].name, "Xenia Ensayo Integral");
-  import_strict3.default.equal(properties[0].status, "active");
-  import_strict3.default.equal((await context.request.get(CONTROL + "/api/admin/backup-status")).status(), 403);
-  return { context, p };
+  const globalBackupStatus = (await context.request.get(CONTROL + "/api/admin/backup-status")).status();
+  policy.assertTenantScope(properties, globalBackupStatus);
+  return { context, p, principalId };
 }
 async function enterPms(p) {
+  mark("trial_sso");
   await (0, import_test3.expect)(p.locator("#property-selector")).toHaveValue(PROPERTY);
   await p.locator("#open-pms").click();
   await (0, import_test3.expect)(p).toHaveURL(PMS + "/planning");
+  mark("trial_context");
   await (0, import_test3.expect)(p.getByTestId("xenia-pms-context")).toContainText("DATOS FICTICIOS");
   await (0, import_test3.expect)(p.getByTestId("xenia-pms-context")).toContainText("Validaci\xF3n comercial");
   const h = await json(p.context(), PMS, "/healthz");
-  import_strict3.default.equal(h.revision, REVISION);
-  import_strict3.default.equal(h.propertyId, PROPERTY);
-  import_strict3.default.equal(h.mode, "commercial_validation");
-  import_strict3.default.equal(h.readyForProduction, false);
+  policy.assertHealth(200, h);
   const installation = await json(p.context(), PMS, "/api/xenia/installation");
   import_strict3.default.equal(installation.operationsEnabled, true);
 }
@@ -315,18 +315,22 @@ async function configure(p) {
   import_strict3.default.equal(Number(concepts[0].defaultAmount), 1100.25);
   mark("native_configuration_verified", { roomTypes: 1, rooms: 2, rate: 5e4, shiftsPerDay: 3, conceptAmount: 1100.25, persistedAfterReload: true });
 }
-async function operate(p) {
+async function operate(p, principalId) {
+  mark("reception_identity");
   const context = p.context(), request = context.request, headers = { Origin: PMS };
   const actor = await json(context, PMS, "/api/auth/me");
-  import_strict3.default.equal(actor.username, STAFF);
+  policy.assertReceptionIdentity(actor, principalId);
   const actorName = actor.fullName || actor.username;
+  mark("reception_identity_verified", { centralAccount: STAFF, nativePrincipalMatches: true, role: "reception" });
   import_strict3.default.equal((await request.post(PMS + "/api/room-types", { headers, data: { code: "NO", name: "No autorizado" } })).status(), 403);
   import_strict3.default.equal((await request.patch(PMS + "/api/xenia/preparation/reception-cash", { headers, data: { areaLabel: "No autorizado", shiftsPerDay: 1 } })).status(), 403);
   mark("reception_configuration_permissions_verified");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(/* @__PURE__ */ new Date());
   const tomorrow = new Date((/* @__PURE__ */ new Date(today + "T12:00:00Z")).getTime() + 864e5).toISOString().slice(0, 10);
   const initialReservations = await json(context, PMS, "/api/reservations");
-  import_strict3.default.equal(initialReservations.length, 0, "Resume from observed trial state; never create a second trial reservation blindly");
+  const initialShift = await json(context, PMS, "/api/cash/shifts/current?area=reception");
+  policy.assertFreshOperations(initialReservations, initialShift);
+  mark("fresh_trial_operations_verified");
   mark("native_guest_form");
   await p.goto(PMS + "/guests");
   await p.getByTestId("button-new-guest").click();
@@ -378,7 +382,7 @@ async function operate(p) {
   const openedResponse = await openedPending;
   import_strict3.default.equal(openedResponse.status(), 201);
   const shift = await openedResponse.json();
-  import_strict3.default.equal(shift.openedBy, STAFF);
+  import_strict3.default.equal(shift.openedBy, actor.username);
   import_strict3.default.equal((await request.post(PMS + "/api/cash/shifts/open", { headers, data: openedResponse.request().postDataJSON() })).status(), 200);
   mark("native_reception_shift_verified", { shiftId: shift.id, openingFund: 1e4, identicalRetry: "replayed" });
   await p.goto(PMS + "/check-in");
@@ -446,7 +450,7 @@ async function operate(p) {
   import_strict3.default.equal(Number(closing.summary.totalCash), 61100.25);
   import_strict3.default.equal(Number(closing.summary.totalTransfer), 0);
   import_strict3.default.equal(Number(closing.summary.totalGeneral), 61100.25);
-  import_strict3.default.equal(closing.shift.closedBy, STAFF);
+  import_strict3.default.equal(closing.shift.closedBy, actor.username);
   import_strict3.default.equal(Number(closingResponse.request().postDataJSON().efectivoContado) - Number(closing.summary.totalCash), 0);
   await (0, import_test3.expect)(p.getByTestId("validation-cash-reconciliation")).toContainText("Efectivo esperado");
   await (0, import_test3.expect)(p.getByRole("dialog", { name: "Resumen de Cierre" })).toContainText("FONDOS Y COBROS NETOS");
@@ -471,19 +475,13 @@ async function checkViewer() {
   await context.close();
 }
 (async () => {
-  import_strict3.default.equal(process.env.ENSAYO_AUTHORIZATION, "XENIA_ENSAYO_20261215");
-  import_strict3.default.equal(process.env.RAILWAY_SERVICE_NAME, "xenia-ensayo-validacion-20261216");
-  for (const name of ["ENSAYO_PASSWORD", "ENSAYO_STAFF_PASSWORD", "ENSAYO_VIEWER_PASSWORD"]) import_strict3.default.ok((process.env[name] || "").length >= 32);
-  for (const name of ["OWNER_USERNAME", "OWNER_PASSWORD", "DATABASE_URL", "CONTROL_DATABASE_URL"]) import_strict3.default.ok(!process.env[name], "No owner or database credentials belong in this runner");
-  const phase = process.env.ENSAYO_PHASE || "team";
-  import_strict3.default.ok(["team", "configure", "operate"].includes(phase));
-  const h = await fetch(PRIVATE + "/healthz", { signal: AbortSignal.timeout(8e3) });
-  import_strict3.default.equal(h.status, 200);
-  const health = await h.json();
-  import_strict3.default.equal(health.propertyId, PROPERTY);
-  import_strict3.default.equal(health.revision, REVISION);
-  import_strict3.default.equal(health.mode, "commercial_validation");
-  import_strict3.default.equal(health.readyForProduction, false);
+  const phase = policy.assertEnvironment(process.env);
+  mark("strict_target_preflight", { phase });
+  const target = await policy.checkHealth();
+  if (phase === "inspect") {
+    console.log(JSON.stringify({ status: "xenia_ensayo_preflight_verified", ...target, authenticated: false, operationalWrites: 0, providerCalls: 0 }));
+    return;
+  }
   await (0, import_promises3.mkdir)(CAPTURES, { recursive: true });
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
   browser = await import_test3.chromium.launch({ headless: true, executablePath: "/usr/bin/chromium", ...proxy ? { proxy: { server: proxy } } : {}, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
@@ -499,15 +497,16 @@ async function checkViewer() {
     mark("reception_session");
     const staff = await newSession(STAFF, process.env.ENSAYO_STAFF_PASSWORD);
     await enterPms(staff.p);
-    await operate(staff.p);
+    await operate(staff.p, staff.principalId);
     await staff.context.close();
     await checkViewer();
   } else await admin.context.close();
   console.log(JSON.stringify({ status: "xenia_ensayo_phase_verified", phase, propertyId: PROPERTY, revision: REVISION, providerCalls: 0, productionReady: false, nativePanel: true }));
 })().catch(async (error) => {
-  const code = String(error?.message || "").match(/\b(?:net::ERR_[A-Z0-9_]+|ECONN[A-Z]+|ENOTFOUND)\b/)?.[0] || "check_failed";
+  const code = policy.safeFailure(error);
+  const location = policy.safeLocation(page?.url() || "");
   const visible = page && !page.isClosed() ? await page.locator("[data-testid]").evaluateAll((nodes) => nodes.filter((n) => n.getClientRects().length).map((n) => n.getAttribute("data-testid")).slice(0, 35)).catch(() => []) : [];
-  console.log(JSON.stringify({ status: "xenia_ensayo_circuit_needs_attention", step, code, visibleTestIds: visible }));
+  console.log(JSON.stringify({ status: "xenia_ensayo_circuit_needs_attention", step, code, location, visibleTestIds: visible }));
   process.exitCode = 1;
 }).finally(async () => {
   await browser?.close();
