@@ -275,6 +275,36 @@ describe.skipIf(!enabled)('manual OTA inbox assignment with category warning and
   identity=actor;expect((await post(f,body)).status).toBe(400);expect((await post(f,{...clean,reason:' '})).status).toBe(400);
   expect(await post(f,clean)).toMatchObject({status:200,body:{applied:true}});expect((await state(f))).toHaveLength(1);
  });
+ it('lets a booking operator assign eight rooms for eleven guests with a separate exception grant, never configuration access',async()=>{
+  const permissions=await import('../permissions');
+  const grants=[{role:'receptionist',resourceKey:'api:ota:bookings'}];
+  const preview=async(f:any)=>{const response=await fetch(`${base}/api/channex/connections/${f.id}/inbound/assignment/${f.rev}`);return {status:response.status,data:await response.json()};};
+  identity=reader;
+  try{
+   permissions.setRolePermissionsCacheForTests(grants);
+   const f=await fixture(8),raw:any=payload(f,'new',f.rev,'2026-11-16T20:46:00Z',8);
+   [2,2,1,1,1,1,2,1].forEach((adults,i)=>{raw.attributes.rooms[i].occupancy={adults};});
+   await pool.query('DELETE FROM channex_inbound_revisions WHERE connection_id=$1',[f.id]);await service.persistInboundRevision(pool,f.id,raw);
+   const limited=await preview(f);expect(limited.status).toBe(200);expect(limited.data.canOverrideScope).toBe(false);
+   expect(limited.data.rooms.every((r:any)=>r.choices.length===1)).toBe(true);
+   permissions.setRolePermissionsCacheForTests([...grants,{role:'receptionist',resourceKey:'api:ota:assignmentExceptions'}]);
+   const expanded=await preview(f);expect(expanded.status).toBe(200);expect(expanded.data.canOverrideScope).toBe(true);
+   expect(expanded.data.rooms.reduce((sum:number,r:any)=>sum+r.occupancy,0)).toBe(11);
+   const assignments=Object.fromEntries(expanded.data.rooms.map((r:any,i:number)=>[r.key,`${f.type}-${i}`]));
+   const {actor:_actor,canOverrideScope:_scope,...body}=request(expanded.data,`${f.type}-0`,{assignments});
+   expect(await post(f,body)).toMatchObject({status:400,body:{code:'MANUAL_SCOPE_CONFIRMATION_REQUIRED'}});expect(await state(f)).toHaveLength(0);
+   const response=await fetch(`${base}/api/channex/connections/${f.id}/inbound`,{method:'PATCH',headers:{'content-type':'application/json'},body:'{}'});expect(response.status).toBe(403);await response.text();
+   expect(await post(f,{...body,confirmScopeChange:true})).toMatchObject({status:200,body:{applied:true}});expect(await state(f)).toHaveLength(8);
+   expect((await pool.query("SELECT details::jsonb->>'reason' AS reason FROM audit_logs WHERE entity_type='channex_manual_assignment' AND entity_id=$1",[f.rev])).rows).toEqual([{reason:'Requested room assignment'}]);
+   const second=await fixture(2),options=(await preview(second)).data;
+   const {actor:_a,canOverrideScope:_s,...exception}=request(options,`${second.type}-1`,{confirmScopeChange:true});
+   permissions.setRolePermissionsCacheForTests([...grants,{role:'receptionist',resourceKey:'api:ota:config'}]);
+   expect((await preview(second)).data.canOverrideScope).toBe(false);
+   expect(await post(second,exception)).toMatchObject({status:409,body:{code:'ASSIGNMENT_ROOM_UNAVAILABLE'}});expect(await state(second)).toHaveLength(0);
+   permissions.setRolePermissionsCacheForTests([{role:'receptionist',resourceKey:'api:ota:assignmentExceptions'}]);
+   expect((await preview(second)).status).toBe(403);expect((await post(second,exception)).status).toBe(403);
+  }finally{identity=actor;await permissions.loadRolePermissionsCache();}
+ },20000);
  it('keeps a new booking in the inbox even when a mapped room is available',async()=>{
   const f=await fixture(2);await service.applyInboundRevision(f.id,f.rev);expect(await state(f)).toHaveLength(0);expect((await pool.query('SELECT review_code FROM channex_inbound_revisions WHERE connection_id=$1',[f.id])).rows[0].review_code).toBe('MANUAL_ASSIGNMENT_REQUIRED');
   const preview=await manual.getInboundAssignmentOptions(f.id,f.rev,false);expect(preview.rooms[0].choices.map(r=>r.id)).toEqual([`${f.type}-0`]);

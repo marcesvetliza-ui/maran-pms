@@ -142,7 +142,7 @@ export function validateManualSelection(options: InboundAssignmentOptions, manua
       throw assignmentFailure('Confirmá expresamente el cambio de categoría antes de asignar.', 'CATEGORY_CHANGE_CONFIRMATION_REQUIRED', 400);
     }
     if (room.scopeOverride && (!manual.canOverrideScope || !manual.confirmScopeChange)) {
-      throw assignmentFailure('La selección requiere permiso de configuración y confirmación del alcance manual.', 'MANUAL_SCOPE_CONFIRMATION_REQUIRED', manual.canOverrideScope ? 400 : 403);
+      throw assignmentFailure('La selección requiere permiso de asignación excepcional y confirmación del alcance manual.', 'MANUAL_SCOPE_CONFIRMATION_REQUIRED', manual.canOverrideScope ? 400 : 403);
     }
     selected.set(remote.key, room);
   }

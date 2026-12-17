@@ -1,4 +1,5 @@
 import { ensureDailyProductionSchema } from "./productionDaily";
+import { CHANNEX_ASSIGNMENT_PERMISSION_SEED_SQL } from "./channex/assignmentPermissionSeed";
 import {GROUP_PAYMENT_REQUEST_SCHEMA_SQL} from './groupPaymentRequest';
 import { GROUP_ASSIGNMENT_SCHEMA_SQL } from './groupAssignmentSchema';
 import { RATE_PLAN_MISSING_CURRENCY_SQL } from "./ratePlanCurrencyMigration";
@@ -4868,6 +4869,7 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   });
 
   // Seed OTA role permissions once. Later revocations survive every deploy.
+  await db.execute(sql.raw(CHANNEX_ASSIGNMENT_PERMISSION_SEED_SQL));
   const { CHANNEX_ROLE_DEFAULTS } = await import("@shared/channexAccess");
   await seedResourcePermissionsOnce(Object.fromEntries(
     Object.entries(CHANNEX_ROLE_DEFAULTS).map(([key, roles]) => [`api:ota:${key}`, [...roles]])
