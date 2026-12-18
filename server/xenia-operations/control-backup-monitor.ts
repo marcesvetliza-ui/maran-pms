@@ -7,6 +7,10 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const slotPattern = /^\d{4}-\d{2}-\d{2}T(?:06|18)$/;
 const grace = 30 * 60_000;
+type ConfigCheck = "database" | "origin" | "identity" | "schedule" | "destination" | "notification" | "recipient";
+export class MonitorConfigurationError extends Error {
+  constructor(readonly check: ConfigCheck) { super("central_backup_monitor_configuration"); }
+}
 export type MonitorConfig = {
   databaseUrl: string; origin: string; controlId: string; revision: string;
   destination: string; start: string; notice?: NoticeConfig;
@@ -23,6 +27,7 @@ export type Snapshot = {
 /** No OWNER account, property credentials, S3 access key or encryption key is needed. */
 export function monitorConfig(env: NodeJS.ProcessEnv): MonitorConfig | undefined {
   if (env.XENIA_CONTROL_BACKUP_MONITOR_ENABLED !== "true") return;
+  let check: ConfigCheck = "database";
   try {
     const databaseUrl = env.XENIA_CONTROL_DATABASE_URL ?? "", database = new URL(databaseUrl);
     const allowed = new Set(["host", "port", "sslmode"]);
@@ -31,25 +36,32 @@ export function monitorConfig(env: NodeJS.ProcessEnv): MonitorConfig | undefined
         !/^[a-z0-9][a-z0-9-]*\.railway\.internal$/.test(host) ||
         [...database.searchParams.keys()].some(k => !allowed.has(k)) ||
         [...allowed].some(k => database.searchParams.getAll(k).length > 1)) throw Error();
-    const origin = env.XENIA_CONTROL_ORIGIN ?? "";
-    if (origin !== "https://app.xeniapms.com") throw Error();
+    check = "origin";
+    const originUrl = new URL(env.XENIA_CONTROL_ORIGIN ?? ""), origin = originUrl.origin;
+    if (origin !== "https://app.xeniapms.com" || originUrl.pathname !== "/" || originUrl.search || originUrl.hash || originUrl.username || originUrl.password) throw Error();
+    check = "identity";
     const controlId = env.XENIA_CONTROL_BACKUP_EXPECTED_ID ?? "", revision = env.XENIA_CONTROL_BACKUP_EXPECTED_REVISION ?? "";
+    if (!uuid.test(controlId) || !/^[a-f0-9]{40}$/.test(revision)) throw Error();
+    check = "schedule";
     const start = env.XENIA_CONTROL_BACKUP_MONITOR_START ?? "";
-    if (!uuid.test(controlId) || !/^[a-f0-9]{40}$/.test(revision) || !slotPattern.test(start) ||
+    if (!slotPattern.test(start) ||
         new Date(start + ":00:00Z").toISOString().slice(0, 13) !== start) throw Error();
+    check = "destination";
     const endpoint = new URL(env.XENIA_BACKUP_ENDPOINT ?? "");
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.pathname !== "/" || endpoint.search || endpoint.hash) throw Error();
     const bucket = env.XENIA_BACKUP_BUCKET ?? "", region = env.XENIA_BACKUP_REGION ?? "auto", prefix = env.XENIA_BACKUP_PREFIX ?? "xenia-backups";
     if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || !/^[a-z0-9-]{1,63}$/.test(region) || !/^[a-zA-Z0-9/_-]{1,80}$/.test(prefix)) throw Error();
+    check = "notification";
     const notice = noticeConfig({ ...env, XENIA_OPERATIONS_ALERTS_START: start });
     // Reuse only the existing operator's configured route; never a customer list.
     if (notice) {
+      check = "recipient";
       const hashes = (env.XENIA_CONTROL_BACKUP_RECIPIENT_HASHES ?? "").split(",");
       if (!hashes.length || hashes.some(h => !/^[a-f0-9]{64}$/.test(h)) || !hashes.includes(sha(notice.to.toLowerCase()))) throw Error();
     }
     return { databaseUrl, origin, controlId, revision, start, notice,
       destination: sha(JSON.stringify([endpoint.origin, bucket, region, prefix])) };
-  } catch { throw Error("central_backup_monitor_configuration"); }
+  } catch { throw new MonitorConfigurationError(check); }
 }
 
 /** SQL is bounded and server-enforced read-only from connection establishment.

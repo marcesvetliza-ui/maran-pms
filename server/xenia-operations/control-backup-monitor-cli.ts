@@ -1,4 +1,4 @@
-import { checkCentralBackup, centralNoticePreview, monitorConfig } from "./control-backup-monitor";
+import { checkCentralBackup, centralNoticePreview, monitorConfig, MonitorConfigurationError } from "./control-backup-monitor";
 
 async function main() {
   const command = process.argv[2];
@@ -10,7 +10,8 @@ async function main() {
   console.log(JSON.stringify(result));
   if ("needsNotice" in result && result.needsNotice) process.exitCode = 1;
 }
-main().catch(() => {
-  console.log(JSON.stringify({ status: "central_backup_monitor_needs_attention", code: "configuration_or_execution" }));
+main().catch(error => {
+  console.log(JSON.stringify({ status: "central_backup_monitor_needs_attention", code: "configuration_or_execution",
+    ...(error instanceof MonitorConfigurationError ? { check: error.check } : {}) }));
   process.exitCode = 1;
 });

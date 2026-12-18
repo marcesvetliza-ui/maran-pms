@@ -39,6 +39,9 @@ test("disabled config is inert; private identities, endpoint, single operator an
   ]) assert.throws(() => monitorConfig({ ...env, ...change }), /central_backup_monitor_configuration/);
   assert.equal(config.destination, hash(JSON.stringify([env.XENIA_BACKUP_ENDPOINT, env.XENIA_BACKUP_BUCKET, "auto", "xenia-backups"])));
   assert.equal(centralNoticePreview(config, at()).sends, 0);
+  assert.equal(monitorConfig({ ...env, XENIA_CONTROL_ORIGIN: "https://app.xeniapms.com/" })?.origin, "https://app.xeniapms.com");
+  assert.throws(() => monitorConfig({ ...env, XENIA_OPERATIONS_ALERT_API_KEY: "do-not-log-this-secret" }),
+    (error: any) => error.check === "notification" && !String(error).includes("do-not-log-this-secret"));
 });
 
 test("activation, grace, midnight and the next exact 12-hour window govern overdue notices", () => {
