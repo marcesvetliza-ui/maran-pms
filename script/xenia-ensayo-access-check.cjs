@@ -40,7 +40,8 @@ async function closeOwnSessions() {
   for (const [name, value] of Object.entries(process.env))
     if (value && (/^(OWNER_|XENIA_INITIAL_ADMIN_)/.test(name) || /(^|_)DATABASE_URL$/.test(name) || /^(PGPASSWORD|POSTGRES_PASSWORD|OPENAI_API_KEY|ANTHROPIC_API_KEY|RESEND_API_KEY)$/.test(name)))
       throw Error("broad_credentials");
-  browser = await chromium.launch({ headless: true, executablePath: "/usr/bin/chromium", args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
+  browser = await chromium.launch({ headless: true, executablePath: "/usr/bin/chromium", ...(proxy ? { proxy: { server: proxy } } : {}), args: ["--no-sandbox", "--disable-dev-shm-usage"] });
   context = await browser.newContext({ locale: "es-AR", timezoneId: "America/Argentina/Buenos_Aires", viewport: { width: 1280, height: 900 } });
   await context.route("**/*", route => {
     const req = route.request(), u = new URL(req.url());
@@ -48,9 +49,13 @@ async function closeOwnSessions() {
     const allowedPost = req.method() === "POST" && (u.origin === CONTROL && ["/api/login", "/api/logout"].includes(u.pathname) || u.origin === PMS && u.pathname === "/api/auth/logout");
     return originOk && (["GET", "HEAD", "OPTIONS"].includes(req.method()) || allowedPost) ? route.continue() : route.abort();
   });
-  step = "health";
+  step = "control_health";
   assert.equal((await read(CONTROL, "/healthz")).revision, REVISION);
+  step = "pms_health";
   const health = await read(PMS, "/healthz");
+  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_health_checked", revisionMatches: health.revision === REVISION,
+    propertyMatches: health.propertyId === PROPERTY, statusOk: health.status === "ok", validationMode: health.mode === "commercial_validation",
+    productionDisabled: health.readyForProduction === false, proxyConfigured: !!proxy }));
   assert.equal(health.revision, REVISION); assert.equal(health.propertyId, PROPERTY);
   assert.equal(health.status, "ok"); assert.equal(health.mode, "commercial_validation"); assert.equal(health.readyForProduction, false);
   const page = await context.newPage(); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(20000);
@@ -82,9 +87,10 @@ async function closeOwnSessions() {
   console.log(JSON.stringify({ status: "xenia_ensayo_readonly_access_verified", revision: REVISION, propertyId: PROPERTY,
     scopedAccount: true, principalMatches: true, globalAdministrationDenied: true, authenticatedReads: true,
     sessionClosed, operationalWrites: 0, providerCalls: 0, productionReady: false }));
-})().catch(async () => {
+})().catch(async error => {
   let sessionClosed = false;
   try { sessionClosed = await closeOwnSessions(); } catch { /* Only the synthetic session is eligible for cleanup. */ }
-  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_access_needs_attention", step, code: "check_failed", sessionClosed }));
+  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_access_needs_attention", step, code: "check_failed", sessionClosed,
+    timedOut: typeof error?.message === "string" && /timeout/i.test(error.message) }));
   process.exitCode = 1;
 }).finally(async () => { await context?.close(); await browser?.close(); });
