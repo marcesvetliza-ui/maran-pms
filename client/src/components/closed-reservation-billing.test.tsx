@@ -285,6 +285,8 @@ it("opens the same replacement with recipient search and sale condition from Cue
   /></QueryClientProvider>);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Cuenta y facturación" }));
+  expect(screen.getAllByRole("button")[0]).toHaveTextContent("Volver a facturar después de la NC");
+  expect(screen.getByRole("button", { name: /^Facturar otros pendientes/ })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /^Volver a facturar después de la NC/ }));
   expect(await screen.findByLabelText("Buscar empresa para la nueva factura")).toBeEnabled();
   expect(screen.getByLabelText("Condición de venta")).toBeEnabled();
