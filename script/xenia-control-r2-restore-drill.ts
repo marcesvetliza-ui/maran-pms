@@ -2,7 +2,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, mkdir, writeFile, readFile, rm, lstat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
@@ -19,7 +19,7 @@ const execute = promisify(execFile);
 const TABLES = ["audit", "customer_schema_migrations", "memberships", "offsite_backups", "offsite_schema", "operations_signals", "organization_administrators", "organization_people", "organizations", "pms_grants", "pms_installations", "pms_leases", "pms_recovery_points", "principals", "properties", "recovery_schema", "recovery_state", "sessions", "supervision_signals"].sort();
 const TRANSIENT = new Set(["sessions", "pms_leases", "pms_grants", "recovery_state"]);
 const CHANGED = new Set(["audit", "principals", "organization_people", "pms_installations", "properties", "pms_recovery_points", "recovery_state"]);
-class DrillError extends Error { constructor(readonly code: string) { super(code); } }
+export class DrillError extends Error { constructor(readonly code: string) { super(code); } }
 function check(ok: unknown, code: string): asserts ok { if (!ok) throw new DrillError(code); }
 export type Reference = { installationId: string; runtimeId: string; objectKey: string; digest: string; bytes: number; revision: string; origin: string };
 export function validateReference(r: Reference, prefix: string) {
@@ -70,7 +70,13 @@ export function compareCopyManifests(original: ReturnType<typeof copyManifest>, 
   return sha(JSON.stringify(TABLES.map(name => [name, restored.tables[name]])));
 }
 
-export async function runRestoreDrill(o: { storage: OffsiteConfig; key: Buffer; reference: Reference; pgBin: string; tempParent?: string; progress?: (stage: string) => void }): Promise<Record<string, unknown>> {
+export type ApplicationReviewContext = {
+  options: { config: ControlConfig; archive: string; key: Buffer; filesRoot: string; revision: string; pgBin: string };
+  rawUrl: string; root: string; socket: string; runtimeId: string;
+  owner: { username: string; name: string; password: string };
+};
+export async function runRestoreDrill(o: { storage: OffsiteConfig; key: Buffer; reference: Reference; pgBin: string; tempParent?: string; progress?: (stage: string) => void;
+  applicationReview?: (context: ApplicationReviewContext) => Promise<Record<string, unknown>> }): Promise<Record<string, unknown>> {
   validateReference(o.reference, o.storage.prefix);
   check(o.key.length === 32, "invalid_recovery_key");
   const root = await mkdtemp(join(o.tempParent || tmpdir(), "xenia-r2-restore-"));
@@ -144,7 +150,8 @@ export async function runRestoreDrill(o: { storage: OffsiteConfig; key: Buffer; 
     const before: Record<string, string> = {};
     for (const name of TABLES.filter(n => !CHANGED.has(n))) before[name] = await digestRows(raw, name);
     mark("raw_snapshot_data_verified");
-    const prepared = await restoreCentralRecovery(opts, { username: "recovery.drill." + randomBytes(8).toString("hex"), name: "Revisión aislada de recuperación", password: randomBytes(32).toString("base64url") });
+    const owner = { username: "recovery.drill." + randomBytes(8).toString("hex"), name: "Revisión aislada de recuperación", password: randomBytes(32).toString("base64url") };
+    const prepared = await restoreCentralRecovery(opts, owner);
     check(prepared.state === "restored" && prepared.reviewRequired, "recovery_not_fenced");
     const review = await connect(reviewUrl);
     const state = (await review.query("SELECT * FROM xenia_control.recovery_state WHERE singleton")).rows[0];
@@ -164,6 +171,14 @@ export async function runRestoreDrill(o: { storage: OffsiteConfig; key: Buffer; 
     check(fenced, "recovery_write_fence_failed");
     mark("recovery_fence_verified");
     proof = { status: "central_r2_restore_verified", installationId: bundle.centralId, pointId: bundle.backupId, sourceRuntimeId: bundle.sourceRuntimeId, archiveSha256: archiveDigest, archiveBytes: o.reference.bytes, productRevision: o.reference.revision, postgresMajor: 18, tables: tables.length, retainedTables: TABLES.length - TRANSIENT.size, transientTablesEmpty: TRANSIENT.size, dumpDataRoundtripMatches: true, dataFingerprint, retainedDataHashesMatch: true, constraintsValid: true, recoveryState: state.state, reviewRequired: true, oldAccountsDisabled: true, pmsConnectionsDisabled: true, writeFenceVerified: true, sourceDatabaseConnected: false, storageWrites: 0, applicationVerified: false, nativeSnapshotRestored: false };
+    if (o.applicationReview) {
+      mark("isolated_application_review");
+      const application = await o.applicationReview({ options: opts, rawUrl, root, socket, runtimeId: state.runtime_id, owner });
+      check(application.applicationVerified === true, "application_review_incomplete");
+      const { writeFenceVerified, recoveryState, reviewRequired, ...restoredData } = proof;
+      proof = { ...restoredData, recoveryPreparationState: recoveryState, recoveryPreparationReviewRequired: reviewRequired,
+        recoveryPreparationFenceVerified: writeFenceVerified, ...application, status: "central_r2_functional_restore_verified" };
+    }
   } catch (error) { failure = error instanceof DrillError ? error : new DrillError("recovery_step_failed"); }
   finally {
     await Promise.all(clients.map(c => c.end().catch(() => {})));
@@ -190,6 +205,6 @@ async function main() {
     return await runRestoreDrill({ storage, key, pgBin: "/usr/lib/postgresql/18/bin", reference: { installationId: process.env.XENIA_R2_DRILL_CONTROL_ID || "", runtimeId: process.env.XENIA_R2_DRILL_SOURCE_RUNTIME || "", objectKey: process.env.XENIA_R2_DRILL_OBJECT_KEY || "", digest: process.env.XENIA_R2_DRILL_SHA256 || "", bytes: Number(process.env.XENIA_R2_DRILL_BYTES), revision: PRODUCT_REVISION, origin: "https://app.xeniapms.com" }, progress: stage => console.log(JSON.stringify({ status: "central_r2_restore_progress", stage })) });
   } finally { key.fill(0); }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && ["xenia-control-r2-restore-drill.ts", "xenia-r2-drill.mjs"].includes(basename(process.argv[1])) && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().then(result => console.log(JSON.stringify(result))).catch(error => { console.error(JSON.stringify({ status: "central_r2_restore_failed", code: error instanceof DrillError ? error.code : "configuration_or_runtime_error", ...(error.stage ? { stage: error.stage } : {}) })); process.exitCode = 1; });
 }

@@ -14,6 +14,7 @@ on:
       - "script/*xenia-control*"
       - "Dockerfile.xenia-control"
       - "Dockerfile.xenia-control-r2-restore-drill"
+      - "Dockerfile.xenia-control-functional-restore"
       - "railway.xenia-control.json"
       - "railway.xenia-backup-*.json"
       - "tsconfig.xenia-control.json"
@@ -95,6 +96,8 @@ jobs:
         run: docker build --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" -f Dockerfile.xenia-control -t xenia-control:review .
       - name: Compilar el ejecutor aislado de recuperación desde R2
         run: docker build -f Dockerfile.xenia-control-r2-restore-drill -t xenia-control-r2-restore:review .
+      - name: Compilar la prueba funcional aislada de recuperación
+        run: docker build -f Dockerfile.xenia-control-functional-restore -t xenia-control-functional-restore:review .
       - name: Conservar las capturas de revisión
         if: always()
         uses: actions/upload-artifact@v4

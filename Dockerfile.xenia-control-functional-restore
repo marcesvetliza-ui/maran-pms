@@ -1,0 +1,31 @@
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY server/xenia-control server/xenia-control
+COPY server/xenia-backup server/xenia-backup
+COPY server/xenia-pms server/xenia-pms
+COPY server/xenia-operations server/xenia-operations
+COPY server/buildRevision.ts server/buildRevision.ts
+COPY shared shared
+COPY script/xenia-control-r2-restore-drill.ts script/xenia-control-r2-restore-drill.ts
+COPY script/xenia-control-functional-restore.ts script/xenia-control-functional-restore.ts
+COPY script/xenia-control-functional-worker.ts script/xenia-control-functional-worker.ts
+COPY script/build-xenia-control-functional-drill.mjs script/build-xenia-control-functional-drill.mjs
+RUN node script/build-xenia-control-functional-drill.mjs
+RUN mkdir -p /opt/browser-runtime && cp -R node_modules/playwright-core /opt/browser-runtime/playwright-core
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+FROM node:22-bookworm-slim AS node-runtime
+FROM postgres@sha256:d61945156bb80d74caf2b77220d826eca2c1bc4e28fc8d9a4b3b7addd490ad3d AS runtime
+ENV NODE_ENV=production XENIA_BROWSER_PATH=/usr/bin/chromium
+RUN apt-get update && apt-get install -y --no-install-recommends chromium openssl && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /opt/browser-runtime/playwright-core ./node_modules/playwright-core
+COPY --from=build /app/dist/functional ./dist/functional
+COPY server/xenia-control/public ./dist/functional/public
+RUN node --version && chromium --version && /usr/lib/postgresql/18/bin/initdb --version
+USER postgres
+CMD ["node", "dist/functional/xenia-functional-drill.mjs"]

@@ -4,7 +4,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
+import { Socket } from "node:net";
 // @ts-expect-error This fixture owns an isolated Unix-socket-only cluster.
 import { createDisposableXeniaPostgres } from "../../script/xenia-control-postgres.mjs";
 import { readControlConfig } from "./config";
@@ -12,7 +15,9 @@ import { setupControl } from "./setup";
 import { ControlStore } from "./store";
 import { centralRecoveryState } from "./recovery-state";
 import { runOffsiteBackup, type OffsiteConfig } from "../xenia-backup/offsite";
-import { runRestoreDrill, copyManifest, timestampInstant, validateReference, type Reference } from "../../script/xenia-control-r2-restore-drill";
+import { runRestoreDrill, DrillError, copyManifest, timestampInstant, validateReference, type Reference } from "../../script/xenia-control-r2-restore-drill";
+import { functionalReview } from "../../script/xenia-control-functional-restore";
+import { localDatabase, installNetworkFence } from "../../script/xenia-control-functional-worker";
 
 const revision = "04c58427d484a8d48de59148f49c1fe9e57dd6e1", key = randomBytes(32);
 const objects = new Map<string, { data: Buffer; date: Date }>();
@@ -78,4 +83,41 @@ test("compares timestamps across zones while preserving all six fractional digit
   assert.equal(timestampInstant("2026-12-17 21:00:00.123456-03"), timestampInstant("2026-12-18 00:00:00.123456+00"));
   assert.notEqual(timestampInstant("2026-12-18 00:00:00.123456+00"), timestampInstant("2026-12-18 00:00:00.123457+00"));
   assert.equal(timestampInstant("1969-12-31 23:59:59.999999+00"), "-1");
+});
+test("functional worker accepts only the owned local database and blocks outside sockets before connecting", () => {
+  assert.throws(() => localDatabase("postgresql://owner:private@original.railway.internal/railway", "/tmp/socket", "review_archive"), /worker_database_not_local/);
+  assert.throws(() => localDatabase("postgresql://xenia_r2_drill@localhost/review_archive?host=%2Ftmp%2Fother&port=56493", "/tmp/socket", "review_archive"), /worker_database_not_local/);
+  const fence = installNetworkFence("/tmp/fictional-only", 41000);
+  try {
+    for (const args of [[443, "outside.invalid"], [{ host: "127.0.0.1", port: 5432 }], ["/tmp/other/.s.PGSQL.56493"]]) {
+      const s = new Socket(); assert.throws(() => s.connect(...args), /worker_network_denied/); s.destroy();
+    }
+    assert.equal(fence.count(), 3);
+  } finally { fence.close(); }
+});
+test("the real recovered application runs only on the isolated clone and keeps imported identities disabled", { timeout: 240000 }, async () => {
+  execFileSync(process.execPath, ["script/build-xenia-control-functional-drill.mjs"], { stdio: ["ignore", "pipe", "pipe"] });
+  const sourceState = await centralRecoveryState(store.central), start = requests.length;
+  const result = await runRestoreDrill({ storage, key, reference, pgBin: process.env.XENIA_PG_BIN!, tempParent: fixture.base,
+    applicationReview: context => functionalReview(context, resolve("dist/functional/xenia-functional-worker.mjs")) });
+  assert.equal(result.status, "central_r2_functional_restore_verified");
+  for (const field of ["applicationVerified", "browserVerified", "secureSessionCookieVerified", "recoveryNoticeVerified", "restoredCatalogReadable",
+    "organizationCreatedViaUi", "propertyCreatedViaUi", "viewerCreatedViaUi", "customerAdministratorCreatedViaUi", "viewerWriteDenied",
+    "customerBoundaryDenied", "csrfEnforced", "logoutInvalidated", "importedAccountsStillDisabled", "importedPmsStillDisabled", "importedPropertiesStillPaused",
+    "existingRowsUnchanged", "reviewAcknowledgedWithoutRevivingAccess", "nodeNetworkFenceVerified", "browserNetworkFenceVerified", "temporaryPostgresRemoved", "temporaryFilesRemoved"])
+    assert.equal(result[field], true, field);
+  assert.equal(result.activationAuthority, "simulated_local_archive_authority"); assert.equal(result.productionHandoffVerified, false);
+  assert.equal(result.realSourceFrozen, false); assert.equal(result.applicationWorkerReceivedStorageCredentials, false);
+  assert.equal(result.recoveryPreparationState, "restored"); assert.equal(result.recoveryPreparationFenceVerified, true);
+  assert.equal(result.recoveryState, "ready"); assert.equal(result.reviewRequired, false);
+  assert.equal(result.sourceDatabaseConnected, false); assert.equal(result.storageWrites, 0); assert.equal(result.externalEffectsAllowed, 0); assert.equal(result.screenshotsWritten, 0);
+  assert.ok(requests.slice(start).every(r => r.method === "GET" && r.signed));
+  const afterState = await centralRecoveryState(store.central); assert.equal(afterState.state, "ready"); assert.equal(afterState.runtime_id, sourceState.runtime_id);
+  await clean();
+});
+test("a failed application review remains failed and removes the restored cluster and files", { timeout: 120000 }, async () => {
+  const state = await centralRecoveryState(store.central);
+  await assert.rejects(runRestoreDrill({ storage, key, reference, pgBin: process.env.XENIA_PG_BIN!, tempParent: fixture.base,
+    applicationReview: async () => { throw new DrillError("worker_fixture_failure"); } }), /worker_fixture_failure/);
+  await clean(); assert.equal((await centralRecoveryState(store.central)).runtime_id, state.runtime_id);
 });
