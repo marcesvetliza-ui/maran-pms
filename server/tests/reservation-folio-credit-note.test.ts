@@ -2,6 +2,7 @@ import express from "express";
 import type { Server } from "node:http";
 import { inflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { canInvoiceReservationPayment } from "@shared/reservationFolio";
 
 const state = vi.hoisted(() => ({
   dbResponses: [] as Array<{ rows: any[] }>,
@@ -213,7 +214,9 @@ describe("reservation folio after a total credit note", () => {
         `${baseUrl}/api/reservations/reservation-1/payments?includeAnulados=true`,
       );
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toEqual(payments);
+      const result = await response.json();
+      expect(result).toEqual(payments.map(payment => ({ ...payment, invoiceEvidenceUnavailable: true })));
+      expect(result.every((payment: any) => !canInvoiceReservationPayment(payment))).toBe(true);
     });
 
     expect(consoleError).toHaveBeenCalledWith(
