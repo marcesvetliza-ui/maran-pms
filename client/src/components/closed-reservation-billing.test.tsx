@@ -209,4 +209,85 @@ it("freezes the recorded condition and recipient while resuming an authorized at
   );
   expect(screen.getByLabelText("Forma de pago del comprobante")).toBeDisabled();
   expect(screen.getByLabelText("Razón social")).toBeDisabled();
+  expect(screen.getByLabelText("Buscar empresa para la nueva factura")).toBeDisabled();
+});
+
+const fiscalCompany = {
+  id: "ente", razonSocial: "Empresa de prueba exenta", cuilCuit: "30-70000000-2",
+  condicionIva: "exento", direccion: "Domicilio de prueba 123",
+  condicionVentaPredeterminada: "cuenta_corriente",
+};
+function enableCompanySearch() {
+  const fallback = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((...args) => String(args[0]).startsWith("/api/companies/search?")
+    ? Promise.resolve(new Response(JSON.stringify([fiscalCompany]), { status: 200 }))
+    : fallback(...args));
+}
+it("searches a fiscal company independently of Contado and does not turn its default CC condition into a debt", async () => {
+  proof = { ...base(), stage: "reissue", original: { ...base().original, cash_forma_pago: "efectivo" } };
+  enableCompanySearch();
+  const user = await mount();
+  await user.selectOptions(screen.getByLabelText("Forma de pago del comprobante"), "transferencia");
+  await user.type(screen.getByLabelText("Buscar empresa para la nueva factura"), "Empresa");
+  await user.click(await screen.findByRole("button", { name: /Empresa de prueba exenta · CUIT/ }));
+  expect(screen.getByLabelText("Razón social")).toHaveValue(fiscalCompany.razonSocial);
+  expect(screen.getByLabelText("CUIT")).toHaveValue("30700000002");
+  expect(screen.getByLabelText("DNI")).toHaveValue("");
+  expect(screen.getByLabelText("Condición IVA")).toHaveValue("Exento");
+  expect(screen.getByLabelText("Domicilio")).toHaveValue(fiscalCompany.direccion);
+  expect(screen.getByLabelText("Tipo de factura")).toHaveValue("FB");
+  expect(screen.getByLabelText("Condición de venta")).toHaveValue("contado");
+  expect(screen.getByLabelText("Forma de pago del comprobante")).toHaveValue("transferencia");
+  expect(screen.queryByLabelText("Cuenta corriente destinataria")).not.toBeInTheDocument();
+  expect(apiRequest).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText("Motivo de corrección"), "Reemplazar destinatario fiscal");
+  await user.click(screen.getByRole("button", { name: "Confirmar nueva factura" }));
+  await screen.findByText("Esta factura ya tiene un reemplazo registrado.");
+  expect(apiRequest).toHaveBeenLastCalledWith("POST", "/api/reservations/closed/billing-corrections/1/reissue", expect.objectContaining({
+    cliente: { razonSocial: fiscalCompany.razonSocial, cuit: "30700000002", dni: "", condicionIva: "Exento", domicilio: fiscalCompany.direccion },
+    paymentChoice: { condition: "contado", method: "transferencia" },
+    accountTarget: { entityType: "company", entityId: "" }, confirmAccountTarget: false,
+  }));
+  const body = apiRequest.mock.calls.at(-1)![2];
+  for (const forbidden of ["paymentId", "cashArea", "cashFormaPago", "cashFormaPagoDetalle"]) expect(body).not.toHaveProperty(forbidden);
+});
+
+it("requires renewed CC confirmation after selecting or manually editing the fiscal recipient", async () => {
+  proof = { ...base(), stage: "reissue", totalCents: 12100, account: { entityType: "company", entityId: "company1", name: "Original", amount: 121 } };
+  client.setQueryData(["/api/companies"], [fiscalCompany]);
+  enableCompanySearch();
+  const user = await mount();
+  await user.selectOptions(screen.getByLabelText("Cuenta corriente destinataria"), "ente");
+  await user.type(screen.getByLabelText("Motivo de corrección"), "Corregir destinatario de la deuda");
+  await user.click(screen.getByRole("checkbox"));
+  expect(screen.getByRole("checkbox")).toBeChecked();
+  await user.type(screen.getByLabelText("Buscar empresa para la nueva factura"), "Empresa");
+  await user.click(await screen.findByRole("button", { name: /Empresa de prueba exenta · CUIT/ }));
+  expect(screen.getByLabelText("Condición de venta")).toHaveValue("cuenta_corriente");
+  expect(screen.getByLabelText("Cuenta corriente destinataria")).toHaveValue("ente");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Confirmar nueva factura" })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox"));
+  await user.type(screen.getByLabelText("Domicilio"), " piso 1");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(apiRequest).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "Confirmar nueva factura" }));
+  await screen.findByText("Esta factura ya tiene un reemplazo registrado.");
+  expect(apiRequest.mock.calls.at(-1)![2]).toMatchObject({ paymentChoice: { condition: "cuenta_corriente" }, accountTarget: { entityType: "company", entityId: "ente" }, confirmAccountTarget: true });
+});
+
+it("opens the same replacement with recipient search and sale condition from Cuenta y facturación after a total NC", async () => {
+  proof = { ...base(), stage: "reissue" };
+  render(<QueryClientProvider client={client}><ClosedReservationBilling
+    reservation={{ id: "closed", status: "checked_out" } as any}
+    invoices={[{ id: 1, tipo_comprobante: "FB", estado: "anulada", monto_total: 121, monto_acreditado: 121 }]}
+  /></QueryClientProvider>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Cuenta y facturación" }));
+  await user.click(screen.getByRole("button", { name: /^Volver a facturar después de la NC/ }));
+  expect(await screen.findByLabelText("Buscar empresa para la nueva factura")).toBeEnabled();
+  expect(screen.getByLabelText("Condición de venta")).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Confirmar nueva factura" })).toBeDisabled();
+  expect(apiRequest).not.toHaveBeenCalled();
 });

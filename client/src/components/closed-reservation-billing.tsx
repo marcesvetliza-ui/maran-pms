@@ -89,6 +89,7 @@ export function ClosedReservationBilling({
                   <span className="text-sm font-normal">
                     Facturar alojamiento y cargos que quedaron sin facturar.
                     Conserva los cobros y el check-out.
+                    {reissueInvoiceId && " Para reemplazar la factura con NC, usá Volver a facturar."}
                   </span>
                 </Button>
               )}
@@ -113,14 +114,17 @@ export function ClosedReservationBilling({
                   className="h-auto min-h-24 whitespace-normal flex-col items-start text-left p-4"
                   onClick={() => {
                     setOpen(false);
-                    setInitialInvoiceId(undefined);
+                    setInitialInvoiceId(reissueInvoiceId || undefined);
                     setCorrection(true);
                   }}
                 >
-                  <span className="font-semibold">Corregir facturación</span>
+                  <span className="font-semibold">
+                    {reissueInvoiceId ? "Volver a facturar después de la NC" : "Corregir facturación"}
+                  </span>
                   <span className="text-sm font-normal">
-                    Emitir una NC o volver a facturar eligiendo la condición de
-                    venta.
+                    {reissueInvoiceId
+                      ? "Elegir empresa, datos fiscales y condición de venta para reemplazar la factura acreditada."
+                      : "Emitir una NC o volver a facturar eligiendo la condición de venta."}
                   </span>
                 </Button>
               )}
