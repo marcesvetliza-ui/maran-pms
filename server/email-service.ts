@@ -2,7 +2,7 @@ import { generateReservationConfirmationPdf } from "./reservationConfirmationPdf
 import { confirmationBodyTemplate, withoutAssignedRoom } from "@shared/confirmationEmail";
 import { db } from "./db";
 import { emailConfig, emailLogs, surveyTokens, reservations, guests, rooms, type WebCheckin } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import { createIpv4SmtpTransport } from "./lib/smtpTransport";
 import { getOrCreateWebCheckin, publicHotelBaseUrl, WebCheckinAccessError } from "./lib/webCheckinAccess";
@@ -391,6 +391,9 @@ export async function sendConfirmationEmail(reservationId: string): Promise<void
     const data = await getReservationData(reservationId);
     if (!data) return;
     const { reservation, guest } = data;
+    // Native web reservations have a transactional outbox; do not send a second
+    // confirmation through the legacy fire-and-forget reservation route.
+    if ((await db.execute(sql`SELECT 1 FROM booking_engine_receipts WHERE reservation_id=${reservationId} LIMIT 1`)).rows.length) return;
     if (!["confirmed", "web_checkin"].includes(reservation.status)) {
       await logEmail({ reservationId, type: "confirmation", status: "skipped", errorMessage: "La reserva ya no está pendiente de ingreso" });
       return;
@@ -536,6 +539,10 @@ export async function sendBirthdayEmail(opts: {
   body: string;
   idempotencyKey: string;
 }): Promise<BirthdayEmailResult> {
+  return sendConfiguredMessage(opts);
+}
+
+export async function sendBookingEngineEmail(opts:{to:string;subject:string;body:string;idempotencyKey:string}):Promise<BirthdayEmailResult>{
   return sendConfiguredMessage(opts);
 }
 

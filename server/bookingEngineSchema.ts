@@ -1,3 +1,4 @@
+import { BOOKING_COMMUNICATIONS_SCHEMA_SQL } from './bookingCommunicationsSchema';
 export const BOOKING_BED_PREFERENCES_SCHEMA_SQL = `
 ALTER TABLE booking_engine_configs ADD COLUMN IF NOT EXISTS bed_preferences jsonb CHECK(bed_preferences IS NULL OR jsonb_typeof(bed_preferences)='array');
 INSERT INTO booking_engine_configs(room_type_id,bed_preferences)
@@ -56,6 +57,7 @@ CREATE TABLE IF NOT EXISTS booking_engine_ota_source (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO booking_engine_ota_source(singleton,connection_id) VALUES(true,NULL) ON CONFLICT DO NOTHING;
+${BOOKING_COMMUNICATIONS_SCHEMA_SQL}
 `;
 
 /** Additive startup/CI migration. Never enables public sales. */

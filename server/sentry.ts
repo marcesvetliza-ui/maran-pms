@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/node";
 import { redactGoogleReviewEvent, isGoogleReviewBreadcrumb } from "./reviews/googlePrivacy";
+import { isBookingManagementLocation, isBookingManagementBreadcrumb } from '@shared/bookingManagementPrivacy';
 
 export function initSentry() {
   const dsn = process.env.SENTRY_DSN;
@@ -14,10 +15,11 @@ export function initSentry() {
     tracesSampleRate: 0.2,
     beforeSend(event) {
       if (process.env.NODE_ENV !== "production") return null;
+      if (isBookingManagementLocation(event.request?.url)) return null;
       return redactGoogleReviewEvent(event);
     },
-    beforeSendTransaction: event => redactGoogleReviewEvent(event),
-    beforeBreadcrumb: breadcrumb => isGoogleReviewBreadcrumb(breadcrumb.data) ? null : breadcrumb,
+    beforeSendTransaction: event => isBookingManagementLocation(event.request?.url) ? null : redactGoogleReviewEvent(event),
+    beforeBreadcrumb: breadcrumb => isGoogleReviewBreadcrumb(breadcrumb.data) || isBookingManagementBreadcrumb(breadcrumb.data) ? null : breadcrumb,
   });
 
   console.log("[sentry] Monitoreo de errores activo");

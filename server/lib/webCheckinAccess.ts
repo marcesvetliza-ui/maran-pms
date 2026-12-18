@@ -15,7 +15,9 @@ export function webCheckinExpiry(checkInDate: string): Date {
 }
 
 export function publicHotelBaseUrl(fallback?: string): string {
-  const configured = process.env.SITE_BASE_URL || process.env.BASE_URL || fallback || "https://maranpms.com.ar";
+  // Vite also defines BASE_URL='/' in tests/builds; it is not a public origin.
+  const base = /^https?:\/\//i.test(process.env.BASE_URL || '') ? process.env.BASE_URL : undefined;
+  const configured = process.env.SITE_BASE_URL || base || fallback || "https://maranpms.com.ar";
   const url = new URL(configured);
   if (!["https:", "http:"].includes(url.protocol)) throw new Error("Invalid public hotel URL");
   return url.origin;

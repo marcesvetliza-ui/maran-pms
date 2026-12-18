@@ -89,6 +89,7 @@ const AdminCuentasPage = lazy(() => import("@/pages/admin-cuentas"));
 const CcHuespedesPage = lazy(() => import("@/pages/cc-huespedes"));
 const AdminDeudaHuespedesPage = lazy(() => import("@/pages/admin-deuda-huespedes"));
 const ReservarPage = lazy(() => import("@/pages/reservar"));
+const BookingManagePage = lazy(() => import("@/pages/booking-manage"));
 const AdminBookingPage = lazy(() => import("@/pages/admin-booking-engine"));
 const AdminFoliosPage = lazy(() => import("@/pages/admin-folios"));
 const EmailConfigPage = lazy(() => import("@/pages/email-config"));
@@ -624,6 +625,7 @@ function App() {
   const [isWebCheckin] = useRoute("/web-checkin/:token");
   const [isPreIngreso] = useRoute("/pre-ingreso");
   const [isReservar] = useRoute("/reservar");
+  const [isBookingManage] = useRoute("/reservar/gestionar/:token");
   const [isSurvey] = useRoute("/encuesta/:token");
   const [isSectorSurvey] = useRoute("/encuesta/general/:sector");
 
@@ -639,6 +641,8 @@ function App() {
             <Suspense fallback={<PageLoader />}>
               <PreIngresoPage />
             </Suspense>
+          ) : isBookingManage ? (
+            <Suspense fallback={<PageLoader />}><BookingManagePage /></Suspense>
           ) : isReservar ? (
             <Suspense fallback={<PageLoader />}>
               <ReservarPage />

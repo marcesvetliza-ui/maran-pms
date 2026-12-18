@@ -5638,11 +5638,13 @@ export function CancelReservationDialog({
   const { toast } = useToast();
   const [reason, setReason] = useState("");
   const [cancelledBy, setCancelledBy] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setCancelledBy(currentUserName || "");
       setReason("");
+      setCancelError(null);
     }
   }, [open, currentUserName]);
 
@@ -5662,6 +5664,7 @@ export function CancelReservationDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/reservations", reservation.id] });
       queryClient.invalidateQueries({ queryKey: ["/api/reservations/cancellations/in-shift"] });
       queryClient.invalidateQueries({ predicate: query => query.queryKey[0] === "/api/planning" });
+      queryClient.invalidateQueries({ predicate: query => typeof query.queryKey[0] === 'string' && query.queryKey[0].startsWith('/api/admin/booking-engine/') });
       toast({
         title: "Reserva anulada",
         description: "La reserva ha sido anulada y registrada en el log de cancelaciones.",
@@ -5677,6 +5680,7 @@ export function CancelReservationDialog({
         const body = JSON.parse(error.message.replace(/^\d+:\s*/, ""));
         if (body.error) description = body.error;
       } catch {}
+      setCancelError(description);
       toast({ title: "Error", description, variant: "destructive" });
       queryClient.invalidateQueries({ queryKey: ["/api/reservations"] });
     },
@@ -5691,6 +5695,7 @@ export function CancelReservationDialog({
       });
       return;
     }
+    setCancelError(null);
     cancelMutation.mutate();
   };
 
@@ -5753,7 +5758,9 @@ export function CancelReservationDialog({
               rows={3}
               data-testid="input-cancel-reason"
             />
+            {!reason.trim() && <p className="text-sm text-muted-foreground">Escribí un motivo para habilitar «Confirmar Anulación».</p>}
           </div>
+          {cancelError && <p role="alert" className="text-sm text-destructive">{cancelError} No se pudo confirmar la anulación. Actualizá la reserva antes de reintentar.</p>}
         </div>
 
         <DialogFooter className="gap-2">
