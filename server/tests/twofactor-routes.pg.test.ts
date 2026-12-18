@@ -9,6 +9,7 @@ import * as http from "node:http";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generate as generateOtp } from "otplib";
+import { createApiRequestLogger } from "../apiRequestLog";
 
 const suite = process.env.DATABASE_URL ? describe : describe.skip;
 const pool = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL }) : null;
@@ -33,16 +34,18 @@ function startApp() {
   return { app, session };
 }
 
-async function withApp(run: (baseUrl: string, session: any) => Promise<void>) {
+async function withApp(run: (baseUrl: string, session: any, lines: string[]) => Promise<void>) {
   const { registerTwoFactorRoutes } = await import("../routes/twoFactor");
   const { app, session } = startApp();
+  const lines: string[] = [];
+  app.use(createApiRequestLogger(line => lines.push(line)));
   registerTwoFactorRoutes(app);
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Sin puerto de prueba");
   try {
-    await run(`http://127.0.0.1:${address.port}`, session);
+    await run(`http://127.0.0.1:${address.port}`, session, lines);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -95,9 +98,9 @@ suite("PostgreSQL real: rutas de verificación en dos pasos (2FA)", () => {
     });
   });
 
-  it("setup + confirm activan 2FA y devuelven 10 códigos de respaldo", async () => {
+  it("setup + confirm activan 2FA sin registrar el secreto, QR o códigos de respaldo", async () => {
     if (!pool) return;
-    await withApp(async (baseUrl, session) => {
+    await withApp(async (baseUrl, session, lines) => {
       const setupRes = await fetch(`${baseUrl}/api/auth/2fa/setup`, { method: "POST" });
       expect(setupRes.status).toBe(200);
       const setupBody = await setupRes.json();
@@ -119,6 +122,12 @@ suite("PostgreSQL real: rutas de verificación en dos pasos (2FA)", () => {
 
       const [row] = (await pool!.query(`SELECT totp_enabled FROM system_users WHERE id = $1`, [userId])).rows;
       expect(row.totp_enabled).toBe("true");
+      const recorded = lines.join("\n");
+      expect(recorded).toMatch(/POST \/api\/auth\/2fa\/setup 200 in \d+ms/);
+      expect(recorded).toMatch(/POST \/api\/auth\/2fa\/confirm 200 in \d+ms/);
+      expect(recorded).not.toContain(setupBody.secret);
+      expect(recorded).not.toContain(setupBody.qrCodeDataUrl);
+      for (const code of confirmBody.backupCodes) expect(recorded).not.toContain(code);
     });
   });
 
