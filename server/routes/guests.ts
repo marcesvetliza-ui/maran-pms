@@ -1,4 +1,5 @@
 import { registerCcReceiptAllocationRoutes } from './cc-receipt-allocations';
+import { registerGuestHistoryRoute } from './guest-history';
 import { enrichAccountMovementReservations } from '../accountMovementReservations';
 import { enrichAccountMovementInvoices } from '../accountMovementInvoices';
 import type { Express } from "express";
@@ -250,6 +251,7 @@ async function registerCcReceiptCashMovements(
 }
 
 export function registerGuestsRoutes(app: Express) {
+  registerGuestHistoryRoute(app);
   registerCcReceiptCashRepairRoutes(app);
   registerCcReceiptAllocationRoutes(app);
   // Companies

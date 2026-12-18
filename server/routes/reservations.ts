@@ -1,4 +1,5 @@
 import { completedWebCheckinSummaries } from "../lib/webCheckinRecords";
+import { hydrateReservationPaymentInvoiceReferences } from "../billing/reservationPaymentInvoiceEvidence";
 import {registerSelectedChargeTransferRoutes} from "./selected-charge-transfer";
 import { createHospitalityRoomCharge } from "../roomChargeHospitality";
 import { chargeInclusionRulesSchema } from "@shared/roomChargeHospitality";
@@ -2732,6 +2733,7 @@ export function registerReservationsRoutes(app: Express) {
                 : { pendingInvoiceLink: invoice, invoiceLinkFailed: true }),
             };
           });
+          result = await hydrateReservationPaymentInvoiceReferences(req.params.reservationId, result);
         } catch (enrichmentError: any) {
           // Recovery metadata is supplementary. A missing production migration
           // must never hide real payments or block the reservation folio.
@@ -2740,6 +2742,7 @@ export function registerReservationsRoutes(app: Express) {
             code: enrichmentError?.code,
             message: enrichmentError?.message,
           });
+          result = result.map(payment => ({ ...payment, invoiceEvidenceUnavailable: true }));
         }
       }
       res.json(result);
