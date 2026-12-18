@@ -2,9 +2,8 @@ import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { resolve } from "node:path";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { Socket } from "node:net";
@@ -96,10 +95,14 @@ test("functional worker accepts only the owned local database and blocks outside
   } finally { fence.close(); }
 });
 test("the real recovered application runs only on the isolated clone and keeps imported identities disabled", { timeout: 240000 }, async () => {
-  execFileSync(process.execPath, ["script/build-xenia-control-functional-drill.mjs"], { stdio: ["ignore", "pipe", "pipe"] });
+  // The checkout can be read-only for postgres; keep generated code in the fixture it owns.
+  const buildDir = join(fixture.base, "functional-build");
+  await mkdir(buildDir, { mode: 0o700 });
+  await symlink(resolve("node_modules"), join(buildDir, "node_modules"), "dir");
+  execFileSync(process.execPath, ["script/build-xenia-control-functional-drill.mjs", buildDir], { stdio: ["ignore", "pipe", "pipe"] });
   const sourceState = await centralRecoveryState(store.central), start = requests.length;
   const result = await runRestoreDrill({ storage, key, reference, pgBin: process.env.XENIA_PG_BIN!, tempParent: fixture.base,
-    applicationReview: context => functionalReview(context, resolve("dist/functional/xenia-functional-worker.mjs")) });
+    applicationReview: context => functionalReview(context, join(buildDir, "xenia-functional-worker.mjs")) });
   assert.equal(result.status, "central_r2_functional_restore_verified");
   for (const field of ["applicationVerified", "browserVerified", "secureSessionCookieVerified", "recoveryNoticeVerified", "restoredCatalogReadable",
     "organizationCreatedViaUi", "propertyCreatedViaUi", "viewerCreatedViaUi", "customerAdministratorCreatedViaUi", "viewerWriteDenied",
