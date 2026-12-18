@@ -218,3 +218,19 @@ test("canceling a partial login clears the challenge without creating an authent
     assert.equal((await pending.request("/api/properties")).status, 401);
   });
 });
+
+test("rerunning preparation preserves an enabled factor, consumed TOTP steps and remaining recovery codes", async () => {
+  await withApp(async base => {
+    const active = new BrowserClient(base), { codes } = await enroll(active), login = new BrowserClient(base);
+    await login.login();
+    assert.equal((await login.request("/api/mfa/verify", "POST", { code: codes[0] })).status, 200);
+    const query = "SELECT totp_enabled,totp_secret_encrypted,totp_backup_hashes,totp_last_step,session_version FROM xenia_control.principals WHERE id=$1";
+    const before = (await store.central.query(query, [ownerId])).rows[0];
+    assert.equal(before.totp_enabled, true); assert.equal(before.totp_backup_hashes.length, 9);
+    await store.initializeCentral();
+    assert.deepEqual((await store.central.query(query, [ownerId])).rows[0], before);
+    assert.equal((await login.request("/api/properties")).status, 200);
+    const retry = new BrowserClient(base); await retry.login();
+    assert.equal((await retry.request("/api/mfa/verify", "POST", { code: codes[0] })).status, 401);
+  });
+});
