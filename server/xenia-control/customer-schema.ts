@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
+import { prepareTwoFactorSchema, TWO_FACTOR_SCHEMA_SQL } from "./two-factor-schema";
+export const TWO_FACTOR_SCHEMA_DIGEST = createHash("sha256").update(TWO_FACTOR_SCHEMA_SQL).digest("hex");
 
 // Applied only by setupControl, inside initializeCentral's transaction and lock.
 const migration = `
@@ -123,6 +125,13 @@ export async function prepareCustomerSchema(connection: Connection) {
     await connection.query(operationsMigration);
     await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(6,$1)', [OPERATIONS_SCHEMA_DIGEST]);
   }
+  const twoFactor = (await connection.query("SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=7")).rows[0];
+  if (twoFactor) {
+    if (twoFactor.digest !== TWO_FACTOR_SCHEMA_DIGEST) throw Error("El segundo factor requiere una migración explícita nueva.");
+  } else {
+    await prepareTwoFactorSchema(connection);
+    await connection.query("INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(7,$1)", [TWO_FACTOR_SCHEMA_DIGEST]);
+  }
 }
 
 export async function assertCustomerSchema(connection: Connection) {
@@ -138,4 +147,6 @@ export async function assertCustomerSchema(connection: Connection) {
   if (supervision?.digest !== SUPERVISION_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la supervisión.');
   const operations = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=6')).rows[0];
   if (operations?.digest !== OPERATIONS_SCHEMA_DIGEST) throw Error('Ejecutá la preparación explícita de Xenia-Control para la supervisión principal.');
+  const twoFactor = (await connection.query("SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=7")).rows[0];
+  if (twoFactor?.digest !== TWO_FACTOR_SCHEMA_DIGEST) throw Error("Ejecutá la preparación explícita de Xenia-Control para el segundo factor.");
 }

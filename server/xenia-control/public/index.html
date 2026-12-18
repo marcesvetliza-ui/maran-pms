@@ -9,6 +9,7 @@
     <link rel="icon" href="/branding/xenia-icon.png" />
     <link rel="stylesheet" href="/styles.css" />
     <script src="/supervision.js" defer></script>
+    <script src="/security.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -56,7 +57,7 @@
         </div>
         <div class="card login-card">
           <span class="eyebrow">BIENVENIDO A XENIA</span>
-          <h2>Ingresá a tu cuenta</h2>
+          <h2 id="login-title">Ingresá a tu cuenta</h2>
           <form id="login-form">
             <div class="field">
               <label for="username">Usuario</label
@@ -80,6 +81,12 @@
               />
             </div>
             <button class="primary" type="submit">Ingresar</button>
+          </form>
+          <form id="mfa-login-form" hidden>
+            <p>Ingresá el código de tu app autenticadora o uno de tus códigos de recuperación.</p>
+            <div class="field"><label for="mfa-login-code">Código de verificación</label><input id="mfa-login-code" name="code" autocomplete="one-time-code" required minlength="6" maxlength="40" /></div>
+            <button class="primary" type="submit">Verificar ingreso</button>
+            <button class="quiet" id="mfa-login-cancel" type="button">Volver al ingreso</button>
           </form>
           <div id="demo-login" class="demo-login" hidden>
             <p>Explorá la demostración como:</p>
@@ -122,8 +129,54 @@
         </div>
         <nav class="section-tabs" aria-label="Secciones del panel">
           <button id="operations-tab" aria-current="page">Mi operación</button
-          ><button id="supervision-tab" hidden>Supervisión</button><button id="admin-tab" hidden>Administración</button><button id="team-tab" hidden>Mi equipo</button>
+          ><button id="supervision-tab" hidden>Supervisión</button><button id="admin-tab" hidden>Administración</button><button id="team-tab" hidden>Mi equipo</button><button id="security-tab">Seguridad de mi cuenta</button>
         </nav>
+        <section id="security-view" hidden aria-labelledby="security-title">
+          <div class="card">
+            <span class="eyebrow">TU ACCESO A XENIA</span>
+            <h2 id="security-title">Seguridad de mi cuenta</h2>
+            <h3>Verificación en dos pasos</h3>
+            <p><strong id="twofactor-status">Consultando estado…</strong></p>
+            <p class="muted" id="twofactor-description"></p>
+            <p class="muted">Al activarla o cambiar sus códigos, se cerrarán tus otras sesiones y accesos abiertos a hoteles. Tu acceso actual se renovará.</p>
+            <button class="primary" id="twofactor-begin" type="button" disabled>Activar verificación</button>
+            <div id="twofactor-enabled-actions" class="security-actions" hidden>
+              <button class="quiet" id="twofactor-regenerate" type="button">Renovar códigos de recuperación</button>
+              <button class="quiet" id="twofactor-disable" type="button">Desactivar verificación</button>
+            </div>
+            <form id="twofactor-setup-form" hidden>
+              <div class="field"><label for="twofactor-setup-password">Confirmá tu contraseña</label><input id="twofactor-setup-password" name="password" type="password" autocomplete="current-password" required maxlength="72" /></div>
+              <button class="primary" type="submit">Preparar activación</button>
+              <button class="quiet" type="button" data-cancel-twofactor>Cancelar</button>
+            </form>
+          </div>
+          <section class="card" id="twofactor-enrollment" hidden>
+            <h3>Agregá Xenia a tu app autenticadora</h3>
+            <p>Escaneá el QR con tu app. Si estás usando el mismo dispositivo, ingresá la clave manualmente en la app.</p>
+            <img id="twofactor-qr" class="twofactor-qr" alt="Código QR para activar la verificación en dos pasos" />
+            <p>Clave para ingreso manual: <code id="twofactor-secret" class="twofactor-secret"></code></p>
+            <p class="muted">Mantené esta clave en privado.</p>
+            <form id="twofactor-confirm-form" hidden>
+              <div class="field"><label for="twofactor-confirm-code">Código de seis dígitos</label><input id="twofactor-confirm-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required maxlength="6" /></div>
+              <button class="primary" type="submit">Confirmar activación</button>
+              <button class="quiet" type="button" data-cancel-twofactor>Cancelar</button>
+            </form>
+          </section>
+          <section class="card" id="twofactor-codes" hidden>
+            <h3 id="twofactor-codes-title" tabindex="-1">Guardá tus códigos de recuperación</h3>
+            <p>Se muestran una sola vez. Guardalos en tu gestor de contraseñas; cada código sirve para un único ingreso. No los compartas.</p>
+            <ul id="twofactor-code-list" class="recovery-codes"></ul>
+            <div class="security-actions"><button class="quiet" id="twofactor-copy-codes" type="button">Copiar códigos</button><button class="primary" id="twofactor-codes-done" type="button">Ya los guardé</button></div>
+            <p class="muted">Si probás el ingreso ahora, usá el próximo código que muestre tu app.</p>
+          </section>
+          <form class="card" id="twofactor-change-form" hidden>
+            <h3 id="twofactor-change-title"></h3>
+            <div class="field"><label for="twofactor-change-password">Contraseña actual</label><input id="twofactor-change-password" name="password" type="password" autocomplete="current-password" required maxlength="72" /></div>
+            <div class="field"><label for="twofactor-change-code">Código de la app o código de recuperación</label><input id="twofactor-change-code" name="code" autocomplete="one-time-code" required minlength="6" maxlength="40" /></div>
+            <button class="primary" id="twofactor-change-submit" type="submit">Confirmar</button>
+            <button class="quiet" type="button" data-cancel-twofactor>Cancelar</button>
+          </form>
+        </section>
         <section id="supervision-view" hidden aria-labelledby="supervision-title">
           <div class="card">
             <div class="supervision-card-heading">

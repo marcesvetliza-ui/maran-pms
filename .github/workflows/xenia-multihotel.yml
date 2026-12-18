@@ -44,7 +44,7 @@ jobs:
           /usr/lib/postgresql/18/bin/postgres --version
           /usr/lib/postgresql/18/bin/pg_dump --version
           /usr/lib/postgresql/18/bin/pg_restore --version
-          runuser -u postgres -- env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" XENIA_PG_BIN=/usr/lib/postgresql/18/bin node --import tsx --test --test-concurrency=1 server/xenia-control/recovery.test.ts server/xenia-pms/recovery.test.ts server/xenia-backup/offsite.test.ts
+          runuser -u postgres -- env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" XENIA_PG_BIN=/usr/lib/postgresql/18/bin node --import tsx --test --test-concurrency=1 server/xenia-control/recovery.test.ts server/xenia-control/two-factor-recovery.test.ts server/xenia-pms/recovery.test.ts server/xenia-backup/offsite.test.ts
   isolated-control:
     # Keep the OS within the existing Playwright version's supported platforms.
     runs-on: ubuntu-22.04
@@ -68,12 +68,14 @@ jobs:
           npm run xenia:check
           npm run xenia:build
           node --check server/xenia-control/public/app.js
+          node --check server/xenia-control/public/security.js
           node --check server/xenia-control/public/supervision.js
           node -e 'JSON.parse(require("node:fs").readFileSync("railway.xenia-control.json", "utf8"))'
       - name: Probar aislamiento, sesiones y permisos sobre bases independientes
         # The fixture creates a new Unix-socket-only cluster. No operational URL or secret is configured.
         run: |
           npm run xenia:test
+          npm run xenia:security:test
           npm run xenia:supervision:test
           node --import tsx --test server/xenia-control/operations.test.ts server/xenia-operations/alerts.test.ts server/xenia-operations/assistant-schedule.test.cjs
           npm run xenia:pms:supervision:test
@@ -86,6 +88,7 @@ jobs:
           XENIA_SCREENSHOT_DIR: artifacts/xenia-multihotel
         run: |
           npm run xenia:test:browser
+          npm run xenia:security:browser
           npm run xenia:supervision:browser
           npm run xenia:profiles:browser
           npm run xenia:recovery:test

@@ -27,12 +27,24 @@ export async function prepareOffsiteJournal(
   if (old) {
     if (old.digest !== digest)
       throw Error("El registro de respaldos requiere una migración explícita.");
+  } else {
+    await c.query(sql);
+    await c.query(
+      `INSERT INTO ${schema}.offsite_schema(version,digest) VALUES(1,$1)`,
+      [digest],
+    );
+  }
+  const migration = `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS source_revision text, ADD COLUMN IF NOT EXISTS security_key_id text;`;
+  const nextDigest = createHash("sha256").update(migration).digest("hex");
+  const next = (await c.query(`SELECT digest FROM ${schema}.offsite_schema WHERE version=2`)).rows[0];
+  if (next) {
+    if (next.digest !== nextDigest) throw Error("La migración de identidad de respaldos no coincide.");
     return;
   }
-  await c.query(sql);
+  await c.query(migration);
   await c.query(
-    `INSERT INTO ${schema}.offsite_schema(version,digest) VALUES(1,$1)`,
-    [digest],
+    `INSERT INTO ${schema}.offsite_schema(version,digest) VALUES(2,$1)`,
+    [nextDigest],
   );
 }
 export async function offsiteStatus(

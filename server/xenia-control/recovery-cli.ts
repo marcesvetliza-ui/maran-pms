@@ -12,6 +12,7 @@ import {
   cancelCentralFreeze,
   restoreCentralRecovery,
   activateCentralRecovery,
+  writeRecoveredTwoFactorKey,
 } from "./recovery";
 import { centralRecoveryState } from "./recovery-state";
 
@@ -40,10 +41,11 @@ async function main() {
       "restore",
       "activate",
       "status",
+      "two-factor-key",
     ].includes(command || "")
   )
     throw Error(
-      "Elegí backup, freeze-source, cancel-source, restore, activate, status, keygen u owner-password.",
+      "Elegí backup, freeze-source, cancel-source, restore, activate, status, keygen, owner-password o two-factor-key.",
     );
   const config = readControlConfig();
   if (command === "status") {
@@ -80,6 +82,11 @@ async function main() {
       pgBin: process.env.XENIA_RECOVERY_PG_BIN,
     };
   try {
+    if (command === "two-factor-key") {
+      const output = process.env.XENIA_RECOVERY_TWO_FACTOR_KEY_OUTPUT;
+      if (!output) throw Error("Falta XENIA_RECOVERY_TWO_FACTOR_KEY_OUTPUT para el archivo privado nuevo.");
+      return await writeRecoveredTwoFactorKey(options, output);
+    }
     if (command === "backup") return await backupCentral(options);
     if (command === "freeze-source") return await freezeCentralSource(options);
     if (command === "activate") {

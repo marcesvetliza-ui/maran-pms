@@ -29,6 +29,8 @@ import {
 } from "./offsite";
 import { offsiteStatus } from "./journal";
 import { sha, configuredRecoveryKey } from "./io";
+import { twoFactorKeyId } from "../xenia-control/two-factor-crypto";
+import { readCentralArchive } from "../xenia-control/recovery";
 
 type ObjectData = { body: Buffer; modified: Date; virtualSize?: number };
 const buckets = new Map<string, Map<string, ObjectData>>(),
@@ -103,6 +105,8 @@ async function run(
 }
 const archives = (bucket = storage.bucket) =>
   [...(buckets.get(bucket)?.keys() || [])].filter((k) => k.endsWith(".enc"));
+
+
 function fail(res: any, status: number, code: string) {
   res.writeHead(status, { "Content-Type": "application/xml" });
   res.end(
@@ -658,4 +662,30 @@ test("portable signed receipts reject tampering and allow recovery without a sur
   object.body = saved;
   assert.equal((await downloadOffsiteArchive(opts)).status, "downloaded");
   assert.equal(sha(await readFile(output)), row.archive_digest);
+});
+
+test("same-window key or revision upgrades create verified copies without discarding previous ones", async () => {
+  const destination = { ...storage, bucket: "security-upgrade-fixture" }, factorKey = randomBytes(32);
+  buckets.set(destination.bucket, new Map());
+  const upgraded: Extract<BackupProfile, { kind: "control" }> = { kind: "control", config: { ...profile.config, twoFactorKey: factorKey } };
+  const at = time(0), args = { storage: destination, key, filesRoot: root, pgBin: process.env.XENIA_PG_BIN, now: at };
+  clock = at;
+  try {
+    assert.equal((await runOffsiteBackup({ ...args, profile, revision })).status, "verified");
+    const added = await runOffsiteBackup({ ...args, profile: upgraded, revision });
+    assert.equal(added.status, "verified"); assert.equal(added.securityKeyIncluded, true);
+    assert.equal((await runOffsiteBackup({ ...args, profile: upgraded, revision })).status, "already_verified");
+    sourceRevision = "e".repeat(40);
+    assert.equal((await runOffsiteBackup({ ...args, profile: upgraded, revision: sourceRevision })).status, "verified");
+    assert.equal(archives(destination.bucket).length, 3);
+    const identity = await centralRecoveryState(store.central);
+    const output = join(fixture.base, "security-upgrade.enc"), objectKey = archives(destination.bucket).at(-1)!;
+    await downloadOffsiteArchive({ ...args, profile: upgraded, revision: sourceRevision, installationId: identity.control_id, objectKey, output });
+    const archive = await readCentralArchive({ config: upgraded.config, archive: output, key, revision: sourceRevision, filesRoot: root });
+    assert.equal(archive.bundle.twoFactor?.keyId, twoFactorKeyId(factorKey));
+    assert.equal(archive.bundle.twoFactor?.key, factorKey.toString("base64"));
+    const rows = (await store.central.query("SELECT status,security_key_id FROM xenia_control.offsite_backups WHERE object_key=ANY($1::text[])", [archives(destination.bucket)])).rows;
+    assert.equal(rows.length, 3); assert.equal(rows.every(r => r.status === "verified"), true);
+    assert.ok(rows.some(r => r.status === "verified" && r.security_key_id === twoFactorKeyId(factorKey)));
+  } finally { sourceRevision = revision; }
 });
