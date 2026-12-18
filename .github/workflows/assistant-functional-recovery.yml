@@ -1,0 +1,40 @@
+name: Recuperación funcional aislada del asistente
+on:
+  pull_request:
+    paths:
+      - 'services/programming-assistant/**'
+      - 'shared/**'
+      - '.github/workflows/assistant-functional-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-pg18:
+    runs-on: ubuntu-22.04
+    container: postgres:18-bookworm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: services/programming-assistant/recovery-lab/package-lock.json
+      - run: npm ci --prefix services/programming-assistant --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant/recovery-lab --no-audit --no-fund
+      - name: Preparar carpeta de compilación para el usuario sin privilegios
+        run: |
+          mkdir -p services/programming-assistant/recovery-lab/dist
+          chown postgres:postgres services/programming-assistant/recovery-lab/dist
+      - name: Recuperar y probar la API con datos ficticios y sin secretos
+        run: runuser -u postgres -- env PATH="$PATH" RECOVERY_LAB_PG_BIN=/usr/lib/postgresql/18/bin npm test --prefix services/programming-assistant/recovery-lab
+  image:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compilar ejecutor independiente
+        run: docker build -f services/programming-assistant/recovery-lab/Dockerfile -t assistant-functional-recovery:test .
+      - name: Comprobar rechazo de arranque sin autorización ni red
+        run: |
+          if docker run --rm --network none --read-only assistant-functional-recovery:test > /tmp/recovery-guard.json; then exit 1; fi
+          node -e 'const r=JSON.parse(require("node:fs").readFileSync("/tmp/recovery-guard.json","utf8"));if(r.status!=="assistant_functional_recovery_failed"||r.code!=="platform_guard_failed")process.exit(1)'
