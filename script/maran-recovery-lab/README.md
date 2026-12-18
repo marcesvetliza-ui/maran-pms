@@ -1,0 +1,11 @@
+# Recuperación funcional aislada de Maran
+
+El ejecutor recibe únicamente credenciales R2 y la clave independiente del respaldo. Autentica el manifiesto automático más reciente y los tres componentes, recupera las cinco claves de datos de la cápsula y restaura PostgreSQL 18 y los archivos en un destino local nuevo. Las cantidades de filas, las restricciones y los hashes de archivos deben coincidir. No recibe la URL de la base original, su secreto de sesión ni credenciales de proveedores.
+
+Para el ensayo deshabilita las cuentas importadas, elimina sesiones antiguas y desactiva correo y configuración de pagos en la copia. Crea dos cuentas temporales y un firmante de sesión nuevo. Ejecuta la aplicación del producto sin cambios, con sus conexiones de Node limitadas al socket PostgreSQL propio y su escucha forzada a loopback. Un proxy HTTPS local conserva la prueba de cookies seguras. El navegador restringe las peticiones al origen propio, bloquea servicios de fondo y no guarda capturas, trazas ni HAR. Estas barreras de software no constituyen aislamiento de red del kernel.
+
+Comprueba arranque, ingreso por la interfaz, lectura de módulos restaurados, alta de huésped ficticio, acceso administrativo denegado a recepción, revocación de la sesión al desactivar una cuenta, nuevo ingreso obligatorio tras reactivarla y cierre de sesión. Compara las columnas originales de las reservas, huéspedes, habitaciones, cargos, pagos, facturas y esquemas privados/funding antes y después; verifica que los archivos recuperados sigan iguales. Las migraciones y semillas del producto pueden escribir otros metadatos de arranque en la copia.
+
+No se realiza un traspaso productivo, cierre de caja real, emisión fiscal, cobro online ni envío de avisos. Los archivos y clústeres temporales se retiran al terminar; el servicio Railway se retira o queda explícitamente deshabilitado según el resultado de esa operación. El registro privado conserva el punto real y el alcance del resultado.
+
+El fixture usa únicamente un esquema y datos de laboratorio, sin leer una URL de base del entorno. Después de compilar el producto y `node script/maran-recovery-lab/build.mjs`, ejecutar `RECOVERY_LAB_PG_BIN=/ruta/pg18 RECOVERY_BROWSER_PATH=/ruta/chromium node dist/recovery/fixture.mjs`. CI ejecuta esta prueba dentro de una imagen sin red.
