@@ -1,4 +1,7 @@
 import { isSelectableGuest } from "@shared/guest-selection";
+import { GuestFiscalHistory } from "@/components/guest-fiscal-history";
+import { GuestAccountHistory } from "@/components/guest-account-history";
+import type { GuestHistory } from "@shared/guestHistory";
 import { formatDisplayDate } from "@shared/date-display";
 import { GuestStayProfileEditor } from "@/components/guest-stay-profile";
 import { getGuestStayProfile, guestStayProfileSchema } from "@shared/guestStayProfile";
@@ -1183,7 +1186,7 @@ function GuestPreferencesSection({ guestId }: { guestId: string }) {
   );
 }
 
-function GuestDetailDialog({
+export function GuestDetailDialog({
   guest,
   open,
   onOpenChange,
@@ -1194,14 +1197,25 @@ function GuestDetailDialog({
 }) {
   const [expandedReservationId, setExpandedReservationId] = useState<string | null>(null);
 
-  const { data: allReservations } = useQuery<ReservationWithDetails[]>({
-    queryKey: ["/api/reservations"],
+  const history = useQuery<GuestHistory>({
+    queryKey: ["/api/guests", guest.id, "history"],
+    enabled: open,
+    staleTime: 0,
+    refetchOnMount: "always",
+    queryFn: async () => {
+      const response = await fetch(`/api/guests/${encodeURIComponent(guest.id)}/history`, { credentials: "include" });
+      if (!response.ok) throw new Error("No se pudo consultar el historial del huésped.");
+      const data = await response.json();
+      if (!Array.isArray(data.reservations) || !Array.isArray(data.documents)) throw new Error("Historial incompleto.");
+      return data;
+    },
   });
 
-  const guestReservations = allReservations?.filter(r => r.guestId === guest.id) || [];
-  const totalStays = guestReservations.filter(r => r.status === "checked_out").length;
-  const totalNights = guestReservations.reduce((sum, r) => sum + (r.nights || 0), 0);
-  const totalSpent = guestReservations.reduce((sum, r) => sum + parseFloat(r.totalRoomAmount || "0"), 0);
+  const guestReservations = history.data?.reservations || [];
+  const completedStays = guestReservations.filter(r => r.status === "checked_out");
+  const totalStays = completedStays.length;
+  const totalNights = completedStays.reduce((sum, r) => sum + (r.nights || 0), 0);
+  const totalLodging = completedStays.reduce((sum, r) => sum + parseFloat(r.totalRoomAmount || "0"), 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1243,16 +1257,16 @@ function GuestDetailDialog({
 
           <div className="grid grid-cols-3 gap-3 text-center">
             <div className="p-3 border rounded-lg">
-              <p className="text-2xl font-bold text-primary">{totalStays}</p>
+              <p className="text-2xl font-bold text-primary" data-testid="guest-history-stays">{history.isSuccess ? totalStays : "—"}</p>
               <p className="text-sm text-muted-foreground">Estancias</p>
             </div>
             <div className="p-3 border rounded-lg">
-              <p className="text-2xl font-bold text-primary">{totalNights}</p>
+              <p className="text-2xl font-bold text-primary">{history.isSuccess ? totalNights : "—"}</p>
               <p className="text-sm text-muted-foreground">Noches</p>
             </div>
             <div className="p-3 border rounded-lg">
-              <p className="text-2xl font-bold text-primary">${totalSpent.toFixed(0)}</p>
-              <p className="text-sm text-muted-foreground">Gastado</p>
+              <p className="text-2xl font-bold text-primary">{history.isSuccess ? `$${fmtMoney(totalLodging)}` : "—"}</p>
+              <p className="text-sm text-muted-foreground">Alojamiento de estancias</p>
             </div>
           </div>
 
@@ -1355,6 +1369,7 @@ function GuestDetailDialog({
           )}
 
           <GuestPreferencesSection guestId={guest.id} />
+          <GuestAccountHistory key={guest.id} guestId={guest.id} open={open} />
 
           <div className="border rounded-lg">
             <div className="p-3 border-b bg-muted/50 flex items-center justify-between">
@@ -1365,9 +1380,10 @@ function GuestDetailDialog({
                   <Badge variant="outline" className="text-xs">{guestReservations.length}</Badge>
                 )}
               </div>
+              <Button type="button" size="sm" variant="outline" disabled={history.isFetching} onClick={() => void history.refetch()}>Actualizar historial</Button>
             </div>
             <div className="divide-y max-h-[320px] overflow-y-auto">
-              {guestReservations.length > 0 ? (
+              {history.isPending ? <p className="p-4 text-sm" role="status">Consultando historial completo…</p> : history.isError ? <p className="p-4 text-sm text-destructive" role="alert">No se pudo consultar el historial. Reintentá con Actualizar historial.</p> : guestReservations.length > 0 ? (
                 guestReservations.map((reservation) => {
                   const isExpanded = expandedReservationId === reservation.id;
                   return (
@@ -1398,7 +1414,10 @@ function GuestDetailDialog({
                           {isExpanded ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
                         </div>
                       </button>
-                      {isExpanded && <ReservationExpandedDetail r={reservation} />}
+                      {isExpanded && <div className="space-y-3 p-3">
+                        <ReservationExpandedDetail r={reservation} />
+                        <GuestFiscalHistory documents={(history.data?.documents || []).filter(doc => doc.reservationId === reservation.id)} />
+                      </div>}
                     </div>
                   );
                 })

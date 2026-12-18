@@ -3,6 +3,8 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient, parseApiError } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ClosedCorrectionCompanySearch } from "./closed-correction-company-search";
+import type { Company } from "@shared/schema";
 import {
   Dialog,
   DialogContent,
@@ -102,6 +104,27 @@ export function ClosedReservationCorrection({
           ...listedAccounts,
         ]
       : listedAccounts;
+
+  const selectFiscalCompany = (company: Company) => {
+    const vat = String(company.condicionIva || "").trim();
+    const condition = ({
+      responsable_inscripto: "Responsable Inscripto",
+      monotributo: "Monotributista",
+      monotributista: "Monotributista",
+      exento: "Exento",
+      consumidor_final: "Consumidor Final",
+      no_responsable: "No Responsable",
+    } as Record<string, string>)[vat.toLowerCase().replace(/[\s-]+/g, "_")] || vat || "Consumidor Final";
+    setCliente({
+      razonSocial: company.razonSocial || company.nombreFantasia || "",
+      cuit: String(company.cuilCuit || "").replace(/\D/g, ""),
+      dni: "",
+      condicionIva: condition,
+      domicilio: company.direccion || "",
+    });
+    setTipo(condition === "Responsable Inscripto" ? "FA" : "FB");
+    setConfirmAccount(false);
+  };
 
   const choose = (p: any) => {
     const source = p.stage === "pending" ? p.replacement : p.original;
@@ -328,6 +351,13 @@ export function ClosedReservationCorrection({
                       : "La NC total está autorizada y conciliada. Revisá el receptor y elegí la condición de venta de la nueva factura."}
                   </p>
                   {["reissue", "pending"].includes(proof.stage) && (
+                    <ClosedCorrectionCompanySearch
+                      key={proof.original.id}
+                      disabled={blocked || proof.stage === "pending"}
+                      onSelect={selectFiscalCompany}
+                    />
+                  )}
+                  {["reissue", "pending"].includes(proof.stage) && (
                     <div className="grid gap-3 sm:grid-cols-2">
                       {[
                         ["razonSocial", "Razón social"],
@@ -342,9 +372,10 @@ export function ClosedReservationCorrection({
                             aria-label={name}
                             value={cliente[key] || ""}
                             disabled={blocked || proof.stage === "pending"}
-                            onChange={(e) =>
-                              setCliente({ ...cliente, [key]: e.target.value })
-                            }
+                            onChange={(e) => {
+                              setCliente({ ...cliente, [key]: e.target.value });
+                              setConfirmAccount(false);
+                            }}
                           />
                         </label>
                       ))}
@@ -355,18 +386,20 @@ export function ClosedReservationCorrection({
                           className="min-w-0 w-full rounded border p-2 bg-background"
                           disabled={blocked || proof.stage === "pending"}
                           value={cliente.condicionIva}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setCliente({
                               ...cliente,
                               condicionIva: e.target.value,
-                            })
-                          }
+                            });
+                            setConfirmAccount(false);
+                          }}
                         >
                           {[
                             "Consumidor Final",
                             "Responsable Inscripto",
                             "Monotributista",
                             "Exento",
+                            "No Responsable",
                           ].map((v) => (
                             <option key={v}>{v}</option>
                           ))}

@@ -1,6 +1,7 @@
 import { formatDisplayDate } from "../../shared/date-display";
 import type { Express } from "express";
 import { formatReservationInvoiceRef } from "@shared/reservationFolio";
+import { hydrateReservationPaymentInvoiceReferences } from "../billing/reservationPaymentInvoiceEvidence";
 import PDFDocument from "pdfkit";
 import path from "path";
 import fs from "fs";
@@ -552,8 +553,8 @@ export function registerFolioRoutes(app: Express) {
           `);
           if (rows.rows && rows.rows.length > 0) {
             paymentInvoiceMap = {};
-            for (const row of rows.rows as any[]) {
-              const badge = buildBadge(row.invoice_ref as string);
+            for (const row of await hydrateReservationPaymentInvoiceReferences(entityId, rows.rows as any[])) {
+              const badge = !row.invoiceLinkFailed ? buildBadge(String(row.invoiceRef ?? row.invoice_ref)) : null;
               if (badge) paymentInvoiceMap[row.id as string] = badge;
             }
           }

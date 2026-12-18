@@ -1020,6 +1020,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getReservations(options?: {
+    /** Exact holder identity for guest history; does not infer identity from names. */
+    guestId?: string;
     dateFrom?: string;
     dateTo?: string;
     dateMode?: string;
@@ -1032,6 +1034,7 @@ export class DatabaseStorage implements IStorage {
     limit?: number;
   }): Promise<ReservationWithDetails[]> {
     const conditions = [];
+    if (options?.guestId) conditions.push(eq(reservations.guestId, options.guestId));
 
     if (options?.dateMode === "all") {
       // no date filter
