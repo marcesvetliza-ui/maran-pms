@@ -666,7 +666,7 @@ export default function ReservarPage() {
             <CheckCircle2 className="h-10 w-10 text-green-500" />
           </div>
           <h2 className="text-2xl font-bold font-['Playfair_Display']" style={{ color: BRAND }}>
-            ¡Reserva confirmada!
+            Solicitud recibida
           </h2>
           <p className="text-gray-500 mt-1 text-sm font-['Montserrat']">{confirmationData?.message}</p>
         </div>
@@ -722,6 +722,15 @@ export default function ReservarPage() {
                 </a>
               )}
             </div>
+          </div>
+        )}
+
+        {confirmationData?.manageUrl && (
+          <div className="mt-5 text-center space-y-2">
+            <a href={confirmationData.manageUrl} referrerPolicy="no-referrer" className={`inline-block rounded-md px-4 py-3 font-semibold ${btnBrand}`}>
+              Ver reserva o gestionar cancelación
+            </a>
+            <p className="text-sm text-gray-500">Guardá este enlace personal. Los avisos por correo se procesan por separado.</p>
           </div>
         )}
 

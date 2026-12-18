@@ -4,6 +4,11 @@ import { publicHotelBaseUrl, webCheckinExpiry } from "../lib/webCheckinAccess";
 import { withWebCheckinInvitation } from "../lib/webCheckinEmail";
 
 describe("Web check-in email invitation", () => {
+  it('ignores Vite relative BASE_URL when building public mail links', () => {
+    vi.stubEnv('SITE_BASE_URL', ''); vi.stubEnv('BASE_URL', '/');
+    try { expect(publicHotelBaseUrl()).toBe('https://maranpms.com.ar'); }
+    finally { vi.unstubAllEnvs(); }
+  });
   it("adds the invitation to already saved text without replacing it", () => {
     const original = "Hola {nombre_huesped},\nTexto personalizado del hotel.";
     const rendered = withWebCheckinInvitation(original, "https://hotel.invalid/web-checkin/test");

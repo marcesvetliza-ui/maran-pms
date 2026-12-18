@@ -199,6 +199,10 @@ app.use(createApiRequestLogger(log));
     }
     startupReady = true;
     try {
+      const { startBookingCommunicationWorker } = await import('./bookingCommunications');
+      httpServer.once('close', startBookingCommunicationWorker());
+    } catch { logger.warn('[booking] No se pudo iniciar la cola de correo del motor'); }
+    try {
       const {startRestaurantInvoiceReconciliation}=await import('./billing/restaurantInvoiceReconciliation');
       httpServer.once('close',startRestaurantInvoiceReconciliation());
     } catch { logger.warn('[Restaurant] No se pudo iniciar la conciliación administrativa automática; las operaciones continúan disponibles.'); }

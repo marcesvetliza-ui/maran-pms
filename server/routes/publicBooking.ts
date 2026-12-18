@@ -16,11 +16,14 @@ import { registerBookingEngineAdminRoutes } from "./bookingEngineAdmin";
 import { withLodgingInventoryMutationLock } from "../inventoryMutationLock";
 import { withInitialNightlyQuote, withReservationFinancialLock } from "../nightlyPricingGuard";
 import { registerBookingEngineInboxRoutes, saveBookingOriginalRequest } from '../bookingEngineInbox';
+import { bookingManagementUrl } from '../bookingGuestAccess';
+import { registerBookingCommunicationRoutes } from './bookingCommunications';
 
 export function registerPublicBookingRoutes(app: Express) {
   const adminGuards = [requireAuth, requirePermission('sidebar:/admin/booking-engine')];
   registerBookingEngineAdminRoutes(app);
   registerBookingEngineInboxRoutes(app);
+  registerBookingCommunicationRoutes(app);
 
   // ──────────────────────────────────────────────────────────────────────
   // GET /api/public/booking/availability
@@ -245,7 +248,8 @@ export function registerPublicBookingRoutes(app: Express) {
         checkOut: data.checkOut,
         nights,
         totalAmount,
-        message: "¡Tu reserva fue confirmada! El pago se realiza al momento del check-in.",
+        manageUrl: await bookingManagementUrl(newReservation.id),
+        message: "Recibimos tu solicitud. Recepción debe confirmar la reserva. Guardá el código y el enlace de gestión.",
       };
       }));
       res.json(response);
@@ -255,7 +259,7 @@ export function registerPublicBookingRoutes(app: Express) {
       }
       if (error?.code === "40001" || error?.cause?.code === "40001")
         return res.status(409).json({ error: "La disponibilidad o configuración cambió. Volvé a consultar antes de confirmar" });
-      console.error("Public booking confirm error:", error);
+      console.error("Public booking confirm error", { code: typeof error?.code === 'string' && /^[A-Z0-9_]{1,30}$/.test(error.code) ? error.code : 'BOOKING_CONFIRM_FAILED' });
       res.status(error?.statusCode || 500).json(error?.response || { error: error instanceof BookingRuleError ? error.message : "Error al confirmar la reserva. Intentá nuevamente." });
     }
   });

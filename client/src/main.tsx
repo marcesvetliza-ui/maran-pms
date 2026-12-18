@@ -3,6 +3,7 @@ import { Component, type ReactNode, type ErrorInfo } from "react";
 import * as Sentry from "@sentry/react";
 import App from "./App";
 import "./index.css";
+import { isBookingManagementLocation, isBookingManagementBreadcrumb } from '@shared/bookingManagementPrivacy';
 
 import { BUILD_TIME } from "./buildTime"; // changes every deploy → busts CDN cache
 console.debug("[build]", BUILD_TIME);
@@ -17,8 +18,11 @@ if (SENTRY_DSN) {
     integrations: [Sentry.browserTracingIntegration()],
     beforeSend(event) {
       if (import.meta.env.DEV) return null;
+      if (isBookingManagementLocation(window.location.pathname) || isBookingManagementLocation(event.request?.url)) return null;
       return event;
     },
+    beforeSendTransaction: event => isBookingManagementLocation(window.location.pathname) || isBookingManagementLocation(event.request?.url) ? null : event,
+    beforeBreadcrumb: breadcrumb => isBookingManagementBreadcrumb(breadcrumb.data) ? null : breadcrumb,
   });
 }
 

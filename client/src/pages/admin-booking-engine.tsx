@@ -1,6 +1,7 @@
 import { BOOKING_BED_PREFERENCES, bookingBedPreferences } from '@shared/bookingBedPreferences';
 import { BookingOtaSourcePanel } from "@/components/booking-ota-source-panel";
 import { BookingEngineInbox } from '@/components/booking-engine-inbox';
+import { BookingCommunicationsPanel } from '@/components/booking-communications-panel';
 import { Checkbox } from "@/components/ui/checkbox";
 import type { BookingOtaSourceSummary, BookingOtaVariantConfig } from "@shared/booking-engine";
 import { useRef, useState } from "react";
@@ -761,6 +762,7 @@ export default function AdminBookingEnginePage() {
 
         {/* ── Config tab ── */}
         <TabsContent value="config" className="mt-4 space-y-6">
+          <BookingCommunicationsPanel />
           {bookingConfig?.otaSource && <BookingOtaSourcePanel key={`${bookingConfig.otaSource.configuredConnectionId || "auto"}:${bookingConfig.otaSource.connectionId || "none"}`} source={bookingConfig.otaSource} onSaved={async () => { const result = await refetch(); return !result.isError; }} />}
           <div>
             <h2 className="text-base font-semibold mb-3 flex items-center gap-2">

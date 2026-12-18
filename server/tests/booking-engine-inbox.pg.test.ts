@@ -2,11 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../permissions', () => ({ hasPermission: (role: string, key: string) => ['admin', 'reception'].includes(role) && key === 'sidebar:/admin/booking-engine' }));
+vi.mock('../permissions', () => ({ hasPermission: (role: string, key: string) => ['admin', 'reception'].includes(role) && ['sidebar:/admin/booking-engine', 'sidebar:/reservations'].includes(key) }));
+const mail = vi.hoisted(() => ({ send: vi.fn(), ready: vi.fn() }));
+vi.mock('../email-service', () => ({ birthdayEmailReadiness: mail.ready, sendBookingEngineEmail: mail.send }));
 import { pool } from '../db';
 import { registerPublicBookingRoutes } from '../routes/publicBooking';
 import { ensureBookingEngineSchema } from '../bookingEngineSchema';
 import { ensureChannexAriSchema } from '../channex/ariSchema';
+import { registerReservationsRoutes } from '../routes/reservations';
+import { deliverNextBookingMessage } from '../bookingCommunications';
 
 const enabled = process.env.ALLOW_DESTRUCTIVE_PG_TESTS === 'true' && !!process.env.DATABASE_URL;
 describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', () => {
@@ -14,6 +18,7 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
   const rooms = [randomUUID(), randomUUID(), randomUUID()], otherRoom = randomUUID();
   const emails = new Set<string>(), reservationIds = new Set<string>(), receiptIds = new Set<string>(), guestIds = new Set<string>();
   let server: Server, base: string, previousEnabled: boolean, previousSource: string | null;
+  let previousCommunications: any;
   const stay = { checkIn: '2091-01-02', checkOut: '2091-01-05', adults: 2 };
   const request = (email: string) => ({ ...stay, roomTypeId: type, ratePlanId: plan, expectedTotalAmount: 1500, firstName: 'Ana', lastName: 'Solicitud original', email, phone: '555-123', notes: 'Enviar factura por email', bedPreference: 'Matrimonial' });
   const get = (path: string) => fetch(base + '/api/admin/booking-engine/' + path, { headers: { 'x-role': 'reception' } });
@@ -25,7 +30,7 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
     const saved = (await pool.query('SELECT * FROM reservations WHERE reservation_code=$1', [body.reservationCode])).rows[0];
     reservationIds.add(saved.id); guestIds.add(saved.guest_id);
     const receipt = (await pool.query('SELECT * FROM booking_engine_receipts WHERE reservation_id=$1', [saved.id])).rows[0];
-    receiptIds.add(receipt.id); return { saved, receipt, key: `receipt:${receipt.id}` };
+    receiptIds.add(receipt.id); return { saved, receipt, key: `receipt:${receipt.id}`, managePath: new URL(body.manageUrl).pathname.replace('/reservar/gestionar/', '/api/public/booking/manage/') };
   }
   async function cleanup() {
     if (reservationIds.size) {
@@ -33,8 +38,11 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
       await pool.query('DELETE FROM account_movements WHERE reservation_id=ANY($1::varchar[])', [ids]);
       await pool.query('DELETE FROM charges WHERE reservation_id=ANY($1::varchar[])', [ids]);
       await pool.query('DELETE FROM payments WHERE reservation_id=ANY($1::varchar[])', [ids]);
+      await pool.query('DELETE FROM sales_invoices WHERE reserva_id=ANY($1::varchar[])', [ids]);
       await pool.query('DELETE FROM reservation_changelog WHERE reservation_id=ANY($1::varchar[])', [ids]);
       await pool.query('DELETE FROM audit_logs WHERE entity_id=ANY($1::varchar[])', [ids]);
+      await pool.query('DELETE FROM cancelled_reservation_logs WHERE reservation_id=ANY($1::varchar[])', [ids]);
+      await pool.query("DELETE FROM folios WHERE entity_type='reservation' AND entity_id=ANY($1::varchar[])", [ids]);
       await pool.query('DELETE FROM booking_engine_receipts WHERE id=ANY($1::uuid[])', [[...receiptIds]]);
       await pool.query('DELETE FROM reservations WHERE id=ANY($1::varchar[])', [ids]);
     }
@@ -46,6 +54,7 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
     const target = new URL(process.env.DATABASE_URL!);
     if (!['127.0.0.1', 'localhost'].includes(target.hostname) || !/test/i.test(target.pathname)) throw Error('Local disposable test database required');
     await ensureBookingEngineSchema(); await ensureBookingEngineSchema(); await ensureChannexAriSchema(pool);
+    previousCommunications = (await pool.query('SELECT * FROM booking_engine_communications')).rows[0];
     previousEnabled = (await pool.query('SELECT enabled FROM booking_engine_sales')).rows[0].enabled;
     previousSource = (await pool.query('SELECT connection_id FROM booking_engine_ota_source')).rows[0].connection_id;
     await pool.query("INSERT INTO system_users(id,username,password,email,full_name,role,created_at) VALUES($1::text,$1,'unused',$2,'Recepción de prueba','admin',now())", [actor, `${actor}@synthetic.invalid`]);
@@ -62,12 +71,19 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
     await pool.query('UPDATE booking_engine_sales SET enabled=true');
     const app = express(); app.use(express.json());
     app.use((req: any, _res, next) => { req.user = { id: actor, role: req.headers['x-role'], fullName: 'Recepción de prueba' }; req.isAuthenticated = () => !!req.headers['x-role']; next(); });
-    registerPublicBookingRoutes(app); server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve)); base = `http://127.0.0.1:${(server.address() as any).port}`;
+    registerPublicBookingRoutes(app); registerReservationsRoutes(app); server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve)); base = `http://127.0.0.1:${(server.address() as any).port}`;
   });
   beforeEach(cleanup);
+  beforeEach(async () => {
+    mail.send.mockReset().mockResolvedValue({ status: 'sent', providerId: 'synthetic-provider' });
+    mail.ready.mockReset().mockResolvedValue({ ok: true });
+    await pool.query("UPDATE booking_engine_communications SET cancellation_mode='request',notify_hotel=true,notify_guest=true,hotel_email='reservas@maran.com.ar'");
+  });
   afterAll(async () => {
     if (server) await new Promise<void>(resolve => server.close(() => resolve()));
     await cleanup();
+    await pool.query('UPDATE booking_engine_communications SET hotel_email=$1,notify_hotel=$2,notify_guest=$3,cancellation_mode=$4',
+      [previousCommunications.hotel_email, previousCommunications.notify_hotel, previousCommunications.notify_guest, previousCommunications.cancellation_mode]);
     await pool.query('UPDATE booking_engine_sales SET enabled=$1', [previousEnabled]);
     await pool.query('UPDATE booking_engine_ota_source SET connection_id=$1', [previousSource]);
     await pool.query('DELETE FROM channex_connections WHERE id=$1', [connection]);
@@ -186,4 +202,112 @@ describe.skipIf(!enabled)('booking engine permanent inbox · real PostgreSQL', (
     } finally { await pool.query('UPDATE booking_engine_configs SET bed_preferences=NULL WHERE room_type_id=$1', [type]); }
   });
 
+  it('creates one durable notice per audience, a private link, and no retrospective notices on migration', async () => {
+    const { saved, managePath } = await confirm();
+    const notices = (await pool.query('SELECT * FROM booking_engine_messages WHERE reservation_id=$1', [saved.id])).rows;
+    expect(notices).toHaveLength(2); expect(notices.every(n => n.event === 'received' && n.status === 'queued')).toBe(true);
+    expect(managePath).toMatch(/\/[a-f0-9]{64}$/);
+    const before = await pool.query('SELECT count(*) FROM booking_engine_messages');
+    await ensureBookingEngineSchema();
+    expect((await pool.query('SELECT count(*) FROM booking_engine_messages')).rows).toEqual(before.rows);
+    const response = await fetch(base + managePath); expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ status: 'pending', action: 'request', hotelEmail: 'reservas@maran.com.ar' });
+    expect((await pool.query('SELECT status FROM reservations WHERE id=$1', [saved.id])).rows[0].status).toBe('pending');
+    expect((await pool.query('SELECT * FROM booking_engine_cancellation_requests WHERE reservation_id=$1', [saved.id])).rows).toHaveLength(0);
+    expect((await fetch(base + '/api/public/booking/manage/' + 'b'.repeat(64))).status).toBe(404);
+  });
+  it('requests cancellation once without releasing inventory and keeps it visible to staff in history', async () => {
+    const { saved, managePath, key } = await confirm();
+    for (let n = 0; n < 2; n++) expect(await (await post(managePath + '/cancel', { reason: 'Prueba de solicitud', action: 'request' }, '')).json()).toEqual({ status: 'requested' });
+    expect((await pool.query('SELECT status FROM reservations WHERE id=$1', [saved.id])).rows[0].status).toBe('pending');
+    expect((await pool.query('SELECT * FROM booking_engine_cancellation_requests WHERE reservation_id=$1', [saved.id])).rows).toHaveLength(1);
+    expect((await pool.query("SELECT * FROM booking_engine_messages WHERE reservation_id=$1 AND event='cancellation_requested'", [saved.id])).rows).toHaveLength(2);
+    const detail = await (await get('inbox/' + key)).json(); expect(detail.history.some((h: any) => h.description.includes('Prueba de solicitud'))).toBe(true);
+    expect((await post(`/api/admin/booking-engine/reservations/${saved.id}/assign`, { roomId: saved.room_id })).status).toBe(200);
+    expect(await (await fetch(base + managePath)).json()).toMatchObject({ requested: true, status: 'confirmed' });
+  });
+  it('validates and protects the configurable destination and cancellation policy', async () => {
+    const patch = (body: unknown, role: string) => fetch(base + '/api/admin/booking-engine/communications', { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-role': role }, body: JSON.stringify(body) });
+    const settings = { hotelEmail: 'hotel@synthetic.invalid', notifyHotel: true, notifyGuest: false, cancellationMode: 'request' };
+    expect((await patch(settings, '')).status).toBe(401);
+    expect((await patch(settings, 'housekeeping')).status).toBe(403);
+    expect((await patch({ ...settings, hotelEmail: 'bad\r\nBcc: someone' }, 'reception')).status).toBe(400);
+    expect((await patch(settings, 'reception')).status).toBe(200);
+    expect(await (await get('communications')).json()).toMatchObject({ settings, readiness: { ok: true }, messages: [] });
+    await pool.query("DELETE FROM audit_logs WHERE user_id=$1 AND module='booking_engine'", [actor]);
+  });
+  it.each(['pending', 'confirmed'])('cancels a native %s reservation using the actual Planning endpoint and frees availability', async status => {
+    const { saved, managePath } = await confirm();
+    if (status === 'confirmed') await post(`/api/admin/booking-engine/reservations/${saved.id}/assign`, { roomId: saved.room_id });
+    const response = await post(`/api/reservations/${saved.id}/cancel`, { reason: 'Prueba Planning motor' });
+    expect(response.status, await response.text()).toBe(200);
+    expect((await pool.query('SELECT status FROM reservations WHERE id=$1', [saved.id])).rows[0].status).toBe('cancelled');
+    expect((await pool.query('SELECT * FROM cancelled_reservation_logs WHERE reservation_id=$1', [saved.id])).rows).toHaveLength(1);
+    expect((await pool.query("SELECT * FROM booking_engine_messages WHERE reservation_id=$1 AND event='cancelled'", [saved.id])).rows).toHaveLength(2);
+    expect(await (await fetch(base + managePath)).json()).toMatchObject({ status: 'cancelled', action: null });
+    const availability = await (await fetch(base + `/api/public/booking/availability?checkIn=${stay.checkIn}&checkOut=${stay.checkOut}&adults=2`)).json();
+    expect(availability.results.some((r: any) => r.roomTypeId === type)).toBe(true);
+  });
+  it('direct cancellation checks current policy and movements, preserves history and is idempotent', async () => {
+    const { saved, managePath } = await confirm();
+    expect((await post(managePath + '/cancel', { reason: 'Prueba', action: 'cancel' }, '')).status).toBe(409);
+    await pool.query("UPDATE booking_engine_communications SET cancellation_mode='self'");
+    await pool.query("INSERT INTO charges(reservation_id,description,amount,date,category,status) VALUES($1,'Prueba',1,'2091-01-02','otros','active')", [saved.id]);
+    expect(await (await fetch(base + managePath)).json()).toMatchObject({ action: 'request' });
+    expect((await post(managePath + '/cancel', { reason: 'Prueba', action: 'cancel' }, '')).status).toBe(409);
+    await pool.query('DELETE FROM charges WHERE reservation_id=$1', [saved.id]);
+    const beforeMoney = (await pool.query('SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM sales_invoices) AS invoices')).rows;
+    for (let n = 0; n < 2; n++) expect(await (await post(managePath + '/cancel', { reason: 'Prueba de cancelación', action: 'cancel' }, '')).json()).toEqual({ status: 'cancelled' });
+    expect((await pool.query('SELECT * FROM cancelled_reservation_logs WHERE reservation_id=$1', [saved.id])).rows).toHaveLength(1);
+    expect((await pool.query("SELECT * FROM booking_engine_messages WHERE reservation_id=$1 AND event='cancelled'", [saved.id])).rows).toHaveLength(2);
+    expect((await pool.query('SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM sales_invoices) AS invoices')).rows).toEqual(beforeMoney);
+  });
+  it('never cancels a checked-in reservation or accepts an expired link', async () => {
+    const { saved, managePath } = await confirm();
+    await pool.query("UPDATE reservations SET status='checked_in' WHERE id=$1", [saved.id]);
+    expect((await post(managePath + '/cancel', { reason: 'Prueba', action: 'request' }, '')).status).toBe(409);
+    await pool.query("UPDATE booking_engine_guest_access SET expires_at=now()-interval '1 minute' WHERE reservation_id=$1", [saved.id]);
+    expect((await fetch(base + managePath)).status).toBe(404);
+    expect((await post(managePath + '/cancel', { reason: 'Prueba', action: 'request' }, '')).status).toBe(404);
+  });
+  it.each(['payment', 'invoice', 'account'])('requires staff review for a reservation with a %s', async kind => {
+    const { saved, managePath } = await confirm();
+    await pool.query("UPDATE booking_engine_communications SET cancellation_mode='self'");
+    if (kind === 'payment') await pool.query("INSERT INTO payments(reservation_id,amount,method,date) VALUES($1,20,'efectivo','2091-01-02')", [saved.id]);
+    if (kind === 'invoice') await pool.query("INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,reserva_id,modo_ficticio) VALUES('FB',99998,1,'2091-01-02','Prueba','Consumidor Final',20,20,$1,true)", [saved.id]);
+    if (kind === 'account') await pool.query("INSERT INTO account_movements(entity_type,entity_id,date,type,description,amount,reservation_id) VALUES('guest',$1,'2091-01-02','debit','Prueba',20,$2)", [saved.guest_id, saved.id]);
+    expect(await (await fetch(base + managePath)).json()).toMatchObject({ action: 'request' });
+    expect((await post(managePath + '/cancel', { reason: 'Prueba', action: 'cancel' }, '')).status).toBe(409);
+    expect((await pool.query('SELECT status FROM reservations WHERE id=$1', [saved.id])).rows[0].status).toBe('pending');
+  });
+  it('keeps failed deliveries visible and only retries them on an explicit staff action', async () => {
+    const { saved } = await confirm();
+    mail.ready.mockResolvedValue({ ok: false, reason: 'Synthetic missing configuration' });
+    await deliverNextBookingMessage(); await deliverNextBookingMessage();
+    expect(mail.send).not.toHaveBeenCalled();
+    const failed = (await pool.query("SELECT id FROM booking_engine_messages WHERE reservation_id=$1 AND status='failed'", [saved.id])).rows;
+    expect(failed).toHaveLength(2);
+    expect((await post(`/api/admin/booking-engine/communications/${failed[0].id}/retry`, {}, '')).status).toBe(401);
+    expect((await post(`/api/admin/booking-engine/communications/${failed[0].id}/retry`, {}, 'housekeeping')).status).toBe(403);
+    expect((await post(`/api/admin/booking-engine/communications/${failed[0].id}/retry`)).status).toBe(200);
+    mail.ready.mockResolvedValue({ ok: true }); await deliverNextBookingMessage();
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect((await pool.query('SELECT status FROM booking_engine_messages WHERE id=$1', [failed[0].id])).rows[0].status).toBe('sent');
+  });
+  it('uses configured hotel destination and original guest email, claims each notice once, and never retries uncertain sends', async () => {
+    const { saved, receipt } = await confirm();
+    await pool.query("UPDATE booking_engine_communications SET hotel_email='reservas-prueba@synthetic.invalid'");
+    await pool.query("UPDATE guests SET email='perfil-cambiado@synthetic.invalid' WHERE id=$1", [saved.guest_id]);
+    mail.send.mockResolvedValueOnce({ status: 'unknown', error: 'Synthetic uncertain delivery' });
+    await Promise.all([deliverNextBookingMessage(), deliverNextBookingMessage()]);
+    expect(mail.send).toHaveBeenCalledTimes(2);
+    expect(new Set(mail.send.mock.calls.map(c => c[0].to))).toEqual(new Set(['reservas-prueba@synthetic.invalid', receipt.original_request.guest.email]));
+    expect(mail.send.mock.calls.find(c => c[0].to === receipt.original_request.guest.email)![0].body).toContain('/reservar/gestionar/');
+    expect(await deliverNextBookingMessage()).toBe(false);
+    const uncertain = (await pool.query("SELECT id FROM booking_engine_messages WHERE reservation_id=$1 AND status='unknown'", [saved.id])).rows[0];
+    expect((await post(`/api/admin/booking-engine/communications/${uncertain.id}/retry`)).status).toBe(409);
+    expect(mail.send).toHaveBeenCalledTimes(2);
+  });
 });

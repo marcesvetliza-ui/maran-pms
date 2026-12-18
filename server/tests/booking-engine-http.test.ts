@@ -16,6 +16,7 @@ vi.mock("../bookingEngineService", () => ({ loadBookingQuote: mocks.quote, booki
 vi.mock("../inventoryMutationLock", () => ({ withLodgingInventoryMutationLock: (run: any) => run() }));
 vi.mock("../bookingEngineSales", () => ({ assertBookingSalesEnabled: mocks.sales, bookingSalesEnabled: async () => true }));
 vi.mock("../nightlyPricingGuard", () => ({ withInitialNightlyQuote: (_lines: any, run: any) => run(), withReservationFinancialLock: (_id: any, run: any) => run() }));
+vi.mock('../bookingGuestAccess', () => ({ bookingManagementUrl: async () => 'https://hotel.invalid/reservar/gestionar/' + 'a'.repeat(64) }));
 import { registerPublicBookingRoutes } from "../routes/publicBooking";
 import { BookingRuleError } from "@shared/booking-engine";
 let server: Server;

@@ -6,6 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import AdminBookingEnginePage from "./admin-booking-engine";
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/components/booking-communications-panel', () => ({ BookingCommunicationsPanel: () => null }));
 const room = { id: "double", name: "Doble sintética", code: "SYN", maxOccupancy: 2,
   bookingRatePlanId: "rack", bookingDiscountPercent: 10, photos: ["https://example.invalid/old.jpg"],
   amenities: [], publicDescription: "", showInBooking: true, sortOrder: 0 };
@@ -16,6 +17,7 @@ beforeEach(() => {
   queryClient.setDefaultOptions({ queries: { retry: false, gcTime: 0 }, mutations: { retry: false } });
   fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    if (path === '/api/admin/booking-engine/communications') return Response.json({ settings: { hotelEmail: 'reservas@maran.com.ar', notifyHotel: true, notifyGuest: true, cancellationMode: 'request' }, readiness: { ok: true }, messages: [] });
     if (init?.method === "PATCH") return Response.json({ success: true });
     if (path === "/api/admin/booking-engine/config") return Response.json({ roomTypes: [room], ratePlans: [plan] });
     return Response.json([]);

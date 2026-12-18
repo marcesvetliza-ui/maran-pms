@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import React from 'react';
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,7 +12,7 @@ vi.mock("@/pages/reservations", async () => ({
     return (
       <section aria-label="Detalle compartido">
         <button onClick={props.onEdit}>Editar datos</button>
-        {props.allowCancel && <button onClick={props.onCancel}>Anular Reserva</button>}
+        {props.allowCancel && <button onClick={() => { props.onOpenChange(false); props.onCancel(); }}>Anular Reserva</button>}
         {props.operationalActions({ onCheckout: checkout })}
       </section>
     );
@@ -34,6 +35,7 @@ vi.mock("@/lib/utils", async () => ({
   getLocalToday: () => "2026-10-27",
 }));
 import { ReservationDetailModal } from "./planning-reservation-detail";
+import { queryClient as sharedQueryClient } from '@/lib/queryClient';
 
 let reservation: any;
 function mount(onEdit = vi.fn()) {
@@ -140,7 +142,7 @@ describe("Planning uses the shared detail and preserves operational actions", ()
     await userEvent.click(await screen.findByTestId('button-checkout-quick'));
     expect(checkout).toHaveBeenCalledTimes(1);expect(api).not.toHaveBeenCalled();
   });
-  it.each(['confirmed','checked_in'])('requires a written reason before cancelling %s from Planning', async status => {
+  it.each(['pending','confirmed','checked_in'])('requires a written reason before cancelling %s from Planning', async status => {
     reservation.status = status;
     mount();
     await userEvent.click(await screen.findByRole('button', { name: 'Anular Reserva' }));
@@ -150,6 +152,21 @@ describe("Planning uses the shared detail and preserves operational actions", ()
     await userEvent.type(screen.getByTestId('input-cancel-reason'), 'Registro duplicado por recepción');
     await userEvent.click(confirm);
     await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/api/reservations/r/cancel', expect.objectContaining({ reason: 'Registro duplicado por recepción' })));
+  });
+  it('keeps the native web cancellation dialog open after closing the shared detail and refreshes motor data', async () => {
+    reservation.status = 'pending'; reservation.source = 'web';
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidation = vi.spyOn(sharedQueryClient, 'invalidateQueries');
+    function Parent() {
+      const [open, setOpen] = React.useState(true);
+      return <ReservationDetailModal open={open} reservationId="r" onOpenChange={setOpen} onNavigate={vi.fn()} />;
+    }
+    render(<QueryClientProvider client={client}><Parent /></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Anular Reserva' }));
+    await userEvent.type(await screen.findByTestId('input-cancel-reason'), 'Cancelación de prueba');
+    await userEvent.click(screen.getByTestId('button-confirm-cancel'));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/api/reservations/r/cancel', expect.objectContaining({ reason: 'Cancelación de prueba' })));
+    await waitFor(() => expect(invalidation.mock.calls.some(([options]) => options?.predicate?.({ queryKey: ['/api/admin/booking-engine/inbox', { view: 'all' }] } as any))).toBe(true));
   });
   it.each(['cancelled','checked_out'])('does not offer cancellation for %s', async status => {
     reservation.status = status; mount();
