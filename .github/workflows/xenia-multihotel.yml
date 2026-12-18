@@ -13,6 +13,8 @@ on:
       - "shared/xeniaOperations.ts"
       - "script/*xenia-control*"
       - "Dockerfile.xenia-control"
+      - "Dockerfile.xenia-control-r2-restore-drill"
+      - "Dockerfile.xenia-control-functional-restore"
       - "railway.xenia-control.json"
       - "railway.xenia-backup-*.json"
       - "tsconfig.xenia-control.json"
@@ -44,7 +46,7 @@ jobs:
           /usr/lib/postgresql/18/bin/postgres --version
           /usr/lib/postgresql/18/bin/pg_dump --version
           /usr/lib/postgresql/18/bin/pg_restore --version
-          runuser -u postgres -- env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" XENIA_PG_BIN=/usr/lib/postgresql/18/bin node --import tsx --test --test-concurrency=1 server/xenia-control/recovery.test.ts server/xenia-pms/recovery.test.ts server/xenia-backup/offsite.test.ts
+          runuser -u postgres -- env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" XENIA_PG_BIN=/usr/lib/postgresql/18/bin node --import tsx --test --test-concurrency=1 server/xenia-control/recovery.test.ts server/xenia-control/r2-restore-drill.test.ts server/xenia-pms/recovery.test.ts server/xenia-backup/offsite.test.ts
   isolated-control:
     # Keep the OS within the existing Playwright version's supported platforms.
     runs-on: ubuntu-22.04
@@ -92,6 +94,10 @@ jobs:
           npm run xenia:backup:test
       - name: Compilar la imagen independiente del panel
         run: docker build --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" -f Dockerfile.xenia-control -t xenia-control:review .
+      - name: Compilar el ejecutor aislado de recuperación desde R2
+        run: docker build -f Dockerfile.xenia-control-r2-restore-drill -t xenia-control-r2-restore:review .
+      - name: Compilar la prueba funcional aislada de recuperación
+        run: docker build -f Dockerfile.xenia-control-functional-restore -t xenia-control-functional-restore:review .
       - name: Conservar las capturas de revisión
         if: always()
         uses: actions/upload-artifact@v4
