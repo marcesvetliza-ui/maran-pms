@@ -33,6 +33,8 @@ const state = {
   profileGeneration: 0,
 };
 const supervision = window.createXeniaSupervision({ api, getUser: () => state.user });
+const accountSecurity = window.createXeniaAccountSecurity({ api, getUser: () => state.user, getIdentityVersion: () => identityGeneration,
+  onSessionChanged(result) { accountChanged(); state.user = result.user; state.csrf = result.csrfToken; showSection("security"); }, notice });
 let dirty = false,
   generation = 0,
   identityGeneration = 0,
@@ -69,12 +71,14 @@ function notice(message, error = false) {
 }
 function clearAccount() {
   supervision.clear();
+  accountSecurity.clear();
   generation++;
   if (state.user)
     try {
       sessionStorage.removeItem("xenia.property." + state.user.id);
     } catch {}
   state.user = null;
+  state.csrf = "";
   state.properties = [];
   state.selected = null;
   state.organizations = [];
@@ -124,6 +128,11 @@ function clearAccount() {
   $("#admin-tab").hidden = true;
   $("#workspace").hidden = true;
   $("#identity").hidden = true;
+  $("#security-view").hidden = true;
+  $("#mfa-login-form").hidden = true;
+  $("#mfa-login-form").reset();
+  $("#login-form").hidden = false;
+  $("#login-title").textContent = "Ingresá a tu cuenta";
   $("#login-view").hidden = false;
 }
 async function api(path, options = {}) {
@@ -188,6 +197,9 @@ function showSection(section) {
   $("#administration-view").hidden = section !== "administration";
   $("#team-view").hidden = section !== "team";
   $("#supervision-view").hidden = section !== "supervision";
+  $("#security-view").hidden = section !== "security";
+  if (section === "security") accountSecurity.enter();
+  else accountSecurity.leave();
   if (section === "supervision") supervision.enter();
   else supervision.leave();
   for (const [id, value] of [
@@ -195,6 +207,7 @@ function showSection(section) {
     ["#admin-tab", "administration"],
     ["#supervision-tab", "supervision"],
     ["#team-tab", "team"],
+    ["#security-tab", "security"],
   ]) {
     if (section === value) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
@@ -211,8 +224,28 @@ async function session() {
   state.recoveryReviewRequired = !!result.recoveryReviewRequired;
   if (!state.user) {
     clearAccount();
+    if (result.requiresTwoFactor) showSecondFactor(result);
     return;
   }
+  await enterWorkspace();
+}
+function showSecondFactor(result) {
+  state.csrf = result.csrfToken;
+  $("#login-view").hidden = false;
+  $("#login-form").hidden = true;
+  $("#demo-login").hidden = true;
+  $("#login-title").textContent = "Verificá tu ingreso";
+  $("#mfa-login-form").hidden = false;
+  $("#mfa-login-code").focus();
+}
+async function completeLoginResult(result) {
+  accountChanged();
+  clearAccount();
+  if (result.requiresTwoFactor) { showSecondFactor(result); return; }
+  state.user = result.user;
+  state.recoveryReviewRequired = !!result.recoveryReviewRequired;
+  state.csrf = result.csrfToken;
+  if (result.redirectTo) { window.location.assign(result.redirectTo); return; }
   await enterWorkspace();
 }
 async function enterWorkspace() {
@@ -626,16 +659,8 @@ $("#login-form").addEventListener("submit", (event) => {
       method: "POST",
       body: { username: data.get("username"), password: data.get("password") },
     });
-    accountChanged();
-    state.user = result.user;
-  state.recoveryReviewRequired = !!result.recoveryReviewRequired;
-    state.csrf = result.csrfToken;
     $("#login-form").reset();
-    if (result.redirectTo) {
-      window.location.assign(result.redirectTo);
-      return;
-    }
-    await enterWorkspace();
+    await completeLoginResult(result);
   });
 });
 document.querySelectorAll("[data-persona]").forEach((button) =>
@@ -648,15 +673,7 @@ document.querySelectorAll("[data-persona]").forEach((button) =>
         method: "POST",
         body: { persona: button.dataset.persona },
       });
-      accountChanged();
-      state.user = result.user;
-  state.recoveryReviewRequired = !!result.recoveryReviewRequired;
-      state.csrf = result.csrfToken;
-      if (result.redirectTo) {
-        window.location.assign(result.redirectTo);
-        return;
-      }
-      await enterWorkspace();
+      await completeLoginResult(result);
     } catch (error) {
       notice(error.message, true);
     } finally {
@@ -664,6 +681,17 @@ document.querySelectorAll("[data-persona]").forEach((button) =>
     }
   }),
 );
+$("#mfa-login-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void submit(event.currentTarget, async data => {
+    const code = data.get("code"); $("#mfa-login-form").reset();
+    await completeLoginResult(await api("/mfa/verify", { method: "POST", body: { code } }));
+  });
+});
+$("#mfa-login-cancel").addEventListener("click", () => {
+  void api("/mfa/cancel", { method: "POST", body: {} }).then(async () => { accountChanged(); clearAccount(); await session(); }).catch(error => notice(error.message, true));
+});
+$("#security-tab").addEventListener("click", () => showSection("security"));
 $("#logout").addEventListener("click", async () => {
   try {
     await api("/logout", { method: "POST", body: {} });

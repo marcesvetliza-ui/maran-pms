@@ -19,6 +19,7 @@ import { requireReadyCentral } from "../xenia-control/recovery-state";
 import { requireReadyInstance } from "../xenia-pms/recovery-state";
 import { assertXeniaPmsBinding } from "../xenia-pms/binding";
 import { backupCentral, readCentralArchive } from "../xenia-control/recovery";
+import { twoFactorKeyId } from "../xenia-control/two-factor-crypto";
 import { backupOnline, readRecoveryArchive } from "../xenia-pms/recovery";
 
 export type BackupProfile =
@@ -303,7 +304,7 @@ async function validateArchive(
     });
     if (bundle.centralId !== installationId)
       throw new OffsiteError("archive_identity_mismatch");
-    return { pointId: bundle.backupId, runtimeId: bundle.sourceRuntimeId };
+    return { pointId: bundle.backupId, runtimeId: bundle.sourceRuntimeId, securityKeyId: bundle.twoFactor?.keyId ?? null };
   } else {
     const { bundle } = await readRecoveryArchive({
       ...options,
@@ -311,7 +312,7 @@ async function validateArchive(
     });
     if (bundle.identity.propertyId !== installationId)
       throw new OffsiteError("archive_identity_mismatch");
-    return { pointId: bundle.pointId, runtimeId: bundle.runtimeId };
+    return { pointId: bundle.pointId, runtimeId: bundle.runtimeId, securityKeyId: null };
   }
 }
 async function getPortableObject(
@@ -449,7 +450,8 @@ export async function runOffsiteBackup(input: {
           storage.prefix,
         ]),
       ),
-      slot = backupSlot(now);
+      slot = backupSlot(now),
+      securityKeyId = profile.kind === "control" && profile.config.twoFactorKey ? twoFactorKeyId(profile.config.twoFactorKey) : null;
     const ownPrefix =
       storage.prefix + "/" + profile.kind + "/" + installationId + "/";
     const attempts = (
@@ -459,7 +461,7 @@ export async function runOffsiteBackup(input: {
       )
     ).rows;
     const good = attempts.find(
-      (r) => r.status === "verified" && r.key_id === sha(key),
+      (r) => r.status === "verified" && r.key_id === sha(key) && r.source_revision === input.revision && r.security_key_id === securityKeyId,
     );
     if (good) {
       try {
@@ -470,7 +472,7 @@ export async function runOffsiteBackup(input: {
           runtimeId,
         );
         await bindBucket(client, storage, profile.kind, installationId);
-        await getPortableObject(
+        const existing = await getPortableObject(
           client,
           storage,
           profile.kind,
@@ -479,6 +481,11 @@ export async function runOffsiteBackup(input: {
           key,
           good.archive_digest,
         );
+        scratch = await mkdtemp(join(tmpdir(), "xenia-offsite-recheck-"));
+        const rechecked = join(scratch, "existing.enc");
+        await writeFile(rechecked, existing.bytes, { flag: "wx", mode: 0o600 });
+        const identity = await validateArchive(profile, { archive: rechecked, key, revision: input.revision, filesRoot: input.filesRoot, pgBin: input.pgBin }, installationId);
+        if (identity.securityKeyId !== securityKeyId) throw new OffsiteError("security_key_mismatch");
       } catch (e) {
         await c.query(
           `UPDATE ${table} SET status='failed',finished_at=$2,failure_code=$3 WHERE run_id=$1`,
@@ -486,7 +493,7 @@ export async function runOffsiteBackup(input: {
         );
         throw e;
       }
-      return { status: "already_verified", verifiedAt: good.verified_at };
+      return { status: "already_verified", verifiedAt: good.verified_at, securityKeyIncluded: !!securityKeyId };
     }
     if (attempts.length >= MAX_ATTEMPTS)
       throw new OffsiteError("attempt_limit");
@@ -498,9 +505,9 @@ export async function runOffsiteBackup(input: {
     const objectKey =
       ownPrefix + slot.replace(/[:.]/g, "-") + "/" + runId + ".enc";
     await c.query(
-      `INSERT INTO ${table}(run_id,slot,destination_digest,runtime_id,key_id,status,object_key,started_at)
-     VALUES($1,$2,$3,$4,$5,'running',$6,$7)`,
-      [runId, slot, destination, runtimeId, sha(key), objectKey, now],
+      `INSERT INTO ${table}(run_id,slot,destination_digest,runtime_id,key_id,status,object_key,started_at,source_revision,security_key_id)
+     VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8,$9)`,
+      [runId, slot, destination, runtimeId, sha(key), objectKey, now, input.revision, securityKeyId],
     );
     await verifyLiveSource(profile, input.revision, installationId, runtimeId);
     // A fixed root marker makes the entire bucket exclusive to this identity,
@@ -523,6 +530,7 @@ export async function runOffsiteBackup(input: {
       digest = sha(bytes),
       objects = await listBucket(client, storage),
       archiveIdentity = await validateArchive(profile, opts, installationId);
+    if (archiveIdentity.securityKeyId !== securityKeyId) throw new OffsiteError("security_key_mismatch");
     const receipt: Receipt = {
       format: 1,
       profile: profile.kind,
@@ -585,11 +593,12 @@ export async function runOffsiteBackup(input: {
     );
     const checked = join(scratch, "verified.enc");
     await writeFile(checked, downloaded, { flag: "wx", mode: 0o600 });
-    await validateArchive(
+    const downloadedIdentity = await validateArchive(
       profile,
       { ...opts, archive: checked },
       installationId,
     );
+    if (downloadedIdentity.securityKeyId !== securityKeyId) throw new OffsiteError("security_key_mismatch");
     await c.query(
       `UPDATE ${table} SET status='verified',verified_at=$2,finished_at=$2 WHERE run_id=$1`,
       [runId, now],
@@ -640,6 +649,7 @@ export async function runOffsiteBackup(input: {
       archiveBytes: bytes.length,
       verifiedAt: now.toISOString(),
       expired,
+      securityKeyIncluded: !!securityKeyId,
     };
   } catch (e) {
     const code = errorCode(e);

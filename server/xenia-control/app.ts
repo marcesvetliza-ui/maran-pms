@@ -23,6 +23,8 @@ import { XENIA_MODULE_IDS, XENIA_MODULE_LABELS } from "../../shared/xeniaModules
 import { createBaseInstallationProfile, reviewInstallationProfile } from "../../shared/xeniaInstallationProfile";
 import { Supervision } from "./supervision";
 import { Operations } from "./operations";
+import { ControlTwoFactor } from "./two-factor";
+import { pendingFactorPrincipal, registerControlTwoFactorRoutes, startFactorChallenge } from "./two-factor-routes";
 
 declare module "express-session" {
   interface SessionData {
@@ -93,12 +95,13 @@ const route =
   };
 const actor = (res: express.Response): Principal => res.locals.xeniaPrincipal;
 
-export async function createControlApp(config: ControlConfig) {
+export async function createControlApp(config: ControlConfig, options: { now?: () => number } = {}) {
   const store = new ControlStore(config);
   const pms = new PmsBroker(store);
   const customers = new CustomerManagement(store);
   const supervision = new Supervision(store);
   const operations = new Operations(store, config.operationsSecrets);
+  const factors = new ControlTwoFactor(store, options.now);
   // Startup checks presence only. All schema/provisioning changes belong to the explicit setup command.
   try {
     await store.central.query(
@@ -106,6 +109,7 @@ export async function createControlApp(config: ControlConfig) {
     );
     await assertCustomerSchema(store.central);
     await centralRecoveryState(store.central);
+    await factors.assertConfiguration();
   } catch (error) {
     await store.close();
     throw error;
@@ -321,6 +325,7 @@ export async function createControlApp(config: ControlConfig) {
         : undefined;
       if (
         !principal ||
+        req.session.xeniaMfaChallenge ||
         req.session.xeniaSessionVersion !== principal.sessionVersion
       )
         throw new ControlError(401, "Ingresá nuevamente a Xenia.");
@@ -343,6 +348,7 @@ export async function createControlApp(config: ControlConfig) {
     req: express.Request,
     res: express.Response,
     principal: Principal,
+    extra?: { backupCodes?: string[] },
   ) => {
     const redirectTo = req.session.xeniaPmsResume;
     const previousPrincipal = req.session.xeniaPrincipalId;
@@ -363,8 +369,15 @@ export async function createControlApp(config: ControlConfig) {
       demo: config.demo,
       recoveryReviewRequired:principal.platformAdmin&&(await centralRecoveryState(store.central)).review_required,
       ...(redirectTo ? { redirectTo } : {}),
+      ...extra,
     });
   };
+  const beginLogin = async (req: express.Request, res: express.Response, principal: Principal) => {
+    if (await factors.enabled(principal.id))
+      await startFactorChallenge(req, res, principal, id => pms.logoutPrincipal(id), options.now?.());
+    else await login(req, res, principal);
+  };
+  registerControlTwoFactorRoutes(app, { store, factors, authorize, finishLogin: login, now: options.now });
   app.get(
     "/pms/authorize",
     route(async (req, res) => {
@@ -384,6 +397,7 @@ export async function createControlApp(config: ControlConfig) {
         : undefined;
       if (
         !principal ||
+        req.session.xeniaMfaChallenge ||
         principal.sessionVersion !== req.session.xeniaSessionVersion
       ) {
         req.session.xeniaPmsResume =
@@ -407,6 +421,9 @@ export async function createControlApp(config: ControlConfig) {
   app.get(
     "/api/session",
     route(async (req, res) => {
+      if (await pendingFactorPrincipal(req, store, factors, options.now?.())) {
+        return res.json({ user: null, requiresTwoFactor: true, csrfToken: req.session.xeniaCsrf, demo: config.demo });
+      }
       const principal = req.session.xeniaPrincipalId
         ? await store.principal(req.session.xeniaPrincipalId)
         : undefined;
@@ -452,7 +469,7 @@ export async function createControlApp(config: ControlConfig) {
       if (!principal || !valid)
         throw new ControlError(401, "Usuario o contraseña incorrectos.");
       const { passwordHash: _hash, ...safe } = principal;
-      await login(req, res, safe);
+      await beginLogin(req, res, safe);
     }),
   );
   if (config.demo)
@@ -480,7 +497,7 @@ export async function createControlApp(config: ControlConfig) {
             "La demostración todavía no está preparada.",
           );
         const { passwordHash: _hash, ...safe } = principal;
-        await login(req, res, safe);
+        await beginLogin(req, res, safe);
       }),
     );
   app.post(

@@ -7,6 +7,7 @@ import { registerDebugAssetRoutes } from "./debug-assets-routes";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import {createApiLimiter} from "./apiRateLimit";
+import { apiLogRoute, createApiRequestLogger } from "./apiRequestLog";
 import { logger } from "./logger";
 import { initSentry, Sentry } from "./sentry";
 import { readXeniaPmsConfig } from "./xenia-pms/config";
@@ -134,31 +135,7 @@ app.use("/api", createApiLimiter());
 // públicas, ver server/debug-assets-routes.ts).
 if (!xeniaPms) registerDebugAssetRoutes(app);
 
-app.use((req, res, next) => {
-  const start = Date.now();
-  const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
-  res.on("finish", () => {
-    const duration = Date.now() - start;
-    if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-
-      log(logLine);
-    }
-  });
-
-  next();
-});
+app.use(createApiRequestLogger(log));
 
 (async () => {
   // ── 1. Register API routes ───────────────────────────────────────────────
@@ -172,10 +149,10 @@ app.use((req, res, next) => {
     const status = err.status || err.statusCode || 500;
     const message = err.message || "Internal Server Error";
     if (status >= 500) {
-      logger.error("Unhandled API error", err, { method: req.method, path: req.path, status });
+      logger.error("Unhandled API error", err, { method: req.method, path: apiLogRoute(req), status });
       if (process.env.SENTRY_DSN) {
         Sentry.withScope((scope) => {
-          scope.setExtras({ method: req.method, path: req.path, status });
+          scope.setExtras({ method: req.method, path: apiLogRoute(req), status });
           const user = req.user as any;
           if (user) scope.setUser({ id: user.id, username: user.username, role: user.role });
           Sentry.captureException(err);

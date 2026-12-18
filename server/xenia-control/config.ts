@@ -1,5 +1,7 @@
 import type { OperationSecrets } from "./operations";
+import { readTwoFactorKey } from "./two-factor-crypto";
 export type ControlConfig = {
+  twoFactorKey?: Buffer;
   operationsSecrets?: OperationSecrets;
   controlUrl: string;
   propertyUrls: Record<string, string>;
@@ -134,6 +136,7 @@ export function readControlConfig(
     if (value) operationsSecrets[source] = value;
   }
   return {
+    twoFactorKey: readTwoFactorKey(env.XENIA_CONTROL_TOTP_ENCRYPTION_KEY),
     operationsSecrets,
     controlUrl,
     propertyUrls,

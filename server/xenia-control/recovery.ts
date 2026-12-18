@@ -1,11 +1,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, writeFile, rm, readdir, lstat } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { mkdtemp, writeFile, rm, readdir, lstat, realpath, open } from "node:fs/promises";
+import { constants } from "node:fs";
+import { resolve, join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import pg from "pg";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { type ControlConfig, databaseIdentity } from "./config";
+import { decryptControlSeed, readTwoFactorKey, twoFactorKeyId } from "./two-factor-crypto";
 import {
   centralRecoveryState,
   requireReadyCentral,
@@ -45,6 +48,8 @@ const bundleSchema = z
     recoveryDigest: digest,
     schemaSignature: digest,
     sessionFingerprint: digest,
+    // This capsule exists only inside the authenticated, encrypted archive.
+    twoFactor: z.object({ key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/), keyId: digest }).strict().optional(),
     database: z
       .object({
         digest,
@@ -111,6 +116,7 @@ export async function readCentralArchive(o: CentralRecoveryOptions) {
   let b: CentralBundle;
   try {
     b = bundleSchema.parse(JSON.parse(plain.toString("utf8")));
+    if (b.twoFactor && twoFactorKeyId(readTwoFactorKey(b.twoFactor.key)!) !== b.twoFactor.keyId) throw Error();
     const db = Buffer.from(b.database.data, "base64");
     if (db.length > BACKUP_LIMITS.database || sha(db) !== b.database.digest)
       throw Error();
@@ -147,6 +153,24 @@ export async function readCentralArchive(o: CentralRecoveryOptions) {
   return { bundle: b, archiveDigest };
 }
 
+/** Recovery operators explicitly write a new private file, never stdout or a public/file-backup directory. */
+export async function writeRecoveredTwoFactorKey(o: CentralRecoveryOptions, output: string) {
+  const { bundle } = await readCentralArchive(o);
+  if (!bundle.twoFactor) throw Error("Esta copia no contiene una clave de segundo factor.");
+  const parent = await realpath(dirname(resolve(output))), parentState = await lstat(parent);
+  const destination = join(parent, resolve(output).split("/").pop()!);
+  const files = await realpath(o.filesRoot).catch(() => resolve(o.filesRoot));
+  const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "public");
+  const served = await realpath(webRoot).catch(() => webRoot);
+  if ((parentState.mode & 0o077) !== 0 || !parentState.isDirectory() ||
+      parent === files || parent.startsWith(files + "/") || parent === served || parent.startsWith(served + "/") || destination === resolve(o.archive))
+    throw Error("Elegí una carpeta privada 0700, fuera del archivo y de los documentos del panel.");
+  const handle = await open(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try { await handle.writeFile(bundle.twoFactor.key, "utf8"); await handle.sync(); }
+  finally { await handle.close(); }
+  return { status: "two_factor_key_saved_privately", keyBytes: 32 };
+}
+
 /** pg_dump owns one consistent MVCC snapshot. No operational tables are
  * frozen for this backup; a shared lock only excludes a recovery handoff. */
 export async function backupCentral(o: CentralRecoveryOptions) {
@@ -169,6 +193,11 @@ export async function backupCentral(o: CentralRecoveryOptions) {
     const state = await requireReadyCentral(c),
       files = await collectFiles(o.filesRoot),
       signature = await schemaSignature(pool);
+    const factors = (await c.query("SELECT id,totp_secret_encrypted AS encrypted FROM xenia_control.principals WHERE totp_enabled")).rows;
+    if (factors.length && !o.config.twoFactorKey) throw Error("Falta incluir la clave del segundo factor en el respaldo.");
+    try {
+      for (const factor of factors) decryptControlSeed(factor.encrypted, o.config.twoFactorKey!, state.control_id, factor.id);
+    } catch { throw Error("La clave del respaldo no corresponde a los factores guardados."); }
     const sourceMajor = await serverMajor(pool),
       dumpMajor = await postgresMajor("pg_dump", o.pgBin);
     scratch = await mkdtemp(join(tmpdir(), "xenia-central-backup-"));
@@ -210,6 +239,7 @@ export async function backupCentral(o: CentralRecoveryOptions) {
       schemaSignature: signature,
       recoveryDigest: CENTRAL_RECOVERY_DIGEST,
       sessionFingerprint: sha(o.config.sessionSecret),
+      ...(o.config.twoFactorKey ? { twoFactor: { key: o.config.twoFactorKey.toString("base64"), keyId: twoFactorKeyId(o.config.twoFactorKey) } } : {}),
       files,
       database: {
         digest: sha(db),
@@ -304,6 +334,8 @@ export async function restoreCentralRecovery(
   owner: { username: string; name: string; password: string },
 ) {
   const { bundle, archiveDigest } = await readCentralArchive(o);
+  if (bundle.twoFactor && (!o.config.twoFactorKey || twoFactorKeyId(o.config.twoFactorKey) !== bundle.twoFactor.keyId))
+    throw Error("Configurá primero la clave de segundo factor recuperada del archivo privado. El destino no se modificó.");
   if (
     o.config.demo ||
     sha(o.config.sessionSecret) === bundle.sessionFingerprint
