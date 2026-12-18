@@ -8,6 +8,7 @@ describe("reservation payment invoice eligibility", () => {
     expect(canInvoiceReservationPayment({ status: "active", invoiceRef: { id: 1 } })).toBe(false);
     expect(canInvoiceReservationPayment({ status: "active", invoiceLinkFailed: true })).toBe(false);
     expect(canInvoiceReservationPayment({ status: "active", pendingAuthorization: { id: 2 } })).toBe(false);
+    expect(canInvoiceReservationPayment({ status: "active", invoiceEvidenceUnavailable: true })).toBe(false);
   });
 });
 

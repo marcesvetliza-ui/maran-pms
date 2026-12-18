@@ -156,9 +156,9 @@ export const ReservationNightlyPricing = forwardRef<ReservationNightlyPricingHan
   </>;
 });
 
-export function ReservationFolioSummary({ lodging, consumptions, payments, total, pendingCollection, pendingBilling, pendingBillingKnown=true, hasRoomVoucher = false, nights, chargesCount }: {
+export function ReservationFolioSummary({ lodging, consumptions, payments, total, pendingCollection, pendingBilling, pendingBillingKnown=true, pendingBillingUnknownLabel="Consultar cobertura grupal", hasRoomVoucher = false, nights, chargesCount }: {
   lodging: number; consumptions: number; payments: number; total: number; pendingCollection: number; pendingBilling: number;
-  nights?: number; chargesCount?: number; hasRoomVoucher?: boolean; pendingBillingKnown?:boolean;
+  nights?: number; chargesCount?: number; hasRoomVoucher?: boolean; pendingBillingKnown?:boolean; pendingBillingUnknownLabel?:string;
 }) {
   const display = (n: number) => money(Math.round(n * 100));
   return <aside className="wf-account" aria-label="Resumen de cuenta">
@@ -171,8 +171,8 @@ export function ReservationFolioSummary({ lodging, consumptions, payments, total
     </div>
     <div className="wf-outstanding-grid">
       <div><span>{payments > total ? "Saldo a favor" : "Pendiente de cobro"}<small>Saldo luego de pagos</small></span><strong>{display(payments > total ? payments - total : pendingCollection)}</strong></div>
-      <div><span>Pendiente de facturación<small>Importe sin factura emitida</small></span><strong>{pendingBillingKnown?display(pendingBilling):"Consultar cobertura grupal"}</strong></div>
+      <div><span>Pendiente de facturación<small>Importe sin factura emitida</small></span><strong>{pendingBillingKnown?display(pendingBilling):pendingBillingUnknownLabel}</strong></div>
     </div>
-    <div className="wf-invoice-state"><FileText size={16}/><span>Facturación<small>{!pendingBillingKnown?"Consultar cobertura grupal":pendingBilling > 0 ? (hasRoomVoucher ? `Cierre no fiscal · Pendiente ${display(pendingBilling)}` : `Pendiente ${display(pendingBilling)}`) : "Sin importe pendiente"}</small></span><span className="wf-account-badge">{!pendingBillingKnown?"Revisar cobertura":total === 0 ? "Sin cargos" : pendingBilling <= 0 ? "Facturado" : pendingBilling < total ? "Parcial" : "Sin facturar"}</span></div>
+    <div className="wf-invoice-state"><FileText size={16}/><span>Facturación<small>{!pendingBillingKnown?pendingBillingUnknownLabel:pendingBilling > 0 ? (hasRoomVoucher ? `Cierre no fiscal · Pendiente ${display(pendingBilling)}` : `Pendiente ${display(pendingBilling)}`) : "Sin importe pendiente"}</small></span><span className="wf-account-badge">{!pendingBillingKnown?"Revisar cobertura":total === 0 ? "Sin cargos" : pendingBilling <= 0 ? "Facturado" : pendingBilling < total ? "Parcial" : "Sin facturar"}</span></div>
   </aside>;
 }

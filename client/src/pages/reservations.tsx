@@ -38,6 +38,7 @@ import {
   getAvailableReservationAdvancePayments,
   getAvailableReservationAdvanceTotal,
   getNetReservationInvoicedTotal,
+  isReservationFiscalInvoice,
   isReservationCreditNoteAdjustment,
   parseReservationInvoiceRef,
 } from "@shared/reservationFolio";
@@ -2427,15 +2428,20 @@ export function ReservationDetailDialog({
 
   // Bug K: Fetch emitted invoices for this reservation so we can lock charges that were
   // already invoiced (prevent cancel/transfer of billed items).
-  const { data: reservationInvoices = [] } = useQuery<any[]>({
+  const reservationInvoiceQuery = useQuery<any[]>({
     queryKey: ["/api/reservations", String(reservation.id), "invoices"],
     queryFn: async () => {
       const res = await fetch(`/api/reservations/${reservation.id}/invoices`, { credentials: "include" });
-      if (!res.ok) return [];
-      return res.json();
+      if (!res.ok) throw new Error("No se pudo verificar la facturación de la reserva.");
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error("Respuesta de facturación inválida.");
+      return data;
     },
-    enabled: !isLocked,
+    enabled: open,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
+  const reservationInvoices = reservationInvoiceQuery.data || [];
   const invoicedChargeIds = new Set<string>(
     reservationInvoices.flatMap((inv: any) => {
       const ids = inv.source_charge_ids;
@@ -2841,14 +2847,19 @@ export function ReservationDetailDialog({
 
   const detailGroupAccount=useQuery<any>({queryKey:['group-room-account',String(reservation.id)],enabled:open&&isGroupReservation,queryFn:async()=>(await apiRequest('GET',`/api/reservations/${reservation.id}/group-account`)).json()});
   // Invoices linked to this reservation (for timeline)
-  const { data: folioInvoices = [] } = useQuery<any[]>({
+  const folioInvoiceQuery = useQuery<any[]>({
     queryKey: ["/api/billing/invoices", "reserva", reservation.id],
     queryFn: async () => {
       const res = await fetch(`/api/billing/invoices?reservaId=${reservation.id}`, { credentials: "include" });
-      if (!res.ok) return [];
-      return res.json();
+      if (!res.ok) throw new Error("No se pudo verificar la facturación de la reserva.");
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error("Respuesta de facturación inválida.");
+      return data;
     },
+    staleTime: 0,
+    refetchOnMount: "always",
   });
+  const folioInvoices = folioInvoiceQuery.data || [];
 
   const { data: folioCreditNotes = [] } = useQuery<any[]>({
     queryKey: ["/api/reservations", reservation.id, "credit-notes"],
@@ -3264,13 +3275,16 @@ export function ReservationDetailDialog({
   const totalNdAmount = folioNdMovements.reduce((sum: number, m: any) => sum + parseFloat(m.amount || "0"), 0);
   const totalToPay = subtotalRoom + totalConsumptions + totalNdAmount;
   const balance = totalToPay - totalPayments;
-  const availableAdvancePayments = isGroupReservation?[]:getAvailableReservationAdvancePayments(safePayments, folioInvoices || []);
+  const availableAdvancePayments = isGroupReservation?[]:getAvailableReservationAdvancePayments(safePayments, reservationInvoices);
   const pendingCollection = Math.max(0, totalToPay - totalPayments);
   const groupFiscalKnown=!isGroupReservation || typeof detailGroupAccount.data?.pendingInvoice==='number';
-  const totalDocumented = isGroupReservation&&groupFiscalKnown ? Math.max(0,totalToPay-Number(detailGroupAccount.data.pendingInvoice)) : getNetReservationInvoicedTotal(folioInvoices || []);
-  const hasRoomVoucher = (folioInvoices || []).some((invoice: any) => invoice.tipo_comprobante === "cierre_habitacion" && invoice.estado !== "anulada");
+  const fiscalKnown = groupFiscalKnown && (isGroupReservation ||
+    (reservationInvoiceQuery.isSuccess && !reservationInvoiceQuery.isFetching && !reservationInvoiceQuery.isError));
+  const fiscalUnknownLabel = isGroupReservation ? "Consultar cobertura grupal" : "Estado fiscal a verificar";
+  const totalDocumented = isGroupReservation&&groupFiscalKnown ? Math.max(0,totalToPay-Number(detailGroupAccount.data.pendingInvoice)) : getNetReservationInvoicedTotal(reservationInvoices);
+  const hasRoomVoucher = reservationInvoices.some((invoice: any) => invoice.tipo_comprobante === "cierre_habitacion" && invoice.estado !== "anulada");
   const pendingBilling = Math.max(0, totalToPay - totalDocumented);
-  const paidPendingInvoice = isGroupReservation&&groupFiscalKnown?Math.max(0,totalPayments-totalDocumented):getAvailableReservationAdvanceTotal(safePayments, folioInvoices || []);
+  const paidPendingInvoice = isGroupReservation&&groupFiscalKnown?Math.max(0,totalPayments-totalDocumented):getAvailableReservationAdvanceTotal(safePayments, reservationInvoices);
   const grossFolioBalance = Math.max(0, totalToPay);
 
   return (
@@ -3327,7 +3341,7 @@ export function ReservationDetailDialog({
           <div className="flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-md text-sm text-amber-700 dark:text-amber-300" data-testid="banner-locked-reservation">
             <Lock className="h-4 w-4 shrink-0" />
             <span>Reserva cerrada — datos de estadía en sólo lectura.</span>
-            <ClosedReservationBilling reservation={reservation} invoices={folioInvoices || []} />
+            <ClosedReservationBilling reservation={reservation} invoices={reservationInvoices} />
           </div>
         )}
 
@@ -4426,10 +4440,11 @@ export function ReservationDetailDialog({
                   const isAnulado = (payment as any).status === "anulado";
                   const linkFailed = !!(payment as any).invoiceLinkFailed;
                   const pendingAuthorization = (payment as any).pendingAuthorization;
+                  const evidenceUnavailable = !!(payment as any).invoiceEvidenceUnavailable;
                   const invoiceRef = parseReservationInvoiceRef(
-                    (payment as any).invoiceRef ?? (payment as any).invoice_ref ?? (payment as any).pendingInvoiceLink
+                    (payment as any).invoiceDisplay ?? (payment as any).invoiceRef ?? (payment as any).invoice_ref ?? (payment as any).pendingInvoiceLink
                   );
-                  const invoiceBadgeText = invoiceRef && !linkFailed
+                  const invoiceBadgeText = invoiceRef && !linkFailed && !evidenceUnavailable && !pendingAuthorization
                     ? formatReservationInvoiceRef(invoiceRef)
                     : null;
                   return (
@@ -4457,7 +4472,16 @@ export function ReservationDetailDialog({
                           <FileText className="h-2.5 w-2.5 mr-1" />{invoiceBadgeText}
                         </Badge>
                       )}
-                      {!invoiceBadgeText && !linkFailed && !isAnulado && (
+                      {invoiceBadgeText && !isAnulado && invoiceRef?.estado === "anulada" && isReservationFiscalInvoice(invoiceRef) && (
+                        <Badge variant="outline" className="text-xs">{Number(invoiceRef.montoAcreditado) > 0 ? "Factura acreditada con NC" : "Factura anulada"}</Badge>
+                      )}
+                      {evidenceUnavailable && !isAnulado && (
+                        <Badge variant="outline" className="text-xs">Vínculo fiscal a verificar</Badge>
+                      )}
+                      {!invoiceBadgeText && !linkFailed && !evidenceUnavailable && !pendingAuthorization && !isAnulado && invoiceRef && (
+                        <Badge variant="outline" className="text-xs">Vínculo fiscal incompleto</Badge>
+                      )}
+                      {!invoiceBadgeText && !invoiceRef && !linkFailed && !evidenceUnavailable && !pendingAuthorization && !isAnulado && (
                         <Badge variant="outline" className="text-xs text-amber-700 border-amber-300 bg-amber-50 dark:bg-amber-950/20 dark:text-amber-400 dark:border-amber-700">
                           <AlertCircle className="h-2.5 w-2.5 mr-1" />Sin factura
                         </Badge>
@@ -4632,11 +4656,17 @@ export function ReservationDetailDialog({
               })()}
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 p-3 border-t text-sm">
-                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Facturado neto</span><span>{groupFiscalKnown?`$${fmtMoney(totalDocumented)}`:"Consultar cobertura grupal"}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Facturado neto</span><span>{fiscalKnown?`$${fmtMoney(totalDocumented)}`:fiscalUnknownLabel}</span></div>
                 <div className="flex justify-between gap-2"><span className="text-muted-foreground">Cobros registrados</span><span className="text-green-600" data-testid="text-total-payments">${fmtMoney(totalPayments)}</span></div>
-                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Pendiente de facturación</span><span className="text-blue-700 dark:text-blue-300">{groupFiscalKnown?`$${fmtMoney(pendingBilling)}`:"Consultar cobertura grupal"}</span></div>
-                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Anticipos disponibles</span><span className="text-amber-600">${fmtMoney(paidPendingInvoice)}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Pendiente de facturación</span><span className="text-blue-700 dark:text-blue-300">{fiscalKnown?`$${fmtMoney(pendingBilling)}`:fiscalUnknownLabel}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-muted-foreground">Anticipos disponibles</span><span className="text-amber-600">{fiscalKnown?`$${fmtMoney(paidPendingInvoice)}`:fiscalUnknownLabel}</span></div>
               </div>
+              {!isGroupReservation && !fiscalKnown && (
+                <div className="p-3 text-sm" role={reservationInvoiceQuery.isError ? "alert" : "status"}>
+                  {reservationInvoiceQuery.isError ? "No se pudo verificar la facturación. Los cobros se conservan; no emitas otro comprobante por este aviso." : "Consultando facturación…"}
+                  {reservationInvoiceQuery.isError && <Button type="button" size="sm" variant="outline" onClick={() => void reservationInvoiceQuery.refetch()}>Reintentar verificación fiscal</Button>}
+                </div>
+              )}
             </div>
 
             <div className="border rounded-lg bg-primary/5">
@@ -4676,7 +4706,7 @@ export function ReservationDetailDialog({
                   <span>- Cobros registrados</span>
                   <span className="text-green-600">-${fmtMoney(totalPayments)}</span>
                 </div>
-                {paidPendingInvoice > 0.01 && (
+                {fiscalKnown && paidPendingInvoice > 0.01 && (
                   <div className="rounded-md border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20 px-3 py-2 mt-2 text-xs text-amber-800 dark:text-amber-300">
                     ${fmtMoney(paidPendingInvoice)} quedan como anticipo disponible después de la Nota de Crédito. La devolución o anulación del cobro se gestiona por separado.
                   </div>
@@ -4689,9 +4719,9 @@ export function ReservationDetailDialog({
                 </div>
                 <div className={`flex justify-between mt-2 rounded-md border border-blue-200 bg-blue-50/70 px-3 py-2 text-blue-800 dark:border-blue-800 dark:bg-blue-950/20 dark:text-blue-200 ${pendingBilling > 0.01 ? "font-bold text-lg" : "font-medium text-sm"}`}>
                   <span>PENDIENTE DE FACTURACIÓN</span>
-                  <span>{groupFiscalKnown?`$${fmtMoney(pendingBilling)}`:"Consultar cobertura grupal"}</span>
+                  <span>{fiscalKnown?`$${fmtMoney(pendingBilling)}`:fiscalUnknownLabel}</span>
                 </div>
-                {pendingBilling > 0.01 && !showAddPayment && !isLocked && (
+                {fiscalKnown && pendingBilling > 0.01 && !showAddPayment && !isLocked && (
                   <div className="flex flex-col gap-2 mt-2">
                     <Button
                       size="sm"
@@ -4713,7 +4743,7 @@ export function ReservationDetailDialog({
                     </Button>
                   </div>
                 )}
-                {pendingBilling <= 0.01 && !isLocked && (
+                {fiscalKnown && pendingBilling <= 0.01 && !isLocked && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -4908,7 +4938,7 @@ export function ReservationDetailDialog({
               );
             })()}
             </div>
-            <ReservationFolioSummary lodging={subtotalRoom} consumptions={totalConsumptions + totalNdAmount} payments={totalPayments} total={totalToPay} pendingCollection={pendingCollection} pendingBillingKnown={groupFiscalKnown} pendingBilling={pendingBilling} hasRoomVoucher={hasRoomVoucher} nights={reservation.nights} chargesCount={activeConsumptionCharges.length + folioNdMovements.length} />
+            <ReservationFolioSummary lodging={subtotalRoom} consumptions={totalConsumptions + totalNdAmount} payments={totalPayments} total={totalToPay} pendingCollection={pendingCollection} pendingBillingKnown={fiscalKnown} pendingBillingUnknownLabel={fiscalUnknownLabel} pendingBilling={pendingBilling} hasRoomVoucher={hasRoomVoucher} nights={reservation.nights} chargesCount={activeConsumptionCharges.length + folioNdMovements.length} />
             </div>
           </TabsContent>
 

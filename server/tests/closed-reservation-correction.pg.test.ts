@@ -19,6 +19,7 @@ suite('Closed reservation fiscal correction · real billing routes and disposabl
   ({pool}=await import('../db'));await(await import('../permissions')).loadRolePermissionsCache();
   const app=express();app.use(express.json());app.use((req,_res,next)=>{req.user={id:'closed-correction-test',username:'Synthetic Closed Correction',role} as any;req.isAuthenticated=()=>true;next();});
   (await import('../billing/routes')).registerBillingRoutes(app);server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));url=`http://127.0.0.1:${server.address().port}`;
+  (await import('../routes/reservations')).registerReservationsRoutes(app);
  });
  afterAll(async()=>{
   if(server)await new Promise<void>(r=>server.close(()=>r()));
@@ -28,10 +29,47 @@ suite('Closed reservation fiscal correction · real billing routes and disposabl
    await pool.query("DELETE FROM companies WHERE id LIKE $1",[id+'%']);
    await pool.query("DELETE FROM payments WHERE reservation_id=$1",[id]);await pool.query("DELETE FROM charges WHERE reservation_id=$1",[id]);
    await pool.query("DELETE FROM billing_operations WHERE owner_id=$1",[id]);
-   await pool.query("DELETE FROM cash_movements WHERE source_id IN (SELECT id::text FROM sales_invoices WHERE reserva_id=$1)",[id]);
+   await pool.query("DELETE FROM cash_movements WHERE source_id=$1 OR source_id IN (SELECT id::text FROM sales_invoices WHERE reserva_id=$1)",[id]);
+   await pool.query("DELETE FROM cash_shifts WHERE id=$1",[id+'shift']);
    await pool.query("DELETE FROM sales_invoices WHERE reserva_id=$1",[id]);await pool.query("DELETE FROM reservation_changelog WHERE reservation_id=$1",[id]);
    await pool.query("DELETE FROM folio_movements WHERE folio_id IN(SELECT id FROM folios WHERE entity_id=$1)",[id]);await pool.query("DELETE FROM folios WHERE entity_id=$1",[id]);await pool.query("DELETE FROM reservations WHERE id=$1",[id]);
   }await pool?.end();
+ });
+ it('keeps an unpaid CC invoice visible through an ID-only legacy link, full NC and CC replacement without another collection',async()=>{
+  const id='closed-correction-'+randomUUID(),company=id+'company';reservations.push(id);
+  await pool.query("INSERT INTO companies(id,razon_social,cuil_cuit,condicion_iva) VALUES($1,'Synthetic Exempt Company','30700000002','exento')",[company]);
+  await pool.query("INSERT INTO reservations(id,reservation_code,guest_id,room_type_id,room_id,check_in_date,check_out_date,nights,total_room_amount,base_rate_per_night,final_rate_per_night,status,created_at) VALUES($1::text,$1::text,$2,$3,$4,'2026-11-28','2026-11-30',2,121,60.5,60.5,'checked_in',now())",[id,id+'guest',id+'type',id+'room']);
+  await pool.query("INSERT INTO cash_shifts(id,area,shift_number,status,opened_at) VALUES($1,'reception',990218,'open',now())",[id+'shift']);
+  const op=randomUUID(),cliente={razonSocial:'Synthetic Exempt Company',cuit:'30700000002',condicionIva:'Exento'};
+  const body={tipoComprobante:'FB',cliente,reservaId:id,items:[{descripcion:'Estadía de prueba',cantidad:1,precioUnitario:121,subtotal:121,subtotalNeto:100,alicuotaIva:'21'}],sourceChargeIds:['accommodation'],sourceChargeAmounts:{accommodation:121},creditOperationId:op,cashFormaPago:'cuenta_corriente',cashFormaPagoDetalle:[{method:'cuenta_corriente',amount:121}],reservationSettlementMethod:'cuenta_corriente',ccEntityType:'company',ccEntityId:company,creditReapplications:[],ordinaryAdvanceApplications:[]};
+  const original=await request('/api/billing/invoices',body);
+  expect(original.status,JSON.stringify(original.body)).toBe(201);
+  const stored=(await pool.query('SELECT * FROM payments WHERE reservation_id=$1',[id])).rows;
+  expect(stored).toHaveLength(1);
+  expect(JSON.parse(stored[0].invoice_ref)).toEqual({id:original.body.id,operationId:op});
+  const legacy=JSON.stringify({id:original.body.id,operationId:op});
+  await pool.query('UPDATE payments SET invoice_ref=$2 WHERE id=$1',[stored[0].id,legacy]);
+  const read=await request(`/api/reservations/${id}/payments`);
+  expect(read.status).toBe(200);
+  expect(JSON.parse(read.body[0].invoiceRef)).toMatchObject({id:original.body.id,tipoComprobante:'FB',numero:original.body.numero,operationId:op});
+  expect((await pool.query('SELECT invoice_ref FROM payments WHERE id=$1',[stored[0].id])).rows[0].invoice_ref).toBe(legacy);
+  const replay=await request('/api/billing/invoices',body);
+  expect(replay.status,JSON.stringify(replay.body)).toBe(201);
+  expect(replay.body.id).toBe(original.body.id);
+  await pool.query("UPDATE reservations SET status='checked_out' WHERE id=$1",[id]);
+  const nc=await request(`/api/billing/invoices/${original.body.id}/nota-credito`,{closedReservationCorrection:id,motivo:'Corregir receptor fiscal de prueba',items:[{sourceId:'accommodation',amount:121}]});
+  expect(nc.status,JSON.stringify(nc.body)).toBeLessThan(300);
+  const afterNc=await request(`/api/reservations/${id}/payments`);
+  expect(afterNc.body[0].invoiceDisplay).toMatchObject({id:original.body.id,estado:'anulada'});
+  const replaced=await request(`/api/reservations/${id}/billing-corrections/${original.body.id}/reissue`,{tipoComprobante:'FB',cliente,reason:'Refacturar a empresa pendiente de cobro',paymentChoice:{condition:'cuenta_corriente'},accountTarget:{entityType:'company',entityId:company},confirmAccountTarget:true});
+  expect(replaced.status,JSON.stringify(replaced.body)).toBeLessThan(300);
+  const newInvoice=(await pool.query('SELECT cash_forma_pago,cash_forma_pago_detalle FROM sales_invoices WHERE id=$1',[replaced.body.id])).rows[0];
+  expect(newInvoice).toMatchObject({cash_forma_pago:'cuenta_corriente',cash_forma_pago_detalle:[{method:'cuenta_corriente',amount:121}]});
+  const folio=await request(`/api/reservations/${id}/folio`);
+  expect(folio.body.financialSummary).toMatchObject({netInvoiced:121,pendingFiscalInvoicing:0});
+  expect((await pool.query('SELECT id FROM payments WHERE reservation_id=$1',[id])).rows).toHaveLength(1);
+  expect(Number((await pool.query("SELECT SUM(amount::numeric) AS balance FROM account_movements WHERE reservation_id=$1 AND voided=false",[id])).rows[0].balance)).toBe(121);
+  expect(Number((await pool.query("SELECT count(*) AS total FROM cash_movements WHERE movement_type='income' AND (source_id=$1 OR source_id IN (SELECT id::text FROM sales_invoices WHERE reserva_id=$1))",[id])).rows[0].total)).toBe(0);
  });
  it('credits in full, reuses the paid advance and replaces exactly once without reopening or collecting money',async()=>{
   const f=await fixture();const path=`/api/reservations/${f.id}/billing-corrections`;
