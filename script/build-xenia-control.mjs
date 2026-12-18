@@ -14,6 +14,7 @@ await build({
     setup: "server/xenia-control/setup.ts",
     recovery: "server/xenia-control/recovery-cli.ts",
     operations: "server/xenia-operations/cli.ts",
+    "control-backup-monitor": "server/xenia-operations/control-backup-monitor-cli.ts",
   },
   outdir: out,
   bundle: true,
