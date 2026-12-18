@@ -1,0 +1,24 @@
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY server/xenia-control server/xenia-control
+COPY server/xenia-backup server/xenia-backup
+COPY server/xenia-pms server/xenia-pms
+COPY server/xenia-operations server/xenia-operations
+COPY server/buildRevision.ts server/buildRevision.ts
+COPY shared shared
+COPY script/xenia-control-r2-restore-drill.ts script/xenia-control-r2-restore-drill.ts
+RUN node --input-type=module -e 'import {build} from "esbuild"; await build({entryPoints:["script/xenia-control-r2-restore-drill.ts"],outfile:"dist/xenia-r2-drill.mjs",bundle:true,platform:"node",format:"esm",packages:"external",define:{__BUILD_REVISION__:JSON.stringify("04c58427d484a8d48de59148f49c1fe9e57dd6e1")}})'
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+FROM node:22-bookworm-slim AS node-runtime
+FROM postgres@sha256:d61945156bb80d74caf2b77220d826eca2c1bc4e28fc8d9a4b3b7addd490ad3d AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist/xenia-r2-drill.mjs ./dist/xenia-r2-drill.mjs
+RUN node --version && /usr/lib/postgresql/18/bin/initdb --version && /usr/lib/postgresql/18/bin/pg_dump --version
+USER postgres
+CMD ["node", "dist/xenia-r2-drill.mjs"]
