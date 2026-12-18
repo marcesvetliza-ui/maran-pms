@@ -9,7 +9,7 @@ const slotPattern = /^\d{4}-\d{2}-\d{2}T(?:06|18)$/;
 const grace = 30 * 60_000;
 type ConfigCheck = "database" | "origin" | "identity" | "schedule" | "destination" | "notification" | "recipient";
 export class MonitorConfigurationError extends Error {
-  constructor(readonly check: ConfigCheck) { super("central_backup_monitor_configuration"); }
+  constructor(readonly check: ConfigCheck, readonly recipientHash?: string) { super("central_backup_monitor_configuration"); }
 }
 export type MonitorConfig = {
   databaseUrl: string; origin: string; controlId: string; revision: string;
@@ -28,6 +28,7 @@ export type Snapshot = {
 export function monitorConfig(env: NodeJS.ProcessEnv): MonitorConfig | undefined {
   if (env.XENIA_CONTROL_BACKUP_MONITOR_ENABLED !== "true") return;
   let check: ConfigCheck = "database";
+  let recipientHash: string | undefined;
   try {
     const databaseUrl = env.XENIA_CONTROL_DATABASE_URL ?? "", database = new URL(databaseUrl);
     const allowed = new Set(["host", "port", "sslmode"]);
@@ -56,12 +57,13 @@ export function monitorConfig(env: NodeJS.ProcessEnv): MonitorConfig | undefined
     // Reuse only the existing operator's configured route; never a customer list.
     if (notice) {
       check = "recipient";
+      recipientHash = sha(notice.to.toLowerCase());
       const hashes = (env.XENIA_CONTROL_BACKUP_RECIPIENT_HASHES ?? "").split(",");
-      if (!hashes.length || hashes.some(h => !/^[a-f0-9]{64}$/.test(h)) || !hashes.includes(sha(notice.to.toLowerCase()))) throw Error();
+      if (!hashes.length || hashes.some(h => !/^[a-f0-9]{64}$/.test(h)) || !hashes.includes(recipientHash)) throw Error();
     }
     return { databaseUrl, origin, controlId, revision, start, notice,
       destination: sha(JSON.stringify([endpoint.origin, bucket, region, prefix])) };
-  } catch { throw new MonitorConfigurationError(check); }
+  } catch { throw new MonitorConfigurationError(check, check === "recipient" ? recipientHash : undefined); }
 }
 
 /** SQL is bounded and server-enforced read-only from connection establishment.

@@ -12,6 +12,7 @@ async function main() {
 }
 main().catch(error => {
   console.log(JSON.stringify({ status: "central_backup_monitor_needs_attention", code: "configuration_or_execution",
-    ...(error instanceof MonitorConfigurationError ? { check: error.check } : {}) }));
+    ...(error instanceof MonitorConfigurationError ? { check: error.check,
+      ...(error.recipientHash ? { recipientHash: error.recipientHash } : {}) } : {}) }));
   process.exitCode = 1;
 });
