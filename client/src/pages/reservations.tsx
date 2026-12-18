@@ -5678,7 +5678,11 @@ export function CancelReservationDialog({
       let description = "No se pudo anular la reserva.";
       try {
         const body = JSON.parse(error.message.replace(/^\d+:\s*/, ""));
-        if (body.error) description = body.error;
+        if (typeof body.error === 'string') description = body.error;
+        else if (typeof body.message === 'string') description = body.message;
+        if (/^403:/.test(error.message) && body.message === 'No autorizado para esta acción') {
+          description = 'Tu usuario no tiene el permiso de Reservas necesario para anular. Pedí al administrador que revise el acceso de tu rol.';
+        }
       } catch {}
       setCancelError(description);
       toast({ title: "Error", description, variant: "destructive" });

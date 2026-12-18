@@ -41,15 +41,18 @@ it.each(['pending', 'confirmed'])('opens the real cancellation dialog for a nati
   expect(calls).toHaveLength(1); expect(JSON.parse(calls[0][1].body).reason).toBe('Cancelación solicitada de prueba');
   await waitFor(() => expect(screen.queryByTestId('button-confirm-cancel')).not.toBeInTheDocument());
 });
-it('keeps a failed cancellation visible in the dialog instead of relying only on a transient toast', async () => {
+it.each([
+  { body: { error: 'Permiso de anulación no disponible' }, expected: 'Permiso de anulación no disponible' },
+  { body: { message: 'No autorizado para esta acción' }, expected: 'Tu usuario no tiene el permiso de Reservas necesario para anular' },
+])('keeps a failed cancellation visible in the dialog for the API response $body', async ({ body, expected }) => {
   fetcher.mockImplementation(async (input: any, init: any) => String(input).endsWith('/cancel') && init?.method === 'POST'
-    ? Response.json({ error: 'Permiso de anulación no disponible' }, { status: 403 })
+    ? Response.json(body, { status: 403 })
     : Response.json(String(input) === '/api/reservations/native-cancel' ? reservation : []));
   render(<QueryClientProvider client={queryClient}><Parent /></QueryClientProvider>);
   await userEvent.click(await screen.findByTestId('button-cancel-from-detail'));
   await userEvent.type(await screen.findByTestId('input-cancel-reason'), 'Cancelación de prueba');
   await userEvent.click(screen.getByTestId('button-confirm-cancel'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Permiso de anulación no disponible');
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected);
   expect(screen.getByRole('alert')).toHaveTextContent('No se pudo confirmar la anulación');
   expect(screen.getByTestId('input-cancel-reason')).toHaveValue('Cancelación de prueba');
 });
