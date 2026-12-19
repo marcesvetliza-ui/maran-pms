@@ -19,11 +19,13 @@ La central, el acceso verificado a un establecimiento y las bases independientes
 
 ## Actualización del 19 de diciembre: núcleo común publicado
 
-PR370 y PR371 quedaron fusionadas. Maran publica `3a2cfc648727f8c2ecf974fa27b79a29f472bcbc` y el ensayo de Xenia publica `f058f5794e472dfbad28b7c4d9db85b5f5e5c8c0`: ambos contienen el mismo árbol `687c6f28d288c39e6763e9f0481dd33c1c6ce94a`. Las diferencias del inventario histórico siguiente ya no representan una divergencia actual de todo ese código.
+PR370, PR371 y PR372 quedaron fusionadas. Al comenzar esta continuación, Maran publica `473223bdb20d74f7916eb0f087732fcc3812dc77` y el ensayo de Xenia publica `488765360c49b5e693decc8b958b75e0d4c83c83`: ambos contienen el mismo árbol `fb805d447a2d2de35c825895cb1de7f6817bdb1a`. Las diferencias del inventario histórico siguiente ya no representan una divergencia actual de todo ese código.
 
 Reservas, tarifas y paquetes, estadías, consumos, cobros manuales, Caja de recepción, grupos, empresas, agencias, presupuestos y cuentas corrientes cuentan con pruebas nativas del núcleo integrado. El ensayo mantiene restricciones por módulo y configuración propia. La igualdad del código no acredita automáticamente que todos los módulos estén preparados y aceptados en cada instalación.
 
 La [continuación de la aceptación](xenia-module-acceptance-20261219.md) registra las comprobaciones del ensayo publicado, la dependencia de Caja detectada, la preparación de la planilla diaria de Housekeeping y la revisión de las áreas restantes. Su habilitación y aceptación publicadas deben quedar acompañadas por sus resultados concretos.
+
+La [preparación de gobernanta y mantenimiento](xenia-operational-modules-20261219.md) continúa la habilitación por módulo con sus reglas comunes, permisos locales y recuperación. Sus resultados publicados se registran en la PR y en el documento maestro; la existencia de esa preparación no acredita los demás módulos ni los perfiles operativos específicos pendientes de la central.
 
 La matriz inicial y sus recuentos se conservan a continuación como referencia histórica de PR369; los estados antiguos de PR367/368 y de las publicaciones anteriores no sustituyen esta actualización.
 

@@ -1,3 +1,4 @@
+import {maintenanceAssignees} from "@shared/maintenanceAssignees";
 import { loadHousekeepingBlockConflicts } from "@/lib/housekeeping-block-conflicts";
 import { MaintenanceOrderBlocks } from "@/components/maintenance-order-blocks";
 import { MaintenanceEquipmentTab, WorkOrderEquipment } from '@/components/maintenance-equipment';
@@ -718,6 +719,8 @@ export default function MaintenancePage() {
     queryKey: ["/api/maintenance/system-users"],
   });
 
+  const assignableStaff=maintenanceAssignees(maintenanceUsers,staff);
+
   const { data: rooms = [], isError: roomsError } = useQuery<Room[]>({
     queryKey: [customRole ? '/api/maintenance/request-rooms' : '/api/rooms'],
   });
@@ -1323,7 +1326,7 @@ export default function MaintenancePage() {
                               <SelectValue placeholder="Asignar" />
                             </SelectTrigger>
                             <SelectContent>
-                              {maintenanceUsers.map((u) => (
+                              {assignableStaff.map((u) => (
                                 <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
                               ))}
                               <SelectItem value="externo">🔧 Personal externo</SelectItem>
@@ -1751,7 +1754,7 @@ export default function MaintenancePage() {
                       </FormControl>
                       <SelectContent>
                         <SelectItem value="none">Sin asignar</SelectItem>
-                        {maintenanceUsers.map((u) => (
+                        {assignableStaff.map((u) => (
                           <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
                         ))}
                         <SelectItem value="externo">🔧 Personal externo</SelectItem>

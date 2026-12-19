@@ -435,6 +435,8 @@ export function AppSidebar() {
   const {data:otaAccess}=useChannexAccess({poll:true});
   const hasPermission=(key:string)=>{
     if(isXeniaPmsQa&&(XENIA_COMMERCIAL_RESOURCE_KEYS as readonly string[]).includes(key)&&!installation?.capabilities?.commercialAccounts)return false;
+    if(isXeniaPmsQa&&key==='sidebar:/housekeeping'&&!installation?.capabilities?.housekeeping)return false;
+    if(isXeniaPmsQa&&key==='sidebar:/maintenance'&&!installation?.capabilities?.maintenance)return false;
     if(isXeniaPmsQa&&key==='sidebar:/housekeeping-daily-report'&&!installation?.capabilities?.housekeepingDailyReport)return false;
     if (key === 'sidebar:/reception-setup' && !['commercial_setup','commercial_validation'].includes(installation?.mode??'')) return false;
     if (installation?.mode === 'commercial_setup' && key.startsWith('sidebar:') && !['sidebar:/rooms','sidebar:/rate-plans','sidebar:/reception-setup'].includes(key)) return false;

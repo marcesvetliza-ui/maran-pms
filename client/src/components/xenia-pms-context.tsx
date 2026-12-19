@@ -45,6 +45,8 @@ export function XeniaPmsLogin() {
             ? "Prueba de estadías: reservas, ingreso, consumos, cobros y Caja de recepción con datos ficticios."
             : "Prueba de Alojamiento: planning, habitaciones, huéspedes y reservas con datos ficticios."}
           {installation.data?.capabilities?.commercialAccounts && ' También podés probar grupos, empresas, agencias, presupuestos y cuentas corrientes.'}
+          {installation.data?.capabilities?.housekeeping && ' Gobernanta disponible según tus permisos.'}
+          {installation.data?.capabilities?.maintenance && ' Mantenimiento disponible según tus permisos.'}
           {installation.data?.capabilities?.housekeepingDailyReport && ' Planilla diaria de Housekeeping disponible según tus permisos.'}
           {" "}Facturación e integraciones externas pendientes de habilitación.
         </p>
@@ -78,6 +80,8 @@ export function XeniaPmsBanner() {
         <strong>{data?.name ?? "Xenia"}</strong> · {data?.mode === 'commercial_validation' ? 'Validación comercial · DATOS FICTICIOS' : data?.mode === 'commercial_setup' ? 'Preparación comercial · Configuración del establecimiento' : <>{data?.operationsEnabled ? "Estadías y Caja" : "Alojamiento"} · Pruebas con datos ficticios</>}
         <p className="text-xs mt-1">
           {data?.capabilities?.commercialAccounts && 'Grupos, empresas, agencias, presupuestos y cuentas corrientes habilitados para este ensayo. '}
+          {data?.capabilities?.housekeeping && 'Gobernanta habilitada según tus permisos. '}
+          {data?.capabilities?.maintenance && 'Mantenimiento habilitado según tus permisos. '}
           {data?.capabilities?.housekeepingDailyReport && 'Planilla diaria de Housekeeping disponible según tus permisos. '}
           {data?.mode === 'commercial_validation' ? 'Circuito propio de estadías y Caja. Efectivo y transferencia por registro manual; facturación e integraciones externas pendientes.' : data?.mode === 'commercial_setup' ? 'Configurá tu establecimiento. Reservas, estadías, Caja e integraciones pendientes de habilitación.' : data?.operationsEnabled
             ? "Cobros de prueba sin emisión fiscal. Integraciones externas desactivadas."

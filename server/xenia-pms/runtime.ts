@@ -23,6 +23,8 @@ import {offsiteStatus} from '../xenia-backup/journal';
 import { assertCommercialSchema } from './commercial-schema';
 import { authorizeCommercialRequest, CommercialAccessError } from './commercial-access';
 import {assertDailyReportSchema} from './daily-report-schema';
+import {assertOperationalModules,assertOperationalModuleConfig} from './operational-modules-schema';
+import {authorizeOperationalModuleRequest,OperationalModuleAccessError} from './operational-modules-access';
 import {dailyReportRequest,XENIA_DAILY_REPORT_RESOURCE} from '../../shared/xeniaDailyReport';
 
 type PmsSession = {
@@ -228,6 +230,7 @@ export function registerXeniaPmsRuntime(
   pool: pg.Pool,
   config: XeniaPmsConfig,
 ) {
+  assertOperationalModuleConfig(config);
   const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
   const validationOnly = pmsInstallationMode(config) === 'commercial_validation';
   const catalogConfiguration = preparationOnly || validationOnly;
@@ -267,7 +270,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); return state; })
+      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config); return state; })
       .then(state =>
         res.json({
           status: "ok",
@@ -280,7 +283,7 @@ export function registerXeniaPmsRuntime(
           operationsEnabled: config.operationsEnabled,
           template: config.template,
           propertyName: config.propertyName,
-          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled},
+          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled},
         }),
       )
       .catch(() => res.status(503).json({ status: "unavailable" }));
@@ -294,7 +297,7 @@ export function registerXeniaPmsRuntime(
       controlOrigin: config.controlOrigin,
       startPath: "/xenia/start",
       operationsEnabled: config.operationsEnabled,
-      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled},
+      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled},
     }),
   );
   app.get("/descargar-colobig-pdf", (_req, res) =>
@@ -476,6 +479,11 @@ export function registerXeniaPmsRuntime(
       const reportRequest=!!config.dailyReportEnabled && dailyReportRequest(req.method,req.path);
       if(reportRequest&&!hasPermission(req.user.role,XENIA_DAILY_REPORT_RESOURCE))
         throw new PmsAccessError(403,'Tu perfil no permite consultar la planilla diaria de Housekeeping.');
+      let operationalRequest:boolean;
+      try{operationalRequest=authorizeOperationalModuleRequest(req,config);}catch(error){
+        if(error instanceof OperationalModuleAccessError)throw new PmsAccessError(error.status,error.message);
+        throw error;
+      }
       let commercialRequest: boolean;
       try { commercialRequest=await authorizeCommercialRequest(req,pool,config); }
       catch(error){
@@ -502,8 +510,8 @@ export function registerXeniaPmsRuntime(
           if(room && room.status!==req.body.status)throw new PmsAccessError(403,'Usá el ingreso o la salida de la estadía para cambiar la ocupación.');
         }
         if (
-          !["POST", "PATCH", "DELETE"].includes(req.method) ||
-          !commercialRequest && !(
+          (!["POST", "PATCH", "DELETE"].includes(req.method)&&!operationalRequest) ||
+          !commercialRequest && !operationalRequest && !(
             writePath.test(req.path) ||
             catalogWrite ||
             (req.method === "POST" && nightlyWritePath.test(req.path)) ||
@@ -526,7 +534,7 @@ export function registerXeniaPmsRuntime(
             throw error;
           }
         }
-      } else if (!commercialRequest && !reportRequest &&
+      } else if (!commercialRequest && !reportRequest && !operationalRequest &&
         !readPaths.some(
           (path) => req.path === path || req.path.startsWith(path + "/"),
         ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(catalogConfiguration && commercialCatalogReadPath(req.path)) && !(validationOnly && validationCashReadPath(req.path))
@@ -557,7 +565,7 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
       const state = await requireReadyInstance(pool);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
-      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool);
+      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
         template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id },state.runtime_id);

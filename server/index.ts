@@ -17,6 +17,7 @@ import { assertXeniaPmsBinding } from "./xenia-pms/binding";
 import { assertQaOperationsSchema } from "./xenia-pms/operations-schema";
 import { assertCoreModelRuntime } from './xenia-pms/core-model-upgrade';
 import { assertCommercialSchema } from './xenia-pms/commercial-schema';
+import {assertOperationalModules} from './xenia-pms/operational-modules-schema';
 import { pool as xeniaPmsPool } from "./db";
 
 const xeniaPms = readXeniaPmsConfig();
@@ -170,6 +171,8 @@ app.use(createApiRequestLogger(log));
     await assertXeniaPmsBinding(pool,xeniaPms);
     await assertCoreModelRuntime(pool);
     if(xeniaPms.commercialModulesEnabled)await assertCommercialSchema(pool);
+    await assertOperationalModules(pool,xeniaPms);
+    if(xeniaPms.housekeepingEnabled)(await import("./housekeepingServiceDay")).setupHousekeepingServiceDayScheduler();
     if (xeniaPms.operationsEnabled) await assertQaOperationsSchema(pool);
     const {loadRolePermissionsCache}=await import("./permissions");
     await loadRolePermissionsCache();
