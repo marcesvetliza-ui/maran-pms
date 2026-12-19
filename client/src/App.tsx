@@ -448,7 +448,7 @@ function AppLayout() {
           </main>
         </div>
       </div>
-      {isXeniaPmsQa && user?.role!=="viewer" && <Suspense fallback={null}><XeniaAssistantChat /></Suspense>}
+      {isXeniaPmsQa && user?.role!=="xenia_viewer" && <Suspense fallback={null}><XeniaAssistantChat /></Suspense>}
       {!isXeniaPmsQa && <Suspense fallback={null}>
         <HelpChat />
       </Suspense>}
