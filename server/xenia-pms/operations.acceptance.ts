@@ -217,6 +217,12 @@ export async function exerciseQaOperations(page: Page, installation: {
     assert.equal(closing.shift.closedBy, actor.username);
     assert.equal((await pool.query("SELECT count(*) FROM cash_closing_summaries WHERE shift_id=$1", [shift.id])).rows[0].count, "1");
     mark("native cash count and shift closing reconcile exactly with the durable payment");
+    const printed=page.waitForEvent('popup');printed.catch(()=>{});
+    await page.getByTestId('btn-print-closing-reception').click();
+    const closingPrint=await printed;await closingPrint.waitForLoadState('domcontentloaded');
+    await expect(closingPrint.locator('body')).toContainText(health.propertyName);
+    assert.doesNotMatch(await closingPrint.locator('body').innerText(),/Maran Suites/);
+    await closingPrint.close();mark('native closing print uses the property identity in header and footer');
     if(validation) {
       await expect(page.getByTestId('validation-cash-reconciliation')).toContainText('Efectivo esperado');
       await expect(page.getByTestId('validation-cash-reconciliation')).toContainText('61.350,25');
@@ -251,6 +257,15 @@ export async function exerciseQaOperations(page: Page, installation: {
       assert.equal(Number(next.reconciliation.countedCash),expected+openingFund-1000);
       mark('verified operator takes the handover; expected, counted, shortage and carried cash stay distinct');
     }
+    await page.goto(origin+'/cash-register');await page.getByTestId('tab-historial').click();
+    const historyResponse=await request.get(origin+'/api/cash/summary');assert.equal(historyResponse.status(),200);
+    await page.getByTestId('btn-view-detail-'+closing.summary.id).click();
+    const historyPrint=page.waitForEvent('popup');historyPrint.catch(()=>{});
+    await page.getByTestId('btn-print-detail-'+shift.id).click();const printedHistory=await historyPrint;
+    await printedHistory.waitForLoadState('domcontentloaded');await expect(printedHistory.locator('body')).toContainText(health.propertyName);
+    assert.doesNotMatch(await printedHistory.locator('body').innerText(),/Maran Suites/);await printedHistory.close();
+    mark('native historical closing print retains the property identity and its saved totals');
+
     for (const path of ["/api/billing/emit", "/api/billing/invoices", "/api/channex/ari/sync", "/api/cash/init-shifts",
       "/api/cash/movements", "/api/admin/init-cash-configs", "/api/system-users"])
       assert.equal((await request.post(origin + path, { timeout: 12000, headers, data: {} })).status(), 403, path);

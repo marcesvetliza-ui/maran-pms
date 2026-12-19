@@ -14,7 +14,7 @@ El circuito utiliza una sola reserva ficticia identificable y permite continuar 
 
 La primera ejecución completó ingreso, consumo, cobro y reintentos con saldo cero; rechazó previamente el egreso con saldo pendiente. El egreso y la descarga del folio también quedaron comprobados. La lectura de movimientos de Caja detectó una dependencia incondicional de `restaurant_event_collections`: ese módulo no estaba preparado en el ensayo. Esta entrega corrige el acceso compartido a la evidencia para consultar ese origen sólo cuando los movimientos realmente incluyen anticipos de eventos de restaurante. Si existe un anticipo de ese origen, su registro autorizado sigue siendo obligatorio. La corrección conserva los importes y la vinculación por identificadores exactos.
 
-El cierre de Caja y el resultado final publicado deben registrarse con su ejecución posterior a esta corrección. Las pruebas locales o de CI no sustituyen esa evidencia.
+El cierre publicado del 19 de diciembre a las 16:39:34 UTC terminó con diferencia cero; el reintento devolvió el mismo cierre y el turno siguiente quedó sin operador. La revisión de su impresión detectó además un pie fijo de Maran. Esta entrega aplica la identidad propia al encabezado y al pie, incluida la impresión desde Historial, conservando los importes y el formato común. La Caja del ensayo incorpora la pestaña de Historial con el mismo componente de consulta de Maran para recuperar sus cierres después de recargar la página; sus escrituras continúan limitadas por el perfil de prueba. El resultado integral se registra después de repetir esos documentos, permisos y planilla en la revisión final. Las pruebas locales o de CI no sustituyen esa evidencia.
 
 ## Planilla diaria de Housekeeping
 
@@ -65,3 +65,5 @@ npm run xenia:pms:customer:test
 ```
 
 La regresión de Caja usa PostgreSQL temporal con `search_path` exclusivo a las tablas temporales: comprueba los pagos de hotel sin esquema de eventos, la obligación de evidencia para un evento real, sus documentos y los importes sin duplicación. La aceptación compilada incluye la lectura HTTP real de los movimientos antes de cerrar Caja.
+
+La suite general anterior completó 2460 pruebas de cliente y 1687 de servidor, y continuaba aprobando pruebas de PostgreSQL cuando alcanzó el límite total de veinte minutos del job. Ese intento se registra como cancelado; no acredita la suite completa. El presupuesto total se amplía a 35 minutos para ejecutar todos los controles; los límites y expectativas de cada prueba permanecen iguales.

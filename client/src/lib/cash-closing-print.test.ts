@@ -6,11 +6,15 @@ describe('compact cash closing print',()=>{
  it('separates an opening fund from collected revenue and prints the independent establishment identity',()=>{
   const html=buildCashClosingHtml({...base,brand:'Hotel <Costa>',totalLabel:'FONDOS Y COBROS NETOS',openingCash:10000,total:61000,systemCash:61000,countedCash:60000});
   const doc=new DOMParser().parseFromString(html,'text/html');
-  expect(doc.querySelector('.brand')?.textContent).toBe('Hotel <Costa>');expect(doc.querySelector('Costa')).toBeNull();
+  expect(doc.querySelector('.brand')?.textContent).toBe('Hotel <Costa>');expect(doc.querySelector('footer')?.textContent).toContain('Hotel <Costa>');expect(doc.body.textContent).not.toContain('Maran');expect(doc.querySelector('Costa')).toBeNull();
   expect(doc.querySelector('header .total')?.textContent).toContain('FONDOS Y COBROS NETOS');
   expect(doc.querySelector('.cash-control')?.textContent).toContain('Fondo inicial o recibido');
   expect(doc.querySelector('.cash-control')?.textContent).toContain('10.000,00');
   expect(doc.querySelector('.difference')?.textContent).toContain('1.000,00');
+ });
+ it('keeps Maran identity in both header and footer when no property override is supplied',()=>{
+  const doc=new DOMParser().parseFromString(buildCashClosingHtml(base),'text/html');
+  expect(doc.querySelector('.brand')?.textContent).toBe('Maran Suites & Towers');expect(doc.querySelector('footer')?.textContent).toContain('Maran Suites & Towers');
  });
  it('extracts a reliable surname and room without repeating reservation or payment identifiers',()=>{
   expect(compactClosingIdentity({description:'Reserva RES-1700000000000-345 — Hab. 506 — DE LA CRUZ, JUAN PEDRO — Pago tarjeta_credito'},'Crédito')).toEqual({room:'506',description:'DE LA CRUZ'});

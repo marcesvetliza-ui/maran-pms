@@ -10,7 +10,9 @@ jobs:
   test:
     name: Correr suite completa (client + server + PostgreSQL)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The complete sequential client/server/PostgreSQL run includes the
+    # targeted financial gates above npm test. Keep per-test limits unchanged.
+    timeout-minutes: 35
 
     services:
       postgres:
