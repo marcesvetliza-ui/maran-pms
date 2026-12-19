@@ -1,0 +1,197 @@
+{
+  "version": "20261219-shared-core-model-v1",
+  "sourceDigest": "b1a5096d7e566a7ea6e1acea00ba12aff4fcd2386cbe9f5dea7485f320c5f881",
+  "targetDigest": "0fbadb57104f329d4af43246b502ae4897768a7f12ad2e2af17df5eb0c4c7b44",
+  "addedColumns": [
+    {
+      "table": "charge_types",
+      "column": "hospitality_rules",
+      "definition": "jsonb DEFAULT '[]'::jsonb NOT NULL"
+    },
+    {
+      "table": "charges",
+      "column": "charge_type_id",
+      "definition": "varchar"
+    },
+    {
+      "table": "charges",
+      "column": "hospitality_units",
+      "definition": "integer"
+    },
+    {
+      "table": "charges",
+      "column": "hospitality_rules_snapshot",
+      "definition": "jsonb"
+    },
+    {
+      "table": "charges",
+      "column": "hospitality_request_id",
+      "definition": "varchar"
+    },
+    {
+      "table": "charges",
+      "column": "hospitality_creation_snapshot",
+      "definition": "jsonb"
+    },
+    {
+      "table": "charges",
+      "column": "billing_transfers",
+      "definition": "jsonb DEFAULT '[]'::jsonb NOT NULL"
+    },
+    {
+      "table": "email_config",
+      "column": "checkout_delay_days",
+      "definition": "integer DEFAULT 1 NOT NULL"
+    },
+    {
+      "table": "email_config",
+      "column": "checkout_send_time",
+      "definition": "text DEFAULT '10:00' NOT NULL"
+    },
+    {
+      "table": "group_reservation_links",
+      "column": "block_id",
+      "definition": "varchar"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "survey_response_id",
+      "definition": "varchar"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "guest_display_name",
+      "definition": "text"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "area_ratings",
+      "definition": "jsonb DEFAULT '{}'::jsonb NOT NULL"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "area_questions",
+      "definition": "jsonb DEFAULT '{}'::jsonb NOT NULL"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "nps",
+      "definition": "integer"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "contact_requested",
+      "definition": "boolean DEFAULT false NOT NULL"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "read_at",
+      "definition": "timestamp with time zone"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "read_by",
+      "definition": "text"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "followup_status",
+      "definition": "text DEFAULT 'new' NOT NULL"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "assigned_to",
+      "definition": "text"
+    },
+    {
+      "table": "guest_reviews",
+      "column": "action_areas",
+      "definition": "text[] DEFAULT '{}' NOT NULL"
+    },
+    {
+      "table": "menu_items",
+      "column": "print_in_kitchen",
+      "definition": "boolean"
+    },
+    {
+      "table": "order_items",
+      "column": "created_at",
+      "definition": "timestamp DEFAULT now() NOT NULL"
+    },
+    {
+      "table": "package_room_prices",
+      "column": "occupancy_prices",
+      "definition": "jsonb DEFAULT '{}'::jsonb NOT NULL"
+    },
+    {
+      "table": "reservations",
+      "column": "ota_room_details",
+      "definition": "jsonb"
+    },
+    {
+      "table": "reservations",
+      "column": "hospitality_package_id",
+      "definition": "varchar"
+    },
+    {
+      "table": "reservations",
+      "column": "room_history",
+      "definition": "jsonb"
+    },
+    {
+      "table": "survey_responses",
+      "column": "area_ratings",
+      "definition": "jsonb DEFAULT '{}'::jsonb NOT NULL"
+    },
+    {
+      "table": "survey_responses",
+      "column": "area_questions",
+      "definition": "jsonb DEFAULT '{}'::jsonb NOT NULL"
+    },
+    {
+      "table": "survey_responses",
+      "column": "nps",
+      "definition": "integer"
+    },
+    {
+      "table": "survey_responses",
+      "column": "contact_requested",
+      "definition": "boolean DEFAULT false NOT NULL"
+    },
+    {
+      "table": "web_checkins",
+      "column": "terms_version",
+      "definition": "integer"
+    },
+    {
+      "table": "web_checkins",
+      "column": "terms_text",
+      "definition": "text"
+    },
+    {
+      "table": "web_checkins",
+      "column": "stay_snapshot",
+      "definition": "jsonb"
+    }
+  ],
+  "nullableColumns": [
+    {
+      "table": "survey_responses",
+      "column": "rating_room"
+    },
+    {
+      "table": "survey_responses",
+      "column": "rating_cleanliness"
+    },
+    {
+      "table": "survey_responses",
+      "column": "rating_service"
+    }
+  ],
+  "createdTables": [
+    {
+      "name": "reservation_relocations",
+      "sql": "CREATE TABLE \"reservation_relocations\" (\n\t\"operation_id\" varchar PRIMARY KEY NOT NULL,\n\t\"reservation_id\" varchar NOT NULL,\n\t\"request_hash\" text NOT NULL,\n\t\"result\" jsonb NOT NULL,\n\t\"created_at\" timestamp DEFAULT now() NOT NULL\n);"
+    }
+  ]
+}

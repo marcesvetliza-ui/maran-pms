@@ -29,12 +29,12 @@ describe("reservation payment submission", () => {
     const noop = () => {};
     const names = ["paymentSubmission", "paymentSubmissionDate", "setIsConfirmingPayment",
       "paymentRows", "isGroupReservation", "reservation", "toast", "addPaymentMutation",
-      "setShowAddPayment", "setPaymentRows", "setInvoicingPaymentId"];
+      "setShowAddPayment", "setPaymentRows", "setInvoicingPaymentId", "isXeniaPmsQa"];
     const handler = new Function(...names, js + "\nreturn handleAddMultiPayment;")(
       { current: guard }, { current: "2026-10-05" }, noop,
       [{ amount: "100", method: "efectivo", billingTarget: "guest" },
        { amount: "200", method: "efectivo", billingTarget: "guest" }],
-      false, { id: "synthetic" }, noop, mutation, noop, noop, noop,
+      false, { id: "synthetic" }, noop, mutation, noop, noop, noop, false,
     );
     await handler();
     expect(recorded.size).toBe(1);
