@@ -22,6 +22,7 @@ import { exerciseQaOperations } from "./operations.acceptance";
 import { exerciseNativeCustomerConfiguration } from "./customer-configuration.acceptance";
 import { exerciseReceptionPreparation } from './reception-configuration.acceptance';
 import { exerciseReadLimits } from './read-limit.acceptance';
+import { exercisePackageUpgrade } from './package-upgrade.acceptance';
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
@@ -30,6 +31,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
   let control: Awaited<ReturnType<typeof createControlApp>> | undefined, browser: Browser | undefined, child: ChildProcess | undefined;
   let output = "";
   let readLimitProof: Awaited<ReturnType<typeof exerciseReadLimits>> | undefined;
+  let packageUpgradeProof: Awaited<ReturnType<typeof exercisePackageUpgrade>> | undefined;
   const captureDir = process.env.XENIA_SCREENSHOT_DIR ? process.env.XENIA_SCREENSHOT_DIR + "/independent-customer-" + mode : undefined;
   t.signal.addEventListener("abort", () => { void browser?.close(); }, { once: true });
   try {
@@ -168,6 +170,8 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
         assert.equal((await check.query("SELECT count(*) FROM cash_register_configs WHERE id LIKE 'xenia-qa-%'")).rows[0].count,'0');
         assert.equal((await check.query("SELECT count(*) FROM charge_types WHERE id LIKE 'xenia-qa-%'")).rows[0].count,'0');
       } finally {await check.end();}
+      packageUpgradeProof = await exercisePackageUpgrade(page, { origin, databaseUrl: operationalUrl,
+        guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, captureDir);
       readLimitProof = await exerciseReadLimits(staffPage, { origin, databaseUrl: operationalUrl,
         roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, request);
     }
@@ -198,6 +202,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
       ...(readLimitProof ? { authenticatedReadLimits: readLimitProof } : {}),
+      ...(packageUpgradeProof ? { packageUpgrade: packageUpgradeProof } : {}),
     }, null, 2)); }
   } catch (error) { if (output) console.error(output.slice(-9000)); throw error; }
   finally {
