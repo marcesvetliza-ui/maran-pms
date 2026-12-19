@@ -1340,11 +1340,12 @@ export function registerExportRoutes(app: Express) {
       const allocations = allocResult.rows as any[];
 
       const ownBrand = req.xeniaPmsAccess ? await readPropertyDocumentBranding("Xenia") : undefined;
+      const receiptColor = ownBrand?.color ?? "#1a3a5c";
       const receiptBrand = ownBrand ? { nombre: ownBrand.name, empresa: ownBrand.legal, cuit: "", domicilio: ownBrand.address, localidad: "" } : H;
       const pdfBuf = await genPDF((doc) => {
         const H = receiptBrand;
         // ─── Header azul ───────────────────────────────────────────────────
-        doc.rect(0, 0, pageW, 108).fill("#1a3a5c");
+        doc.rect(0, 0, pageW, 108).fill(receiptColor);
         doc.fill("white").font("Helvetica-Bold").fontSize(13)
           .text(H.nombre, x0, 20, { width: pageW - 160 });
         doc.font("Helvetica").fontSize(8.5)
@@ -1378,7 +1379,7 @@ export function registerExportRoutes(app: Express) {
         y += 87;
         doc.rect(x0, y, pageW - 100, 52).strokeColor("#cccccc").lineWidth(0.5).stroke();
         doc.font("Helvetica").fontSize(7.5).fill("#888").text("La suma de pesos:", x0 + 10, y + 9);
-        doc.font("Helvetica-Bold").fontSize(18).fill("#1a3a5c")
+        doc.font("Helvetica-Bold").fontSize(18).fill(receiptColor)
           .text(`$${fPeso(amount)}`, x0 + 10, y + 21, { width: 300 });
 
         // ─── Bloque: Concepto ─────────────────────────────────────────────
@@ -1443,7 +1444,7 @@ export function registerExportRoutes(app: Express) {
               .text(`$${fPeso($n(r.monto))}`, x0 + pageW - 100 - 90, ty, { width: 80, align: "right" });
             ty += rowH;
           }
-          doc.font("Helvetica-Bold").fontSize(8.5).fill("#1a3a5c")
+          doc.font("Helvetica-Bold").fontSize(8.5).fill(receiptColor)
             .text("Total retenido:", x0 + 10, ty + 2, { width: 300 })
             .text(`$${fPeso(retentionsTotal)}`, x0 + pageW - 100 - 90, ty + 2, { width: 80, align: "right" });
           y += tableH + 15;

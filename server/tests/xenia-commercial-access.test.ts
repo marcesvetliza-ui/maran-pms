@@ -1,3 +1,4 @@
+import { commercialAccountSummary } from "../../shared/xeniaCommercial";
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const {permission}=vi.hoisted(()=>({permission:vi.fn()}));
 vi.mock('../permissions',()=>({hasPermission:permission}));
@@ -32,6 +33,11 @@ describe('property commercial surface',()=>{
  it('refuses sub-cent collection amounts before a cash or ledger query',async()=>{
   const pool:any={query:vi.fn()},req:any={method:'POST',path:'/api/companies/id/account/payment',user:{role:'admin'},xeniaPmsAccess:{},body:{paymentRequestId:'123e4567-e89b-42d3-a456-426614174000',area:'recepcion',payments:[{method:'efectivo',amount:1.111}]}};
   await expect(authorizeCommercialRequest(req,pool,{commercialModulesEnabled:true} as any)).rejects.toMatchObject({status:400});expect(pool.query).not.toHaveBeenCalled();
+ });
+ it('limits selector balances to the entity types granted to the local role',()=>{
+  const summary={companies:[{id:'company'}],agencies:[{id:'agency'}],guests:[{id:'guest'}]};
+  expect(commercialAccountSummary(summary,key=>key==='sidebar:/companies')).toEqual({companies:summary.companies,agencies:[],guests:[]});
+  expect(commercialAccountSummary(summary,key=>key==='sidebar:/admin/cuentas')).toEqual(summary);
  });
  it('resolves identity and payment text only from this property',()=>{
   expect(propertyDocumentBranding({},'Xenia')).toEqual({name:'Xenia',address:'',contact:'',legal:'',bank:'',color:'#155e63'});

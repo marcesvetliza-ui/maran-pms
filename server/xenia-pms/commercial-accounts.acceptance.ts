@@ -68,6 +68,9 @@ mark('native quote quantities, PDF identity and concurrent numbering are verifie
   assert.equal((await request.post(origin+`/api/groups/${group.id}/payment/v2`,{headers,data:{...groupPaymentBody,amount:'501.00'}})).status(),409);
   mark('the shared group receipt accepts concurrent retries once, preserving its shift and distribution');
 
+  await pool.query("INSERT INTO account_movements(entity_type,entity_id,type,date,description,amount) VALUES('guest',$1,'cargo',$2,'Cuenta ficticia reservada a administración','25')",[options.guestId,today]);
+  const staffSummary=await (await request.get(origin+'/api/account-summary')).json();assert.deepEqual(staffSummary.guests,[]);
+  const adminSummary=await (await admin.get(origin+'/api/account-summary')).json();assert.ok(adminSummary.guests.some((guest:any)=>guest.id===options.guestId));
   const cargo=randomUUID();await pool.query("INSERT INTO account_movements(id,entity_type,entity_id,type,date,description,amount) VALUES($1,'company',$2,'cargo',$3,'Cargo ficticio de ensayo','100.50')",[cargo,company.id,today]);
   await staffPage.goto(origin+'/companies');await staffPage.getByTestId('button-account-company-'+company.id).click();await staffPage.getByTestId('button-register-cc-payment').click();
   await staffPage.getByTestId('checkbox-charge-'+cargo).click();await staffPage.getByTestId('select-cc-payment-area').click();await staffPage.getByRole('option',{name:'Recepción',exact:true}).click();

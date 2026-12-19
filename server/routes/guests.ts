@@ -1,3 +1,5 @@
+import { commercialAccountSummary } from "../../shared/xeniaCommercial";
+import { hasPermission } from "../permissions";
 import { withCcReceiptOperation } from "../ccReceiptOperation";
 import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { registerCcReceiptAllocationRoutes } from './cc-receipt-allocations';
@@ -511,7 +513,7 @@ export function registerGuestsRoutes(app: Express) {
     try {
       const area = typeof req.query.area === "string" ? req.query.area : undefined;
       const summary = await storage.getAccountSummary(area);
-      res.json(summary);
+      res.json(req.xeniaPmsAccess ? commercialAccountSummary(summary,resource=>hasPermission(req.user!.role,resource)) : summary);
     } catch (error) {
       console.error("[account-summary] Error:", error);
       res.status(500).json({ error: "Error fetching summary", detail: String(error) });
