@@ -21,7 +21,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../xenia-assistant-onboarding-evidence-20261219/live-assistant-entry.ts
+// ../xenia-assistant-onboarding-evidence-20261219/live-onboarding-entry.ts
 var import_strict = __toESM(require("node:assert/strict"));
 var import_node_crypto = require("node:crypto");
 var import_test = require("@playwright/test");
@@ -75,7 +75,7 @@ async function run() {
   const expiry = Date.parse(process.env.ENSAYO_ACCESS_VALID_UNTIL || "");
   import_strict.default.ok(expiry > Date.now() && expiry - Date.now() < 4 * 36e5);
   import_strict.default.match(process.env.ENSAYO_EXPECTED_PMS_REVISION || "", /^[a-f0-9]{40}$/);
-  import_strict.default.equal(passwords().length, 3);
+  import_strict.default.equal(passwords().length, process.env.ENSAYO_PHASE === "onboarding_readonly" ? 1 : 3);
   for (const p of passwords()) import_strict.default.ok(p.length >= 32);
   for (const [key, value] of Object.entries(process.env)) if (value && (/^(OWNER_|XENIA_INITIAL_ADMIN_)/.test(key) || /(^|_)DATABASE_URL$/.test(key) || /^(PGPASSWORD|POSTGRES_PASSWORD|OPENAI_API_KEY|RESEND_API_KEY)$/.test(key))) throw Error("broad_credentials");
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
@@ -87,6 +87,29 @@ async function run() {
   import_strict.default.equal(health.propertyId, PROPERTY);
   import_strict.default.equal(health.capabilities.assistant, true);
   import_strict.default.equal(health.readyForProduction, false);
+  if (process.env.ENSAYO_PHASE === "onboarding_readonly") {
+    step = "onboarding_readonly";
+    const centralHealth = await (await admin.c.request.get(CONTROL + "/healthz")).json();
+    import_strict.default.equal(centralHealth.revision, process.env.ENSAYO_EXPECTED_CONTROL_REVISION);
+    await admin.p.goto(CONTROL);
+    await (0, import_test.expect)(admin.p.locator("#workspace")).toBeVisible();
+    await (0, import_test.expect)(admin.p.locator("#onboarding-status")).toBeVisible();
+    await (0, import_test.expect)(admin.p.locator("#onboarding-progress")).toHaveText("4 de 4 pasos de conexi\xF3n comprobados");
+    const status = await (await admin.c.request.get(CONTROL + "/api/properties/" + PROPERTY + "/onboarding")).json();
+    import_strict.default.equal(status.propertyId, PROPERTY);
+    import_strict.default.equal(status.readyToValidate, true);
+    import_strict.default.equal(status.readyForProduction, false);
+    import_strict.default.equal(status.completed, 4);
+    await admin.p.locator("#onboarding-status summary").click();
+    await (0, import_test.expect)(admin.p.locator("#onboarding-checks li")).toHaveCount(3);
+    import_strict.default.equal((await admin.c.request.get(CONTROL + "/api/properties/" + (0, import_node_crypto.randomUUID)() + "/onboarding")).status(), 404);
+    import_strict.default.ok(await admin.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await admin.p.locator("#onboarding-continue").click();
+    await (0, import_test.expect)(admin.p).toHaveURL(PMS + "/planning");
+    import_strict.default.equal((await admin.c.request.get(PMS + "/api/auth/me")).status(), 200);
+    proof = { status: "xenia_ensayo_published_onboarding_verified", propertyId: PROPERTY, centralRevision: centralHealth.revision, pmsRevision: health.revision, steps: 4, mobileUI: true, actualSSOEntry: true, otherPropertyDenied: true, readyToValidate: true, readyForProduction: false, modelCalls: 0, financialWrites: 0, personalAccountChanges: 0 };
+    return;
+  }
   step = "native_assistant_ui";
   await admin.p.getByTestId("button-xenia-assistant").click();
   await (0, import_test.expect)(admin.p.getByTestId("assistant-budget")).toContainText("USD 0.25");

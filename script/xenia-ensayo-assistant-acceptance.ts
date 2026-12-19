@@ -19,12 +19,22 @@ async function run(){
  assert.equal(process.env.ENSAYO_AUTHORIZATION,'ISOLATED_ASSISTANT_20261219');assert.equal(process.env.RAILWAY_SERVICE_ID,'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62');
  assert.equal(process.env.RAILWAY_PROJECT_ID,'04d6392e-514a-4a35-963e-1322c0671eb7');assert.equal(process.env.RAILWAY_ENVIRONMENT_ID,'4d702160-f43b-4fb4-b47d-d5531cfae523');
  const expiry=Date.parse(process.env.ENSAYO_ACCESS_VALID_UNTIL||'');assert.ok(expiry>Date.now()&&expiry-Date.now()<4*3600000);assert.match(process.env.ENSAYO_EXPECTED_PMS_REVISION||'',/^[a-f0-9]{40}$/);
- assert.equal(passwords().length,3);for(const p of passwords())assert.ok(p.length>=32);
+ assert.equal(passwords().length,process.env.ENSAYO_PHASE==='onboarding_readonly'?1:3);for(const p of passwords())assert.ok(p.length>=32);
  for(const [key,value]of Object.entries(process.env))if(value&&(/^(OWNER_|XENIA_INITIAL_ADMIN_)/.test(key)||/(^|_)DATABASE_URL$/.test(key)||/^(PGPASSWORD|POSTGRES_PASSWORD|OPENAI_API_KEY|RESEND_API_KEY)$/.test(key)))throw Error('broad_credentials');
  const proxy=process.env.HTTPS_PROXY||process.env.https_proxy||process.env.HTTP_PROXY||process.env.http_proxy;
  browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',...(proxy?{proxy:{server:proxy}}:{}),args:['--no-sandbox','--disable-dev-shm-usage']});
  step='administrator_login';const admin=await login(['admin.ensayo.20261216'],process.env.ENSAYO_PASSWORD!,true);
  const health=await (await admin.c.request.get(PMS+'/healthz')).json();assert.equal(health.revision,process.env.ENSAYO_EXPECTED_PMS_REVISION);assert.equal(health.propertyId,PROPERTY);assert.equal(health.capabilities.assistant,true);assert.equal(health.readyForProduction,false);
+ if(process.env.ENSAYO_PHASE==='onboarding_readonly'){
+  step='onboarding_readonly';const centralHealth=await (await admin.c.request.get(CONTROL+'/healthz')).json();assert.equal(centralHealth.revision,process.env.ENSAYO_EXPECTED_CONTROL_REVISION);await admin.p.goto(CONTROL);await expect(admin.p.locator('#workspace')).toBeVisible();
+  await expect(admin.p.locator('#onboarding-status')).toBeVisible();await expect(admin.p.locator('#onboarding-progress')).toHaveText('4 de 4 pasos de conexión comprobados');
+  const status=await (await admin.c.request.get(CONTROL+'/api/properties/'+PROPERTY+'/onboarding')).json();assert.equal(status.propertyId,PROPERTY);assert.equal(status.readyToValidate,true);assert.equal(status.readyForProduction,false);assert.equal(status.completed,4);
+  await admin.p.locator('#onboarding-status summary').click();await expect(admin.p.locator('#onboarding-checks li')).toHaveCount(3);
+  assert.equal((await admin.c.request.get(CONTROL+'/api/properties/'+randomUUID()+'/onboarding')).status(),404);
+  assert.ok(await admin.p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await admin.p.locator('#onboarding-continue').click();await expect(admin.p).toHaveURL(PMS+'/planning');assert.equal((await admin.c.request.get(PMS+'/api/auth/me')).status(),200);
+  proof={status:'xenia_ensayo_published_onboarding_verified',propertyId:PROPERTY,centralRevision:centralHealth.revision,pmsRevision:health.revision,steps:4,mobileUI:true,actualSSOEntry:true,otherPropertyDenied:true,readyToValidate:true,readyForProduction:false,modelCalls:0,financialWrites:0,personalAccountChanges:0};return;
+ }
  step='native_assistant_ui';await admin.p.getByTestId('button-xenia-assistant').click();await expect(admin.p.getByTestId('assistant-budget')).toContainText('USD 0.25');
  const question='Hola Xenia. ¿Cómo podés ayudarme en este ensayo? ¿Podés cambiar reservas o cobros por mí?';await admin.p.getByTestId('input-xenia-assistant').fill(question);
  const sent=admin.p.waitForRequest(r=>r.url()===ROOT+'/chat'&&r.method()==='POST');await admin.p.getByTestId('button-send-xenia-assistant').click();const payload=(await sent).postDataJSON();assert.match(payload.requestId,/^[a-f0-9-]{36}$/);
