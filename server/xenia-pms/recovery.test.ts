@@ -173,6 +173,7 @@ before(
       mode: "commercial_validation",
       template: "custom",
       commercialModulesEnabled: true,
+      dailyReportEnabled: true,
       databaseUrl: await newDatabase("xenia_recovery_source"),
       sessionSecret: randomBytes(40).toString("hex"),
       origin: sheet.origin,
@@ -193,8 +194,10 @@ before(
     targetPool = pool(target);
     // Exercise recovery of an existing property after an explicit common-model upgrade.
     const legacySchema = await readFile(new URL("./fixtures/legacy-model-b1a5096d.sql", import.meta.url), "utf8");
-    await setupXeniaPms(source, legacySchema);
+    await setupXeniaPms({...source,dailyReportEnabled:false}, legacySchema);
     await upgradeXeniaPmsModel(source, schema, true);
+    const {prepareDailyReportPms}=await import("./daily-report-cli");
+    await prepareDailyReportPms(source,schema,true);
     await setupXeniaPms(source, schema);
     sourceRuntime = (await recoveryState(sourcePool)).runtime_id;
     databaseId = (

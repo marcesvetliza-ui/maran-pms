@@ -7,6 +7,13 @@ type Executor = {execute: (query: any) => Promise<{rows: any[]}>};
 /** Read-only batch lookup: exact payment/document IDs; never reservation+amount. */
 export async function enrichCashDocumentEvidence<T extends Movement>(movements: T[], executor: Executor = db) {
   if (!movements.length) return [];
+  // The optional restaurant-events module has its own schema. Ordinary hotel
+  // payments must stay readable before that module is prepared. A real event
+  // advance still requires its authoritative collection record; never downgrade
+  // a missing event table to an unverified or invented document.
+  const restaurantEvents = movements.some(m => m.sourceType === 'restaurant_event_advance')
+    ? sql`LEFT JOIN restaurant_event_collections rec ON i.source_type='restaurant_event_advance' AND rec.advance_id=COALESCE(i.payment_id,i.source_id)`
+    : sql`LEFT JOIN (SELECT NULL::integer AS invoice_id,NULL::text AS advance_id) rec ON false`;
   const input = JSON.stringify(movements.map((m, index) => ({key:String(index), source_type:m.sourceType, source_id:m.sourceId || null, payment_id:m.paymentId || null})));
   const sources = await executor.execute(sql`
     WITH input AS (SELECT * FROM jsonb_to_recordset(${input}::jsonb) AS i(key text,source_type text,source_id text,payment_id text))
@@ -18,7 +25,7 @@ export async function enrichCashDocumentEvidence<T extends Movement>(movements: 
     LEFT JOIN group_payments gp ON i.source_type='group_payment' AND gp.id=COALESCE(i.payment_id,i.source_id)
     LEFT JOIN spa_payments sp ON i.source_type='spa_account' AND sp.id=i.payment_id AND sp.account_id=i.source_id
     LEFT JOIN spa_accounts sa ON sa.id=sp.account_id
-    LEFT JOIN restaurant_event_collections rec ON i.source_type='restaurant_event_advance' AND rec.advance_id=COALESCE(i.payment_id,i.source_id)
+    ${restaurantEvents}
     LEFT JOIN event_payments ep ON i.source_type='event_payment' AND ep.id=COALESCE(i.payment_id,i.source_id)
   `);
   const evidence = sources.rows.map(row => {

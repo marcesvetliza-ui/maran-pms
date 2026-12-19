@@ -164,6 +164,13 @@ export async function exerciseQaOperations(page: Page, installation: {
       await page.screenshot({ path: `${screenshotDir}/${installation.template}-folio-pagado.png` });
     }
 
+    // The published acceptance uncovered an unconditional optional restaurant
+    // schema join here. Exercise the actual read endpoint before closing Caja.
+    const visibleMovements=await request.get(origin+'/api/cash/movements?shiftId='+shift.id);
+    assert.equal(visibleMovements.status(),200);
+    const ownedMovements=await visibleMovements.json();assert.ok(ownedMovements.some((row:any)=>row.paymentId===payment.id));
+    mark('actual Caja movement endpoint reads hotel payments without an optional event schema');
+
     // Tomorrow's scheduled departure is intentionally absent from today's
     // departure list. Exercise the PMS's early-departure action in its folio.
     await page.getByTestId("button-early-checkout").click();
