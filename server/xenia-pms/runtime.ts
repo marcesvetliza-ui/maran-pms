@@ -20,6 +20,8 @@ import { commercialCatalogReadPath, commercialCatalogWritePath, validateCommerci
 import { assertValidationCashSchema, registerValidationCash, validationCashReadPath } from './validation-cash';
 import { requireReadyInstance, recoveryState } from './recovery-state';
 import {offsiteStatus} from '../xenia-backup/journal';
+import { assertCommercialSchema } from './commercial-schema';
+import { authorizeCommercialRequest, CommercialAccessError } from './commercial-access';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -261,7 +263,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); return state; })
+      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); return state; })
       .then(state =>
         res.json({
           status: "ok",
@@ -274,6 +276,7 @@ export function registerXeniaPmsRuntime(
           operationsEnabled: config.operationsEnabled,
           template: config.template,
           propertyName: config.propertyName,
+          capabilities:{commercialAccounts:!!config.commercialModulesEnabled},
         }),
       )
       .catch(() => res.status(503).json({ status: "unavailable" }));
@@ -287,6 +290,7 @@ export function registerXeniaPmsRuntime(
       controlOrigin: config.controlOrigin,
       startPath: "/xenia/start",
       operationsEnabled: config.operationsEnabled,
+      capabilities:{commercialAccounts:!!config.commercialModulesEnabled},
     }),
   );
   app.get("/descargar-colobig-pdf", (_req, res) =>
@@ -464,6 +468,14 @@ export function registerXeniaPmsRuntime(
             403,
             "Tu acceso a este establecimiento es de consulta.",
           );
+      }
+      let commercialRequest: boolean;
+      try { commercialRequest=await authorizeCommercialRequest(req,pool,config); }
+      catch(error){
+        if(error instanceof CommercialAccessError)throw new PmsAccessError(error.status,error.message);
+        throw error;
+      }
+      if (!read) {
         const catalogWrite = catalogConfiguration && commercialCatalogWritePath(req.method, req.path);
         if (preparationOnly && !preparationWritePath.test(req.path) && !catalogWrite)
           throw new PmsAccessError(403, 'El establecimiento está en preparación comercial. Podés configurar habitaciones, tarifas, Caja de recepción y conceptos; las operaciones todavía no están habilitadas.');
@@ -484,7 +496,7 @@ export function registerXeniaPmsRuntime(
         }
         if (
           !["POST", "PATCH", "DELETE"].includes(req.method) ||
-          !(
+          !commercialRequest && !(
             writePath.test(req.path) ||
             catalogWrite ||
             (req.method === "POST" && nightlyWritePath.test(req.path)) ||
@@ -507,7 +519,7 @@ export function registerXeniaPmsRuntime(
             throw error;
           }
         }
-      } else if (
+      } else if (!commercialRequest &&
         !readPaths.some(
           (path) => req.path === path || req.path.startsWith(path + "/"),
         ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(catalogConfiguration && commercialCatalogReadPath(req.path)) && !(validationOnly && validationCashReadPath(req.path))
@@ -538,6 +550,7 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
       const state = await requireReadyInstance(pool);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
+      if(config.commercialModulesEnabled)await assertCommercialSchema(pool);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
         template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id },state.runtime_id);

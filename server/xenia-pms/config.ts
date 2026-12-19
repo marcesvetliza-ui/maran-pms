@@ -12,6 +12,7 @@ export type XeniaPmsConfig = {
   propertyName: string;
   production: boolean;
   operationsEnabled: boolean;
+  commercialModulesEnabled?: boolean;
 };
 export const pmsInstallationMode = (config: XeniaPmsConfig): XeniaPmsMode => config.mode ?? 'qa';
 
@@ -48,6 +49,12 @@ export function readXeniaPmsConfig(
     throw new Error("XENIA_PMS_MODE: admite qa, commercial_setup o commercial_validation; la operación productiva todavía no está habilitada.");
   const mode = env.XENIA_PMS_MODE;
   const invalid: string[] = [];
+  if (env.XENIA_PMS_COMMERCIAL_MODULES_ENABLED !== undefined &&
+      !['true','false'].includes(env.XENIA_PMS_COMMERCIAL_MODULES_ENABLED))
+    invalid.push('XENIA_PMS_COMMERCIAL_MODULES_ENABLED: requiere true o false.');
+  const commercialModulesEnabled = env.XENIA_PMS_COMMERCIAL_MODULES_ENABLED === 'true';
+  if (commercialModulesEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true'))
+    invalid.push('Los módulos comerciales requieren una instalación custom de validación con operaciones habilitadas.');
   if (env.XENIA_PMS_OPERATIONS_ENABLED !== undefined &&
       !["true", "false"].includes(env.XENIA_PMS_OPERATIONS_ENABLED))
     invalid.push("XENIA_PMS_OPERATIONS_ENABLED: requiere true o false.");
@@ -154,5 +161,6 @@ export function readXeniaPmsConfig(
     propertyName: template === "custom" ? propertyName! : template === "aurora" ? "Hotel Aurora" : "Apart Brisa",
     production,
     operationsEnabled: env.XENIA_PMS_OPERATIONS_ENABLED === "true",
+    commercialModulesEnabled,
   };
 }

@@ -1,10 +1,12 @@
 import type { Express, Request, Response } from "express";
 import fs from "fs";
 import path from "path";
-import { db } from "../db";
+import { db, withDatabaseTransaction } from "../db";
+import { readPropertyDocumentBranding } from "../propertyDocumentBranding";
+import { drawPropertyQuote } from "../propertyQuotePdf";
 import { presupuestos, presupuestoItems, quoteCatalogItems, quoteConditions } from "@shared/schema";
 import { requireAuth } from "../auth";
-import { eq, desc, like, and, asc } from "drizzle-orm";
+import { eq, desc, like, and, asc, sql } from "drizzle-orm";
 import PDFDocument from "pdfkit";
 import { presupuestoRecipientLayout } from "../presupuestoRecipientLayout";
 import { assetPath } from "../utils/assetPath";
@@ -106,13 +108,10 @@ export function shouldMoveEventosGroupToFreshPage(
 async function generateNumero(): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `PRES-${year}-`;
-  const last = await db
-    .select({ numero: presupuestos.numero })
-    .from(presupuestos)
-    .where(like(presupuestos.numero, `${prefix}%`))
-    .orderBy(desc(presupuestos.createdAt))
-    .limit(1);
-  const lastNum = last[0] ? parseInt(last[0].numero.replace(prefix, "")) : 0;
+  await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('quote-number'), ${year})`);
+  const result = await db.execute(sql`SELECT COALESCE(MAX(substring(numero FROM ${'^PRES-' + year + '-([0-9]{1,9})$'})::bigint),0) AS last
+    FROM presupuestos WHERE numero LIKE ${prefix + '%'}`);
+  const lastNum = Number((result.rows[0] as any).last);
   return `${prefix}${String(lastNum + 1).padStart(4, "0")}`;
 }
 
@@ -1219,6 +1218,7 @@ export function registerPresupuestosRoutes(app: Express) {
   // POST create
   app.post("/api/presupuestos", requireAuth, async (req: Request, res: Response) => {
     try {
+      const result = await withDatabaseTransaction(async () => {
       const { items = [], ...data } = req.body;
       const numero = await generateNumero();
       const [pres] = await db.insert(presupuestos).values({ ...data, numero, updatedAt: new Date() }).returning();
@@ -1226,7 +1226,9 @@ export function registerPresupuestosRoutes(app: Express) {
         await db.insert(presupuestoItems).values(items.map((it: any, idx: number) => ({ ...it, presupuestoId: pres.id, orden: idx })));
       }
       const savedItems = await db.select().from(presupuestoItems).where(eq(presupuestoItems.presupuestoId, pres.id)).orderBy(presupuestoItems.orden);
-      res.status(201).json({ ...pres, items: savedItems });
+      return { ...pres, items: savedItems };
+      });
+      res.status(201).json(result);
     } catch (e: any) {
       res.status(500).json({ error: "Error al crear presupuesto", detail: e?.message });
     }
@@ -1235,9 +1237,10 @@ export function registerPresupuestosRoutes(app: Express) {
   // PATCH update
   app.patch("/api/presupuestos/:id", requireAuth, async (req: Request, res: Response) => {
     try {
+      const result = await withDatabaseTransaction(async () => {
       const { items, ...data } = req.body;
       const [pres] = await db.update(presupuestos).set({ ...data, updatedAt: new Date() }).where(eq(presupuestos.id, req.params.id)).returning();
-      if (!pres) return res.status(404).json({ error: "Presupuesto no encontrado" });
+      if (!pres) return undefined;
       if (items !== undefined) {
         await db.delete(presupuestoItems).where(eq(presupuestoItems.presupuestoId, pres.id));
         if (items.length > 0) {
@@ -1245,7 +1248,10 @@ export function registerPresupuestosRoutes(app: Express) {
         }
       }
       const savedItems = await db.select().from(presupuestoItems).where(eq(presupuestoItems.presupuestoId, pres.id)).orderBy(presupuestoItems.orden);
-      res.json({ ...pres, items: savedItems });
+      return { ...pres, items: savedItems };
+      });
+      if (!result) return res.status(404).json({error: "Presupuesto no encontrado"});
+      res.json(result);
     } catch (e: any) {
       res.status(500).json({ error: "Error al actualizar presupuesto", detail: e?.message });
     }
@@ -1275,6 +1281,17 @@ export function registerPresupuestosRoutes(app: Express) {
       if (!conditions) {
         const [cond] = await db.select().from(quoteConditions).where(eq(quoteConditions.area, area));
         if (cond) conditions = cond.content;
+      }
+
+      if (req.xeniaPmsAccess) {
+        const brand = await readPropertyDocumentBranding("Xenia");
+        const doc = new PDFDocument({ margin: 46, size: "A4" });
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `inline; filename="${pres.numero}.pdf"`);
+        doc.pipe(res);
+        drawPropertyQuote(doc, brand, pres, items, conditions);
+        doc.end();
+        return;
       }
 
       // For catalog-based areas, load catalog items

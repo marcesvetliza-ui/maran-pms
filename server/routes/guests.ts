@@ -1,8 +1,12 @@
+import { commercialAccountSummary } from "../../shared/xeniaCommercial";
+import { hasPermission } from "../permissions";
+import { withCcReceiptOperation } from "../ccReceiptOperation";
+import { parseReservationPaymentRequest } from "../reservationPaymentRequest";
 import { registerCcReceiptAllocationRoutes } from './cc-receipt-allocations';
 import { registerGuestHistoryRoute } from './guest-history';
 import { enrichAccountMovementReservations } from '../accountMovementReservations';
 import { enrichAccountMovementInvoices } from '../accountMovementInvoices';
-import type { Express } from "express";
+import type { Express, Request } from "express";
 import { storage } from "../db-storage";
 import { requireAuth, requirePermission } from "../auth";
 import { guestStayProfileSchema } from "@shared/guestStayProfile";
@@ -212,12 +216,8 @@ async function prepareAccountPayment(
   };
 }
 
-/**
- * Refleja en Caja lo que un recibo de Cuenta Corriente efectivamente cobra.
- * Best-effort y fuera de la transacción del recibo (mismo patrón que ya usan
- * las Notas de Crédito/Débito): un problema acá no debe hacer fallar un
- * recibo que ya quedó registrado correctamente en la cuenta corriente.
- */
+/** Cash is part of the receipt's caller-owned transaction. Never acknowledge a
+ * ledger payment whose cash movement failed to persist. */
 async function registerCcReceiptCashMovements(
   area: string,
   entityLabel: string,
@@ -226,28 +226,49 @@ async function registerCcReceiptCashMovements(
   retentions: { concepto: string; monto: number }[] | null,
   registeredBy: string | null,
 ): Promise<void> {
-  try {
-    for (const line of paymentDetails) {
-      const isCash = !CC_RECEIPT_NON_CASH_METHODS.has(line.method);
-      await storage.registerCashMovement(
-        area, "recibo_cta_cte", movementId,
-        `Recibo CC — ${entityLabel}${PAYMENT_METHOD_LABELS[line.method] ? ` (${PAYMENT_METHOD_LABELS[line.method]})` : ""}`,
-        line.method, line.amount.toFixed(2), isCash ? "income" : "informational",
-        registeredBy || undefined,
-      );
-    }
-    for (const retention of retentions ?? []) {
-      const slug = retention.concepto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "_");
-      await storage.registerCashMovement(
-        area, "recibo_cta_cte", movementId,
-        `Recibo CC — ${entityLabel} (Retención ${retention.concepto})`,
-        `retencion_${slug}`, retention.monto.toFixed(2), "informational",
-        registeredBy || undefined,
-      );
-    }
-  } catch (error) {
-    console.error("[cc-receipt] No se pudo reflejar el recibo en Caja:", error);
+  for (const line of paymentDetails) {
+    const isCash = !CC_RECEIPT_NON_CASH_METHODS.has(line.method);
+    await storage.registerCashMovement(
+      area, "recibo_cta_cte", movementId,
+      `Recibo CC — ${entityLabel}${PAYMENT_METHOD_LABELS[line.method] ? ` (${PAYMENT_METHOD_LABELS[line.method]})` : ""}`,
+      line.method, line.amount.toFixed(2), isCash ? "income" : "informational",
+      registeredBy || undefined,
+    );
   }
+  for (const retention of retentions ?? []) {
+    const slug = retention.concepto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "_");
+    await storage.registerCashMovement(
+      area, "recibo_cta_cte", movementId,
+      `Recibo CC — ${entityLabel} (Retención ${retention.concepto})`,
+      `retencion_${slug}`, retention.monto.toFixed(2), "informational",
+      registeredBy || undefined,
+    );
+  }
+
+}
+
+
+async function recordAccountReceipt(req: Request, entityType: AccountEntityType) {
+  const entityId=String(req.params.id), actorId=String(req.user?.id||req.user?.username||'');
+  const paymentRequest=parseReservationPaymentRequest({...req.body,entityType,entityId,endpoint:req.path},actorId);
+  return withCcReceiptOperation({request:paymentRequest,actorId,entityType,entityId,
+    expectedCashShift:req.xeniaPmsAccess?.cashShift},async()=>{
+    assertFinancialSchemaReady();
+    const entity=entityType==='company'?await storage.getCompany(entityId):entityType==='agency'?await storage.getAgency(entityId):await storage.getGuest(entityId);
+    if(!entity)throw Object.assign(new Error(entityType==='company'?'Empresa no encontrada':entityType==='agency'?'Agencia no encontrada':'Huésped no encontrado'),{statusCode:404});
+    const guest=entity as any;
+    const label=entityType==='guest'?(guest.tipoPersona==='juridica'?guest.firstName:`${guest.firstName} ${guest.lastName}`):(guest.nombreFantasia||guest.razonSocial);
+    const {description,reference,date}=req.body;
+    const payment=await prepareAccountPayment(entityType,entityId,req.body);
+    const registeredBy=req.user?.username||req.body.createdBy||null;
+    const {movement,allocations}=await storage.createPaymentWithAllocations(entityType,entityId,{
+      date:date||getArgentinaOperationalDate(),description:`${description||'Pago recibido'}${describePaymentMethods(payment.paymentDetails)}`,
+      amount:(-payment.accountingAmount).toFixed(2),reference:reference||null,paymentMethod:payment.paymentMethod,
+      retentions:payment.retentions,createdBy:registeredBy,...(entityType==='guest'?{guestName:label}:{}),
+    },payment.allocations);
+    await registerCcReceiptCashMovements(payment.area,label,movement.id,payment.paymentDetails,payment.retentions,registeredBy);
+    return {...movement,allocations};
+  });
 }
 
 export function registerGuestsRoutes(app: Express) {
@@ -407,40 +428,13 @@ export function registerGuestsRoutes(app: Express) {
   });
 
   app.post("/api/guests/:id/account/payment", async (req, res) => {
-    try {
-      assertFinancialSchemaReady();
-      const guest = await storage.getGuest(req.params.id);
-      if (!guest) return res.status(404).json({ error: "Huésped no encontrado" });
-      const { description, reference, date } = req.body;
-      const payment = await prepareAccountPayment("guest", req.params.id, req.body);
-      const guestLabel = (guest as any).tipoPersona === "juridica" ? guest.firstName : `${guest.firstName} ${guest.lastName}`;
-      const { movement, allocations: createdAllocations } = await storage.createPaymentWithAllocations(
-        "guest",
-        req.params.id,
-        {
-          date: date || getArgentinaOperationalDate(),
-          description: `${description || "Pago recibido"}${describePaymentMethods(payment.paymentDetails)}`,
-          amount: (-payment.accountingAmount).toFixed(2),
-          reference: reference || null,
-          paymentMethod: payment.paymentMethod,
-          retentions: payment.retentions,
-          createdBy: req.body.createdBy || null,
-          guestName: guestLabel,
-        },
-        payment.allocations
-      );
-      await registerCcReceiptCashMovements(
-        payment.area, guestLabel, movement.id, payment.paymentDetails, payment.retentions, req.body.createdBy,
-      );
-      res.json({ ...movement, allocations: createdAllocations });
-    } catch (error) {
-      console.error("Error registering guest payment:", error);
-      if (isAccountPaymentValidationError(error)) {
-        return res.status(400).json({ error: error.message });
-      }
-      res.status((error as { statusCode?: number })?.statusCode || 500).json({
-        error: (error as Error)?.message || "Error registering payment",
-      });
+    try { res.json(await recordAccountReceipt(req,"guest")); }
+    catch(error) {
+      const status=(error as {statusCode?:number})?.statusCode;
+      if(isAccountPaymentValidationError(error)||status===400)return res.status(400).json({error:(error as Error).message});
+      if(status&&[401,403,404,409,503].includes(status))return res.status(status).json({error:(error as Error).message});
+      console.error('[cc-receipt] No se pudo guardar el recibo completo:',error);
+      res.status(500).json({error:'No se pudo registrar el recibo completo. Revisá la cuenta y reintentá la misma operación.'});
     }
   });
 
@@ -494,80 +488,24 @@ export function registerGuestsRoutes(app: Express) {
   });
 
   app.post("/api/companies/:id/account/payment", async (req, res) => {
-    try {
-      assertFinancialSchemaReady();
-      const company = await storage.getCompany(req.params.id);
-      if (!company) {
-        return res.status(404).json({ error: "Empresa no encontrada" });
-      }
-      const { description, reference, date } = req.body;
-      const payment = await prepareAccountPayment("company", req.params.id, req.body);
-      const companyLabel = company.nombreFantasia || company.razonSocial;
-      const { movement, allocations: createdAllocations } = await storage.createPaymentWithAllocations(
-        "company",
-        req.params.id,
-        {
-          date: date || getArgentinaOperationalDate(),
-          description: `${description || "Pago recibido"}${describePaymentMethods(payment.paymentDetails)}`,
-          amount: (-payment.accountingAmount).toFixed(2),
-          reference: reference || null,
-          paymentMethod: payment.paymentMethod,
-          retentions: payment.retentions,
-          createdBy: req.body.createdBy || null,
-        },
-        payment.allocations
-      );
-      await registerCcReceiptCashMovements(
-        payment.area, companyLabel, movement.id, payment.paymentDetails, payment.retentions, req.body.createdBy,
-      );
-      res.json({ ...movement, allocations: createdAllocations });
-    } catch (error) {
-      console.error("Error registering company payment:", error);
-      if (isAccountPaymentValidationError(error)) {
-        return res.status(400).json({ error: error.message });
-      }
-      res.status((error as { statusCode?: number })?.statusCode || 500).json({
-        error: (error as Error)?.message || "Error registering payment",
-      });
+    try { res.json(await recordAccountReceipt(req,"company")); }
+    catch(error) {
+      const status=(error as {statusCode?:number})?.statusCode;
+      if(isAccountPaymentValidationError(error)||status===400)return res.status(400).json({error:(error as Error).message});
+      if(status&&[401,403,404,409,503].includes(status))return res.status(status).json({error:(error as Error).message});
+      console.error('[cc-receipt] No se pudo guardar el recibo completo:',error);
+      res.status(500).json({error:'No se pudo registrar el recibo completo. Revisá la cuenta y reintentá la misma operación.'});
     }
   });
 
   app.post("/api/agencies/:id/account/payment", async (req, res) => {
-    try {
-      assertFinancialSchemaReady();
-      const agency = await storage.getAgency(req.params.id);
-      if (!agency) {
-        return res.status(404).json({ error: "Agencia no encontrada" });
-      }
-      const { description, reference, date } = req.body;
-      const payment = await prepareAccountPayment("agency", req.params.id, req.body);
-      const agencyLabel = agency.nombreFantasia || agency.razonSocial;
-      const { movement, allocations: createdAllocations } = await storage.createPaymentWithAllocations(
-        "agency",
-        req.params.id,
-        {
-          date: date || getArgentinaOperationalDate(),
-          description: `${description || "Pago recibido"}${describePaymentMethods(payment.paymentDetails)}`,
-          amount: (-payment.accountingAmount).toFixed(2),
-          reference: reference || null,
-          paymentMethod: payment.paymentMethod,
-          retentions: payment.retentions,
-          createdBy: req.body.createdBy || null,
-        },
-        payment.allocations
-      );
-      await registerCcReceiptCashMovements(
-        payment.area, agencyLabel, movement.id, payment.paymentDetails, payment.retentions, req.body.createdBy,
-      );
-      res.json({ ...movement, allocations: createdAllocations });
-    } catch (error) {
-      console.error("Error registering agency payment:", error);
-      if (isAccountPaymentValidationError(error)) {
-        return res.status(400).json({ error: error.message });
-      }
-      res.status((error as { statusCode?: number })?.statusCode || 500).json({
-        error: (error as Error)?.message || "Error registering payment",
-      });
+    try { res.json(await recordAccountReceipt(req,"agency")); }
+    catch(error) {
+      const status=(error as {statusCode?:number})?.statusCode;
+      if(isAccountPaymentValidationError(error)||status===400)return res.status(400).json({error:(error as Error).message});
+      if(status&&[401,403,404,409,503].includes(status))return res.status(status).json({error:(error as Error).message});
+      console.error('[cc-receipt] No se pudo guardar el recibo completo:',error);
+      res.status(500).json({error:'No se pudo registrar el recibo completo. Revisá la cuenta y reintentá la misma operación.'});
     }
   });
 
@@ -575,7 +513,7 @@ export function registerGuestsRoutes(app: Express) {
     try {
       const area = typeof req.query.area === "string" ? req.query.area : undefined;
       const summary = await storage.getAccountSummary(area);
-      res.json(summary);
+      res.json(req.xeniaPmsAccess ? commercialAccountSummary(summary,resource=>hasPermission(req.user!.role,resource)) : summary);
     } catch (error) {
       console.error("[account-summary] Error:", error);
       res.status(500).json({ error: "Error fetching summary", detail: String(error) });

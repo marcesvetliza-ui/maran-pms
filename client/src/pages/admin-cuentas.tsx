@@ -1,3 +1,4 @@
+import { isXeniaPmsQa } from "@/components/xenia-pms-context";
 import { AccountMovementReference } from "@/components/account-movement-reference";
 import { accountMovementReferenceHtml } from "@/lib/account-movement-reference";
 import type { AccountMovementReferenceData } from "@shared/account-movement-reference";
@@ -1229,6 +1230,7 @@ export default function AdminCuentasPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => setUndoReviewOpen(v => !v)}
+                disabled={isXeniaPmsQa}
                 data-testid="button-review-reconcile-cc"
               >
                 {undoReviewOpen ? "Ocultar revisión" : "Revisar / deshacer"}
@@ -1241,7 +1243,7 @@ export default function AdminCuentasPage() {
                     reconcileMutation.mutate();
                   }
                 }}
-                disabled={reconcileMutation.isPending}
+                disabled={isXeniaPmsQa || reconcileMutation.isPending}
                 className="border-amber-300 dark:border-amber-700"
                 data-testid="button-reconcile-cc"
               >

@@ -23,16 +23,19 @@ import { exerciseNativeCustomerConfiguration } from "./customer-configuration.ac
 import { exerciseReceptionPreparation } from './reception-configuration.acceptance';
 import { exerciseReadLimits } from './read-limit.acceptance';
 import { exercisePackageUpgrade } from './package-upgrade.acceptance';
+import { exerciseCommercialAccounts } from "./commercial-accounts.acceptance";
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
-for (const mode of ['qa','commercial_setup','commercial_validation'] as const) test(`an independent customer uses a clean compiled PMS in ${mode} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
+for (const profile of ['qa','commercial_setup','commercial_validation','commercial_accounts'] as const) test(`an independent customer uses a clean compiled PMS in ${profile} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
+  const mode = profile === 'commercial_accounts' ? 'commercial_validation' : profile;
   const fixture = createDisposableXeniaPostgres(), servers: Server[] = [];
+  let commercialProof: Awaited<ReturnType<typeof exerciseCommercialAccounts>> | undefined;
   let control: Awaited<ReturnType<typeof createControlApp>> | undefined, browser: Browser | undefined, child: ChildProcess | undefined;
   let output = "";
   let readLimitProof: Awaited<ReturnType<typeof exerciseReadLimits>> | undefined;
   let packageUpgradeProof: Awaited<ReturnType<typeof exercisePackageUpgrade>> | undefined;
-  const captureDir = process.env.XENIA_SCREENSHOT_DIR ? process.env.XENIA_SCREENSHOT_DIR + "/independent-customer-" + mode : undefined;
+  const captureDir = process.env.XENIA_SCREENSHOT_DIR ? process.env.XENIA_SCREENSHOT_DIR + "/independent-customer-" + profile : undefined;
   t.signal.addEventListener("abort", () => { void browser?.close(); }, { once: true });
   try {
     const key = fixture.base + "/key.pem", cert = fixture.base + "/cert.pem";
@@ -77,7 +80,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
     await globalPage.locator("#pms-hide-credentials").click();
     const operationalUrl = JSON.parse(fixture.env.XENIA_PROPERTY_DATABASES).extra;
     const env: NodeJS.ProcessEnv = { ...values, PATH: process.env.PATH, PORT: String(backendPort), DATABASE_URL: operationalUrl,
-      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup') };
+      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup'), XENIA_PMS_COMMERCIAL_MODULES_ENABLED:String(profile==='commercial_accounts') };
     await setupXeniaPms(readXeniaPmsConfig(env)!, exportXeniaPmsSchema());
     const pool = new pg.Pool({ connectionString: operationalUrl });
     try {
@@ -172,6 +175,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
       } finally {await check.end();}
       packageUpgradeProof = await exercisePackageUpgrade(page, { origin, databaseUrl: operationalUrl,
         guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, captureDir);
+      if (profile==='commercial_accounts') commercialProof=await exerciseCommercialAccounts(page,staffPage,{origin,databaseUrl:operationalUrl,roomId:room.id,roomTypeId:type.id,ratePlanId:rate.id,guestId:guest.id},captureDir);
       readLimitProof = await exerciseReadLimits(staffPage, { origin, databaseUrl: operationalUrl,
         roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, request);
     }
@@ -182,6 +186,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
     if (mode !== 'commercial_setup') {
     await viewerPage.locator("#open-pms").click(); await expect(viewerPage).toHaveURL(origin + "/planning");
     await viewerPage.goto(origin + "/rooms");
+    if(profile==='commercial_accounts') for(const path of ['/api/presupuestos','/api/companies/id/account','/api/account-movements/receipts']) assert.equal((await viewerContext.request.get(origin+path)).status(),403,path);
     assert.equal((await viewerContext.request.get(origin+'/api/xenia/backup/status')).status(),403);
     await expect(viewerPage.getByTestId("button-new-room-type")).toHaveCount(0);
     await expect(viewerPage.getByTestId("button-new-room")).toHaveCount(0);
@@ -201,6 +206,7 @@ for (const mode of ['qa','commercial_setup','commercial_validation'] as const) t
       mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, receptionAndConceptsConfiguredByNativeUI: mode !== 'qa', guestAndReservationFixturesCreatedByAuthorizedAPI: mode !== 'commercial_setup', fullNativeStayAndCashFlow: mode !== 'commercial_setup', commercialOperationsRefused: mode === 'commercial_setup',
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
+      ...(commercialProof ? {commercialAccounts:commercialProof} : {}),
       ...(readLimitProof ? { authenticatedReadLimits: readLimitProof } : {}),
       ...(packageUpgradeProof ? { packageUpgrade: packageUpgradeProof } : {}),
     }, null, 2)); }

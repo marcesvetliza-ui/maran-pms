@@ -1,3 +1,6 @@
+import { useAuth } from '@/App';
+import { isXeniaPmsQa,useXeniaInstallation } from './xenia-pms-context';
+import { qaOperationId,confirmQaOperation } from '@/lib/xenia-qa-operation';
 import { AccountMovementReference } from "@/components/account-movement-reference";
 import type { AccountMovementWithReservation } from "@shared/account-movement-reference";
 import { formatDisplayDate } from "@shared/date-display";
@@ -72,6 +75,11 @@ let rowCounter = 0;
 const newRowId = () => `row-${++rowCounter}`;
 
 export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, entityLabel, balance, onSuccess }: CCPaymentDialogProps) {
+  const {user}=useAuth();
+  const {data:installation}=useXeniaInstallation();
+  const operationScope=`cc-receipt:${installation?.propertyId??'standalone'}:${user?.id??'session'}:${entityType}:${entityId}`;
+  const cashAreas=isXeniaPmsQa?CASH_AREAS.filter(area=>area.value==='recepcion'):CASH_AREAS;
+  const paymentMethods=isXeniaPmsQa?PAYMENT_METHODS.filter(method=>['efectivo','transferencia'].includes(method.value)):PAYMENT_METHODS;
   const [paymentDate, setPaymentDate] = useState(getArgentinaToday());
   const [paymentDescription, setPaymentDescription] = useState("Pago recibido");
   const [paymentReference, setPaymentReference] = useState("");
@@ -219,7 +227,7 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
       const resolvedMethods = paymentLines.map((line) =>
         PAYMENT_METHODS.find((method) => method.value === line.method)?.label || line.method
       );
-      const res = await apiRequest("POST", `/api/${pathSegment}/${entityId}/account/payment`, {
+      const payload = {
         // All payment methods are sent together so the server can persist one
         // accounting movement atomically with its allocations.
         amount: totalPaymentMethods.toFixed(2),
@@ -233,7 +241,8 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
         // Estaba en cuenta corriente porque no se había cobrado — este recibo
         // es el momento del cobro, así que necesita un área/turno de Caja real.
         area: cashArea,
-      });
+      };
+      const res=await apiRequest("POST", `/api/${pathSegment}/${entityId}/account/payment`, {...payload,paymentRequestId:qaOperationId(sessionStorage,operationScope,payload)});
 
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -243,6 +252,7 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
       return data?.id ?? null;
     },
     onSuccess: (firstMovementId) => {
+      confirmQaOperation(sessionStorage,operationScope);
       queryClient.invalidateQueries({ queryKey: [`/api/${pathSegment}`, entityId, "account"] });
       queryClient.invalidateQueries({ queryKey: [`/api/${pathSegment}`, entityId, "account", "pending-charges"] });
       queryClient.invalidateQueries({ queryKey: ["/api/account-summary"] });
@@ -367,7 +377,7 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {PAYMENT_METHODS.map((m) => (
+                          {paymentMethods.map((m) => (
                             <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                           ))}
                         </SelectContent>
@@ -487,7 +497,7 @@ export function CCPaymentDialog({ open, onOpenChange, entityType, entityId, enti
                 <SelectValue placeholder="Elegir área..." />
               </SelectTrigger>
               <SelectContent>
-                {CASH_AREAS.map((a) => (
+                {cashAreas.map((a) => (
                   <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
                 ))}
               </SelectContent>

@@ -3370,6 +3370,7 @@ export class DatabaseStorage implements IStorage {
    */
   async recordGroupPayment(input: {
     roomInvoiceBatchId?: string;
+    expectedCashShift?: {id:string;openedBy:string};
     creditAdvanceAuthorization?: import("@shared/groupCreditAdvance").GroupCreditAdvanceConfirmation & { userId: string };
     paymentRequest?: import("./reservationPaymentRequest").ReservationPaymentRequest;
     groupId: string;
@@ -3418,6 +3419,11 @@ export class DatabaseStorage implements IStorage {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`group-account-request:${input.paymentRequest.id}`}))`);
         const previous=await getGroupPaymentRequest(input.paymentRequest,input.groupId,tx);
         if(previous)return previous;
+      }
+      if(input.expectedCashShift) {
+        const shift=(await tx.execute(sql`SELECT status,opened_by,auto_creado FROM cash_shifts WHERE id=${input.expectedCashShift.id} FOR UPDATE`)).rows[0] as any;
+        if(!shift||shift.status!=='open'||shift.auto_creado||shift.opened_by!==input.expectedCashShift.openedBy)
+          throw Object.assign(new Error('El turno de Caja cambió. Actualizá su estado antes de registrar el cobro grupal.'),{statusCode:409});
       }
       // Serialize all collection attempts for the same group before validating
       // balances. This is what prevents two open dialogs from accepting the

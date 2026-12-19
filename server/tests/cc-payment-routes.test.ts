@@ -37,6 +37,7 @@ vi.mock("../auth", () => ({
   },
 }));
 vi.mock("../db", () => ({
+  withDatabaseTransaction: async (action: () => Promise<unknown>) => action(),
   db: { execute: vi.fn().mockResolvedValue({ rows: [] }) },
   pool: { query: vi.fn() },
 }));
