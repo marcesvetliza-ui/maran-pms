@@ -68,6 +68,7 @@ jobs:
           npm run xenia:pms:test
           npm run xenia:pms:commercial:test
           npm run xenia:pms:commercial:modules:test
+          npm run xenia:pms:cash:evidence:test
           npm run xenia:pms:recovery:test
           npm run xenia:recovery:test
           npm run xenia:backup:test
