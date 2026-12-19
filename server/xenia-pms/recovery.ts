@@ -68,6 +68,8 @@ const bundleSchema = z
         operationsEnabled: z.boolean(),
         commercialModulesEnabled: z.boolean().default(false),
         dailyReportEnabled: z.boolean().default(false),
+        housekeepingEnabled:z.boolean().default(false),
+        maintenanceEnabled:z.boolean().default(false),
         schemaDigest: digest,
         recoveryDigest: digest,
       })
@@ -134,6 +136,8 @@ async function identity(pool: pg.Pool, config: XeniaPmsConfig) {
     operationsEnabled: config.operationsEnabled,
     commercialModulesEnabled: !!config.commercialModulesEnabled,
     dailyReportEnabled: !!config.dailyReportEnabled,
+    housekeepingEnabled:!!config.housekeepingEnabled,
+    maintenanceEnabled:!!config.maintenanceEnabled,
     schemaDigest: row.schema_digest as string,
     recoveryDigest: RECOVERY_SCHEMA_DIGEST,
   };
@@ -152,6 +156,8 @@ function compatible(bundle: RecoveryBundle, options: Options) {
     i.operationsEnabled !== c.operationsEnabled ||
     i.commercialModulesEnabled !== !!c.commercialModulesEnabled ||
     i.dailyReportEnabled !== !!c.dailyReportEnabled ||
+    i.housekeepingEnabled !== !!c.housekeepingEnabled ||
+    i.maintenanceEnabled !== !!c.maintenanceEnabled ||
     i.propertyName !== c.propertyName
   )
     throw Error(

@@ -14,6 +14,8 @@ export type XeniaPmsConfig = {
   operationsEnabled: boolean;
   commercialModulesEnabled?: boolean;
   dailyReportEnabled?: boolean;
+  housekeepingEnabled?: boolean;
+  maintenanceEnabled?: boolean;
 };
 export const pmsInstallationMode = (config: XeniaPmsConfig): XeniaPmsMode => config.mode ?? 'qa';
 
@@ -64,6 +66,11 @@ export function readXeniaPmsConfig(
   const dailyReportEnabled = env.XENIA_PMS_DAILY_REPORT_ENABLED === 'true';
   if (dailyReportEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true'))
     invalid.push('La planilla diaria requiere una instalación custom de validación con operaciones habilitadas.');
+  const moduleFlags=['XENIA_PMS_HOUSEKEEPING_ENABLED','XENIA_PMS_MAINTENANCE_ENABLED'] as const;
+  for(const key of moduleFlags)if(env[key]!==undefined&&!['true','false'].includes(env[key]!))invalid.push(key+': requiere true o false.');
+  const housekeepingEnabled=env.XENIA_PMS_HOUSEKEEPING_ENABLED==='true',maintenanceEnabled=env.XENIA_PMS_MAINTENANCE_ENABLED==='true';
+  if((housekeepingEnabled||maintenanceEnabled)&&(mode!=='commercial_validation'||env.XENIA_PMS_TEMPLATE!=='custom'||env.XENIA_PMS_OPERATIONS_ENABLED!=='true'))invalid.push('Los módulos operativos requieren una propiedad custom de validación con operaciones habilitadas.');
+  if(housekeepingEnabled&&!dailyReportEnabled)invalid.push('Housekeeping requiere la planilla diaria preparada para esta propiedad.');
   const databaseUrl = env.DATABASE_URL ?? "";
   try {
     const parsed = new URL(databaseUrl);
@@ -169,5 +176,7 @@ export function readXeniaPmsConfig(
     operationsEnabled: env.XENIA_PMS_OPERATIONS_ENABLED === "true",
     commercialModulesEnabled,
     dailyReportEnabled,
+    housekeepingEnabled,
+    maintenanceEnabled,
   };
 }

@@ -174,6 +174,8 @@ before(
       template: "custom",
       commercialModulesEnabled: true,
       dailyReportEnabled: true,
+      housekeepingEnabled:true,
+      maintenanceEnabled:true,
       databaseUrl: await newDatabase("xenia_recovery_source"),
       sessionSecret: randomBytes(40).toString("hex"),
       origin: sheet.origin,
@@ -194,10 +196,13 @@ before(
     targetPool = pool(target);
     // Exercise recovery of an existing property after an explicit common-model upgrade.
     const legacySchema = await readFile(new URL("./fixtures/legacy-model-b1a5096d.sql", import.meta.url), "utf8");
-    await setupXeniaPms({...source,dailyReportEnabled:false}, legacySchema);
+    await setupXeniaPms({...source,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false}, legacySchema);
     await upgradeXeniaPmsModel(source, schema, true);
     const {prepareDailyReportPms}=await import("./daily-report-cli");
     await prepareDailyReportPms(source,schema,true);
+    const {prepareOperationalModulesPms}=await import("./operational-modules-cli");
+    await prepareOperationalModulesPms(source,schema,true);
+    await sourcePool.query("INSERT INTO maintenance_equipment(name,location)VALUES('Equipo recuperable','Sector ficticio')");
     await setupXeniaPms(source, schema);
     sourceRuntime = (await recoveryState(sourcePool)).runtime_id;
     databaseId = (
@@ -361,6 +366,8 @@ test("a controlled backup drains in-flight SQL writers, encrypts all data and le
   assert.equal((await recoveryState(sourcePool)).state, "frozen");
   for (const sql of [
     "UPDATE guests SET last_name='no'",
+    "UPDATE maintenance_equipment SET name='no'",
+    "DELETE FROM xenia_pms.operational_module_schema",
     "TRUNCATE payments CASCADE",
     "INSERT INTO system_settings(key,value) VALUES('no','no')",
   ])
@@ -429,6 +436,8 @@ test("wrong keys, tampering, identity/revision changes and reused destinations f
       ),
     /SESSION_SECRET nuevo/,
   );
+  await assert.rejects(()=>restoreRecovery(options({...target,housekeepingEnabled:false},targetRoot)),/configuración/);
+  await assert.rejects(()=>restoreRecovery(options({...target,maintenanceEnabled:false},targetRoot)),/configuración/);
   const sqlBefore = await sourcePool.query("SELECT count(*) FROM payments");
   await assert.rejects(
     () =>

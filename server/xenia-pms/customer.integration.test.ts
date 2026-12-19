@@ -25,12 +25,14 @@ import { exerciseReadLimits } from './read-limit.acceptance';
 import { exercisePackageUpgrade } from './package-upgrade.acceptance';
 import { exerciseCommercialAccounts } from "./commercial-accounts.acceptance";
 import {exerciseDailyReport} from "./daily-report.acceptance";
+import {exerciseOperationalModules} from "./operational-modules.acceptance";
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
-for (const profile of ['qa','commercial_setup','commercial_validation','commercial_accounts'] as const) test(`an independent customer uses a clean compiled PMS in ${profile} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
-  const mode = profile === 'commercial_accounts' ? 'commercial_validation' : profile;
+for (const profile of ['qa','commercial_setup','commercial_validation','commercial_accounts','operational_modules'] as const) test(`an independent customer uses a clean compiled PMS in ${profile} while legacy hotels remain isolated`, { timeout: 180000 }, async (t) => {
+  const mode = ['commercial_accounts','operational_modules'].includes(profile) ? 'commercial_validation' : profile;
   const fixture = createDisposableXeniaPostgres(), servers: Server[] = [];
+  let operationalProof:Awaited<ReturnType<typeof exerciseOperationalModules>>|undefined;
   let dailyReportProof: Awaited<ReturnType<typeof exerciseDailyReport>> | undefined;
   let commercialProof: Awaited<ReturnType<typeof exerciseCommercialAccounts>> | undefined;
   let control: Awaited<ReturnType<typeof createControlApp>> | undefined, browser: Browser | undefined, child: ChildProcess | undefined;
@@ -82,7 +84,7 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
     await globalPage.locator("#pms-hide-credentials").click();
     const operationalUrl = JSON.parse(fixture.env.XENIA_PROPERTY_DATABASES).extra;
     const env: NodeJS.ProcessEnv = { ...values, PATH: process.env.PATH, PORT: String(backendPort), DATABASE_URL: operationalUrl,
-      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup'), XENIA_PMS_COMMERCIAL_MODULES_ENABLED:String(profile==='commercial_accounts'),XENIA_PMS_DAILY_REPORT_ENABLED:String(profile==='commercial_accounts') };
+      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup'), XENIA_PMS_COMMERCIAL_MODULES_ENABLED:String(['commercial_accounts','operational_modules'].includes(profile)),XENIA_PMS_DAILY_REPORT_ENABLED:String(['commercial_accounts','operational_modules'].includes(profile)),XENIA_PMS_HOUSEKEEPING_ENABLED:String(profile==='operational_modules'),XENIA_PMS_MAINTENANCE_ENABLED:String(profile==='operational_modules') };
     await setupXeniaPms(readXeniaPmsConfig(env)!, exportXeniaPmsSchema());
     const pool = new pg.Pool({ connectionString: operationalUrl });
     try {
@@ -177,8 +179,9 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
       } finally {await check.end();}
       packageUpgradeProof = await exercisePackageUpgrade(page, { origin, databaseUrl: operationalUrl,
         guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, captureDir);
-      if (profile==='commercial_accounts') commercialProof=await exerciseCommercialAccounts(page,staffPage,{origin,databaseUrl:operationalUrl,roomId:room.id,roomTypeId:type.id,ratePlanId:rate.id,guestId:guest.id},captureDir);
-      if(profile==='commercial_accounts')dailyReportProof=await exerciseDailyReport(page,staffPage,origin,captureDir);
+      if (['commercial_accounts','operational_modules'].includes(profile)) commercialProof=await exerciseCommercialAccounts(page,staffPage,{origin,databaseUrl:operationalUrl,roomId:room.id,roomTypeId:type.id,ratePlanId:rate.id,guestId:guest.id},captureDir);
+      if(['commercial_accounts','operational_modules'].includes(profile))dailyReportProof=await exerciseDailyReport(page,staffPage,origin,captureDir,profile==='operational_modules');
+      if(profile==='operational_modules')operationalProof=await exerciseOperationalModules(page,staffPage,origin,room.id,captureDir);
       else assert.equal((await request.get(origin+'/api/housekeeping/daily-report')).status(),403);
       readLimitProof = await exerciseReadLimits(staffPage, { origin, databaseUrl: operationalUrl,
         roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, request);
@@ -190,7 +193,8 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
     if (mode !== 'commercial_setup') {
     await viewerPage.locator("#open-pms").click(); await expect(viewerPage).toHaveURL(origin + "/planning");
     await viewerPage.goto(origin + "/rooms");
-    if(profile==='commercial_accounts') for(const path of ['/api/presupuestos','/api/companies/id/account','/api/account-movements/receipts','/api/housekeeping/daily-report']) assert.equal((await viewerContext.request.get(origin+path)).status(),403,path);
+    if(profile==='operational_modules')for(const path of ['/api/housekeeping','/api/maintenance/work-orders','/api/maintenance/equipment'])assert.equal((await viewerContext.request.get(origin+path)).status(),403);
+    if(['commercial_accounts','operational_modules'].includes(profile)) for(const path of ['/api/presupuestos','/api/companies/id/account','/api/account-movements/receipts','/api/housekeeping/daily-report']) assert.equal((await viewerContext.request.get(origin+path)).status(),403,path);
     assert.equal((await viewerContext.request.get(origin+'/api/xenia/backup/status')).status(),403);
     await expect(viewerPage.getByTestId("button-new-room-type")).toHaveCount(0);
     await expect(viewerPage.getByTestId("button-new-room")).toHaveCount(0);
@@ -210,6 +214,7 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
       mode, cleanInitialHotel: true, roomTypeRoomsAndRateCreatedByNativeUI: true, receptionAndConceptsConfiguredByNativeUI: mode !== 'qa', guestAndReservationFixturesCreatedByAuthorizedAPI: mode !== 'commercial_setup', fullNativeStayAndCashFlow: mode !== 'commercial_setup', commercialOperationsRefused: mode === 'commercial_setup',
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
+      ...(operationalProof ? {operationalModules:operationalProof}:{}),
       ...(dailyReportProof ? {dailyReport:dailyReportProof} : {}),
       ...(commercialProof ? {commercialAccounts:commercialProof} : {}),
       ...(readLimitProof ? { authenticatedReadLimits: readLimitProof } : {}),
