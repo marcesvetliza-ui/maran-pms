@@ -26,6 +26,7 @@ import { exercisePackageUpgrade } from './package-upgrade.acceptance';
 import { exerciseCommercialAccounts } from "./commercial-accounts.acceptance";
 import {exerciseDailyReport} from "./daily-report.acceptance";
 import {exerciseOperationalModules} from "./operational-modules.acceptance";
+import {exerciseOperationalProfiles} from './operational-profiles.acceptance';
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await new Promise<void>(r => server.once("listening", r)); return (server.address() as AddressInfo).port; }
 async function close(server: Server) { await new Promise<void>(r => { server.close(() => r()); server.closeAllConnections(); }); }
 
@@ -33,6 +34,7 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
   const mode = ['commercial_accounts','operational_modules'].includes(profile) ? 'commercial_validation' : profile;
   const fixture = createDisposableXeniaPostgres(), servers: Server[] = [];
   let operationalProof:Awaited<ReturnType<typeof exerciseOperationalModules>>|undefined;
+  let profileProof:Awaited<ReturnType<typeof exerciseOperationalProfiles>>|undefined;
   let dailyReportProof: Awaited<ReturnType<typeof exerciseDailyReport>> | undefined;
   let commercialProof: Awaited<ReturnType<typeof exerciseCommercialAccounts>> | undefined;
   let control: Awaited<ReturnType<typeof createControlApp>> | undefined, browser: Browser | undefined, child: ChildProcess | undefined;
@@ -84,7 +86,7 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
     await globalPage.locator("#pms-hide-credentials").click();
     const operationalUrl = JSON.parse(fixture.env.XENIA_PROPERTY_DATABASES).extra;
     const env: NodeJS.ProcessEnv = { ...values, PATH: process.env.PATH, PORT: String(backendPort), DATABASE_URL: operationalUrl,
-      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup'), XENIA_PMS_COMMERCIAL_MODULES_ENABLED:String(['commercial_accounts','operational_modules'].includes(profile)),XENIA_PMS_DAILY_REPORT_ENABLED:String(['commercial_accounts','operational_modules'].includes(profile)),XENIA_PMS_HOUSEKEEPING_ENABLED:String(profile==='operational_modules'),XENIA_PMS_MAINTENANCE_ENABLED:String(profile==='operational_modules') };
+      NODE_EXTRA_CA_CERTS: cert, XENIA_PMS_OPERATIONS_ENABLED: String(mode !== 'commercial_setup'), XENIA_PMS_COMMERCIAL_MODULES_ENABLED:String(['commercial_accounts','operational_modules'].includes(profile)),XENIA_PMS_DAILY_REPORT_ENABLED:String(['commercial_accounts','operational_modules'].includes(profile)),XENIA_PMS_HOUSEKEEPING_ENABLED:String(profile==='operational_modules'),XENIA_PMS_MAINTENANCE_ENABLED:String(profile==='operational_modules'),XENIA_PMS_OPERATIONAL_PROFILES_ENABLED:String(profile==='operational_modules') };
     await setupXeniaPms(readXeniaPmsConfig(env)!, exportXeniaPmsSchema());
     const pool = new pg.Pool({ connectionString: operationalUrl });
     try {
@@ -183,6 +185,7 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
       if(['commercial_accounts','operational_modules'].includes(profile))dailyReportProof=await exerciseDailyReport(page,staffPage,origin,captureDir,profile==='operational_modules');
       else assert.equal((await request.get(origin+'/api/housekeeping/daily-report')).status(),403);
       if(profile==='operational_modules')operationalProof=await exerciseOperationalModules(page,staffPage,origin,room.id,captureDir);
+      if(profile==='operational_modules')profileProof=await exerciseOperationalProfiles(page,{controlOrigin:config.origin,origin,organizationId:customer.id,propertyId:hotel.id,roomId:configuredRooms[1].id,password},captureDir);
       readLimitProof = await exerciseReadLimits(staffPage, { origin, databaseUrl: operationalUrl,
         roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, request);
     }
@@ -215,6 +218,7 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
       viewerWritesRefused: true, otherCustomerAccessRefused: true, legacyHotelReservationsPreserved: true,
       administratorRevocationAppliesToOpenPmsSession: true, realHotelOperations: 0, providerCalls: 0,
       ...(operationalProof ? {operationalModules:operationalProof}:{}),
+      ...(profileProof ? {operationalProfiles:profileProof}:{}),
       ...(dailyReportProof ? {dailyReport:dailyReportProof} : {}),
       ...(commercialProof ? {commercialAccounts:commercialProof} : {}),
       ...(readLimitProof ? { authenticatedReadLimits: readLimitProof } : {}),

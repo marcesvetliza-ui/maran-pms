@@ -5,6 +5,7 @@ import { AreaNewsAccess } from "@/components/area-news-access";
 import { HospitalityGifts } from "@/components/hospitality-gifts";
 import { HOSPITALITY_GIFTS_PERMISSION } from "@shared/hospitalityGifts";
 import { isCustomRole, customRoleHome, customRolePageAllowed, type RoleOption } from "@shared/user-roles";
+import {isOperationalPropertyRole,xeniaProfileHome,XENIA_PROPERTY_ROLE_CATALOG} from '@shared/xeniaPropertyRoles';
 import { HR_ACCESS } from "@shared/hr";
 import {useSessionPermissions} from "@/hooks/use-session-permissions";
 import { useVerifiedSession } from "@/hooks/use-verified-session";
@@ -250,7 +251,7 @@ function RetiredQuickReservationEntry() {
 
 function CustomRoleBoundary({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  return user && isCustomRole(user.role)
+  return user && (isCustomRole(user.role)||isXeniaPmsQa&&isOperationalPropertyRole(user.role))
     ? <CustomRoleRoutes>{children}</CustomRoleRoutes>
     : <>{children}</>;
 }
@@ -261,7 +262,8 @@ function CustomRoleRoutes({ children }: { children: React.ReactNode }) {
   const permissions = useSessionPermissions(user);
   if (!permissionsReady) return <PageLoader />;
   const keys = permissions.resourceKeys;
-  const home = customRoleHome(hasPermission, keys);
+  const preferred=isXeniaPmsQa&&user&&isOperationalPropertyRole(user.role)?xeniaProfileHome(user.role,hasPermission('sidebar:/housekeeping')):null;
+  const home = preferred&&hasPermission('sidebar:'+preferred)?preferred:customRoleHome(hasPermission, keys);
   if (location === "/" && home && home !== "/") return <Redirect to={home} replace />;
   if (!customRolePageAllowed(location, keys)) {
     return <div className="p-6">
@@ -374,7 +376,7 @@ function AppLayout() {
   });
   const displayRole = user && isCustomRole(user.role)
     ? roleCatalog.data?.find(r => r.id === user.role)?.name ?? user.role
-    : user?.role;
+    : isXeniaPmsQa?XENIA_PROPERTY_ROLE_CATALOG.find(profile=>profile.id===user?.role)?.name??user?.role:user?.role;
   const isStandalone = location === "/mozo";
 
   if (isStandalone) {

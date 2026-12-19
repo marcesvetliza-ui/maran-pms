@@ -132,6 +132,9 @@ test('upgrading a version-two panel adds validation without rotating old QA link
     const binding=(await old.store.central.query('SELECT * FROM xenia_control.pms_installations')).rows;
     // Reconstruct v2, including removal of tables introduced by subsequent migrations.
     await old.store.central.query(`DELETE FROM xenia_control.customer_schema_migrations WHERE version>=3;
+      ALTER TABLE xenia_control.pms_installations DROP COLUMN operational_roles;
+      ALTER TABLE xenia_control.memberships DROP CONSTRAINT memberships_role_check;
+      ALTER TABLE xenia_control.memberships ADD CONSTRAINT memberships_role_check CHECK(role IN ('reception','manager','viewer'));
       ALTER TABLE xenia_control.principals DROP CONSTRAINT principals_totp_state,
         DROP COLUMN totp_enabled, DROP COLUMN totp_secret_encrypted, DROP COLUMN totp_backup_hashes,
         DROP COLUMN totp_last_step, DROP COLUMN totp_failed_attempts, DROP COLUMN totp_locked_until;
@@ -145,7 +148,7 @@ test('upgrading a version-two panel adds validation without rotating old QA link
     assert.deepEqual((await old.store.central.query('SELECT * FROM xenia_control.principals ORDER BY id')).rows,accounts);
     assert.deepEqual((await old.store.central.query('SELECT * FROM xenia_control.pms_installations')).rows,binding);
     assert.equal((await old.pms.authenticate(link.clientId,link.clientSecret)).mode,'qa');
-    assert.deepEqual((await old.store.central.query('SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7]);
+    assert.deepEqual((await old.store.central.query('SELECT version FROM xenia_control.customer_schema_migrations ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8]);
   } finally {if(old)await old.close();legacy.close();}
 });
 

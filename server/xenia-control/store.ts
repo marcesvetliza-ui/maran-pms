@@ -5,6 +5,8 @@ import { prepareCustomerSchema } from "./customer-schema";
 import type { ControlConfig } from "./config";
 import { prepareCentralRecoverySchema } from './recovery-state';
 import { prepareOffsiteJournal } from '../xenia-backup/journal';
+import type {XeniaPropertyRole} from '../../shared/xeniaPropertyRoles';
+import {requireSupportedPropertyRole} from './property-role-schema';
 
 export class ControlError extends Error {
   constructor(
@@ -22,7 +24,7 @@ export type Principal = {
   active: boolean;
   sessionVersion: number;
 };
-export type PropertyRole = "manager" | "reception" | "viewer";
+export type PropertyRole = XeniaPropertyRole;
 export type Property = {
   id: string;
   organizationId: string;
@@ -32,13 +34,15 @@ export type Property = {
   status: string;
   storageKind: "demo" | "pms";
   role: string;
+  operationalRoles?:PropertyRole[];
 };
 export type PrivateProperty = Property & { databaseKey: string | null };
 
 const principalColumns =
   'id, username, name, platform_admin AS "platformAdmin", active, session_version AS "sessionVersion"';
 const propertyColumns =
-  'p.id, p.organization_id AS "organizationId", p.name, p.slug, p.modules, p.status,p.storage_kind AS "storageKind"';
+  `p.id, p.organization_id AS "organizationId", p.name, p.slug, p.modules, p.status,p.storage_kind AS "storageKind",
+   COALESCE((SELECT i.operational_roles FROM xenia_control.pms_installations i WHERE i.property_id=p.id AND i.enabled AND i.verified_revision IS NOT NULL),'{}'::text[]) AS "operationalRoles"`;
 
 async function requireDedicatedDatabase(
   pool: pg.Pool | pg.PoolClient,
@@ -211,7 +215,7 @@ export class ControlStore {
         409,
         "El establecimiento todavía no está listo para operar.",
       );
-    if (write && !actor.platformAdmin && property.role === "viewer")
+    if (write && !actor.platformAdmin && !['customer_admin','manager','reception'].includes(property.role))
       throw new ControlError(
         403,
         "Tu acceso a este establecimiento es de consulta.",
@@ -489,6 +493,7 @@ export class ControlStore {
           400,
           "Elegí establecimientos activos y sin repetir.",
         );
+      await requireSupportedPropertyRole(client,input.propertyIds,input.role);
       await client.query(
         "INSERT INTO xenia_control.principals(id,username,name,password_hash) VALUES($1,$2,$3,$4)",
         [id, input.username, input.name, passwordHash],
@@ -521,17 +526,29 @@ export class ControlStore {
     await this.authorize(actor, propertyId);
     if (!(await this.principal(principalId)))
       throw new ControlError(404, "Usuario no disponible.");
-    await this.central.query(
-      `INSERT INTO xenia_control.memberships(principal_id,property_id,role) VALUES($1,$2,$3)
-      ON CONFLICT(principal_id,property_id) DO UPDATE SET role=excluded.role`,
-      [principalId, propertyId, role],
-    );
+    const c=await this.central.connect();try{
+      await c.query('BEGIN');await requireSupportedPropertyRole(c,[propertyId],role);
+      const previous=(await c.query('SELECT role FROM xenia_control.memberships WHERE principal_id=$1 AND property_id=$2 FOR UPDATE',[principalId,propertyId])).rows[0];
+      if(previous?.role!==role){
+        await c.query(`INSERT INTO xenia_control.memberships(principal_id,property_id,role) VALUES($1,$2,$3)
+          ON CONFLICT(principal_id,property_id) DO UPDATE SET role=excluded.role`,[principalId,propertyId,role]);
+        await this.invalidatePropertyLeases(c,propertyId,principalId);
+        await c.query('INSERT INTO xenia_control.audit(actor_id,property_id,action,details) VALUES($1,$2,$3,$4)',[actor.id,propertyId,'membership_role_assigned',JSON.stringify({principalId,role})]);
+      }
+      await c.query('COMMIT');
+    }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
+  }
+  private async invalidatePropertyLeases(c:pg.PoolClient,propertyId:string,principalId:string){
+    for(const table of ['pms_leases','pms_grants'])await c.query(`DELETE FROM xenia_control.${table} t USING xenia_control.pms_installations i WHERE t.client_id=i.client_id AND i.property_id=$1 AND t.principal_id=$2`,[propertyId,principalId]);
   }
   async revoke(actor: Principal, propertyId: string, principalId: string) {
     this.requireAdmin(actor);
-    await this.central.query(
-      "DELETE FROM xenia_control.memberships WHERE property_id=$1 AND principal_id=$2",
-      [propertyId, principalId],
-    );
+    const c=await this.central.connect();try{
+      await c.query('BEGIN');
+      await c.query('DELETE FROM xenia_control.memberships WHERE property_id=$1 AND principal_id=$2',[propertyId,principalId]);
+      await this.invalidatePropertyLeases(c,propertyId,principalId);
+      await c.query('INSERT INTO xenia_control.audit(actor_id,property_id,action,details) VALUES($1,$2,$3,$4)',[actor.id,propertyId,'membership_role_revoked',JSON.stringify({principalId})]);
+      await c.query('COMMIT');
+    }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}
   }
 }

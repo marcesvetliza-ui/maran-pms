@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { prepareTwoFactorSchema, TWO_FACTOR_SCHEMA_SQL } from "./two-factor-schema";
+import {PROPERTY_ROLE_SCHEMA_DIGEST,PROPERTY_ROLE_SCHEMA_SQL} from './property-role-schema';
 export const TWO_FACTOR_SCHEMA_DIGEST = createHash("sha256").update(TWO_FACTOR_SCHEMA_SQL).digest("hex");
 
 // Applied only by setupControl, inside initializeCentral's transaction and lock.
@@ -132,9 +133,14 @@ export async function prepareCustomerSchema(connection: Connection) {
     await prepareTwoFactorSchema(connection);
     await connection.query("INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(7,$1)", [TWO_FACTOR_SCHEMA_DIGEST]);
   }
+  const profiles=(await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=8')).rows[0];
+  if(profiles){if(profiles.digest!==PROPERTY_ROLE_SCHEMA_DIGEST)throw Error('Los perfiles del establecimiento requieren una migración explícita nueva.');}
+  else{await connection.query(PROPERTY_ROLE_SCHEMA_SQL);await connection.query('INSERT INTO xenia_control.customer_schema_migrations(version,digest) VALUES(8,$1)',[PROPERTY_ROLE_SCHEMA_DIGEST]);}
 }
 
 export async function assertCustomerSchema(connection: Connection) {
+  const profiles=(await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=8')).rows[0];
+  if(profiles?.digest!==PROPERTY_ROLE_SCHEMA_DIGEST)throw Error('Ejecutá la preparación explícita de Xenia-Control para los perfiles operativos.');
   const row = (await connection.query("SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=1")).rows[0];
   if (row?.digest !== CUSTOMER_SCHEMA_DIGEST) throw Error("Ejecutá la preparación explícita de Xenia-Control para esta versión de clientes.");
   const preparation = (await connection.query('SELECT digest FROM xenia_control.customer_schema_migrations WHERE version=2')).rows[0];

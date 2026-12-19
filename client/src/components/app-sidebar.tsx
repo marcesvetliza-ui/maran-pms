@@ -8,6 +8,7 @@ import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
 import {useChannexAccess} from '@/hooks/use-channex-access';
 import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
 import { XENIA_COMMERCIAL_RESOURCE_KEYS } from '@shared/xeniaCommercial';
+import {isOperationalPropertyRole} from '@shared/xeniaPropertyRoles';
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef } from "react";
 import { useLocation, Link } from "wouter";
@@ -258,11 +259,13 @@ function getAreaLabel(area: string): string {
 
 function NotificationBell() {
   const {hasPermission,user}=useAuth();
+  const enabled=!isXeniaPmsQa||!isOperationalPropertyRole(user?.role||'');
   const [open, setOpen] = useState(false);
   const [, navigate] = useLocation();
 
   const { data: countData } = useQuery<{ count: number }>({
     queryKey: ["/api/notifications/unread-count"],
+    enabled,
     refetchInterval: 30000,
   });
 
@@ -272,7 +275,7 @@ function NotificationBell() {
       const res = await apiRequest("GET", "/api/notifications?limit=20");
       return res.json();
     },
-    enabled: open,
+    enabled: enabled&&open,
     refetchInterval: open?30000:false,
   });
 
@@ -297,6 +300,8 @@ function NotificationBell() {
   });
 
   const unreadCount = countData?.count || 0;
+
+  if(!enabled)return null;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

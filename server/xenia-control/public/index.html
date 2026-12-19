@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/styles.css" />
     <script src="/supervision.js" defer></script>
     <script src="/security.js" defer></script>
+    <script src="/role-catalog.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -210,7 +211,7 @@
               <div class="field"><label for="team-name">Nombre del colaborador</label><input id="team-name" name="name" required minlength="2" maxlength="100" /></div>
               <div class="field"><label for="team-username">Usuario del colaborador</label><input id="team-username" name="username" required pattern="[a-z0-9][a-z0-9._-]{2,59}" maxlength="60" autocomplete="off" /></div>
               <div class="field"><label for="team-password">Contraseña inicial del colaborador</label><input id="team-password" name="password" type="password" required minlength="12" maxlength="72" autocomplete="new-password" /><small>Al menos 12 caracteres. Xenia no conserva esta contraseña en el almacenamiento del navegador.</small></div>
-              <div class="field"><label for="team-role">Permiso inicial</label><select id="team-role" name="role"><option value="reception">Recepción</option><option value="manager">Responsable</option><option value="viewer">Sólo consulta</option></select></div>
+              <div class="field"><label for="team-role">Perfil inicial</label><select id="team-role" name="role"><option value="reception">Recepción</option><option value="manager">Responsable</option><option value="viewer">Sólo consulta</option></select><small id="team-role-description">Elegí los hoteles para ver sus perfiles disponibles.</small></div>
               <fieldset><legend>Hoteles autorizados para el colaborador</legend><div id="team-property-options" class="checkbox-grid"></div></fieldset>
               <button class="primary">Crear colaborador</button>
             </form>
@@ -552,12 +553,13 @@
                 </div>
                 <div class="field">
                   <label for="new-user-role"
-                    >Permiso en los establecimientos elegidos</label
+                    >Perfil en los establecimientos elegidos</label
                   ><select id="new-user-role" name="role">
                     <option value="reception">Recepción</option>
                     <option value="manager">Responsable</option>
                     <option value="viewer">Sólo consulta</option>
                   </select>
+                  <small id="new-user-role-description">Elegí los establecimientos para ver sus perfiles disponibles.</small>
                 </div>
                 <fieldset>
                   <legend>Establecimientos autorizados</legend>

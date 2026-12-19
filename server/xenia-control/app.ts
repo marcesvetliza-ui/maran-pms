@@ -24,6 +24,8 @@ import { createBaseInstallationProfile, reviewInstallationProfile } from "../../
 import { Supervision } from "./supervision";
 import { Operations } from "./operations";
 import { ControlTwoFactor } from "./two-factor";
+import {XENIA_PROPERTY_ROLES,XENIA_OPERATIONAL_PROPERTY_ROLES,XENIA_PROPERTY_ROLE_CATALOG} from '../../shared/xeniaPropertyRoles';
+import {PropertyRoleUnavailableError} from './property-role-schema';
 import { pendingFactorPrincipal, registerControlTwoFactorRoutes, startFactorChallenge } from "./two-factor-routes";
 
 declare module "express-session" {
@@ -42,7 +44,7 @@ const modules = z
   .min(1)
   .max(5)
   .refine((values) => new Set(values).size === values.length);
-const propertyRole = z.enum(["manager", "reception", "viewer"]);
+const propertyRole = z.enum(XENIA_PROPERTY_ROLES);
 const userInput = z
   .object({
     username: z
@@ -197,7 +199,8 @@ export async function createControlApp(config: ControlConfig, options: { now?: (
   app.post("/api/pms/ready", pmsLimit, pmsClient, route(async (req, res) => {
     const input = z.object({ databaseId: uuid, propertyId: uuid, revision: z.string().regex(/^[a-f0-9]{40}$/),
       template: z.literal("custom"), mode: z.enum(['qa','commercial_setup','commercial_validation']), operationsEnabled: z.boolean(),
-      runtimeId: uuid.optional(), recoveryPointId: uuid.optional(), archiveDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().parse(req.body);
+      runtimeId: uuid.optional(), recoveryPointId: uuid.optional(), archiveDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      operationalRoles:z.array(z.enum(XENIA_OPERATIONAL_PROPERTY_ROLES)).max(XENIA_OPERATIONAL_PROPERTY_ROLES.length).refine(values=>new Set(values).size===values.length).default([]) }).strict().parse(req.body);
     if (input.runtimeId && req.get('X-Xenia-PMS-Instance') !== input.runtimeId) throw new ControlError(403,'La instancia no corresponde a la confirmación.');
     res.json(await pms.ready(res.locals.pmsClientId, res.locals.pmsCredentialVersion, input));
   }));
@@ -770,6 +773,7 @@ export async function createControlApp(config: ControlConfig, options: { now?: (
       ),
     ),
   );
+  app.get('/role-catalog.js',(_req,res)=>res.type('application/javascript').set('Cache-Control','no-cache').send('window.XENIA_PROPERTY_ROLE_CATALOG='+JSON.stringify(XENIA_PROPERTY_ROLE_CATALOG)+';'));
   app.use("/api", (_req, res) =>
     res.status(404).json({ message: "Recurso no disponible." }),
   );
@@ -781,7 +785,7 @@ export async function createControlApp(config: ControlConfig, options: { now?: (
     }),
   );
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-    if (error instanceof ControlError)
+    if (error instanceof ControlError || error instanceof PropertyRoleUnavailableError)
       return void res.status(error.status).json({ message: error.message });
     if (error instanceof ZodError)
       return void res.status(400).json({

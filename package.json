@@ -40,8 +40,8 @@
     "xenia:pms:setup": "node --import tsx server/xenia-pms/setup.ts",
     "xenia:pms:setup:production": "NODE_ENV=production node dist/xenia-pms/setup.js",
     "xenia:pms:test": "node --import tsx --test server/xenia-pms/core.test.ts server/xenia-pms/integration.test.ts server/xenia-pms/core-model-upgrade.test.ts",
-    "xenia:customers:test": "node --import tsx --test server/xenia-control/customer-management.test.ts server/xenia-control/onboarding.test.ts",
-    "xenia:customers:browser": "node --import tsx --test server/xenia-control/customer-browser.test.ts",
+    "xenia:customers:test": "node --import tsx --test server/xenia-control/customer-management.test.ts server/xenia-control/onboarding.test.ts server/xenia-control/operational-profiles.test.ts",
+    "xenia:customers:browser": "node --import tsx --test server/xenia-control/customer-browser.test.ts server/xenia-control/operational-profiles-browser.test.ts",
     "xenia:pms:commercial:test": "node --import tsx --test --test-concurrency=1 server/xenia-pms/commercial-setup.test.ts server/xenia-pms/validation-cash.test.ts",
     "xenia:pms:recovery:test": "node --import tsx --test server/xenia-pms/recovery.test.ts",
     "xenia:pms:recovery": "node dist/xenia-pms/recovery.js",
@@ -53,7 +53,7 @@
     "xenia:security:recovery": "node --import tsx --test server/xenia-control/two-factor-recovery.test.ts",
     "xenia:pms:cash:evidence:test": "node script/xenia-cash-evidence-test.mjs",
     "xenia:pms:commercial:prepare": "node dist/xenia-pms/commercial-modules.js",
-    "xenia:pms:commercial:modules:test": "node --import tsx --test server/xenia-pms/commercial-modules.test.ts server/xenia-pms/commercial-documents.test.ts server/xenia-pms/daily-report.test.ts server/xenia-pms/operational-modules.test.ts && node --import tsx script/xenia-operational-module-model.ts --check",
+    "xenia:pms:commercial:modules:test": "node --import tsx --test --test-concurrency=1 server/xenia-pms/commercial-modules.test.ts server/xenia-pms/commercial-documents.test.ts server/xenia-pms/daily-report.test.ts server/xenia-pms/operational-modules.test.ts server/xenia-pms/operational-profiles.test.ts && node --import tsx script/xenia-operational-module-model.ts --check",
     "xenia:pms:model:upgrade": "node dist/xenia-pms/core-model-upgrade.js"
   },
   "dependencies": {

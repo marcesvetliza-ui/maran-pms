@@ -24,6 +24,7 @@ import { assertCommercialSchema, prepareCommercialSchema } from './commercial-sc
 import { assertDailyReportSchema,prepareDailyReportSchema } from './daily-report-schema';
 import {assertOperationalModules,assertOperationalModuleConfig,operationalModuleEnabled,prepareOperationalModuleSchema} from './operational-modules-schema';
 import {OPERATIONAL_MODULES} from '../../shared/xeniaOperationalModules';
+import {assertOperationalProfiles,prepareOperationalProfiles} from './operational-profiles-schema';
 export { schemaDigest } from './model-digest';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
@@ -112,6 +113,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       if (config.commercialModulesEnabled) await assertCommercialSchema(connection);
       if (config.dailyReportEnabled) await assertDailyReportSchema(connection);
       await assertOperationalModules(connection,config);
+      await assertOperationalProfiles(connection,config);
       if ((await connection.query("SELECT to_regclass('xenia_pms.recovery_state') AS present")).rows[0].present &&
           (await recoveryState(connection)).state !== 'ready') {
         await connection.query('COMMIT');
@@ -223,6 +225,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
     if (config.commercialModulesEnabled) await prepareCommercialSchema(connection);
     if (config.dailyReportEnabled) await prepareDailyReportSchema(connection);
     for(const module of OPERATIONAL_MODULES)if(operationalModuleEnabled(config,module))await prepareOperationalModuleSchema(connection,module);
+    if(config.operationalProfilesEnabled)await prepareOperationalProfiles(connection,config);
     await prepareOffsiteJournal(connection,'xenia_pms');await prepareRecoverySchema(connection);
     await connection.query("COMMIT");
     return { alreadyInitialized: false };

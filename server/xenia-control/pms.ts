@@ -12,6 +12,7 @@ import type {
   XeniaPmsMode,
 } from "../../shared/xeniaPms";
 import { ControlStore, ControlError, type Principal } from "./store";
+import {isOperationalPropertyRole,XENIA_OPERATIONAL_PROPERTY_ROLES} from '../../shared/xeniaPropertyRoles';
 
 export const opaqueHash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -160,7 +161,7 @@ export class PmsBroker {
         );
       const result = await connection.query(
         `INSERT INTO xenia_control.pms_installations(client_id,property_id,origin,secret_hash,enabled,template,mode)
-         VALUES($1,$2,$3,$4,true,$5,$6) ON CONFLICT(property_id) DO UPDATE SET origin=EXCLUDED.origin,secret_hash=EXCLUDED.secret_hash,enabled=true,template=EXCLUDED.template,verified_revision=NULL
+         VALUES($1,$2,$3,$4,true,$5,$6) ON CONFLICT(property_id) DO UPDATE SET origin=EXCLUDED.origin,secret_hash=EXCLUDED.secret_hash,enabled=true,template=EXCLUDED.template,verified_revision=NULL,operational_roles='{}'
          RETURNING client_id AS "clientId",property_id AS "propertyId",origin`,
         [randomUUID(), propertyId, origin, opaqueHash(secret), template, mode],
       );
@@ -207,7 +208,7 @@ export class PmsBroker {
     const row = (
       await connection.query(
         `SELECT u.id AS "principalId",u.username,u.name,u.platform_admin AS "platformAdmin",u.session_version AS "sessionVersion",
-        p.id AS "propertyId",p.name AS "propertyName",i.client_id AS "clientId",CASE WHEN a.principal_id IS NOT NULL THEN 'customer_admin' ELSE m.role END AS role
+        p.id AS "propertyId",p.name AS "propertyName",i.client_id AS "clientId",i.operational_roles AS "operationalRoles",CASE WHEN a.principal_id IS NOT NULL THEN 'customer_admin' ELSE m.role END AS role
        FROM xenia_control.pms_installations i JOIN xenia_control.properties p ON p.id=i.property_id
        JOIN xenia_control.principals u ON u.id=$1
        LEFT JOIN xenia_control.memberships m ON m.principal_id=u.id AND m.property_id=p.id
@@ -220,13 +221,14 @@ export class PmsBroker {
     if (
       !row ||
       (!row.platformAdmin && !row.role) ||
+      (!row.platformAdmin && isOperationalPropertyRole(row.role) && !row.operationalRoles.includes(row.role)) ||
       (version !== undefined && row.sessionVersion !== version)
     )
       throw new ControlError(
         401,
         "Este acceso al PMS ya no está disponible. Ingresá desde Xenia.",
       );
-    const { platformAdmin, ...identity } = row;
+    const { platformAdmin, operationalRoles, ...identity } = row;
     return {
       ...identity,
       role: (platformAdmin ? "owner" : row.role) as XeniaPmsRole,
@@ -278,6 +280,7 @@ export class PmsBroker {
       runtimeId?: string;
       recoveryPointId?: string;
       archiveDigest?: string;
+      operationalRoles?:string[];
     },
   ) {
     const connection = await this.store.central.connect();
@@ -300,6 +303,8 @@ export class PmsBroker {
         row.mode !== input.mode ||
         (input.mode === "commercial_setup" && input.operationsEnabled) ||
         (input.mode === "commercial_validation" && !input.operationsEnabled) ||
+        (input.operationalRoles?.some(role=>!isOperationalPropertyRole(role))) ||
+        ((input.operationalRoles?.length??0)>0 && (input.mode!=='commercial_validation'||!input.operationsEnabled)) ||
         (row.database_binding_id &&
           row.database_binding_id !== input.databaseId)
       )
@@ -373,9 +378,10 @@ export class PmsBroker {
         );
       }
       await connection.query(
-        "UPDATE xenia_control.pms_installations SET verified_revision=$2,database_binding_id=$3,active_runtime_id=COALESCE($4,active_runtime_id) WHERE client_id=$1",
-        [clientId, input.revision, input.databaseId, input.runtimeId ?? null],
+        "UPDATE xenia_control.pms_installations SET verified_revision=$2,database_binding_id=$3,active_runtime_id=COALESCE($4,active_runtime_id),operational_roles=$5 WHERE client_id=$1",
+        [clientId, input.revision, input.databaseId, input.runtimeId ?? null,input.operationalRoles??[]],
       );
+      for(const table of ['pms_leases','pms_grants'])await connection.query(`DELETE FROM xenia_control.${table} WHERE client_id=$1 AND role=ANY($2::text[]) AND NOT(role=ANY($3::text[]))`,[clientId,XENIA_OPERATIONAL_PROPERTY_ROLES,input.operationalRoles??[]]);
       await connection.query(
         "UPDATE xenia_control.properties SET status='active' WHERE id=$1",
         [input.propertyId],

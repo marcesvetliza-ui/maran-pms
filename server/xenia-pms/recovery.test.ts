@@ -176,6 +176,7 @@ before(
       dailyReportEnabled: true,
       housekeepingEnabled:true,
       maintenanceEnabled:true,
+      operationalProfilesEnabled:true,
       databaseUrl: await newDatabase("xenia_recovery_source"),
       sessionSecret: randomBytes(40).toString("hex"),
       origin: sheet.origin,
@@ -196,12 +197,14 @@ before(
     targetPool = pool(target);
     // Exercise recovery of an existing property after an explicit common-model upgrade.
     const legacySchema = await readFile(new URL("./fixtures/legacy-model-b1a5096d.sql", import.meta.url), "utf8");
-    await setupXeniaPms({...source,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false}, legacySchema);
+    await setupXeniaPms({...source,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false,operationalProfilesEnabled:false}, legacySchema);
     await upgradeXeniaPmsModel(source, schema, true);
     const {prepareDailyReportPms}=await import("./daily-report-cli");
     await prepareDailyReportPms(source,schema,true);
     const {prepareOperationalModulesPms}=await import("./operational-modules-cli");
     await prepareOperationalModulesPms(source,schema,true);
+    const {prepareOperationalProfilesPms}=await import('./operational-profiles-cli');
+    await prepareOperationalProfilesPms(source,schema,true);
     await sourcePool.query("INSERT INTO maintenance_equipment(name,location)VALUES('Equipo recuperable','Sector ficticio')");
     await setupXeniaPms(source, schema);
     sourceRuntime = (await recoveryState(sourcePool)).runtime_id;
@@ -368,6 +371,8 @@ test("a controlled backup drains in-flight SQL writers, encrypts all data and le
     "UPDATE guests SET last_name='no'",
     "UPDATE maintenance_equipment SET name='no'",
     "DELETE FROM xenia_pms.operational_module_schema",
+    "DELETE FROM xenia_pms.operational_profiles_schema",
+    "DELETE FROM role_permissions WHERE role='housekeeping'",
     "TRUNCATE payments CASCADE",
     "INSERT INTO system_settings(key,value) VALUES('no','no')",
   ])
@@ -382,6 +387,7 @@ test("a controlled backup drains in-flight SQL writers, encrypts all data and le
   const decoded = await readRecoveryArchive(options());
   assert.equal(decoded.bundle.files.length, 1);
   assert.equal(decoded.bundle.identity.databaseId, databaseId);
+  assert.equal(decoded.bundle.identity.operationalProfilesEnabled,true);
   assert.equal(decoded.archiveDigest, freezeResult.archiveDigest);
 });
 
@@ -438,6 +444,7 @@ test("wrong keys, tampering, identity/revision changes and reused destinations f
   );
   await assert.rejects(()=>restoreRecovery(options({...target,housekeepingEnabled:false},targetRoot)),/configuración/);
   await assert.rejects(()=>restoreRecovery(options({...target,maintenanceEnabled:false},targetRoot)),/configuración/);
+  await assert.rejects(()=>restoreRecovery(options({...target,operationalProfilesEnabled:false},targetRoot)),/configuración/);
   const sqlBefore = await sourcePool.query("SELECT count(*) FROM payments");
   await assert.rejects(
     () =>
@@ -514,6 +521,9 @@ test("source registration is idempotent and restoration retains business records
   restored = await restoreRecovery(options(target, targetRoot));
   assert.notEqual(restored.runtimeId, sourceRuntime);
   assert.deepEqual(await snapshot(targetPool), initialSnapshot);
+  const {assertOperationalProfiles}=await import('./operational-profiles-schema');
+  await assertOperationalProfiles(targetPool,target);
+  assert.ok(Number((await targetPool.query("SELECT count(*) FROM role_permissions WHERE role='housekeeping'")).rows[0].count)>0);
   assert.equal(
     await readFile(join(targetRoot, "documentos/instrucciones.txt"), "utf8"),
     "Archivo ficticio recuperable\n",

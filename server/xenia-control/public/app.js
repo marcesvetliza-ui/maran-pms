@@ -13,7 +13,26 @@ const roles = {
   manager: "Responsable",
   reception: "Recepción",
   viewer: "Sólo consulta",
+  ...Object.fromEntries((window.XENIA_PROPERTY_ROLE_CATALOG||[]).map(value=>[value.id,value.name])),
 };
+const roleCatalog=window.XENIA_PROPERTY_ROLE_CATALOG||['reception','manager','viewer'].map(id=>({id,name:roles[id],description:''}));
+function roleOptions(selector,properties,current=selector.value,empty=false){
+  selector.required=!empty;selector.replaceChildren();if(empty)selector.add(new Option('Sin acceso',''));
+  for(const profile of roleCatalog){
+    const available=['reception','manager','viewer'].includes(profile.id)||(properties.length>0&&properties.every(property=>property.operationalRoles?.includes(profile.id)));
+    const option=new Option(profile.name+(available?'':' · pendiente en esta instalación'),profile.id);option.disabled=!available;selector.add(option);
+  }
+  selector.value=current|| (empty?'':'reception');
+  const validate=()=>{selector.setCustomValidity(selector.selectedOptions[0]?.disabled||!empty&&!selector.selectedOptions.length?'Elegí un perfil habilitado para todos los establecimientos elegidos.':'');
+    const help=$('#'+selector.id+'-description');if(help)help.textContent=roleCatalog.find(value=>value.id===selector.value)?.description||'Elegí los establecimientos para ver sus perfiles disponibles.';};
+  selector.onchange=validate;validate();
+}
+function refreshProfileSelectors(){
+  const selected=(container,properties)=>{const ids=new Set([...$(container).querySelectorAll('input:checked')].map(input=>input.value));return properties.filter(property=>ids.has(property.id));};
+  roleOptions($('#team-role'),selected('#team-property-options',state.teamProperties));
+  roleOptions($('#new-user-role'),selected('#user-property-options',state.properties));
+  roleOptions($('#assignment-role'),state.selected?[state.selected]:[]);
+}
 const state = {
   user: null,
   recoveryReviewRequired: false,
@@ -563,6 +582,7 @@ async function refreshAdministration() {
     label.append(input, document.createTextNode(property.name));
     options.append(label);
   }
+  refreshProfileSelectors();
   const usersSelect = $("#assignment-user");
   usersSelect.replaceChildren();
   usersSelect.add(new Option("Elegí un usuario", ""));
@@ -576,6 +596,7 @@ async function refreshMemberships() {
   const property = state.selected,
     version = generation;
   if (!state.user?.platformAdmin || !property) return;
+  roleOptions($('#assignment-role'),[property]);
   $("#memberships-title").textContent = "Usuarios de " + property.name;
   $("#assignment-form").hidden = property.status !== "active";
   if (property.status !== "active") {
@@ -602,12 +623,11 @@ async function refreshMemberships() {
     const actions = node("div", "row-actions"),
       selector = node("select");
     selector.setAttribute("aria-label", "Permiso de " + member.name);
-    for (const role of ["reception", "manager", "viewer"])
-      selector.add(new Option(roles[role], role));
-    selector.value = member.role;
+    roleOptions(selector,[property],member.role);
     const save = node("button", "quiet", "Guardar");
     save.type = "button";
     save.addEventListener("click", async () => {
+      if(!selector.reportValidity())return;
       save.disabled = true;
       try {
         await api(`/properties/${property.id}/memberships/${member.id}`, {
@@ -969,6 +989,7 @@ async function refreshTeam() {
       input.type = "checkbox"; input.name = "propertyId"; input.value = property.id; input.checked = selected.has(property.id);
       label.append(input, document.createTextNode(property.name)); $("#team-property-options").append(label);
     }
+    refreshProfileSelectors();
     const hasHotels = properties.some(value => value.status === "active");
     $("#team-empty").hidden = hasHotels; $("#team-user-form").hidden = !hasHotels;
     const list = $("#team-list");
@@ -982,14 +1003,12 @@ async function refreshTeam() {
       for (const property of properties.filter(value => value.status === "active")) {
         const row = node("div", "compact-row"), selector = node("select");
         selector.setAttribute("aria-label", `Permiso de ${user.name} en ${property.name}`);
-        selector.add(new Option("Sin acceso", ""));
-        for (const role of ["reception", "manager", "viewer"]) selector.add(new Option(roles[role], role));
-        selector.value = user.properties.find(value => value.propertyId === property.id)?.role || "";
+        roleOptions(selector,[property],user.properties.find(value => value.propertyId === property.id)?.role || "",true);
         selector.disabled = !user.active;
         const save = node("button", "quiet", "Guardar permiso"); save.type = "button"; save.disabled = !user.active;
         save.dataset.propertyId = property.id;
-        save.addEventListener("click", () => teamAction(save, () => api(`/organizations/${organizationId}/users/${user.id}/properties/${property.id}`,
-          selector.value ? { method: "PUT", body: { role: selector.value } } : { method: "DELETE" })));
+        save.addEventListener("click", () => {if(!selector.reportValidity())return;return teamAction(save, () => api(`/organizations/${organizationId}/users/${user.id}/properties/${property.id}`,
+          selector.value ? { method: "PUT", body: { role: selector.value } } : { method: "DELETE" }));});
         row.append(node("span", "", property.name), selector, save); card.append(row);
       }
       const toggle = node("button", user.active ? "danger" : "quiet", user.active ? "Suspender en este cliente" : "Habilitar en este cliente");
@@ -1089,6 +1108,8 @@ $("#customer-admin-form").addEventListener("submit", event => {
   });
 });
 
+for(const id of ['#team-property-options','#user-property-options'])$(id).addEventListener('change',refreshProfileSelectors);
+refreshProfileSelectors();
 void session().catch((error) => {
   clearAccount();
   notice(error.message, true);

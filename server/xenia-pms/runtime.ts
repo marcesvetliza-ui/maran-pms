@@ -26,6 +26,10 @@ import {assertDailyReportSchema} from './daily-report-schema';
 import {assertOperationalModules,assertOperationalModuleConfig} from './operational-modules-schema';
 import {authorizeOperationalModuleRequest,OperationalModuleAccessError} from './operational-modules-access';
 import {dailyReportRequest,XENIA_DAILY_REPORT_RESOURCE} from '../../shared/xeniaDailyReport';
+import {XENIA_PMS_ROLES,isOperationalPropertyRole,xeniaProfileHome} from '../../shared/xeniaPropertyRoles';
+import {supportedOperationalProfiles} from '../../shared/xeniaOperationalProfiles';
+import {assertOperationalProfiles,assertOperationalProfileConfig} from './operational-profiles-schema';
+import {operationalProfileRequestAllowed,registerOperationalProfileReadViews} from './operational-profiles-access';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -47,7 +51,7 @@ const identitySchema = z
     propertyId: z.string().uuid(),
     propertyName: z.string().max(100),
     clientId: z.string().uuid(),
-    role: z.enum(["owner", "customer_admin", "manager", "reception", "viewer"]),
+    role: z.enum(XENIA_PMS_ROLES),
   })
   .strict();
 const accessSchema = z.object({
@@ -108,6 +112,7 @@ async function controlRequest(
   return response.json();
 }
 function verifyIdentity(config: XeniaPmsConfig, identity: XeniaPmsIdentity) {
+  if(isOperationalPropertyRole(identity.role)&&!supportedOperationalProfiles(config).includes(identity.role))throw new PmsAccessError(403,'Este perfil todavía no está preparado en el establecimiento.');
   if (
     identity.propertyId !== config.propertyId ||
     identity.clientId !== config.clientId
@@ -231,6 +236,7 @@ export function registerXeniaPmsRuntime(
   config: XeniaPmsConfig,
 ) {
   assertOperationalModuleConfig(config);
+  assertOperationalProfileConfig(config);
   const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
   const validationOnly = pmsInstallationMode(config) === 'commercial_validation';
   const catalogConfiguration = preparationOnly || validationOnly;
@@ -270,7 +276,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config); return state; })
+      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config); await assertOperationalProfiles(pool,config); return state; })
       .then(state =>
         res.json({
           status: "ok",
@@ -283,7 +289,8 @@ export function registerXeniaPmsRuntime(
           operationsEnabled: config.operationsEnabled,
           template: config.template,
           propertyName: config.propertyName,
-          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled},
+          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{})},
+          ...(config.operationalProfilesEnabled?{operationalRoles:supportedOperationalProfiles(config)}:{}),
         }),
       )
       .catch(() => res.status(503).json({ status: "unavailable" }));
@@ -297,7 +304,8 @@ export function registerXeniaPmsRuntime(
       controlOrigin: config.controlOrigin,
       startPath: "/xenia/start",
       operationsEnabled: config.operationsEnabled,
-      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled},
+      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{})},
+      ...(config.operationalProfilesEnabled?{operationalRoles:supportedOperationalProfiles(config)}:{}),
     }),
   );
   app.get("/descargar-colobig-pdf", (_req, res) =>
@@ -383,7 +391,7 @@ export function registerXeniaPmsRuntime(
         )
         .type("html")
         .send(
-          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Ingresando al PMS</title></head><body><p>Ingresando al establecimiento…</p><script nonce="${nonce}">sessionStorage.setItem("maranTabActive","1");try{const c=new BroadcastChannel("maran-auth");c.postMessage({type:"login"});c.close()}catch{}location.replace("${preparationOnly ? '/rooms' : '/planning'}");</script></body></html>`,
+          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Ingresando al PMS</title></head><body><p>Ingresando al establecimiento…</p><script nonce="${nonce}">sessionStorage.setItem("maranTabActive","1");try{const c=new BroadcastChannel("maran-auth");c.postMessage({type:"login"});c.close()}catch{}location.replace("${preparationOnly ? '/rooms' : xeniaProfileHome(exchanged.identity.role,!!config.housekeepingEnabled)}");</script></body></html>`,
         );
     })().catch((error) => reject(error, res));
   });
@@ -467,6 +475,7 @@ export function registerXeniaPmsRuntime(
         role: checked.identity.role,
         operationsEnabled: config.operationsEnabled,
       };
+      if(!operationalProfileRequestAllowed(req,config))throw new PmsAccessError(403,'Tu perfil no permite esta operación en el establecimiento.');
       if (!read) {
         if (req.get("Origin") !== config.origin)
           throw new PmsAccessError(403, "La solicitud no pudo validarse.");
@@ -547,6 +556,7 @@ export function registerXeniaPmsRuntime(
     })().catch((error) => reject(error, res));
   });
   if (catalogConfiguration) registerReceptionPreparation(app, pool);
+  registerOperationalProfileReadViews(app);
   app.get('/api/xenia/backup/status',(_req,res)=>{
     void recoveryState(pool).then(s=>offsiteStatus(pool,'xenia_pms',s.runtime_id)).then(result=>res.json(result)).catch(error=>reject(error,res));
   });
@@ -565,10 +575,10 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
       const state = await requireReadyInstance(pool);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
-      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config);
+      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config);await assertOperationalProfiles(pool,config);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
-        template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id },state.runtime_id);
+        template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id,operationalRoles:supportedOperationalProfiles(config) },state.runtime_id);
     } catch {
       console.warn("[xenia-pms] Falta confirmar la preparación con Xenia; se reintentará sin modificar datos operativos.");
       setTimeout(() => { void attempt(); }, 15000).unref();
