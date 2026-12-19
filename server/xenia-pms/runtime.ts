@@ -1,3 +1,4 @@
+import {assistantRoute,registerXeniaAssistant,assistantConfiguration} from './assistant';
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Express, Request, Response, NextFunction } from "express";
 import type pg from "pg";
@@ -235,6 +236,7 @@ export function registerXeniaPmsRuntime(
   pool: pg.Pool,
   config: XeniaPmsConfig,
 ) {
+  if(config.assistantEnabled&&!assistantConfiguration(process.env))throw Error('Falta configurar el asistente privado.');
   assertOperationalModuleConfig(config);
   assertOperationalProfileConfig(config);
   const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
@@ -289,7 +291,7 @@ export function registerXeniaPmsRuntime(
           operationsEnabled: config.operationsEnabled,
           template: config.template,
           propertyName: config.propertyName,
-          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{})},
+          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{}),...(config.assistantEnabled?{assistant:true}:{})},
           ...(config.operationalProfilesEnabled?{operationalRoles:supportedOperationalProfiles(config)}:{}),
         }),
       )
@@ -304,7 +306,7 @@ export function registerXeniaPmsRuntime(
       controlOrigin: config.controlOrigin,
       startPath: "/xenia/start",
       operationsEnabled: config.operationsEnabled,
-      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{})},
+      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{}),...(config.assistantEnabled?{assistant:true}:{})},
       ...(config.operationalProfilesEnabled?{operationalRoles:supportedOperationalProfiles(config)}:{}),
     }),
   );
@@ -475,6 +477,12 @@ export function registerXeniaPmsRuntime(
         role: checked.identity.role,
         operationsEnabled: config.operationsEnabled,
       };
+      if(req.path==='/api/xenia/assistant'||req.path.startsWith('/api/xenia/assistant/')) {
+        if(!config.assistantEnabled)throw new PmsAccessError(404,'Asistente no habilitado.');
+        if(checked.identity.role==='viewer'||!assistantRoute(req.method,req.path))throw new PmsAccessError(403,'Tu perfil no permite esta acción del asistente.');
+        if(!read&&req.get('Origin')!==config.origin)throw new PmsAccessError(403,'Solicitud no validada.');
+        return next();
+      }
       if(!operationalProfileRequestAllowed(req,config))throw new PmsAccessError(403,'Tu perfil no permite esta operación en el establecimiento.');
       if (!read) {
         if (req.get("Origin") !== config.origin)
@@ -555,6 +563,7 @@ export function registerXeniaPmsRuntime(
       next();
     })().catch((error) => reject(error, res));
   });
+  registerXeniaAssistant(app,config);
   if (catalogConfiguration) registerReceptionPreparation(app, pool);
   registerOperationalProfileReadViews(app);
   app.get('/api/xenia/backup/status',(_req,res)=>{
