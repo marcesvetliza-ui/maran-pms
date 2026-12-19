@@ -1,4 +1,5 @@
 import { AreaNewsAccess } from "@/components/area-news-access";
+import {isXeniaPmsQa} from '@/components/xenia-pms-context';
 import { isSelectableGuest } from "@shared/guest-selection";
 import "./housekeeping.css";
 import {loadHousekeepingBlockConflicts} from "@/lib/housekeeping-block-conflicts";
@@ -1425,6 +1426,7 @@ export default function Housekeeping() {
   // (SystemUserRole no lo incluye), quedó de una versión anterior.
   const isSupervisor = hasPermission("api:housekeeping:supervisor-view");
   const isMucama = !isSupervisor;
+  const canUseAreaExtras=!(isXeniaPmsQa&&user?.role==='housekeeping');
   const [taskPlannerOpen,setTaskPlannerOpen]=useState(false);
   const [plannerTask,setPlannerTask]=useState<TaskEditor | null>(null);
   const [plannerRooms,setPlannerRooms]=useState<string[]>([]);
@@ -1496,6 +1498,7 @@ export default function Housekeeping() {
   const { data: lostFoundActive = [] } = useQuery<LostFoundItem[]>({
     queryKey: ["/api/lost-found", "en_custodia"],
     queryFn: () => fetch("/api/lost-found?status=en_custodia").then(r => r.json()),
+    enabled:canUseAreaExtras,
   });
   const lostFoundCount = lostFoundActive.length;
 
@@ -1512,8 +1515,8 @@ export default function Housekeeping() {
   const [loanItemDesc, setLoanItemDesc] = useState("");
   const [loanItemQty, setLoanItemQty] = useState("1");
 
-  const { data: loanItemsList = [] } = useQuery<LoanItem[]>({ queryKey: ["/api/loan-items"] });
-  const { data: activeLoans = [] } = useQuery<ItemLoanWithItem[]>({ queryKey: ["/api/item-loans"] });
+  const { data: loanItemsList = [] } = useQuery<LoanItem[]>({ queryKey: ["/api/loan-items"],enabled:canUseAreaExtras });
+  const { data: activeLoans = [] } = useQuery<ItemLoanWithItem[]>({ queryKey: ["/api/item-loans"],enabled:canUseAreaExtras });
 
   const createLoanMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/item-loans", {
@@ -1866,7 +1869,7 @@ export default function Housekeeping() {
               Turno
             </TabsTrigger>
           )}
-          <TabsTrigger value="lost-found" data-testid="tab-lost-found" className="gap-1">
+          {canUseAreaExtras&&<><TabsTrigger value="lost-found" data-testid="tab-lost-found" className="gap-1">
             <Package className="h-4 w-4" />
             Objetos Perdidos
             {lostFoundCount > 0 && (
@@ -1888,7 +1891,7 @@ export default function Housekeeping() {
               </Badge>
             )}
           </TabsTrigger>
-          <TabsTrigger value="inventory" data-testid="tab-housekeeping-inventory" className="gap-1"><Boxes className="h-4 w-4" />Inventario Housekeeping</TabsTrigger>
+          <TabsTrigger value="inventory" data-testid="tab-housekeeping-inventory" className="gap-1"><Boxes className="h-4 w-4" />Inventario Housekeeping</TabsTrigger></>}
           {hasPermission("sidebar:/housekeeping-daily-report") && (
             <TabsTrigger value="daily-report" data-testid="tab-housekeeping-daily-report" className="gap-1">
               <ClipboardCheck className="h-4 w-4" />
@@ -1898,7 +1901,7 @@ export default function Housekeeping() {
         </TabsList>
 
         {isSupervisor&&<TabsContent value="planning"><HousekeepingPlanningView onEditBlock={handleEditBlock} onManageBlocks={date=>{setSelectedRoomId(null);setBlockEnabled(false);setEditingBlockId(null);setBlockFrom(date);setBlockTo(date);setBlockNotes("");setBlocksDialogOpen(true);}} onCreateTask={(roomId,date)=>{setPlannerRooms(roomId ? [roomId] : []);setPlannerTask(null);setPlannerDate(date);setTaskPlannerOpen(true);}} onEditTask={task=>{setPlannerTask(task);setPlannerRooms([task.roomId]);setPlannerDate(task.scheduledDate);setTaskPlannerOpen(true);}}/></TabsContent>}
-        <TabsContent value="inventory"><HousekeepingInventory /></TabsContent>
+        <TabsContent value="inventory">{canUseAreaExtras&&<HousekeepingInventory />}</TabsContent>
         {hasPermission("sidebar:/housekeeping-daily-report") && (
           <TabsContent value="daily-report"><HousekeepingDailyReportPage /></TabsContent>
         )}
@@ -2176,11 +2179,11 @@ export default function Housekeeping() {
         )}
 
         <TabsContent value="lost-found">
-          <LostFoundTab />
+          {canUseAreaExtras&&<LostFoundTab />}
         </TabsContent>
 
         <TabsContent value="safe-box">
-          <SafeBoxTab />
+          {canUseAreaExtras&&<SafeBoxTab />}
         </TabsContent>
 
         <TabsContent value="elementos-prestados">

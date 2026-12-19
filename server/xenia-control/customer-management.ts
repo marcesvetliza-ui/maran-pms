@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type pg from "pg";
 import { ControlStore, ControlError, type Principal, type PropertyRole } from "./store";
+import {requireSupportedPropertyRole} from './property-role-schema';
 
 type Connection = pg.PoolClient;
 export type AccountInput = { requestId: string; username: string; name: string; password: string };
@@ -84,8 +85,9 @@ export class CustomerManagement {
   async properties(actor: Principal, organizationId: string) {
     return this.transaction(async connection => {
       await this.organization(actor, organizationId, connection);
-      return (await connection.query(`SELECT id,name,status,storage_kind AS "storageKind" FROM xenia_control.properties
-        WHERE organization_id=$1 ORDER BY name`, [organizationId])).rows;
+      return (await connection.query(`SELECT p.id,p.name,p.status,p.storage_kind AS "storageKind",
+        COALESCE((SELECT i.operational_roles FROM xenia_control.pms_installations i WHERE i.property_id=p.id AND i.enabled AND i.verified_revision IS NOT NULL),'{}'::text[]) AS "operationalRoles"
+        FROM xenia_control.properties p WHERE p.organization_id=$1 ORDER BY p.name`, [organizationId])).rows;
     });
   }
 
@@ -133,6 +135,7 @@ export class CustomerManagement {
           AND id=ANY($2::uuid[]) AND status='active'`, [organizationId, staff.propertyIds]);
         if (!staff.propertyIds.length || ids.rowCount !== staff.propertyIds.length)
           throw new ControlError(400, "Elegí únicamente establecimientos activos de este cliente.");
+        await requireSupportedPropertyRole(connection,staff.propertyIds,staff.role);
       }
       const principalId = randomUUID();
       const created = await connection.query(`INSERT INTO xenia_control.principals(id,username,name,password_hash)
@@ -172,6 +175,7 @@ export class CustomerManagement {
       if (!user.active || user.organizationActive === false) throw new ControlError(409, "Activá primero el acceso del colaborador a este cliente.");
       const property = await connection.query("SELECT id FROM xenia_control.properties WHERE id=$1 AND organization_id=$2 AND status='active'", [propertyId, organizationId]);
       if (!property.rowCount) throw new ControlError(404, "Establecimiento no disponible para este cliente.");
+      await requireSupportedPropertyRole(connection,[propertyId],role);
       const previous = (await connection.query("SELECT role FROM xenia_control.memberships WHERE principal_id=$1 AND property_id=$2", [principalId, propertyId])).rows[0];
       if (previous?.role !== role) {
         await connection.query(`INSERT INTO xenia_control.memberships(principal_id,property_id,role) VALUES($1,$2,$3)

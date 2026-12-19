@@ -9,6 +9,11 @@ COPY server/xenia-pms server/xenia-pms
 COPY server/xenia-operations server/xenia-operations
 COPY server/buildRevision.ts server/buildRevision.ts
 COPY shared/xeniaPms.ts shared/xeniaPms.ts
+COPY shared/xeniaPropertyRoles.ts shared/xeniaPropertyRoles.ts
+COPY shared/user-roles.ts shared/user-roles.ts
+COPY shared/internalNews.ts shared/internalNews.ts
+COPY shared/hr.ts shared/hr.ts
+COPY shared/maintenanceRequests.ts shared/maintenanceRequests.ts
 COPY shared/xeniaModules.ts shared/xeniaModules.ts
 COPY shared/xeniaSupervision.ts shared/xeniaSupervision.ts
 COPY shared/xeniaOperations.ts shared/xeniaOperations.ts

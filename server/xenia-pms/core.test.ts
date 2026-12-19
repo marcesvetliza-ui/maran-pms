@@ -367,9 +367,10 @@ test("membership revocation, role changes and logout invalidate an already issue
   await store.assign(owner, aurora, reception.id, "viewer");
   await assert.rejects(
     () => broker.introspect(installation.clientId, access.leaseToken),
-    /permisos cambiaron/,
+    /La sesión del PMS venció o fue revocada/,
   );
   await store.assign(owner, aurora, reception.id, "reception");
+  await assert.rejects(()=>broker.introspect(installation.clientId,access.leaseToken),/La sesión del PMS venció o fue revocada/);
   const second = await enter();
   await broker.logoutPrincipal(reception.id);
   await assert.rejects(
