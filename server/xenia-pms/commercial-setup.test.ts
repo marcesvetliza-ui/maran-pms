@@ -1,3 +1,4 @@
+import {PROPERTY_ROLE_SCHEMA_DIGEST} from '../xenia-control/property-role-schema';
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -201,5 +202,5 @@ test('QA cannot be converted by changing variables, and an explicit upgrade pres
     assert.equal((await pool.query('SELECT count(*) FROM reservations')).rows[0].count,'1');
   } finally {await pool.end();}
   const versions=(await control.store.central.query('SELECT version,digest FROM xenia_control.customer_schema_migrations ORDER BY version')).rows;
-  assert.deepEqual(versions,[{version:1,digest:CUSTOMER_SCHEMA_DIGEST},{version:2,digest:PREPARATION_SCHEMA_DIGEST},{version:3,digest:VALIDATION_SCHEMA_DIGEST},{version:4,digest:RECOVERY_CONTROL_DIGEST},{version:5,digest:SUPERVISION_SCHEMA_DIGEST},{version:6,digest:OPERATIONS_SCHEMA_DIGEST},{version:7,digest:TWO_FACTOR_SCHEMA_DIGEST}]);
+  assert.deepEqual(versions,[{version:1,digest:CUSTOMER_SCHEMA_DIGEST},{version:2,digest:PREPARATION_SCHEMA_DIGEST},{version:3,digest:VALIDATION_SCHEMA_DIGEST},{version:4,digest:RECOVERY_CONTROL_DIGEST},{version:5,digest:SUPERVISION_SCHEMA_DIGEST},{version:6,digest:OPERATIONS_SCHEMA_DIGEST},{version:7,digest:TWO_FACTOR_SCHEMA_DIGEST},{version:8,digest:PROPERTY_ROLE_SCHEMA_DIGEST}]);
 });
