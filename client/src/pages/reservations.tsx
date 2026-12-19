@@ -2825,11 +2825,13 @@ export function ReservationDetailDialog({
     }
   }, [anularLinkedInvoice?.nota_credito_id]);
 
-  const { data: changelog = [] } = useQuery<any[]>({
+  const { data: changelog = [], isError: isChangelogError, isPending: isChangelogPending, refetch: refetchChangelog } = useQuery<any[]>({
     queryKey: ["/api/reservations", reservation.id, "changelog"],
     queryFn: async () => {
-      const res = await fetch(`/api/reservations/${reservation.id}/changelog`, { credentials: "include" });
-      return res.json();
+      const res = await apiRequest('GET', `/api/reservations/${reservation.id}/changelog`);
+      const rows = await res.json();
+      if (!Array.isArray(rows)) throw new Error('El historial no tiene el formato esperado.');
+      return rows;
     },
   });
 
@@ -4947,7 +4949,14 @@ export function ReservationDetailDialog({
             data-reservation-tab-scroll
             className="wf-content mt-0 min-h-0 flex-1 overflow-y-auto"
           >
-            {changelog.length === 0 ? (
+            {isChangelogError ? (
+              <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm" data-testid="reservation-history-error">
+                <p>No se pudo cargar el historial. Reintentá para consultar los cambios registrados.</p>
+                <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void refetchChangelog()}>Reintentar historial</Button>
+              </div>
+            ) : isChangelogPending ? (
+              <p role="status" className="p-4 text-sm text-muted-foreground">Cargando historial…</p>
+            ) : changelog.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-10 text-center text-muted-foreground gap-2">
                 <History className="h-8 w-8 opacity-30" />
                 <p className="text-sm">Sin cambios registrados aún.</p>
