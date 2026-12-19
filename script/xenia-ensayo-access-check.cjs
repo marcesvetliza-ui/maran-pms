@@ -2,7 +2,9 @@
 const assert = require("node:assert/strict");
 const { chromium, expect } = require("@playwright/test");
 const CONTROL = "https://app.xeniapms.com", PMS = "https://ensayo.qa.xeniapms.com";
-const REVISION = "04f4ce52d97a569786fdd71f9265a75afb35bac9";
+const CONTROL_REVISION = "04f4ce52d97a569786fdd71f9265a75afb35bac9";
+const PMS_REVISION = process.env.ENSAYO_EXPECTED_PMS_REVISION || "";
+let readQuotaProof;
 const PROPERTY = "d779ecbf-b470-45e3-999f-102b1e3d7c98";
 const USERNAME = "admin.ensayo.20261216";
 let browser, context, step = "preflight", csrf = "", loggedIn = false, enteredPms = false;
@@ -28,6 +30,13 @@ async function closeOwnSessions() {
   return true;
 }
 (async () => {
+  if (process.env.ENSAYO_READONLY_ACCESS_ENABLED !== "true") {
+    console.log(JSON.stringify({status:"xenia_ensayo_readonly_access_disabled"})); return;
+  }
+  const deadline = Date.parse(process.env.ENSAYO_ACCESS_VALID_UNTIL || "");
+  assert.ok(Number.isFinite(deadline) && deadline > Date.now() && deadline - Date.now() <= 25*60*1000);
+  assert.match(PMS_REVISION, /^[a-f0-9]{40}$/);
+  assert.equal(process.env.RAILWAY_SERVICE_ID, "4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62");
   assert.equal(process.env.RAILWAY_PROJECT_ID, "04d6392e-514a-4a35-963e-1322c0671eb7");
   assert.equal(process.env.RAILWAY_ENVIRONMENT_ID, "4d702160-f43b-4fb4-b47d-d5531cfae523");
   assert.equal(process.env.RAILWAY_SERVICE_NAME, "xenia-ensayo-circuito-20261216");
@@ -50,13 +59,13 @@ async function closeOwnSessions() {
     return originOk && (["GET", "HEAD", "OPTIONS"].includes(req.method()) || allowedPost) ? route.continue() : route.abort();
   });
   step = "control_health";
-  assert.equal((await read(CONTROL, "/healthz")).revision, REVISION);
+  assert.equal((await read(CONTROL, "/healthz")).revision, CONTROL_REVISION);
   step = "pms_health";
   const health = await read(PMS, "/healthz");
-  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_health_checked", revisionMatches: health.revision === REVISION,
+  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_health_checked", revisionMatches: health.revision === PMS_REVISION,
     propertyMatches: health.propertyId === PROPERTY, statusOk: health.status === "ok", validationMode: health.mode === "commercial_validation",
     productionDisabled: health.readyForProduction === false, proxyConfigured: !!proxy }));
-  assert.equal(health.revision, REVISION); assert.equal(health.propertyId, PROPERTY);
+  assert.equal(health.revision, PMS_REVISION); assert.equal(health.propertyId, PROPERTY);
   assert.equal(health.status, "ok"); assert.equal(health.mode, "commercial_validation"); assert.equal(health.readyForProduction, false);
   const page = await context.newPage(); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(20000);
   step = "synthetic_login";
@@ -82,9 +91,31 @@ async function closeOwnSessions() {
   const actor = await read(PMS, "/api/auth/me");
   assert.equal(actor.username, "xenia." + identity.user.id); assert.equal(actor.isActive, "true");
   const rooms = await read(PMS, "/api/rooms"); assert.ok(Array.isArray(rooms)); assert.ok(rooms.length > 0);
+  step = "bounded_read_quota";
+  await page.close();
+  const quotaStart = Date.now();
+  let successfulReads = 0, retryAfter = 0;
+  for (let i = 0; i < 515; i++) {
+    assert.ok(Date.now() - quotaStart < 55000, "quota_check_exceeded_one_window");
+    const response = await context.request.get(PMS + "/api/rooms", { timeout: 8000 });
+    if (response.status() === 429) {
+      retryAfter = Number(response.headers()["retry-after"]);
+      break;
+    }
+    assert.equal(response.status(), 200);
+    successfulReads++;
+  }
+  assert.ok(successfulReads > 0 && successfulReads < 515);
+  assert.ok(retryAfter > 0 && retryAfter <= 60);
+  assert.equal((await context.request.get(PMS + "/api/rooms", { timeout: 8000 })).status(), 429);
+  const permissions = await read(PMS, "/api/permissions/mine");
+  assert.equal(permissions.role, "admin");
+  assert.equal((await read(PMS, "/api/auth/me")).id, actor.id);
+  readQuotaProof = { verified:true, successfulReads, retryAfter, permissionsAvailable:true };
   step = "close_synthetic_sessions";
   const sessionClosed = await closeOwnSessions();
-  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_access_verified", revision: REVISION, propertyId: PROPERTY,
+  console.log(JSON.stringify({ status: "xenia_ensayo_readonly_access_verified", revision: PMS_REVISION, controlRevision: CONTROL_REVISION, readQuotaVerified: readQuotaProof.verified,
+    readQuotaSuccessfulReads: readQuotaProof.successfulReads, readQuotaRetryAfter: readQuotaProof.retryAfter, permissionsAvailable: readQuotaProof.permissionsAvailable, propertyId: PROPERTY,
     scopedAccount: true, principalMatches: true, globalAdministrationDenied: true, authenticatedReads: true,
     sessionClosed, operationalWrites: 0, providerCalls: 0, productionReady: false }));
 })().catch(async error => {
