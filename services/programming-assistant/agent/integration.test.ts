@@ -6,7 +6,7 @@ import { createService } from '../service';
 import { ChatStore } from '../chat-store';
 import { officialRuntime } from './runtime';
 import { PersistentAgentBudget } from './budget';
-import { agentConfiguration } from './bootstrap';
+import { agentConfiguration,agentFactory } from './bootstrap';
 import { receptionGuidanceIssues } from './reception-guidance';
 import { fixtureProvider } from '../../../experiments/xenia-agent-sdk/src/fixture-provider';
 
@@ -434,4 +434,16 @@ test('screenshots stay in the case and source tools reject unauthorized paths', 
     const saved = (await f.request('/cases')).data.find((x: any) => x.actual?.includes('ARCHIVO_NO_AUTORIZADO') || x.title?.includes('ARCHIVO_NO_AUTORIZADO'));
     assert.equal(saved.status, 'failed');
   } finally { await f.close(); }
+});
+
+test('the actual service factory applies a reduced daily cap to both health and the persistent ledger without inference',async()=>{
+ const schema='reduced_cap_'+randomUUID().replaceAll('-','');await admin.query(`CREATE SCHEMA ${schema}`);
+ const url=new URL(database!);url.searchParams.set('options',`-c search_path=${schema}`);
+ const settings=agentConfiguration({APP_ENV:'pilot',SUPPORT_AGENT_ENABLED:'true',SUPPORT_CONVERSATIONAL_ENABLED:'true',SUPPORT_INVESTIGATOR:'codex',SUPPORT_CODEX_TRANSPORT:'responses',SUPPORT_INSTALLATION_ID:'reduced_cap',SUPPORT_AGENT_DAILY_CAP_USD:'0.25'})!;
+ let calls=0;const apiKey='fixture-non-provider-credential';
+ const service=await createService({databaseUrl:url.href,secret,version,sourceRoot:source!,apiKey,model:settings.model,engine:'codex',codexPaidEnabled:true,codexTransport:'responses',conversational:true,chatRuntimeFactory:agentFactory(settings,apiKey,(async()=>{calls++;throw Error('No network permitted');}) as typeof fetch)});
+ const server=service.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));const base='http://127.0.0.1:'+(server.address() as any).port;
+ try{assert.equal((await (await fetch(base+'/health')).json()).chatRuntime.dailyCapUsd,.25);
+ const usage=await (await fetch(base+'/usage',{headers:{Authorization:'Bearer '+secret,'X-Support-User':'fixture_owner','X-Support-Installation':settings.installationId}})).json();assert.equal(usage.dailyUsd,.25);assert.equal(usage.maximumDailyUsd,.25);assert.equal(usage.spentUsd,0);assert.equal(calls,0);
+ }finally{await new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();});await service.stop();await admin.query(`DROP SCHEMA ${schema} CASCADE`);}
 });

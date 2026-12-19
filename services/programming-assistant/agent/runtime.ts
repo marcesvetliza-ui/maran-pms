@@ -93,6 +93,7 @@ export type RuntimeOptions = {
   mode: "fixture" | "live";
   paidAuthorized?: boolean;
   maxOutput?: number;
+  dailyCapMicros?: number;
   caseLimitMicros?: number;
 };
 export function officialRuntime(options: RuntimeOptions): SupportChatRuntime {
@@ -113,6 +114,8 @@ export function officialRuntime(options: RuntimeOptions): SupportChatRuntime {
     options.budget.mode !== options.mode
   )
     throw Error("Identidad o modo del ensayo inválido.");
+  const dailyCapMicros=options.dailyCapMicros??1_000_000;
+  if(!Number.isSafeInteger(dailyCapMicros)||dailyCapMicros<100_000||dailyCapMicros>1_000_000)throw Error('Presupuesto diario inválido.');
   const maxOutput = options.maxOutput ?? 2500,
     caseLimit = options.caseLimitMicros ?? 500000;
   if (
@@ -144,7 +147,7 @@ export function officialRuntime(options: RuntimeOptions): SupportChatRuntime {
     id,
     installationId: options.installationId,
     model: modelName,
-    ...(modelName === MODEL ? { ownerReview: true, pricing: { model: MODEL, input: 5, cachedInput: 5, output: 10, conservative: true }, dailyCapMicros: 1_000_000, investigationLimit: 2 } : {}),
+    ...(modelName === MODEL ? { ownerReview: true, pricing: { model: MODEL, input: 5, cachedInput: 5, output: 10, conservative: true }, dailyCapMicros, investigationLimit: 2 } : {}),
     label,
     async run({ ticket, images, store, pool, source }) {
       const started = Date.now(),
