@@ -10,6 +10,7 @@ on:
         feat/xenia-pms-operations-qa-20261123,
         feat/xenia-independent-customer-qa-20261123,
         release/xenia-control,
+        feat/xenia-control-mfa-20261218,
       ]
     paths:
       - "server/xenia-control/**"
@@ -21,7 +22,9 @@ on:
       - "server/auth.ts"
       - "server/index.ts"
       - "server/apiRequestLog.ts"
+      - "server/apiRateLimit.ts"
       - "server/tests/api-request-log.test.ts"
+      - "server/tests/api-rate-limit.test.ts"
       - "client/src/**"
       - "shared/**"
       - "script/*xenia*"
@@ -70,7 +73,7 @@ jobs:
           npx vitest run client/src/lib/xenia-qa-operation.test.ts client/src/components/xenia-qa-checkout.test.tsx
           npx vitest run client/src/lib/cash-closing-print.test.ts
           npx vitest run client/src/components/room-type-form-dialog.test.tsx client/src/pages/rooms.test.tsx
-          npx vitest run --config vitest.server.config.ts server/tests/cash-user-access.test.ts server/tests/cash-user-access-middleware.test.ts server/tests/api-request-log.test.ts
+          npx vitest run --config vitest.server.config.ts server/tests/cash-user-access.test.ts server/tests/cash-user-access-middleware.test.ts server/tests/api-request-log.test.ts server/tests/api-rate-limit.test.ts
           npm run xenia:test:browser
           npm run xenia:customers:browser
           npm run xenia:profiles:browser
