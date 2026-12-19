@@ -1,3 +1,4 @@
+import { CC_TRACKING_SCHEMA_SQL, CC_RECEIPT_OPERATION_SCHEMA_SQL } from "./ccReceiptSchema";
 import { activeSalesRecord } from "./salesArchive";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
@@ -17,21 +18,7 @@ export const manualTrackingInput = z.object({
   observaciones: z.string().max(5000).nullable().default(null),
 });
 export async function ensureCcManualTrackingSchema() {
-  await db.execute(sql`CREATE TABLE IF NOT EXISTS cc_manual_tracking(
- id serial PRIMARY KEY,request_id uuid UNIQUE NOT NULL,sales_invoice_id integer UNIQUE REFERENCES sales_invoices(id),
- entity_name text NOT NULL,reference text NOT NULL DEFAULT '',fecha date NOT NULL,motivo text NOT NULL,
- monto numeric(14,2),estado text NOT NULL DEFAULT 'pendiente',observaciones text,updated_by text,
- updated_at timestamptz NOT NULL DEFAULT now())`);
-  await db.execute(
-    sql`ALTER TABLE cc_manual_tracking ADD COLUMN IF NOT EXISTS account_movement_id varchar REFERENCES account_movements(id)`,
-  );
-  await db.execute(
-    sql`CREATE UNIQUE INDEX IF NOT EXISTS cc_manual_tracking_movement_unique ON cc_manual_tracking(account_movement_id) WHERE account_movement_id IS NOT NULL`,
-  );
-  await db.execute(sql`CREATE TABLE IF NOT EXISTS cc_movement_tracking (
-  account_movement_id varchar PRIMARY KEY REFERENCES account_movements(id),
-  estado text NOT NULL DEFAULT 'pendiente' CHECK(estado IN ('pendiente','enviada','reclamada','pagada','cargada_extranet')),
-  observaciones text,updated_by text,updated_at timestamptz NOT NULL DEFAULT now())`);
+  await db.execute(sql.raw(CC_TRACKING_SCHEMA_SQL + CC_RECEIPT_OPERATION_SCHEMA_SQL));
 }
 export async function addCcManualTracking(input: unknown, user: string | null) {
   const data = manualTrackingInput.parse(input);

@@ -7,6 +7,7 @@ import { canReadReviews } from "@shared/survey-sectors";
 import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
 import {useChannexAccess} from '@/hooks/use-channex-access';
 import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
+import { XENIA_COMMERCIAL_RESOURCE_KEYS } from '@shared/xeniaCommercial';
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef } from "react";
 import { useLocation, Link } from "wouter";
@@ -433,6 +434,7 @@ export function AppSidebar() {
   const { user, hasPermission: roleHasPermission } = useAuth();
   const {data:otaAccess}=useChannexAccess({poll:true});
   const hasPermission=(key:string)=>{
+    if(isXeniaPmsQa&&(XENIA_COMMERCIAL_RESOURCE_KEYS as readonly string[]).includes(key)&&!installation?.capabilities?.commercialAccounts)return false;
     if (key === 'sidebar:/reception-setup' && !['commercial_setup','commercial_validation'].includes(installation?.mode??'')) return false;
     if (installation?.mode === 'commercial_setup' && key.startsWith('sidebar:') && !['sidebar:/rooms','sidebar:/rate-plans','sidebar:/reception-setup'].includes(key)) return false;
     return key==='sidebar:/ota-channels'?!!otaAccess?.entry:key==='sidebar:/reviews'?canReadReviews(user?.role,roleHasPermission):roleHasPermission(key);

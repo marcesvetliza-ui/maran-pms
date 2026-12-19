@@ -42,7 +42,7 @@ jobs:
       - name: Preparar herramientas de pruebas
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql openssl
+          sudo apt-get install -y postgresql openssl poppler-utils
           npx playwright install --with-deps chromium
       - name: Verificar tipos y compilar ambos servicios
         run: |
@@ -67,6 +67,7 @@ jobs:
           npm run xenia:profiles:test
           npm run xenia:pms:test
           npm run xenia:pms:commercial:test
+          npm run xenia:pms:commercial:modules:test
           npm run xenia:pms:recovery:test
           npm run xenia:recovery:test
           npm run xenia:backup:test

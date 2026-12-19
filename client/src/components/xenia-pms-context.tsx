@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import type { XeniaPmsCapabilities } from '@shared/xeniaCommercial';
 
 export const isXeniaPmsQa = import.meta.env.VITE_XENIA_PMS_QA === "true";
 type Installation = {
@@ -9,6 +10,7 @@ type Installation = {
   controlOrigin: string;
   startPath: string;
   operationsEnabled: boolean;
+  capabilities?: XeniaPmsCapabilities;
 };
 export function useXeniaInstallation() {
   return useQuery<Installation>({
@@ -42,6 +44,7 @@ export function XeniaPmsLogin() {
           {installation.data?.mode === 'commercial_validation' ? 'Validación comercial: configurá tu circuito y probá reservas, estadías, cobros manuales y Caja de recepción con datos ficticios.' : installation.data?.mode === 'commercial_setup' ? 'Preparación comercial: configurá habitaciones, tarifas, Caja de recepción y conceptos de consumo. Las operaciones de recepción todavía no están habilitadas.' : installation.data?.operationsEnabled
             ? "Prueba de estadías: reservas, ingreso, consumos, cobros y Caja de recepción con datos ficticios."
             : "Prueba de Alojamiento: planning, habitaciones, huéspedes y reservas con datos ficticios."}
+          {installation.data?.capabilities?.commercialAccounts && ' También podés probar grupos, empresas, agencias, presupuestos y cuentas corrientes.'}
           {" "}Facturación e integraciones externas pendientes de habilitación.
         </p>
         {installation.isError ? (
@@ -73,6 +76,7 @@ export function XeniaPmsBanner() {
       <div>
         <strong>{data?.name ?? "Xenia"}</strong> · {data?.mode === 'commercial_validation' ? 'Validación comercial · DATOS FICTICIOS' : data?.mode === 'commercial_setup' ? 'Preparación comercial · Configuración del establecimiento' : <>{data?.operationsEnabled ? "Estadías y Caja" : "Alojamiento"} · Pruebas con datos ficticios</>}
         <p className="text-xs mt-1">
+          {data?.capabilities?.commercialAccounts && 'Grupos, empresas, agencias, presupuestos y cuentas corrientes habilitados para este ensayo. '}
           {data?.mode === 'commercial_validation' ? 'Circuito propio de estadías y Caja. Efectivo y transferencia por registro manual; facturación e integraciones externas pendientes.' : data?.mode === 'commercial_setup' ? 'Configurá tu establecimiento. Reservas, estadías, Caja e integraciones pendientes de habilitación.' : data?.operationsEnabled
             ? "Cobros de prueba sin emisión fiscal. Integraciones externas desactivadas."
             : "Consumos, pagos y facturación pendientes de habilitación en esta prueba."}

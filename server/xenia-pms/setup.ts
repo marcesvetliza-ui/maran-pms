@@ -20,6 +20,7 @@ import { prepareRecoverySchema, recoveryState } from './recovery-state';
 import { prepareOffsiteJournal } from '../xenia-backup/journal';
 import { assertCoreModelUpgrade, coreModelUpgrade, prepareCoreModelRuntime } from './core-model-upgrade';
 import { schemaDigest } from './model-digest';
+import { assertCommercialSchema, prepareCommercialSchema } from './commercial-schema';
 export { schemaDigest } from './model-digest';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
@@ -102,6 +103,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       ).rows[0];
       if (row.schema_digest !== schemaDigest(schema))
         await assertCoreModelUpgrade(connection, row.schema_digest, schemaDigest(schema));
+      if (config.commercialModulesEnabled) await assertCommercialSchema(connection);
       if ((await connection.query("SELECT to_regclass('xenia_pms.recovery_state') AS present")).rows[0].present &&
           (await recoveryState(connection)).state !== 'ready') {
         await connection.query('COMMIT');
@@ -210,6 +212,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       [mode === 'qa' ? 'xenia-qa-bed' : 'xenia-standard-bed', config.template === "custom" ? "Matrimonial" : "Matrimonial de prueba"],
     );
     if (schemaDigest(schema) === coreModelUpgrade.targetDigest) await prepareCoreModelRuntime(connection);
+    if (config.commercialModulesEnabled) await prepareCommercialSchema(connection);
     await prepareOffsiteJournal(connection,'xenia_pms');await prepareRecoverySchema(connection);
     await connection.query("COMMIT");
     return { alreadyInitialized: false };

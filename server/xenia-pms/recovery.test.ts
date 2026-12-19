@@ -172,6 +172,7 @@ before(
     source = {
       mode: "commercial_validation",
       template: "custom",
+      commercialModulesEnabled: true,
       databaseUrl: await newDatabase("xenia_recovery_source"),
       sessionSecret: randomBytes(40).toString("hex"),
       origin: sheet.origin,

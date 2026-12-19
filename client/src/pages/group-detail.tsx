@@ -1,3 +1,5 @@
+import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
+import { qaOperationId, confirmQaOperation } from "@/lib/xenia-qa-operation";
 import { GroupBlockDeleteDialog, GroupReservationRestoreDialog } from "@/components/group-block-lifecycle-dialogs";
 import { GroupPaymentRetentions } from "@/components/group-payment-retentions";
 import { normalizeGroupPaymentRows, groupRetentionItems, groupRetentionLabel, type GroupRetentionInput } from "@shared/groupRetentions";
@@ -908,10 +910,13 @@ export function buildGroupInvoiceRecipientInitialValues({
 
 export default function GroupDetailPage() {
   const [showExistingReservation,setShowExistingReservation]=useState(false);
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
+  const { data: installation } = useXeniaInstallation();
+  const manualValidation = isXeniaPmsQa;
   const canGroupCreditAdvance = hasPermission?.(GROUP_CREDIT_ADVANCE_PERMISSION) ?? false;
   const params = useParams();
   const groupId = params.id as string;
+  const folioOperationScope = `group-folio:${installation?.propertyId ?? "standalone"}:${user?.id ?? "session"}:${groupId}`;
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const today = getArgentinaToday();
@@ -1064,6 +1069,7 @@ export default function GroupDetailPage() {
 
   const { data: billingConfig } = useQuery<any>({
     queryKey: ["/api/billing/config"],
+    enabled: !manualValidation,
   });
 
   const { data: companies = [] } = useQuery<{ id: string; name: string }[]>({
@@ -1657,15 +1663,17 @@ export default function GroupDetailPage() {
   });
 
   const folioPaymentMutation = useMutation({
-    mutationFn: () => apiRequest("POST", `/api/groups/${groupId}/payment/v2`, {
-      amount: folioPaymentAmount,
-      method: folioPaymentMethod,
-      reference: folioPaymentReference,
-      distribution: folioPaymentDistribution,
-      distributionDetail: folioPaymentDistribution === "manual" ? manualDistribution : undefined,
-      notes: folioPaymentNotes,
-    }),
+    mutationFn: () => {
+      const body = {
+        amount: folioPaymentAmount, method: folioPaymentMethod, reference: folioPaymentReference,
+        distribution: folioPaymentDistribution,
+        distributionDetail: folioPaymentDistribution === "manual" ? manualDistribution : undefined,
+        notes: folioPaymentNotes, ...(manualValidation ? {receiptType: "sin_comprobante"} : {}),
+      };
+      return apiRequest("POST", `/api/groups/${groupId}/payment/v2`, {...body, paymentRequestId: qaOperationId(sessionStorage, folioOperationScope, body)});
+    },
     onSuccess: () => {
+      confirmQaOperation(sessionStorage, folioOperationScope);
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "folio"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "payments"] });
@@ -2635,7 +2643,7 @@ export default function GroupDetailPage() {
           ) : masterFolio ? (
             <div className="space-y-5">
 
-              <Button variant="outline" disabled={!!pendingReceipt||groupPaymentMutation.isPending} onClick={()=>{setShowGroupPaymentDialog(false);setShowRoomInvoices(true);}} data-testid="button-group-room-invoices"><Receipt className="mr-2 h-4 w-4"/>Facturas individuales por habitación</Button>
+              {manualValidation ? <p className="rounded border p-3 text-sm" data-testid="group-manual-validation">Cobros manuales y cuentas corrientes habilitados para la prueba. La emisión fiscal se habilita por separado.</p> : <Button variant="outline" disabled={!!pendingReceipt||groupPaymentMutation.isPending} onClick={()=>{setShowGroupPaymentDialog(false);setShowRoomInvoices(true);}} data-testid="button-group-room-invoices"><Receipt className="mr-2 h-4 w-4"/>Facturas individuales por habitación</Button>}
           {pendingReceipt&&<div role="status" className="rounded border p-3 text-sm">Hay un cobro pendiente de confirmar. Conservamos sus importes y distribución. <Button disabled={groupPaymentMutation.isPending} onClick={()=>groupPaymentMutation.mutate()}>Reintentar cobro pendiente</Button></div>}
               <GroupAdvanceAllocation key={groupId} groupId={groupId} onSaved={async()=>{await refreshGroupBillingState();}}/>
               {/* ── Configuración del Folio Maestro ── */}
@@ -3698,7 +3706,7 @@ export default function GroupDetailPage() {
                   setShowGroupFacturaDialog(true);
                 }
               }}
-              disabled={!invoiceData || Number(invoiceData?.billing?.totals?.available ?? groupInvoiceSnapshot?.totals?.available ?? 0) <= 0}
+              disabled={manualValidation || !invoiceData || Number(invoiceData?.billing?.totals?.available ?? groupInvoiceSnapshot?.totals?.available ?? 0) <= 0}
               data-testid="button-emitir-factura-resumen"
             >
               <Receipt className="mr-2 h-4 w-4" />
@@ -3998,7 +4006,7 @@ export default function GroupDetailPage() {
               && !["argentina", "argentino", "argentina/a", "argentine"].includes(normalizedNationality);
             const allowFT = isAccommodationOnlyMaster && isForeignGuest;
             const { other: _excl, ...methodsWithoutOther } = PAYMENT_METHOD_LABELS;
-            const allowedMethods = groupPaymentReceiptType === "factura_t"
+            const allowedMethods = manualValidation ? {cash: "Efectivo", transfer: "Transferencia", cuenta_corriente: "Cuenta Corriente"} : groupPaymentReceiptType === "factura_t"
               ? { credit_card: "Tarjeta Crédito", debit_card: "Tarjeta Débito", cuenta_corriente: "Cuenta Corriente" }
               : methodsWithoutOther;
             const hasCuentaCorriente = groupPaymentRows.some(r => r.method === "cuenta_corriente");
@@ -4323,7 +4331,7 @@ export default function GroupDetailPage() {
                         }))));
                       }}
                       className={`rounded-md border px-3 py-2 text-sm font-medium text-left transition-colors ${isFiscal ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border hover:border-muted-foreground"}`}
-                      data-testid="button-group-con-comprobante">
+                      data-testid="button-group-con-comprobante" disabled={manualValidation}>
                       Emitir comprobante
                     </button>
                   </div>
@@ -5198,10 +5206,10 @@ export default function GroupDetailPage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="efectivo">Efectivo</SelectItem>
-                      <SelectItem value="tarjeta_debito">Tarjeta Débito</SelectItem>
-                      <SelectItem value="tarjeta_credito">Tarjeta Crédito</SelectItem>
+                      {!manualValidation && <SelectItem value="tarjeta_debito">Tarjeta Débito</SelectItem>}
+                      {!manualValidation && <SelectItem value="tarjeta_credito">Tarjeta Crédito</SelectItem>}
                       <SelectItem value="transferencia">Transferencia</SelectItem>
-                      <SelectItem value="mercadopago">MercadoPago</SelectItem>
+                      {!manualValidation && <SelectItem value="mercadopago">MercadoPago</SelectItem>}
                     </SelectContent>
                   </Select>
                 </div>

@@ -1,3 +1,4 @@
+import { readPropertyDocumentBranding } from "../propertyDocumentBranding";
 import { registerGroupBlockLifecycleRoutes } from "./group-block-lifecycle";
 import { normalizeGroupPaymentRows, groupRetentionItems, groupRetentionLabel, type GroupRetentionSummary } from "@shared/groupRetentions";
 import { registerGroupRoomInvoiceBatchRoutes } from './group-room-invoice-batches';
@@ -1438,6 +1439,7 @@ export function registerGroupsRoutes(app: Express) {
         supplied: rawSettlementBreakdown,
       });
       const recorded = await storage.recordGroupPayment({
+        expectedCashShift:req.xeniaPmsAccess?.cashShift,
         roomInvoiceBatchId: req.body.groupRoomInvoiceBatchId,
         paymentRequest,
         groupId: req.params.groupId,
@@ -1859,8 +1861,17 @@ export function registerGroupsRoutes(app: Express) {
     }
   });
 
+  const legacyGroupPaymentResponse = (result: {groupPayment: any; reservationPayments: any[]}) => {
+    const destinations = Object.keys(result.groupPayment.distributionDetail || {});
+    const first = result.reservationPayments.find(payment => payment.reservationId === destinations[0])
+      || [...result.reservationPayments].sort((a,b) => a.id.localeCompare(b.id))[0];
+    return {success: true, groupPayment: result.groupPayment, groupPaymentId: result.groupPayment.id,
+      paymentId: first?.id ?? null, distributed: destinations.length};
+  };
   app.post("/api/groups/:groupId/payment/v2", requireAuth, async (req, res) => {
     try {
+      const paymentRequest=parseReservationPaymentRequest({...req.body,groupId:req.params.groupId,endpoint:req.path},String(req.user?.id||req.user?.username||''));
+      if(paymentRequest){const previous=await getGroupPaymentRequest(paymentRequest,req.params.groupId);if(previous)return res.json(legacyGroupPaymentResponse(previous));}
       assertFinancialSchemaReady();
       const { amount, method, date, reference, distribution, distributionDetail, notes, receiptType, receiverDetails, concepts } = req.body;
       if (!amount || !method) {
@@ -1892,7 +1903,9 @@ export function registerGroupsRoutes(app: Express) {
       // allocations. This keeps this legacy entry point aligned with Pago
       // Grupal and avoids counting parent + children twice.
       const recorded = await storage.recordGroupPayment({
+        expectedCashShift:req.xeniaPmsAccess?.cashShift,
         groupId: req.params.groupId,
+        paymentRequest,
         destination: "group_distribution",
         paymentRows,
         date: paymentDate,
@@ -1911,13 +1924,7 @@ export function registerGroupsRoutes(app: Express) {
         `Pago grupal: $${req.body.amount} (${req.body.method})`,
         { entityType: "group", entityId: req.params.groupId }
       );
-      res.json({
-        success: true,
-        groupPayment: recorded.groupPayment,
-        groupPaymentId: recorded.groupPayment.id,
-        paymentId: recorded.reservationPayments[0]?.id ?? null,
-        distributed: Object.keys(detail).length,
-      });
+      res.json(legacyGroupPaymentResponse(recorded));
     } catch (error: any) {
       res.status(error?.statusCode || 500).json({ error: error?.message || "Error al registrar pago grupal" });
     }
@@ -2297,6 +2304,7 @@ export function registerGroupsRoutes(app: Express) {
       });
 
       const recorded = await storage.recordGroupPayment({
+        expectedCashShift:req.xeniaPmsAccess?.cashShift,
         paymentRequest,
         creditAdvanceAuthorization,
         groupId: req.params.groupId,
@@ -2675,8 +2683,9 @@ export function registerGroupsRoutes(app: Express) {
         res.send(pdfBuffer);
       });
 
-      const HOTEL = "Maran Suites & Towers";
-      const ADDR = "Alameda de la Federación 698, Paraná, Entre Ríos";
+      const ownBrand = req.xeniaPmsAccess ? await readPropertyDocumentBranding("Xenia") : undefined;
+      const HOTEL = ownBrand?.name ?? "Maran Suites & Towers";
+      const ADDR = ownBrand?.address ?? "Alameda de la Federación 698, Paraná, Entre Ríos";
       const pageW = 595 - 80;
 
       // Header

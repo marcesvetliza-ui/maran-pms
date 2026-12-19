@@ -66,6 +66,7 @@ const bundleSchema = z
         origin: z.string(),
         controlOrigin: z.string(),
         operationsEnabled: z.boolean(),
+        commercialModulesEnabled: z.boolean().default(false),
         schemaDigest: digest,
         recoveryDigest: digest,
       })
@@ -130,6 +131,7 @@ async function identity(pool: pg.Pool, config: XeniaPmsConfig) {
     origin: config.origin,
     controlOrigin: config.controlOrigin,
     operationsEnabled: config.operationsEnabled,
+    commercialModulesEnabled: !!config.commercialModulesEnabled,
     schemaDigest: row.schema_digest as string,
     recoveryDigest: RECOVERY_SCHEMA_DIGEST,
   };
@@ -146,6 +148,7 @@ function compatible(bundle: RecoveryBundle, options: Options) {
     i.origin !== c.origin ||
     i.controlOrigin !== c.controlOrigin ||
     i.operationsEnabled !== c.operationsEnabled ||
+    i.commercialModulesEnabled !== !!c.commercialModulesEnabled ||
     i.propertyName !== c.propertyName
   )
     throw Error(
