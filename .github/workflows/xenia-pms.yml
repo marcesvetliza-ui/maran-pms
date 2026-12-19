@@ -73,6 +73,7 @@ jobs:
           npx vitest run client/src/lib/xenia-qa-operation.test.ts client/src/components/xenia-qa-checkout.test.tsx
           npx vitest run client/src/lib/cash-closing-print.test.ts
           npx vitest run client/src/components/room-type-form-dialog.test.tsx client/src/pages/rooms.test.tsx
+          npx vitest run client/src/pages/reservations.history-failure.test.tsx
           npx vitest run --config vitest.server.config.ts server/tests/cash-user-access.test.ts server/tests/cash-user-access-middleware.test.ts server/tests/api-request-log.test.ts server/tests/api-rate-limit.test.ts
           npm run xenia:test:browser
           npm run xenia:customers:browser

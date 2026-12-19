@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import type { APIRequestContext, Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import pg from 'pg';
 
 /** Called only by the owned-cluster acceptance test, with a real SSO session. */
@@ -13,11 +13,28 @@ export async function exerciseReadLimits(page: Page, installation: {
   assert.equal(url.hostname, 'localhost');
   assert.match(url.searchParams.get('host') || '', /^\/tmp\/xenia-multihotel-[^/]+\/socket$/);
   const request = page.context().request, headers = { Origin: origin };
+  // A failed history read must leave the real detail usable and recoverable.
+  const historyPath = origin + '/api/reservations/*/changelog';
+  await page.route(historyPath, route => route.fulfill({ status: 429,
+    contentType: 'application/json', headers: { 'Retry-After': '42' }, body: JSON.stringify({ error: 'Consultas limitadas para este ensayo' }) }));
+  await page.goto(origin + '/reservations');
+  await page.getByTestId('button-filter-all').click();
+  await page.locator('[data-testid^="reservation-row-"]').first().click();
+  await page.getByTestId('tab-historial').click();
+  await expect(page.getByTestId('reservation-history-error')).toContainText('No se pudo cargar el historial');
+  await expect(page.getByText('Sin cambios registrados aún.', { exact: true })).toHaveCount(0);
+  await page.unroute(historyPath);
+  const recoveredHistory = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/changelog') && r.status() === 200);
+  await page.getByRole('button', { name: 'Reintentar historial', exact: true }).click();
+  assert.ok(Array.isArray(await (await recoveredHistory).json()));
+  await expect(page.getByTestId('reservation-history-error')).toHaveCount(0);
+  await page.getByTestId('tab-folio').click();
+  await expect(page.getByTestId('tab-folio')).toHaveAttribute('data-state', 'active');
   // Stop background polls before deliberately exhausting this staff member's quota.
   // Other users and the customer's administrator keep their own sessions.
   await page.close();
   let successfulReads = 0, retryAfter = 0;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 515; i++) {
     const response = await request.get(origin + '/api/rooms', { timeout: 12000 });
     if (response.status() === 429) {
       retryAfter = Number(response.headers()['retry-after']);
@@ -26,7 +43,7 @@ export async function exerciseReadLimits(page: Page, installation: {
     assert.equal(response.status(), 200, await response.text());
     successfulReads++;
   }
-  assert.ok(successfulReads > 0 && successfulReads < 200, 'authenticated reads retain a bounded quota');
+  assert.ok(successfulReads > 0 && successfulReads < 515, 'authenticated reads retain a bounded quota');
   assert.ok(retryAfter > 0 && retryAfter <= 60, 'read exhaustion never creates a fifteen-minute lockout');
   assert.equal((await request.get(origin + '/api/rooms')).status(), 429);
   const permissions = await request.get(origin + '/api/permissions/mine');
@@ -58,7 +75,7 @@ export async function exerciseReadLimits(page: Page, installation: {
   assert.equal((await request.post(origin + '/api/auth/logout', { headers })).status(), 200);
   assert.equal((await request.get(origin + '/api/auth/me')).status(), 401);
   console.info('[Read limits] verified real SSO, bounded reads, independent staff and durable reservation after read exhaustion');
-  return { successfulReads, retryAfter, realSsoSession: true, permissionChecksAvailable: true,
+  return { successfulReads, retryAfter, realSsoSession: true, historyFailureRecovered: true, permissionChecksAvailable: true,
     otherStaffUnaffected: true, guestAndReservationCreatedAfterReadLimit: true, logoutAvailable: true,
     realHotelOperations: 0, providerCalls: 0 };
 }

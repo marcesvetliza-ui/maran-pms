@@ -5,11 +5,11 @@ import {createApiLimiter} from '../apiRateLimit';
 import {logger} from '../logger';
 let server:Server;
 afterEach(async()=>{if(server)await new Promise<void>(resolve=>server.close(()=>resolve()));vi.restoreAllMocks();});
-async function start(sessionMax=60){
+async function start(sessionMax=60,readMax:number|null=2){
  const app=express();
  // Stand-in for trusted Passport middleware, not a production header identity.
  app.use((req,_res,next)=>{const id=req.get('x-test-user');req.user=id?{id} as any:undefined;req.isAuthenticated=(()=>!!id) as any;next();});
- app.use('/api',createApiLimiter(2,sessionMax,2));app.all('/api/*',(_req,res)=>res.json({ok:true}));
+ app.use('/api',readMax===null?createApiLimiter(2,sessionMax):createApiLimiter(2,sessionMax,readMax));app.all('/api/*',(_req,res)=>res.json({ok:true}));
  server=await new Promise<Server>(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
  return async(user?:string,path='/api/billing/invoices',method='GET')=>fetch(`http://127.0.0.1:${(server.address() as any).port}${path}`,{method,headers:user?{'x-test-user':user}:{}});
 }
@@ -83,4 +83,12 @@ it('bounds authenticated read lockouts to one minute and preserves the independe
  expect((await get('staff','/api/reservations','POST')).status).toBe(200);
  expect((await get('staff','/api/reservations','POST')).status).toBe(200);
  expect((await get('staff','/api/reservations','POST')).status).toBe(429);
+});
+it('preserves the existing 500-request read burst while keeping writes on their own quota',async()=>{
+ const get=await start(60,null);
+ for(let i=0;i<500;i++)expect((await get('staff','/api/rooms')).status).toBe(200);
+ const exhausted=await get('staff','/api/rooms');expect(exhausted.status).toBe(429);
+ expect(Number(exhausted.headers.get('retry-after'))).toBeLessThanOrEqual(60);
+ expect((await get('staff','/api/reservations','POST')).status).toBe(200);
+ expect((await get('staff','/api/permissions/mine')).status).toBe(200);
 });

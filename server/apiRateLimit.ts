@@ -32,7 +32,7 @@ function limited(scope: string): RateLimitExceededEventHandler {
 
 /** Install after Passport restores the server-side session. Staff sharing
  * the hotel IP have separate quotas; anonymous requests remain IP-limited. */
-export function createApiLimiter(max = 500, sessionMax = 60, readMax = 180) {
+export function createApiLimiter(max = 500, sessionMax = 60, readMax = 500) {
   const router = Router();
   const isPublic = (req: Request) => req.originalUrl.split('?')[0].startsWith('/api/public/');
   const isStaffRead = (req: Request) => !!req.isAuthenticated?.() && ['GET', 'HEAD'].includes(req.method);
@@ -46,7 +46,8 @@ export function createApiLimiter(max = 500, sessionMax = 60, readMax = 180) {
     handler:limited('session'),
   }));
   // Planning, notifications and reservation details repeatedly read data.
-  // A short read window keeps polling separate from the quota for writes.
+  // Keep the existing 500-request burst for this UI. A short read window
+  // separates polling from writes without shrinking the established burst.
   router.use(rateLimit({
     windowMs:60*1000,max:readMax,standardHeaders:true,legacyHeaders:false,
     message:{error:'Demasiadas consultas. Esperá un momento para volver a consultar.'},
