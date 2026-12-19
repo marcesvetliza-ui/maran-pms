@@ -241,6 +241,17 @@ test(
         );
       }
       await capture("panel-mobile");
+      // A native independent-property creation exposes honest next steps on mobile.
+      await page.locator("#logout").click();await page.locator("[data-persona=owner]").click();
+      await page.locator("#admin-tab").click();await page.locator("#property-client").selectOption({index:1});await page.locator("#property-storage").selectOption("pms");
+      await page.locator("#new-property-name").fill("Hotel Ensayo del Alta");await page.locator("#property-slug").fill("ensayo-del-alta");await page.locator("#property-form .primary").click();
+      await expect(page.locator("#property-name")).toHaveText("Hotel Ensayo del Alta");await expect(page.locator("#property-form .primary")).toBeEnabled();await page.locator("#operations-tab").click();
+      await expect(page.locator("#onboarding-status")).toBeVisible();await expect(page.locator("#onboarding-progress")).toHaveText("1 de 4 pasos de conexión comprobados");
+      await expect(page.locator("#onboarding-steps")).toContainText("Falta que el PMS confirme su instalación");await expect(page.locator("#open-pms")).not.toBeVisible();
+      await page.locator("#onboarding-status summary").click();await expect(page.locator("#onboarding-checks li")).toHaveCount(3);
+      await page.locator("#onboarding-continue").click();await expect(page.locator("#pms-form")).toBeVisible();await expect(page.locator("#pms-template")).toBeFocused();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await capture("alta-independiente-mobile");
       assert.deepEqual(errors, []);
     } finally {
       if (browser) await browser.close();
