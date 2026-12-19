@@ -11,6 +11,14 @@ import { apiLogRoute, createApiRequestLogger } from "./apiRequestLog";
 import { installStartupReadiness } from "./startup-readiness";
 import { logger } from "./logger";
 import { initSentry, Sentry } from "./sentry";
+import { readXeniaPmsConfig } from "./xenia-pms/config";
+import { registerXeniaPmsRuntime, announceXeniaPmsReady } from "./xenia-pms/runtime";
+import { assertXeniaPmsBinding } from "./xenia-pms/binding";
+import { assertQaOperationsSchema } from "./xenia-pms/operations-schema";
+import { assertCoreModelRuntime } from './xenia-pms/core-model-upgrade';
+import { pool as xeniaPmsPool } from "./db";
+
+const xeniaPms = readXeniaPmsConfig();
 
 // log must be defined first — it's used in the listen callback below
 export function log(message: string, source = "express") {
@@ -34,8 +42,8 @@ let startupReady = false;
 
 installStartupReadiness(app, () => startupReady);
 
-if (process.env.NODE_ENV === "production") {
-  serveStaticFiles(app); // Startup gate keeps requests waiting until required initialization is ready.
+if (process.env.NODE_ENV === "production" || xeniaPms) {
+  serveStaticFiles(app); // Startup gate waits for required initialization.
 }
 httpServer.listen({ port: PORT, host: "0.0.0.0", reusePort: true }, () => {
   log(`serving on port ${PORT}`);
@@ -53,7 +61,7 @@ if (missingVars.length > 0) {
   process.exit(1);
 }
 
-initSentry();
+if (!xeniaPms) initSentry();
 
 // Allow embedding /reservar in an iframe from the hotel website
 app.use((req, res, next) => {
@@ -108,12 +116,17 @@ app.use(
 
 app.use(express.urlencoded({ extended: false }));
 
-setupAuth(app);
-app.use("/api", createApiLimiter());
+if (xeniaPms) {
+  setupAuth(app, xeniaPms);
+  registerXeniaPmsRuntime(app,xeniaPmsPool,xeniaPms);
+} else {
+  setupAuth(app);
+}
+app.use("/api", createApiLimiter(500, 60, xeniaPms ? 500 : 180));
 
 // Diagnóstico temporal de assets — requiere sesión autenticada (antes eran
 // públicas, ver server/debug-assets-routes.ts).
-registerDebugAssetRoutes(app);
+if (!xeniaPms) registerDebugAssetRoutes(app);
 
 app.use(createApiRequestLogger(log));
 
@@ -121,7 +134,7 @@ app.use(createApiRequestLogger(log));
   // ── 1. Register API routes ───────────────────────────────────────────────
   //    Port is already open (listen called at top of file). Just register routes.
   const { beginFinancialSchemaCheck, runMigrations } = await import("./migrate");
-  beginFinancialSchemaCheck();
+  if (!xeniaPms) beginFinancialSchemaCheck();
   await registerRoutes(httpServer, app);
 
   // ── 2. Global error handler ──────────────────────────────────────────────
@@ -144,11 +157,24 @@ app.use(createApiRequestLogger(log));
 
   // ── 3. SPA catch-all / Vite dev ─────────────────────────────────────────
   //    Must come AFTER all API routes so /api/* routes are matched first.
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV === "production" || xeniaPms) {
     serveSpaFallback(app);
   } else {
     const { setupVite } = await import("./vite");
     await setupVite(httpServer, app);
+  }
+
+  if (xeniaPms) {
+    const {pool}=await import("./db");
+    await assertXeniaPmsBinding(pool,xeniaPms);
+    await assertCoreModelRuntime(pool);
+    if (xeniaPms.operationsEnabled) await assertQaOperationsSchema(pool);
+    const {loadRolePermissionsCache}=await import("./permissions");
+    await loadRolePermissionsCache();
+    startupReady=true;
+    announceXeniaPmsReady(pool, xeniaPms);
+    log(xeniaPms.mode === 'commercial_setup' ? 'PMS de Xenia en preparación comercial: habitaciones y tarifas, sin operaciones ni datos ficticios.' : `PMS de Xenia listo con ${xeniaPms.operationsEnabled ? "Estadías y Caja" : "Alojamiento"} y datos ficticios; integraciones externas desactivadas.`,"xenia-pms");
+    return;
   }
 
   // ── 5. Background startup tasks (DB migrations, seed, schedulers) ────────

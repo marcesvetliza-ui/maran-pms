@@ -6,6 +6,7 @@ import { HR_ACCESS } from "@shared/hr";
 import { canReadReviews } from "@shared/survey-sectors";
 import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
 import {useChannexAccess} from '@/hooks/use-channex-access';
+import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef } from "react";
 import { useLocation, Link } from "wouter";
@@ -185,6 +186,7 @@ const menuSections = [
       { label: "Administración",     icon: Calculator, href: "/admin",         resourceKey: "sidebar:/admin" },
       { label: "Cuentas Corrientes", icon: CreditCard, href: "/admin/cuentas", resourceKey: "sidebar:/admin/cuentas" },
       { label: "Caja",               icon: Landmark,   href: "/cash-register", resourceKey: "sidebar:/cash-register" },
+      { label: "Preparar recepción", icon: Settings,   href: "/reception-setup", resourceKey: "sidebar:/reception-setup" },
       { label: "Pagos online", icon: CreditCard, href: "/admin/online-payments", resourceKey: "sidebar:/admin/online-payments" },
       { label: "Conciliación", icon: Landmark, href: "/admin/reconciliation", resourceKey: "sidebar:/admin/reconciliation" },
       { label: "Plan de Cuentas",    icon: BookOpen,   href: "/admin/accounting-accounts", resourceKey: "sidebar:/admin/accounting-accounts" },
@@ -426,10 +428,15 @@ const COLLAPSED_KEY = "sidebar_collapsed_sections";
 const SUB_COLLAPSED_KEY = "sidebar_collapsed_subgroups";
 
 export function AppSidebar() {
+  const {data:installation}=useXeniaInstallation();
   const [location] = useLocation();
   const { user, hasPermission: roleHasPermission } = useAuth();
   const {data:otaAccess}=useChannexAccess({poll:true});
-  const hasPermission=(key:string)=>key==='sidebar:/ota-channels'?!!otaAccess?.entry:key==='sidebar:/reviews'?canReadReviews(user?.role,roleHasPermission):roleHasPermission(key);
+  const hasPermission=(key:string)=>{
+    if (key === 'sidebar:/reception-setup' && !['commercial_setup','commercial_validation'].includes(installation?.mode??'')) return false;
+    if (installation?.mode === 'commercial_setup' && key.startsWith('sidebar:') && !['sidebar:/rooms','sidebar:/rate-plans','sidebar:/reception-setup'].includes(key)) return false;
+    return key==='sidebar:/ota-channels'?!!otaAccess?.entry:key==='sidebar:/reviews'?canReadReviews(user?.role,roleHasPermission):roleHasPermission(key);
+  };
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
@@ -504,10 +511,10 @@ export function AppSidebar() {
             <Hotel className="h-6 w-6" />
           </div>
           <div className="flex flex-col flex-1 min-w-0">
-            <span className="text-lg font-semibold text-sidebar-foreground leading-tight">Maran Suites</span>
+            <span className="text-lg font-semibold text-sidebar-foreground leading-tight">{isXeniaPmsQa ? (installation?.name ?? "Xenia") : "Maran Suites"}</span>
             <span className="text-xs text-muted-foreground">Sistema de Gestión</span>
           </div>
-          <TurnoAlert />
+          {!isXeniaPmsQa && <TurnoAlert />}
           {!isCustomRole(user?.role??"")&&<NotificationBell />}
         </div>
       </SidebarHeader>

@@ -124,7 +124,7 @@ async function generateSourceZip() {
   }
 }
 
-buildAll().then(() => generateSourceZip()).catch((err) => {
+buildAll().then(() => process.env.VITE_XENIA_PMS_QA === "true" ? undefined : generateSourceZip()).catch((err) => {
   console.error(err);
   process.exit(1);
 });

@@ -17,7 +17,8 @@ export default defineConfig({
       "client/src/**/*.test.{ts,tsx}",
       "shared/**/*.test.{ts,tsx}",
     ],
-    exclude: ["node_modules/**", ".cache/**", "dist/**"],
+    // Installation profiles use node:test and run through xenia:profiles:test.
+    exclude: ["node_modules/**", ".cache/**", "dist/**", "shared/xeniaInstallationProfile.test.ts"],
   },
   resolve: {
     alias: {

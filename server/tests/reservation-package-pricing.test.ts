@@ -16,6 +16,31 @@ it('requires review of an existing voucher instead of silently changing its acco
 it('keeps other notes and replaces a prior package marker',()=>{
  expect(packageNotes('[Paquete: Anterior] Pedido de cama','Nuevo')).toBe('[Paquete: Nuevo] Pedido de cama');
 });
+it('quotes an upgrade using the contracted category instead of the occupied room category',()=>{
+ const reservation={...stay,isUpgrade:true,originalRoomTypeId:'standard'};
+ const catalog={...pkg,roomPrices:[...pkg.roomPrices,{roomTypeId:'standard',price:'80.01'}]};
+ const result=packageNightlyProposal(reservation,catalog,nights);
+ expect(result.packageTotalCents).toBe(8001);
+ expect(result.after.map(n=>n.rateCents)).toEqual([2667,2667,2667]);
+ expect(reservation).toEqual({...stay,isUpgrade:true,originalRoomTypeId:'standard'});
+ expect(result.after.map(n=>n.date)).toEqual(nights.map(n=>n.date));
+});
+it('accepts a package restricted to the contracted category of an upgrade',()=>{
+ const result=packageNightlyProposal({...stay,isUpgrade:true,originalRoomTypeId:'standard'},
+  {...pkg,roomTypeId:'standard',roomPrices:[]},nights);
+ expect(result.packageTotalCents).toBe(10000);
+});
+it('rejects a package available only for the occupied category when the upgrade was contracted in another category',()=>{
+ expect(()=>packageNightlyProposal({...stay,isUpgrade:true,originalRoomTypeId:'standard'},
+  {...pkg,roomTypeId:'premium',roomPrices:[]},nights)).toThrow(/categoría/);
+});
+it('uses the occupied category when the reservation is not an upgrade, even with an old original category',()=>{
+ expect(packageNightlyProposal({...stay,isUpgrade:false,originalRoomTypeId:'standard'},
+  {...pkg,roomPrices:[...pkg.roomPrices,{roomTypeId:'standard',price:'80.01'}]},nights).packageTotalCents).toBe(10001);
+});
+it('retains the category fallback for old upgrades without an original category',()=>{
+ expect(packageNightlyProposal({...stay,isUpgrade:true,originalRoomTypeId:null},pkg,nights).packageTotalCents).toBe(10001);
+});
 it('prices an upgraded stay by the agreed category without changing its physical category or dates',()=>{
  const reservation={...stay,isUpgrade:true,originalRoomTypeId:'executive',roomTypeId:'suite'};
  const gourmet={...pkg,roomTypeId:'executive',roomPrices:[{roomTypeId:'executive',price:'265000.00'},{roomTypeId:'suite',price:'340000.00'}]};
