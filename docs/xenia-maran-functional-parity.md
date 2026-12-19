@@ -17,7 +17,17 @@ Xenia conserva su identidad visual acordada. Nombre, logo, datos, habitaciones, 
 
 La central, el acceso verificado a un establecimiento y las bases independientes son infraestructura de Xenia. Deben sostener el funcionamiento completo del PMS y el aislamiento entre clientes. La arquitectura actual de bases vinculadas por instalación se conserva durante la alineación.
 
-## Evidencia y estado actual
+## Actualización del 19 de diciembre: núcleo común publicado
+
+PR370 y PR371 quedaron fusionadas. Maran publica `3a2cfc648727f8c2ecf974fa27b79a29f472bcbc` y el ensayo de Xenia publica `f058f5794e472dfbad28b7c4d9db85b5f5e5c8c0`: ambos contienen el mismo árbol `687c6f28d288c39e6763e9f0481dd33c1c6ce94a`. Las diferencias del inventario histórico siguiente ya no representan una divergencia actual de todo ese código.
+
+Reservas, tarifas y paquetes, estadías, consumos, cobros manuales, Caja de recepción, grupos, empresas, agencias, presupuestos y cuentas corrientes cuentan con pruebas nativas del núcleo integrado. El ensayo mantiene restricciones por módulo y configuración propia. La igualdad del código no acredita automáticamente que todos los módulos estén preparados y aceptados en cada instalación.
+
+La [continuación de la aceptación](xenia-module-acceptance-20261219.md) registra las comprobaciones del ensayo publicado, la dependencia de Caja detectada, la preparación de la planilla diaria de Housekeeping y la revisión de las áreas restantes. Su habilitación y aceptación publicadas deben quedar acompañadas por sus resultados concretos.
+
+La matriz inicial y sus recuentos se conservan a continuación como referencia histórica de PR369; los estados antiguos de PR367/368 y de las publicaciones anteriores no sustituyen esta actualización.
+
+## Evidencia histórica del inventario inicial
 
 - Referencia de Maran: [`e06355a55dbccea0da4d5d0e440d86c2e483b2ae`](https://github.com/marcesvetliza-ui/maran-pms/commit/e06355a55dbccea0da4d5d0e440d86c2e483b2ae), `main`, verificada al preparar este inventario.
 - Referencia preparada de Xenia: [`410da633875767335be57da67f8f930c354e0bd2`](https://github.com/marcesvetliza-ui/maran-pms/commit/410da633875767335be57da67f8f930c354e0bd2), PR368. Permanece pendiente de publicación.

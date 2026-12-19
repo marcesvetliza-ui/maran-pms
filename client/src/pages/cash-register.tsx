@@ -486,8 +486,9 @@ export function printClosingSummary(
   efectivoSistema: number | null,
   efectivoContado: number | null,
   closingSnapshot?: CashClosingSnapshot | null,
-  validationContext?: {name:string},
+  propertyContext?: {name:string;validation:boolean},
 ) {
+  const validationContext=propertyContext?.validation ? propertyContext : undefined;
   const summary = buildSummaryFromMovements(movements);
   const totalGeneral = closingSnapshot
     ? Number(closingSnapshot.totalGeneral || 0)
@@ -517,7 +518,7 @@ export function printClosingSummary(
 
   const methodLabel = (method: string) => ({retencion_suss:"Retención SUSS",retencion_tishpys:"Retención TISHPYS"} as Record<string,string>)[method] || PAYMENT_METHOD_MAP[method] || method;
   const html = buildCashClosingHtml({
-    brand:validationContext?.name,totalLabel:validationContext?'FONDOS Y COBROS NETOS':undefined,
+    brand:propertyContext?.name,totalLabel:validationContext?'FONDOS Y COBROS NETOS':undefined,
     openingCash:validationContext?movements.filter(m=>!m.anulado&&m.sourceType==='opening_balance').reduce((sum,m)=>sum+Number(m.amount),0):undefined,
     area:areaLabel,shift:formatShiftLabel(shift),date:shiftDateStr,
     openedBy:shift.openedBy || "—",openedTime:formatTime(shift.openedAt),
@@ -1696,7 +1697,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
 
               <DialogFooter>
                 <Button
-                  onClick={() => printClosingSummary(closingSummaryData.shift, closingSummaryData.movements, closingSummaryData.efectivoSistema, closingSummaryData.efectivoContado,undefined,commercialValidation?{name:qaInstallation!.name}:undefined)}
+                  onClick={() => printClosingSummary(closingSummaryData.shift, closingSummaryData.movements, closingSummaryData.efectivoSistema, closingSummaryData.efectivoContado,undefined,isXeniaPmsQa&&qaInstallation?{name:qaInstallation.name,validation:commercialValidation}:undefined)}
                   data-testid={`btn-print-closing-${area}`}
                 >
                   <Printer className="h-4 w-4 mr-2" />
@@ -1770,6 +1771,8 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
 }
 
 function HistorialTab() {
+  const {data:qaInstallation}=useXeniaInstallation();
+  const propertyContext=isXeniaPmsQa&&qaInstallation?{name:qaInstallation.name,validation:qaInstallation.mode==='commercial_validation'}:undefined;
   const [areaFilter, setAreaFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -2172,7 +2175,7 @@ function HistorialTab() {
               {shiftDetail.shift.status === "closed" && (
                 <DialogFooter>
                   <Button
-                    onClick={() => printClosingSummary(shiftDetail.shift, shiftDetail.movements, null, null, shiftDetail.summary)}
+                    onClick={() => printClosingSummary(shiftDetail.shift, shiftDetail.movements, null, null, shiftDetail.summary,propertyContext)}
                     data-testid={`btn-print-detail-${detailShiftId}`}
                   >
                     <Printer className="h-4 w-4 mr-2" />
@@ -3203,7 +3206,11 @@ function XeniaQaCashRegister() {
   const reception = configs.find(config => config.area === "reception" && config.isActive);
   return <main className="p-6 space-y-4"><h1 className="text-2xl font-bold">Caja de recepción · Prueba</h1>
     <p>{installation.mode==='commercial_validation' ? 'El fondo inicial y los cobros manuales se registran aquí. Al cerrar, se conserva la diferencia y se entrega el efectivo contado al turno siguiente.' : 'Los cobros registrados en las estadías aparecen aquí. El cierre compara los cobros con el efectivo contado; no emite comprobantes fiscales.'}</p>
-    {reception ? <AreaTab area="reception" config={reception} shiftRefreshToken={0} /> : <p role="alert">Falta preparar la Caja de recepción de esta instalación.</p>}
+    <Tabs defaultValue="reception">
+      <TabsList><TabsTrigger value="reception" data-testid="tab-reception">Recepción</TabsTrigger><TabsTrigger value="historial" data-testid="tab-historial">Historial</TabsTrigger></TabsList>
+      <TabsContent value="reception">{reception ? <AreaTab area="reception" config={reception} shiftRefreshToken={0} /> : <p role="alert">Falta preparar la Caja de recepción de esta instalación.</p>}</TabsContent>
+      <TabsContent value="historial"><HistorialTab /></TabsContent>
+    </Tabs>
   </main>;
 }
 

@@ -22,6 +22,8 @@ import { requireReadyInstance, recoveryState } from './recovery-state';
 import {offsiteStatus} from '../xenia-backup/journal';
 import { assertCommercialSchema } from './commercial-schema';
 import { authorizeCommercialRequest, CommercialAccessError } from './commercial-access';
+import {assertDailyReportSchema} from './daily-report-schema';
+import {dailyReportRequest,XENIA_DAILY_REPORT_RESOURCE} from '../../shared/xeniaDailyReport';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -241,6 +243,8 @@ export function registerXeniaPmsRuntime(
   if (preparationOnly && (config.template !== 'custom' || config.operationsEnabled))
     throw Error('La preparación comercial requiere custom sin operaciones.');
   if (validationOnly && (config.template !== 'custom' || !config.operationsEnabled)) throw Error('La validación comercial requiere custom y su circuito de pruebas.');
+  if(config.dailyReportEnabled&&(pmsInstallationMode(config)!=='commercial_validation'||config.template!=='custom'||!config.operationsEnabled))
+    throw Error('La planilla diaria requiere una instalación custom de validación con operaciones habilitadas.');
   const flowCookie = "xenia-pms-flow-" + config.clientId;
   const cookieOptions = {
     httpOnly: true,
@@ -263,7 +267,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); return state; })
+      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); return state; })
       .then(state =>
         res.json({
           status: "ok",
@@ -276,7 +280,7 @@ export function registerXeniaPmsRuntime(
           operationsEnabled: config.operationsEnabled,
           template: config.template,
           propertyName: config.propertyName,
-          capabilities:{commercialAccounts:!!config.commercialModulesEnabled},
+          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled},
         }),
       )
       .catch(() => res.status(503).json({ status: "unavailable" }));
@@ -290,7 +294,7 @@ export function registerXeniaPmsRuntime(
       controlOrigin: config.controlOrigin,
       startPath: "/xenia/start",
       operationsEnabled: config.operationsEnabled,
-      capabilities:{commercialAccounts:!!config.commercialModulesEnabled},
+      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled},
     }),
   );
   app.get("/descargar-colobig-pdf", (_req, res) =>
@@ -469,6 +473,9 @@ export function registerXeniaPmsRuntime(
             "Tu acceso a este establecimiento es de consulta.",
           );
       }
+      const reportRequest=!!config.dailyReportEnabled && dailyReportRequest(req.method,req.path);
+      if(reportRequest&&!hasPermission(req.user.role,XENIA_DAILY_REPORT_RESOURCE))
+        throw new PmsAccessError(403,'Tu perfil no permite consultar la planilla diaria de Housekeeping.');
       let commercialRequest: boolean;
       try { commercialRequest=await authorizeCommercialRequest(req,pool,config); }
       catch(error){
@@ -519,7 +526,7 @@ export function registerXeniaPmsRuntime(
             throw error;
           }
         }
-      } else if (!commercialRequest &&
+      } else if (!commercialRequest && !reportRequest &&
         !readPaths.some(
           (path) => req.path === path || req.path.startsWith(path + "/"),
         ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(catalogConfiguration && commercialCatalogReadPath(req.path)) && !(validationOnly && validationCashReadPath(req.path))
@@ -550,7 +557,7 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
       const state = await requireReadyInstance(pool);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
-      if(config.commercialModulesEnabled)await assertCommercialSchema(pool);
+      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
         template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id },state.runtime_id);

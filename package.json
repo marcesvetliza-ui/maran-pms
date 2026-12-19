@@ -51,8 +51,9 @@
     "xenia:security:test": "node --import tsx --test --test-concurrency=1 server/xenia-control/two-factor-crypto.test.ts server/xenia-control/two-factor.test.ts",
     "xenia:security:browser": "node --import tsx --test server/xenia-control/two-factor-browser.test.ts",
     "xenia:security:recovery": "node --import tsx --test server/xenia-control/two-factor-recovery.test.ts",
+    "xenia:pms:cash:evidence:test": "node script/xenia-cash-evidence-test.mjs",
     "xenia:pms:commercial:prepare": "node dist/xenia-pms/commercial-modules.js",
-    "xenia:pms:commercial:modules:test": "node --import tsx --test server/xenia-pms/commercial-modules.test.ts server/xenia-pms/commercial-documents.test.ts",
+    "xenia:pms:commercial:modules:test": "node --import tsx --test server/xenia-pms/commercial-modules.test.ts server/xenia-pms/commercial-documents.test.ts server/xenia-pms/daily-report.test.ts",
     "xenia:pms:model:upgrade": "node dist/xenia-pms/core-model-upgrade.js"
   },
   "dependencies": {

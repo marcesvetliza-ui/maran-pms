@@ -81,6 +81,6 @@ export function buildCashClosingHtml(report: ClosingPrintReport) {
     <h2>Movimientos de dinero (${monetary.length})</h2>${monetary.length?table(monetary):'<div class="empty">Sin movimientos de dinero.</div>'}
     ${informational.length?`<h2>Comprobantes y liquidaciones informativas (${informational.length})</h2><p class="section-note">Sin ingreso ni egreso de dinero. Estos importes no se suman al total cobrado.</p>${table(informational)}`:''}
     ${cancelled.length?`<h2>Movimientos anulados (${cancelled.length})</h2><p class="section-note">Excluidos de los totales. Se conserva el motivo de anulación.</p>${table(cancelled,true)}`:''}
-    <footer>Generado el ${escape(report.generatedAt)} · Maran Suites &amp; Towers</footer>
+    <footer>Generado el ${escape(report.generatedAt)} · ${escape(report.brand??"Maran Suites & Towers")}</footer>
   </main><script>window.onload=function(){window.print();};<\/script></body></html>`;
 }

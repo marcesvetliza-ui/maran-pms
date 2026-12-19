@@ -11,7 +11,7 @@ let pool:pg.Pool, client:pg.PoolClient, executor:ReturnType<typeof drizzle>;
 suite("read-only cash document evidence (temporary PostgreSQL tables)",()=>{
  beforeAll(async()=>{
   pool=new pg.Pool({connectionString:process.env.CASH_DOCUMENT_TEST_DATABASE_URL});client=await pool.connect();executor=drizzle(client);
-  await client.query("BEGIN");
+  await client.query("BEGIN;SET LOCAL search_path=pg_temp,pg_catalog");
   // Temporary tables shadow public names and roll back; no operational data is touched.
   await client.query(`
    CREATE TEMP TABLE cash_movements(id text,source_type text,source_id text,payment_id text,receipt_type text,receipt_number text,payment_method text,amount numeric,movement_type text,area text,source_label text,created_at timestamp,anulado boolean);
@@ -67,5 +67,18 @@ suite("read-only cash document evidence (temporary PostgreSQL tables)",()=>{
  it('does not trust a corrupt display reference, or attach another room payment',async()=>{
   const result=await enrichCashDocumentEvidence([{id:'bad',sourceType:'reservation',sourceId:'r4',paymentId:'bad'},{id:'wrong-owner',sourceType:'reservation',sourceId:'r99',paymentId:'p1'}],executor);
   expect(result.map(m=>m.documentClass)).toEqual(['unclassified','unclassified']);
+ });
+ it('requires authoritative event evidence only when an event advance is actually present',async()=>{
+  // This owned fixture deliberately has no restaurant-event table. Hotel-only
+  // collections above must work; a real event advance must not hide the error.
+  const movement={id:'event-cash',sourceType:'restaurant_event_advance',sourceId:'event-1',paymentId:'advance-1',amount:75,movementType:'income'};
+  await client.query('SAVEPOINT event_schema_missing');
+  try{await expect(enrichCashDocumentEvidence([movement],executor)).rejects.toThrow();}
+  finally{await client.query('ROLLBACK TO SAVEPOINT event_schema_missing');}
+  await client.query(`CREATE TEMP TABLE restaurant_event_collections(advance_id text,invoice_id integer);
+   INSERT INTO restaurant_event_collections VALUES('advance-1',50);
+   INSERT INTO sales_invoices(id,tipo_comprobante,punto_venta,numero,estado)VALUES(50,'FB',5,50,'emitida')`);
+  const result=await enrichCashDocumentEvidence([movement],executor);
+  expect(result[0]).toMatchObject({id:'event-cash',amount:75,documentClass:'fiscal',documentReference:'Factura B 0005-00000050'});
  });
 });
