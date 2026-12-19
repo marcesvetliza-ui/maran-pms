@@ -13,6 +13,9 @@
 !shared/**
 !script/
 !script/**
+!migrations/
+!migrations/20261124_hospitality_inclusions.sql
+!migrations/20261124_room_charge_hospitality.sql
 **/*.test.*
 server/tests/
 **/.env*
