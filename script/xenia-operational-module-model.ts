@@ -24,8 +24,10 @@ try{
  FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.attnum>0 AND NOT a.attisdropped ORDER BY c.relname,a.attnum`,[[...new Set([...tables.housekeeping,...tables.maintenance])]])).rows;
  for(const [module,list]of Object.entries(tables))for(const table of list)if(!columns.some(x=>x.table===table))throw Error(module+' dependency absent: '+table);
+ // The column model checks NOT NULL on every supported major; named constraints
+ // for it are a PostgreSQL 18 catalog detail, not an additional schema invariant.
  const constraints=(await c.query(`SELECT t.relname AS table,c.conname AS name,c.contype AS kind,pg_get_constraintdef(c.oid,true) AS definition,c.convalidated AS validated
- FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=ANY($1::text[]) ORDER BY t.relname,c.conname`,[added])).rows;
+ FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=ANY($1::text[]) AND c.contype<>'n' ORDER BY t.relname,c.conname`,[added])).rows;
  const indexes=(await c.query(`SELECT t.relname AS table,c.relname AS name,pg_get_indexdef(i.indexrelid) AS definition,i.indisunique AS unique,i.indisvalid AS valid
  FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_class c ON c.oid=i.indexrelid WHERE n.nspname='public' AND t.relname=ANY($1::text[]) ORDER BY t.relname,c.relname`,[added])).rows;
  const fn=(await c.query(`SELECT p.prosrc AS body,p.prosecdef AS privileged,p.proconfig AS options FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace

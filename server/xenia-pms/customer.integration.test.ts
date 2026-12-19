@@ -181,8 +181,8 @@ for (const profile of ['qa','commercial_setup','commercial_validation','commerci
         guestId: guest.id, roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, captureDir);
       if (['commercial_accounts','operational_modules'].includes(profile)) commercialProof=await exerciseCommercialAccounts(page,staffPage,{origin,databaseUrl:operationalUrl,roomId:room.id,roomTypeId:type.id,ratePlanId:rate.id,guestId:guest.id},captureDir);
       if(['commercial_accounts','operational_modules'].includes(profile))dailyReportProof=await exerciseDailyReport(page,staffPage,origin,captureDir,profile==='operational_modules');
-      if(profile==='operational_modules')operationalProof=await exerciseOperationalModules(page,staffPage,origin,room.id,captureDir);
       else assert.equal((await request.get(origin+'/api/housekeeping/daily-report')).status(),403);
+      if(profile==='operational_modules')operationalProof=await exerciseOperationalModules(page,staffPage,origin,room.id,captureDir);
       readLimitProof = await exerciseReadLimits(staffPage, { origin, databaseUrl: operationalUrl,
         roomId: room.id, roomTypeId: type.id, ratePlanId: rate.id }, request);
     }

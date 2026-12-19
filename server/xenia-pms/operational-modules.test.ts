@@ -64,6 +64,8 @@ test('wrong property, frozen source, altered core column and unselected modules 
 });
 test('changed index, foreign key and privileged history function are not silently repaired',async()=>{
  const {config,pool}=await installation(false,true);try{
+  await pool.query('ALTER TABLE maintenance_equipment ALTER COLUMN name DROP NOT NULL');await assert.rejects(prepareOperationalModulesPms(config,schema,true),/Dependencia operativa/);
+  await pool.query('ALTER TABLE maintenance_equipment ALTER COLUMN name SET NOT NULL');
   await pool.query('DROP INDEX maintenance_equipment_orders_equipment_idx');await assert.rejects(prepareOperationalModulesPms(config,schema,true),/índice operativo/);
   await pool.query('CREATE INDEX maintenance_equipment_orders_equipment_idx ON maintenance_equipment_orders(equipment_id)');
   await pool.query('ALTER TABLE maintenance_equipment_orders DROP CONSTRAINT maintenance_equipment_orders_equipment_id_fkey');await assert.rejects(prepareOperationalModulesPms(config,schema,true),/restricción/);

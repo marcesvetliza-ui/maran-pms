@@ -35,8 +35,10 @@ export async function assertOperationalModulePhysical(c:Executor,module:Operatio
   if(!actual||actual.type!==expected.type||actual.required!==expected.required)throw Error('Dependencia operativa diferente: '+expected.table+'.'+expected.column);
  }
  if(module!=='maintenance')return;
+ // NOT NULL is already checked through attnotnull above. Its named pg_constraint
+ // records exist only since PostgreSQL 18, so compare other constraints separately.
  const constraints=(await c.query(`SELECT t.relname AS table,c.conname AS name,c.contype AS kind,pg_get_constraintdef(c.oid,true) AS definition,c.convalidated AS validated
- FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=ANY($1::text[]) ORDER BY t.relname,c.conname`,[model.addedTables])).rows;
+ FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=ANY($1::text[]) AND c.contype<>'n' ORDER BY t.relname,c.conname`,[model.addedTables])).rows;
  const indexes=(await c.query(`SELECT t.relname AS table,c.relname AS name,pg_get_indexdef(i.indexrelid) AS definition,i.indisunique AS unique,i.indisvalid AS valid
  FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_class c ON c.oid=i.indexrelid WHERE n.nspname='public' AND t.relname=ANY($1::text[]) ORDER BY t.relname,c.relname`,[model.addedTables])).rows;
  for(const [actual,expected]of [[constraints,model.constraints!],[indexes,model.indexes!]] as const)for(const item of expected){

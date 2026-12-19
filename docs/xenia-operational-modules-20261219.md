@@ -23,7 +23,7 @@ El primer comando revisa sin modificar. El segundo exige la propiedad exacta, su
 
 La preparación de mantenimiento reutiliza los mismos SQL aditivos de Maran: seis tablas de equipos y preventivas por habitación, sus claves, restricciones, índices e historial, y la columna nullable `preventive_tasks.last_overdue_days` usada por las preventivas comunes. No ejecuta todo el historial de migraciones del hotel.
 
-El registro `xenia_pms.operational_module_schema` guarda las versiones `20261219-housekeeping-v1` y `20261219-maintenance-v1` y su huella por módulo. La referencia de tipos procede de PostgreSQL 18 descartable y no contiene filas, valores predeterminados ni claves. Comprueba las columnas utilizadas y, para las nuevas tablas, restricciones e índices válidos, función de historial sin privilegios adicionales y disparador activo. Un objeto existente incompatible se rechaza; no se repara silenciosamente.
+El registro `xenia_pms.operational_module_schema` guarda las versiones `20261219-housekeeping-v1` y `20261219-maintenance-v1` y su huella por módulo. La referencia de tipos procede de PostgreSQL 18 descartable y no contiene filas, valores predeterminados ni claves. Comprueba las columnas utilizadas y, para las nuevas tablas, restricciones e índices válidos, función de historial sin privilegios adicionales y disparador activo. La obligatoriedad de cada columna se verifica mediante `attnotnull`; las entradas de restricciones `NOT NULL` que PostgreSQL 18 añadió a su catálogo no se duplican en la comparación con versiones anteriores. Un objeto existente incompatible se rechaza; no se repara silenciosamente.
 
 ## Permisos y límites
 

@@ -3054,37 +3054,9 @@ export default {
       },
       {
         "table": "maintenance_equipment",
-        "name": "maintenance_equipment_created_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL created_at",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment",
-        "name": "maintenance_equipment_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL id",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment",
-        "name": "maintenance_equipment_name_not_null",
-        "kind": "n",
-        "definition": "NOT NULL name",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment",
         "name": "maintenance_equipment_number_key",
         "kind": "u",
         "definition": "UNIQUE (number)",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment",
-        "name": "maintenance_equipment_number_not_null",
-        "kind": "n",
-        "definition": "NOT NULL number",
         "validated": true
       },
       {
@@ -3109,59 +3081,10 @@ export default {
         "validated": true
       },
       {
-        "table": "maintenance_equipment",
-        "name": "maintenance_equipment_status_not_null",
-        "kind": "n",
-        "definition": "NOT NULL status",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment",
-        "name": "maintenance_equipment_updated_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL updated_at",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment",
-        "name": "maintenance_equipment_version_not_null",
-        "kind": "n",
-        "definition": "NOT NULL version",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_events",
-        "name": "maintenance_equipment_events_created_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL created_at",
-        "validated": true
-      },
-      {
         "table": "maintenance_equipment_events",
         "name": "maintenance_equipment_events_equipment_id_fkey",
         "kind": "f",
         "definition": "FOREIGN KEY (equipment_id) REFERENCES maintenance_equipment(id) ON DELETE RESTRICT",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_events",
-        "name": "maintenance_equipment_events_equipment_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL equipment_id",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_events",
-        "name": "maintenance_equipment_events_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL id",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_events",
-        "name": "maintenance_equipment_events_kind_not_null",
-        "kind": "n",
-        "definition": "NOT NULL kind",
         "validated": true
       },
       {
@@ -3173,13 +3096,6 @@ export default {
       },
       {
         "table": "maintenance_equipment_order_requests",
-        "name": "maintenance_equipment_order_requests_created_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL created_at",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_order_requests",
         "name": "maintenance_equipment_order_requests_equipment_id_fkey",
         "kind": "f",
         "definition": "FOREIGN KEY (equipment_id) REFERENCES maintenance_equipment(id) ON DELETE RESTRICT",
@@ -3187,30 +3103,9 @@ export default {
       },
       {
         "table": "maintenance_equipment_order_requests",
-        "name": "maintenance_equipment_order_requests_equipment_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL equipment_id",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_order_requests",
-        "name": "maintenance_equipment_order_requests_input_not_null",
-        "kind": "n",
-        "definition": "NOT NULL input",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_order_requests",
         "name": "maintenance_equipment_order_requests_pkey",
         "kind": "p",
         "definition": "PRIMARY KEY (request_key)",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_order_requests",
-        "name": "maintenance_equipment_order_requests_request_key_not_null",
-        "kind": "n",
-        "definition": "NOT NULL request_key",
         "validated": true
       },
       {
@@ -3229,20 +3124,6 @@ export default {
       },
       {
         "table": "maintenance_equipment_orders",
-        "name": "maintenance_equipment_orders_equipment_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL equipment_id",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_orders",
-        "name": "maintenance_equipment_orders_linked_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL linked_at",
-        "validated": true
-      },
-      {
-        "table": "maintenance_equipment_orders",
         "name": "maintenance_equipment_orders_pkey",
         "kind": "p",
         "definition": "PRIMARY KEY (work_order_id)",
@@ -3256,59 +3137,10 @@ export default {
         "validated": true
       },
       {
-        "table": "maintenance_equipment_orders",
-        "name": "maintenance_equipment_orders_work_order_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL work_order_id",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_completions",
-        "name": "preventive_room_completions_created_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL created_at",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_completions",
-        "name": "preventive_room_completions_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL id",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_completions",
-        "name": "preventive_room_completions_performed_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL performed_at",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_completions",
-        "name": "preventive_room_completions_period_not_null",
-        "kind": "n",
-        "definition": "NOT NULL period",
-        "validated": true
-      },
-      {
         "table": "preventive_room_completions",
         "name": "preventive_room_completions_pkey",
         "kind": "p",
         "definition": "PRIMARY KEY (id)",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_completions",
-        "name": "preventive_room_completions_room_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL room_id",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_completions",
-        "name": "preventive_room_completions_task_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL task_id",
         "validated": true
       },
       {
@@ -3327,13 +3159,6 @@ export default {
       },
       {
         "table": "preventive_room_slots",
-        "name": "preventive_room_slots_created_at_not_null",
-        "kind": "n",
-        "definition": "NOT NULL created_at",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_slots",
         "name": "preventive_room_slots_pkey",
         "kind": "p",
         "definition": "PRIMARY KEY (task_id, room_id)",
@@ -3348,23 +3173,9 @@ export default {
       },
       {
         "table": "preventive_room_slots",
-        "name": "preventive_room_slots_room_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL room_id",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_slots",
         "name": "preventive_room_slots_task_id_fkey",
         "kind": "f",
         "definition": "FOREIGN KEY (task_id) REFERENCES preventive_tasks(id) ON DELETE RESTRICT",
-        "validated": true
-      },
-      {
-        "table": "preventive_room_slots",
-        "name": "preventive_room_slots_task_id_not_null",
-        "kind": "n",
-        "definition": "NOT NULL task_id",
         "validated": true
       }
     ],

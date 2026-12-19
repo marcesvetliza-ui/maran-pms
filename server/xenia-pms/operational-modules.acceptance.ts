@@ -4,7 +4,7 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {expect,type Page} from '@playwright/test';
 
 /** Shared native screens and persisted workflows on the compiled, isolated PMS. */
-export async function exerciseOperationalModules(admin:Page,reception:Page,origin:string,roomId:string,captureDir?:string){
+export async function exerciseOperationalModules(admin:Page,reception:Page,origin:string,roomId:string,captureDir?:string,taskOrigin:'checkout'|'controlled_fixture'='checkout'){
  const request=admin.context().request,headers={Origin:origin};
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires'}).format(new Date());
  const send=async(method:'get'|'post'|'put'|'patch'|'delete',path:string,data:unknown,status:number)=>{
@@ -15,7 +15,8 @@ export async function exerciseOperationalModules(admin:Page,reception:Page,origi
  await send('put',`/api/housekeeping/availability/${worker.id}/${day}`,{status:'working',shift:'morning',startTime:'08:00',endTime:'16:00',notes:'Jornada ficticia'},200);
  await send('patch',`/api/housekeeping/room/${roomId}/status`,{status:'dirty',expectedStatus:room.status,reason:'Ensayo de limpieza'},200);
  const pending=await send('get','/api/housekeeping?date='+day,undefined,200);
- const inherited=pending.find((t:any)=>t.roomId===roomId&&t.taskType==='checkout_clean'&&t.status==='pending');assert.ok(inherited,'Checkout generates the common cleaning task');
+ const inherited=taskOrigin==='checkout'?pending.find((t:any)=>t.roomId===roomId&&t.taskType==='checkout_clean'&&t.status==='pending'):await send('post','/api/housekeeping',{roomId,taskType:'checkout_clean',priority:'normal',scheduledDate:day,notes:'Tarea ficticia del circuito publicado'},201);
+ assert.ok(inherited,'The selected task origin must supply the expected cleaning task');
  assert.equal((await request.post(origin+'/api/housekeeping',{headers,data:{roomId,taskType:'checkout_clean',priority:'normal',scheduledDate:day}})).status(),409);
  const task=await send('post','/api/housekeeping/assign',{roomId,date:day,assignedTo:worker.id},200);assert.equal(task.id,inherited.id);
  assert.equal((await reception.context().request.post(origin+'/api/housekeeping',{headers,data:{roomId,scheduledDate:day}})).status(),403);
@@ -38,7 +39,7 @@ export async function exerciseOperationalModules(admin:Page,reception:Page,origi
  const futureDay=new Date(new Date(day+'T12:00:00Z').getTime()+2*86400000).toISOString().slice(0,10);
  const futureTask=await send('post','/api/housekeeping',{roomId,taskType:'deep_clean',priority:'normal',scheduledDate:futureDay,assignedTo:worker.id},201);
  assert.equal((await request.post(origin+`/api/housekeeping/${futureTask.id}/start`,{headers,data:{}})).status(),409);
- console.log('operational-modules: automatic checkout task, assignment and native cleaning confirmations verified');
+ console.log('operational-modules: '+taskOrigin+' task, assignment and native cleaning confirmations verified');
  const loanItem=await send('post','/api/loan-items',{name:'Elemento ficticio '+randomUUID().slice(0,6),totalQuantity:1},200);
  const loan=await send('post','/api/item-loans',{loanItemId:loanItem.id,roomNumber:room.roomNumber,quantity:1},200);await send('patch',`/api/item-loans/${loan.id}/return`,{},200);
  const found=await send('post','/api/lost-found',{description:'Objeto ficticio del ensayo',category:'otro',location:'Recepción',foundDate:day,foundBy:'Personal de ensayo',status:'en_custodia'},200);
@@ -82,7 +83,7 @@ export async function exerciseOperationalModules(admin:Page,reception:Page,origi
  assert.equal(preventiveHistory.length,1);assert.equal(preventiveHistory[0].notes,'Comprobación por habitación');assert.equal(preventiveHistory[0].performed_at,day);
  assert.equal((await reception.context().request.post(origin+'/api/maintenance/equipment',{headers,data:{name:'No autorizado',location:'Ensayo'}})).status(),403);
  for(const path of ['/api/restaurant/tables','/api/spa/services','/api/events','/api/reports/kpis'])assert.equal((await request.get(origin+path)).status(),403,path);
- const proof={housekeepingNativeStartCompleteInspect:true,assignmentAndAvailability:true,retriesPreserveStart:true,loansLostFoundSafeBox:true,inventoryRead:true,maintenanceNativeEquipmentTechnicianOrder:true,equipmentHistory:true,linkedOrderRetry:true,roomBlockRemoved:true,preventiveGeneralAndPerRoom:true,receptionLimits:true,otherModulesBlocked:true,providersCalled:0};
+ const proof={taskOrigin,housekeepingNativeStartCompleteInspect:true,assignmentAndAvailability:true,retriesPreserveStart:true,loansLostFoundSafeBox:true,inventoryRead:true,maintenanceNativeEquipmentTechnicianOrder:true,equipmentHistory:true,linkedOrderRetry:true,roomBlockRemoved:true,preventiveGeneralAndPerRoom:true,receptionLimits:true,otherModulesBlocked:true,providersCalled:0};
  if(captureDir){await admin.screenshot({path:captureDir+'/maintenance-native.png',fullPage:true});writeFileSync(captureDir+'/operational-modules.json',JSON.stringify(proof,null,2));}
  return proof;
 }
