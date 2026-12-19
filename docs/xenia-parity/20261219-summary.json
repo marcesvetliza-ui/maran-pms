@@ -1,0 +1,70 @@
+{
+  "formatVersion": 1,
+  "references": {
+    "maran": "e06355a55dbccea0da4d5d0e440d86c2e483b2ae",
+    "xeniaPrepared": "410da633875767335be57da67f8f930c354e0bd2"
+  },
+  "counts": {
+    "maranTrackedFiles": 3559,
+    "xeniaPreparedTrackedFiles": 2988,
+    "identicalPathsAndBlobs": 2520,
+    "changedPaths": 1178,
+    "different": 329,
+    "only_maran": 710,
+    "only_xenia": 139,
+    "exportedTechnicalPaths": 1054,
+    "countOnlyPaths": 124
+  },
+  "categories": {
+    "automated_tests": {
+      "different": 113,
+      "only_maran": 267,
+      "only_xenia": 31,
+      "total": 411
+    },
+    "build_and_delivery": {
+      "different": 4,
+      "only_maran": 6,
+      "only_xenia": 10,
+      "total": 20
+    },
+    "database_migrations": {
+      "only_maran": 2,
+      "total": 2
+    },
+    "documentation_and_memory": {
+      "different": 8,
+      "only_maran": 80,
+      "only_xenia": 21,
+      "total": 109
+    },
+    "non_code_assets_and_other": {
+      "different": 4,
+      "only_maran": 9,
+      "only_xenia": 2,
+      "total": 15
+    },
+    "operational_tools": {
+      "different": 3,
+      "only_maran": 12,
+      "only_xenia": 5,
+      "total": 20
+    },
+    "pms_source_for_review": {
+      "different": 197,
+      "only_maran": 334,
+      "only_xenia": 3,
+      "total": 534
+    },
+    "xenia_adapters_and_controlplane": {
+      "only_xenia": 67,
+      "total": 67
+    }
+  },
+  "limitations": [
+    "Changed paths are not missing features; additions, tests, adapters and documentation are included.",
+    "A shared file does not establish runtime availability, functional equivalence, deployment or production readiness.",
+    "Path categories are review aids, not product exceptions. Hotel commercial operations remain part of the shared PMS.",
+    "Individual documentation, memory and non-code asset paths are omitted from the exported inventory."
+  ]
+}

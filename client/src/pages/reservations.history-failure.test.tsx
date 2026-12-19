@@ -55,4 +55,3 @@ it('shows an empty history only after a successful empty response', async () => 
   await screen.findByText('Sin cambios registrados aún.');
   expect(screen.queryByTestId('reservation-history-error')).not.toBeInTheDocument();
 });
-

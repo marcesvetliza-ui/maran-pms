@@ -1,0 +1,104 @@
+name: Fundamentos multihotel de Xenia
+on:
+  pull_request:
+    branches: [main, feat/xenia-pms-integration-20261118, release/xenia-control, feat/xenia-control-mfa-20261218, integrate/xenia-reception-20261219]
+    paths:
+      - "server/xenia-control/**"
+      - "server/xenia-operations/**"
+      - "server/xenia-backup/**"
+      - "server/xenia-pms/**"
+      - "shared/xeniaModules.ts"
+      - "shared/xeniaInstallationProfile*.ts"
+      - "shared/xeniaSupervision.ts"
+      - "shared/xeniaOperations.ts"
+      - "script/*xenia-control*"
+      - "Dockerfile.xenia-control"
+      - "railway.xenia-control.json"
+      - "railway.xenia-backup-*.json"
+      - "tsconfig.xenia-control.json"
+      - "package*.json"
+      - ".github/workflows/xenia-multihotel.yml"
+permissions:
+  contents: read
+jobs:
+  recovery-pg18:
+    runs-on: ubuntu-22.04
+    container: postgres:18-bookworm
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /opt/xenia-playwright
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Instalar dependencias existentes
+        run: npm ci --no-audit --no-fund
+      - name: Preparar navegador para verificar la revisión de recuperación
+        run: npx playwright install --with-deps chromium
+      - name: Probar recuperación y respaldo cifrado en PostgreSQL 18
+        # The fixture owns fresh Unix-socket-only clusters. No service URL or secret is supplied.
+        # PostgreSQL refuses initdb as root; the image already provides the postgres user.
+        run: |
+          /usr/lib/postgresql/18/bin/postgres --version
+          /usr/lib/postgresql/18/bin/pg_dump --version
+          /usr/lib/postgresql/18/bin/pg_restore --version
+          runuser -u postgres -- env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" XENIA_PG_BIN=/usr/lib/postgresql/18/bin node --import tsx --test --test-concurrency=1 server/xenia-control/recovery.test.ts server/xenia-control/two-factor-recovery.test.ts server/xenia-pms/recovery.test.ts server/xenia-backup/offsite.test.ts
+  isolated-control:
+    # Keep the OS within the existing Playwright version's supported platforms.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Instalar dependencias existentes
+        run: npm ci --no-audit --no-fund
+      - name: Disponer de PostgreSQL para el clúster descartable
+        run: |
+          if ! command -v pg_config >/dev/null || [ ! -x "$(pg_config --bindir)/initdb" ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql
+          fi
+      - name: Verificar tipos y compilación del panel
+        run: |
+          npm run xenia:check
+          npm run xenia:build
+          node --check server/xenia-control/public/app.js
+          node --check server/xenia-control/public/security.js
+          node --check server/xenia-control/public/supervision.js
+          node -e 'JSON.parse(require("node:fs").readFileSync("railway.xenia-control.json", "utf8"))'
+      - name: Probar aislamiento, sesiones y permisos sobre bases independientes
+        # The fixture creates a new Unix-socket-only cluster. No operational URL or secret is configured.
+        run: |
+          npm run xenia:test
+          npm run xenia:security:test
+          npm run xenia:supervision:test
+          node --import tsx --test server/xenia-control/operations.test.ts server/xenia-operations/alerts.test.ts server/xenia-operations/assistant-schedule.test.cjs
+          npm run xenia:pms:supervision:test
+          npm run xenia:assistant-evidence:test
+          npm run xenia:profiles:test
+      - name: Preparar navegador de pruebas
+        run: npx playwright install --with-deps chromium
+      - name: Probar aislamiento y cambios de cuenta entre pestañas
+        env:
+          XENIA_SCREENSHOT_DIR: artifacts/xenia-multihotel
+        run: |
+          npm run xenia:test:browser
+          npm run xenia:security:browser
+          npm run xenia:supervision:browser
+          npm run xenia:profiles:browser
+          npm run xenia:recovery:test
+          npm run xenia:backup:test
+      - name: Compilar la imagen independiente del panel
+        run: docker build --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" -f Dockerfile.xenia-control -t xenia-control:review .
+      - name: Conservar las capturas de revisión
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xenia-multihotel-capturas
+          path: artifacts/xenia-multihotel
+          if-no-files-found: ignore

@@ -4,15 +4,7 @@ import { groupPayments, payments } from '@shared/schema';
 import { assertPaymentRequestMatches, type ReservationPaymentRequest } from './reservationPaymentRequest';
 // Kept separately from receipts: reversing/deleting a receipt must not let a
 // delayed retry record the same original collection a second time.
-export const GROUP_PAYMENT_REQUEST_SCHEMA_SQL = `
- CREATE TABLE IF NOT EXISTS group_account_operations (
-   id varchar PRIMARY KEY,
-   fingerprint text NOT NULL,
-   group_id varchar NOT NULL,
-   group_payment_id varchar NOT NULL,
-   created_at timestamp NOT NULL DEFAULT now()
- );
-`;
+export { GROUP_PAYMENT_REQUEST_SCHEMA_SQL } from './groupPaymentRequestSchema';
 export async function getGroupPaymentRequest(request: ReservationPaymentRequest, groupId: string, executor: any = db) {
     const row=(await executor.execute(sql`SELECT fingerprint,group_id,group_payment_id FROM group_account_operations WHERE id=${request.id}`)).rows[0] as any;
     if(!row)return null;
