@@ -4,7 +4,7 @@ import pg from "pg";
 import { readXeniaPmsConfig, type XeniaPmsConfig } from "./config";
 import { assertXeniaPmsBinding } from "./binding";
 import { recoveryState, prepareRecoverySchema, RECOVERY_LOCK } from "./recovery-state";
-import { schemaDigest } from "./setup";
+import { schemaDigest } from "./model-digest";
 import { applyCoreModelUpgrade, assertCoreModelUpgrade, coreModelUpgrade } from "./core-model-upgrade";
 
 export async function upgradeXeniaPmsModel(config: XeniaPmsConfig, schema: string, apply = false) {

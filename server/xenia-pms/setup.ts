@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +19,8 @@ import { prepareValidationCashSchema } from './validation-cash';
 import { prepareRecoverySchema, recoveryState } from './recovery-state';
 import { prepareOffsiteJournal } from '../xenia-backup/journal';
 import { assertCoreModelUpgrade, coreModelUpgrade, prepareCoreModelRuntime } from './core-model-upgrade';
+import { schemaDigest } from './model-digest';
+export { schemaDigest } from './model-digest';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
 async function seedAccommodationPermission(connection: pg.PoolClient) {
@@ -67,9 +69,6 @@ async function seedQaOperations(connection: pg.PoolClient, config: XeniaPmsConfi
   await connection.query(`INSERT INTO charge_types(id,label,description,default_amount,category,active,allow_price_edit,allow_recurring)
     VALUES('xenia-qa-water','Agua de prueba','Agua de prueba',1000,'minibar',true,true,false) ON CONFLICT DO NOTHING`);
 }
-
-export const schemaDigest = (schema: string) =>
-  createHash("sha256").update(schema).digest("hex");
 
 export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
   const mode = pmsInstallationMode(config);

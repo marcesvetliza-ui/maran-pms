@@ -2,6 +2,7 @@ import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { spawnSync } from 'node:child_process';
 import pg from "pg";
 // @ts-expect-error Fixture creates and owns a Unix-socket-only cluster.
 import { createDisposableXeniaPostgres } from "../../script/xenia-control-postgres.mjs";
@@ -129,5 +130,29 @@ test("new references follow imported short codes and an existing counter is neve
     assert.equal((await pool.query("SELECT nextval('reservation_short_code_seq')::text AS value")).rows[0].value, "1235");
     await setupXeniaPms(config, target);
     assert.equal((await pool.query("SELECT nextval('reservation_short_code_seq')::text AS value")).rows[0].value, "1236");
+  } finally { await pool.end(); }
+});
+
+test("the compiled CLI previews without running setup, then applies only with explicit property confirmation", async () => {
+  const { config, pool } = await installation();
+  const env = {
+    PATH: process.env.PATH, NODE_ENV:'test', DATABASE_URL:config.databaseUrl, SESSION_SECRET:config.sessionSecret,
+    XENIA_PMS_MODE:config.mode, XENIA_PMS_TEMPLATE:config.template, XENIA_CONTROL_ORIGIN:config.controlOrigin,
+    XENIA_PMS_ORIGIN:config.origin, XENIA_PMS_PROPERTY_ID:config.propertyId, XENIA_PMS_CLIENT_ID:config.clientId,
+    XENIA_PMS_CLIENT_SECRET:config.clientSecret, XENIA_PMS_OPERATIONS_ENABLED:String(config.operationsEnabled),
+  };
+  const run = (args: string[] = []) => spawnSync(process.execPath, ['dist/xenia-pms/core-model-upgrade.js',...args],
+    {env,encoding:'utf8',timeout:15000});
+  try {
+    const preview = run();
+    assert.equal(preview.status,0,preview.stderr);
+    assert.equal(JSON.parse(preview.stdout).status,'core_model_upgrade_preview');
+    assert.equal((await pool.query("SELECT to_regclass('xenia_pms.core_model_upgrades') AS present")).rows[0].present,null);
+    assert.notEqual(run(['--apply']).status,0);
+    assert.equal((await pool.query("SELECT to_regclass('xenia_pms.core_model_upgrades') AS present")).rows[0].present,null);
+    const applied = run(['--apply','--confirm-property',config.propertyId]);
+    assert.equal(applied.status,0,applied.stderr);
+    assert.equal(JSON.parse(applied.stdout).status,'core_model_upgrade_verified');
+    assert.equal((await setupXeniaPms(config,target)).alreadyInitialized,true);
   } finally { await pool.end(); }
 });

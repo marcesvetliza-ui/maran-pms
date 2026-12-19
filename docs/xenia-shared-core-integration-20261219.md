@@ -26,6 +26,8 @@ El digest inicial de `xenia_pms.installation` permanece inmutable. `xenia_pms.co
 
 ### Ejecución operativa
 
+El ejecutor temporal se configura mediante los ajustes del servicio en Railway: imagen `Dockerfile.xenia-pms`, comando inicial de vista previa, lista de predeploy vacía, sin cron y sin reinicio automático. La API actual rechaza seleccionar nuevos archivos legacy `railway.json`; se verifican los ajustes efectivos del servicio antes de desplegar el ejecutor. Los comandos de preparación del PMS activo no se usan como predeploy del ejecutor de migración.
+
 1. Verificar propiedad, servicio, ambiente, revisión de origen y estado de recuperación. Conservar una copia nativa reciente y comprobada antes de aplicar.
 2. Compilar la imagen nueva. Ejecutar primero la vista previa con las variables de **esa** instalación, sin publicar aún el nuevo PMS:
 
@@ -52,5 +54,7 @@ El paquete Xenia no genera ni publica los archivos de código fuente de Maran. S
 ## Evidencia y pendientes
 
 La validación utiliza clústeres PostgreSQL propios con sockets locales, cuentas y propiedades ficticias, el PMS compilado y SSO real contra una central también aislada. Se comprueban conservación de todos los campos anteriores, configuración y permisos; fallos atómicos; reintentos; recuperación de archivos y diarios; y rechazo de accesos de otra propiedad.
+
+El CLI compilado también se ejecuta como proceso contra una instalación anterior: la vista previa conserva la base sin actualizarla, `--apply` sin confirmación se rechaza, y la aplicación con la propiedad explícita permite iniciar el modelo nuevo. El cálculo de digest está en un módulo puro para evitar que el empaquetado convierta una importación en el arranque del CLI de preparación.
 
 El inventario general y la matriz funcional están en [xenia-maran-functional-parity.md](xenia-maran-functional-parity.md). Completar el arranque de los demás módulos y probarlos desde perfiles reales de cada área sigue siendo necesario para declarar paridad funcional publicada. También siguen separados el ensayo integral del asistente, el circuito comercial de comisiones y la activación personal de 2FA.
