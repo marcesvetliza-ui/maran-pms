@@ -582,4 +582,3 @@ export const ALL_SYSTEM_ROLES: SystemUserRole[] = [
   "restaurant", "spa", "events", "resp_deposito", "resp_administracion",
   "responsable_area", "jefe_recepcion", "comercial",
 ];
-
