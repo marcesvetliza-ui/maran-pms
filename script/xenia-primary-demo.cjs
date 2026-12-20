@@ -66,6 +66,7 @@ async function companySummary(actor){
  await expect(panel).toContainText('Incluye 0 canceladas');await expect(panel).toContainText('No es cobro ni saldo de cuenta corriente');
 }
 function safeLocation(url){try{const u=new URL(url);return{origin:u.origin,path:u.pathname};}catch{return null;}}
+function safeError(error){const first=String(error?.message||'').split('\n')[0];return /cookie|authorization|password|token|secret/i.test(first)?'[detalle omitido]':safeText(first);}
 function safeText(s){return String(s||'').replace(/https?:\/\/[^\s)]+/g,u=>{const a=safeLocation(u);return a?a.origin+a.path:'[url]';}).slice(0,500);}
 async function diagnostics(){try{return{profile:currentProfile,location:currentPage?safeLocation(currentPage.url()):null,visibleTestIds:currentPage&&!currentPage.isClosed()?await currentPage.locator('[data-testid]').evaluateAll(ns=>ns.filter(n=>{const r=n.getBoundingClientRect();return r.width>0&&r.height>0;}).map(n=>n.getAttribute('data-testid')).slice(0,70)):[],runtimeErrors};}catch{return{profile:currentProfile,runtimeErrors};}}
 function csvRows(csv){const rows=[];let row=[],cell='',quoted=false;csv=csv.replace(/^\uFEFF/,'');for(let i=0;i<csv.length;i++){const ch=csv[i];if(ch==='"'){if(quoted&&csv[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}else if(ch===','&&!quoted){row.push(cell);cell='';}else if(ch==='\n'&&!quoted){row.push(cell.replace(/\r$/,''));rows.push(row);row=[];cell='';}else cell+=ch;}assert.equal(quoted,false);if(cell||row.length){row.push(cell.replace(/\r$/,''));rows.push(row);}return rows;}
@@ -102,7 +103,7 @@ async function run(){
  async function chooseCapture(){
   step='capture-filechooser';const choosing=admin.p.waitForEvent('filechooser');await dialog.getByTestId('button-attach-xenia-assistant').click();
   await (await choosing).setFiles({name:'captura-ensayo.png',mimeType:'image/png',buffer:capture});
-  step='capture-preview';const image=dialog.getByTestId('xenia-assistant-capture-preview').getByRole('img');
+  step='capture-preview';const image=dialog.getByTestId('xenia-assistant-capture-preview').getByRole('img',{name:'Vista previa de la captura que vas a enviar',exact:true});
   await expect(image).toBeVisible();await expect(image).toHaveJSProperty('complete',true);await expect(admin.p.getByTestId('button-send-xenia-assistant')).toBeEnabled();
   step='capture-dimensions';const dimensions=await image.evaluate(i=>({width:i.naturalWidth,height:i.naturalHeight,source:i.src}));
   assert.ok(dimensions.width>0&&dimensions.height>0&&dimensions.width<=1600&&dimensions.height<=1600);
@@ -148,4 +149,4 @@ async function run(){
 }
 async function cleanup(){for(const c of contexts)await closeSession(c);return contexts.filter(c=>c.closed).length;}
 module.exports={scope,permitted,csvRows,safeLocation};
-if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',error:safeText(error?.message),diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
+if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',error:safeError(error),diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
