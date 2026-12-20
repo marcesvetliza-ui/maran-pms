@@ -17,7 +17,8 @@ it("shows distinct references and declared collection without marking a reservat
   expect(screen.getByText("AB12CD")).toBeInTheDocument();
   expect(screen.getByText("OTA-EXAMPLE-123")).toBeInTheDocument();
   expect(screen.getByText("Despegar")).toBeInTheDocument();
-  expect(screen.getByText("Tarjeta de crédito")).toBeInTheDocument();
+  expect(screen.queryByText("Instrumento de pago informado")).not.toBeInTheDocument();
+  expect(screen.queryByText("Tarjeta de crédito")).not.toBeInTheDocument();
   expect(
     screen.getByText(/saldo se consultan en el folio/),
   ).toBeInTheDocument();
@@ -50,7 +51,7 @@ it("explicitly distinguishes unavailable data from declared property collection"
     />,
   );
   expect(screen.getByText("El alojamiento")).toBeInTheDocument();
-  expect(screen.getByText("Efectivo")).toBeInTheDocument();
+  expect(screen.queryByText("Efectivo")).not.toBeInTheDocument();
 });
 it("separa Prepago de Cuenta corriente y muestra neto e impuestos en moneda de origen", () => {
   render(
@@ -76,7 +77,7 @@ it("separa Prepago de Cuenta corriente y muestra neto e impuestos en moneda de o
   );
   expect(screen.getByText("Prepago")).toBeInTheDocument();
   expect(screen.getByText("Cuenta corriente")).toBeInTheDocument();
-  expect(screen.getByText("Tarjeta de crédito")).toBeInTheDocument();
+  expect(screen.queryByText("Tarjeta de crédito")).not.toBeInTheDocument();
   expect(screen.getByText("USD 68,10")).toBeInTheDocument();
   expect(screen.getByText("USD 14,30")).toBeInTheDocument();
   expect(screen.getByText("USD 82,40")).toBeInTheDocument();
