@@ -44,4 +44,10 @@ describe("event spaces and actual scheduling", () => {
     expect(current.startTime).toBe("10:00");
     expect(eventInterval({ ...current, startTime: null }).end).toBe(Date.parse("2031-06-11T00:00:00Z"));
   });
+  it("preserves all selected rooms when an older open screen submits only the unchanged primary room", () => {
+    const current = event(["m", "s"]);
+    expect(prepareEventSchedule({ eventRoomId: "m", name: "Nombre editado" }, current).eventRoomIds).toEqual(["m", "s"]);
+    expect(() => prepareEventSchedule({ eventRoomId: "r" }, current)).toThrow("Actualizá la pantalla");
+    expect(prepareEventSchedule({ eventRoomIds: ["r"] }, current).eventRoomIds).toEqual(["r"]);
+  });
 });

@@ -4,7 +4,10 @@ import { eventInterval, eventRoomResources, eventRoomSelection, eventsOverlap, s
 const invalid = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 export function prepareEventSchedule(input: any, current?: any) {
   try {
-    const ids = eventRoomSelection.parse(input.eventRoomIds !== undefined ? input.eventRoomIds : input.eventRoomId !== undefined ? [input.eventRoomId] : current ? selectedEventRoomIds(current) : []);
+    const previousIds = current ? selectedEventRoomIds(current) : [];
+    if (previousIds.length > 1 && input.eventRoomIds === undefined && input.eventRoomId !== undefined && input.eventRoomId !== current.eventRoomId)
+      throw new Error("Este evento usa varios salones. Actualizá la pantalla para modificar la selección completa.");
+    const ids = eventRoomSelection.parse(input.eventRoomIds !== undefined ? input.eventRoomIds : input.eventRoomId !== undefined && previousIds.length <= 1 ? [input.eventRoomId] : previousIds);
     if (input.eventRoomIds && input.eventRoomId && ids[0] !== input.eventRoomId) throw new Error("El salón principal debe ser el primero de la selección.");
     const event = { ...current, ...input, eventRoomId: ids[0], eventRoomIds: ids };
     eventInterval(event);

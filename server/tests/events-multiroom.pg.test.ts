@@ -113,4 +113,10 @@ suite("one event in multiple physical spaces through the real events endpoints",
     const conflict = await request("/api/events", { ...booking(["p"], "02:00", "04:00"), startDate: "2031-06-11", endDate: "2031-06-11" });expect(conflict.status).toBe(409);
     expect((await request("/api/events/planning?start=bad&end=2031-06-17")).status).toBe(400);
   });
+  it("keeps every room when an older screen edits a multi-room event using only its primary room", async () => {
+    const created = await request("/api/events", booking(["m", "s"]));expect(created.status).toBe(201);
+    expect((await request(`/api/events/${created.body.id}`, { eventRoomId: "m", notes: "Nota desde una pantalla anterior" }, "PATCH")).status).toBe(200);
+    expect((await pool.query("SELECT event_room_ids FROM events WHERE id=$1", [created.body.id])).rows[0].event_room_ids).toEqual(["m","s"]);
+    expect((await request(`/api/events/${created.body.id}`, { eventRoomId: "r" }, "PATCH")).status).toBe(400);
+  });
 });
