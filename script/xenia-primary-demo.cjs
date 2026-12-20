@@ -97,14 +97,14 @@ async function run(){
 
  step='capture-picker';await admin.p.goto(PMS+'/planning');await expect(admin.p.getByTestId('text-planning-title')).toBeVisible();
  const capture=await admin.p.screenshot({fullPage:false,animations:'disabled'});
- await admin.p.getByTestId('button-xenia-assistant').click();await expect(admin.p.getByTestId('assistant-budget')).toBeVisible();
- const dialog=admin.p.getByRole('dialog');await expect(dialog).toBeVisible();
+ step='capture-open-chat';await admin.p.getByTestId('button-xenia-assistant').click();await expect(admin.p.getByTestId('assistant-budget')).toBeVisible();
+ step='capture-chat-dialog';const dialog=admin.p.getByRole('dialog',{name:'Asistente Xenia',exact:true});await expect(dialog).toBeVisible();
  async function chooseCapture(){
-  const choosing=admin.p.waitForEvent('filechooser');await admin.p.getByTestId('button-attach-xenia-assistant').click();
+  step='capture-filechooser';const choosing=admin.p.waitForEvent('filechooser');await dialog.getByTestId('button-attach-xenia-assistant').click();
   await (await choosing).setFiles({name:'captura-ensayo.png',mimeType:'image/png',buffer:capture});
-  const image=admin.p.getByTestId('xenia-assistant-capture-preview').getByRole('img');
+  step='capture-preview';const image=dialog.getByTestId('xenia-assistant-capture-preview').getByRole('img');
   await expect(image).toBeVisible();await expect(image).toHaveJSProperty('complete',true);await expect(admin.p.getByTestId('button-send-xenia-assistant')).toBeEnabled();
-  const dimensions=await image.evaluate(i=>({width:i.naturalWidth,height:i.naturalHeight,source:i.src}));
+  step='capture-dimensions';const dimensions=await image.evaluate(i=>({width:i.naturalWidth,height:i.naturalHeight,source:i.src}));
   assert.ok(dimensions.width>0&&dimensions.height>0&&dimensions.width<=1600&&dimensions.height<=1600);
   const raw=Buffer.from(dimensions.source.split(',')[1],'base64');assert.ok(raw.length>=24&&raw.length<=500000);
  }
@@ -148,4 +148,4 @@ async function run(){
 }
 async function cleanup(){for(const c of contexts)await closeSession(c);return contexts.filter(c=>c.closed).length;}
 module.exports={scope,permitted,csvRows,safeLocation};
-if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
+if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',error:safeText(error?.message),diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
