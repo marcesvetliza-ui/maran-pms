@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "projectId": "04d6392e-514a-4a35-963e-1322c0671eb7",
+  "environmentId": "4d702160-f43b-4fb4-b47d-d5531cfae523",
+  "property": {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "organizationId": "00000000-0000-4000-8000-000000000102",
+    "name": "Hotel de ejemplo del plan",
+    "slug": "plan-ficticio",
+    "storageKind": "pms",
+    "status": "provisioning",
+    "modules": ["lodging"]
+  },
+  "mode": "commercial_validation",
+  "administratorActive": false,
+  "connection": null,
+  "databaseBindingId": null,
+  "activeRuntimeId": null,
+  "features": {
+    "commercialModules": true,
+    "dailyReport": true,
+    "housekeeping": true,
+    "maintenance": true,
+    "operationalProfiles": true
+  },
+  "inventory": { "serviceNames": [], "domainOwners": [] },
+  "reportedAccess": {
+    "railwayProjectCredential": false,
+    "propertyConnectionSecret": false,
+    "dnsAutomation": false
+  }
+}

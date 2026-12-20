@@ -1,0 +1,34 @@
+name: Plan de instalación de Xenia
+on:
+  pull_request:
+    paths:
+      - "services/xenia-provisioning/**"
+      - "script/xenia-provisioning-plan.mts"
+      - "server/xenia-pms/config.ts"
+      - "shared/xeniaPms.ts"
+      - "package*.json"
+      - ".github/workflows/xenia-provisioning-plan.yml"
+permissions:
+  contents: read
+jobs:
+  validate-plan:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Instalar dependencias existentes
+        run: npm ci --no-audit --no-fund
+      - name: Verificar tipos y contratos de configuración
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --module ESNext --moduleResolution bundler --target ES2022 --esModuleInterop --types node services/xenia-provisioning/plan.ts services/xenia-provisioning/plan.test.ts script/xenia-provisioning-plan.mts
+          node --import tsx --test services/xenia-provisioning/plan.test.ts
+      - name: Compilar y comprobar el mismo plan sin crear recursos
+        run: |
+          node services/xenia-provisioning/build.mjs
+          node --import tsx script/xenia-provisioning-plan.mts services/xenia-provisioning/example.json > plan-source.json
+          node dist/xenia-provisioning/plan.mjs services/xenia-provisioning/example.json > plan-built.json
+          cmp plan-source.json plan-built.json
