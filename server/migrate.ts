@@ -5074,7 +5074,12 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE recipes ADD COLUMN is_active text NOT NULL DEFAULT 'true'`)));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE inventory_items ADD COLUMN purchase_enabled boolean NOT NULL DEFAULT true`)));
   await db.execute(sql.raw(createTableWithoutRerunNotice('cash_card_rectifications',CASH_CARD_RECTIFICATIONS_SQL.replace('IF NOT EXISTS ',''))));
-  await db.execute(sql.raw(CASH_TENDER_RECTIFICATIONS_SQL));
+  for (const statement of CASH_TENDER_RECTIFICATIONS_SQL.split(';').map(value => value.trim().replace('IF NOT EXISTS ', '')).filter(Boolean)) {
+    const indexName = statement.match(/^CREATE UNIQUE INDEX (\S+)/)?.[1];
+    await db.execute(sql.raw(indexName
+      ? createIndexWithoutRerunNotice(indexName, statement)
+      : createTableWithoutRerunNotice('cash_tender_rectifications', statement)));
+  }
   for (const statement of BILLING_OPERATION_SCHEMA_SQL.split(';').map(value => value.trim()).filter(Boolean)) {
     if (statement.startsWith('CREATE TABLE')) {
       await db.execute(sql.raw(createTableWithoutRerunNotice('billing_operations', statement.replace('IF NOT EXISTS ', ''))));
