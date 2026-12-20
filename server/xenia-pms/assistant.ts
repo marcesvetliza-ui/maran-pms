@@ -26,7 +26,7 @@ export function assistantConfiguration(env:NodeJS.ProcessEnv) {
 }
 export function assistantCase(ticket:SupportTicket) {
   return {id:ticket.id,title:ticket.title,status:ticket.status,
-    messages:(ticket.messages||[]).map(m=>({id:m.id,author:m.author==='user'?'user':'assistant',text:m.text,createdAt:m.createdAt})),
+    messages:(ticket.messages||[]).map(m=>({id:m.id,author:m.author==='user'?'user':'assistant',text:m.text,createdAt:m.createdAt,...(m.images?.length?{hasImage:true}:{})})),
     ...(ticket.lastError?{notice:'Tu consulta quedó guardada. El asistente no pudo completar la respuesta; podés reintentar más tarde.'}:{}),
     ...(ticket.humanReviewReason?{notice:'Esta consulta necesita revisión del equipo de Xenia. El asistente no aplica cambios en el PMS.'}:{})};
 }
