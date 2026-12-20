@@ -1,4 +1,5 @@
 import {LodgingNotice} from "@/components/lodging-notice";
+import { quoteCsvCell } from '@/lib/csv';
 import { PackageSalesPanel, ReservationSegmentsPanel } from '@/components/commercial-reports';
 import type { PackageSalesReport, ReservationSegmentsReport } from '@shared/commercialReports';
 import { OccupancyMethodology } from '@/components/occupancy-methodology';
@@ -132,8 +133,8 @@ function getPresetDates(preset: string): { from: string; to: string } {
 
 function exportCSV(headers: string[], rows: string[][], filename: string) {
   const csvContent = [
-    headers.join(","),
-    ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")),
+    headers.map(quoteCsvCell).join(","),
+    ...rows.map((r) => r.map(quoteCsvCell).join(",")),
   ].join("\n");
   const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);

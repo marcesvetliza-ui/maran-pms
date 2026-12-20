@@ -1,0 +1,32 @@
+name: Report CSV literals
+
+on:
+  push:
+    branches: [fix/reports-csv-literals-20261220]
+  pull_request:
+    paths:
+      - client/src/pages/reports.tsx
+      - client/src/lib/csv.ts
+      - client/src/lib/csv.test.ts
+      - docs/security/report-csv-20261220.md
+      - .github/workflows/report-csv.yml
+
+permissions:
+  contents: read
+
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Verify reports and literal CSV cells
+        run: npx vitest run client/src/components/commercial-reports.test.tsx client/src/lib/csv.test.ts
+      - name: Check TypeScript
+        run: npx tsc --noEmit --incremental false
+      - name: Build the PMS
+        run: npm run build
