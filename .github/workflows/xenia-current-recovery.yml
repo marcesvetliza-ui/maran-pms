@@ -1,0 +1,14 @@
+name: Xenia current assistant recovery
+on:
+  push:
+    branches: [test/xenia-current-assistant-recovery-20261220]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and exercise isolated PostgreSQL 18 recovery without production credentials
+        run: docker build --progress=plain --target verified -f services/programming-assistant/recovery-lab/Dockerfile -t xenia-current-recovery-fixture .
