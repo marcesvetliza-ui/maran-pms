@@ -1,0 +1,58 @@
+name: Xenia assistant usage guidance
+
+on:
+  push:
+    branches: [fix/xenia-assistant-usage-guidance-20261220]
+  pull_request:
+    paths:
+      - services/programming-assistant/**
+      - shared/programming-support.ts
+      - docs/xenia/recepcion-ensayo.md
+      - .github/workflows/xenia-assistant-usage-guidance.yml
+
+permissions:
+  contents: read
+
+jobs:
+  guidance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+          POSTGRES_DB: xenia_agent_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: test
+      XENIA_AGENT_SOURCE_ROOT: ${{ github.workspace }}
+      XENIA_AGENT_TEST_DATABASE_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:5432/xenia_agent_fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm ci --prefix services/programming-assistant
+      - run: npm ci --prefix services/programming-assistant/agent --ignore-scripts
+      - name: Validate guidance and SDK behavior with a synthetic provider
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          services/programming-assistant/agent/usage-guidance.test.ts
+          services/programming-assistant/agent/integration.test.ts
+      - name: Typecheck affected agent paths
+        run: >-
+          npx tsc --noEmit --target ES2023 --module ESNext --moduleResolution bundler
+          --strict --esModuleInterop --skipLibCheck
+          services/programming-assistant/agent/usage-guidance.ts
+          services/programming-assistant/agent/usage-guidance.test.ts
+          services/programming-assistant/agent/runtime.ts
+          services/programming-assistant/agent/integration.test.ts
+      - name: Build the assistant bundle
+        run: node services/programming-assistant/build.mjs
