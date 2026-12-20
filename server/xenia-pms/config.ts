@@ -13,6 +13,7 @@ export type XeniaPmsConfig = {
   production: boolean;
   operationsEnabled: boolean;
   commercialModulesEnabled?: boolean;
+  commercialReportsEnabled?: boolean;
   dailyReportEnabled?: boolean;
   housekeepingEnabled?: boolean;
   maintenanceEnabled?: boolean;
@@ -58,6 +59,11 @@ export function readXeniaPmsConfig(
       !['true','false'].includes(env.XENIA_PMS_COMMERCIAL_MODULES_ENABLED))
     invalid.push('XENIA_PMS_COMMERCIAL_MODULES_ENABLED: requiere true o false.');
   const commercialModulesEnabled = env.XENIA_PMS_COMMERCIAL_MODULES_ENABLED === 'true';
+  if (env.XENIA_PMS_COMMERCIAL_REPORTS_ENABLED !== undefined && !['true','false'].includes(env.XENIA_PMS_COMMERCIAL_REPORTS_ENABLED))
+    invalid.push('XENIA_PMS_COMMERCIAL_REPORTS_ENABLED: requiere true o false.');
+  const commercialReportsEnabled = env.XENIA_PMS_COMMERCIAL_REPORTS_ENABLED === 'true';
+  if (commercialReportsEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true' || !commercialModulesEnabled))
+    invalid.push('Los informes comerciales requieren una propiedad custom de validación con operaciones y módulos comerciales preparados.');
   if (commercialModulesEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true'))
     invalid.push('Los módulos comerciales requieren una instalación custom de validación con operaciones habilitadas.');
   if (env.XENIA_PMS_OPERATIONS_ENABLED !== undefined &&
@@ -183,6 +189,7 @@ export function readXeniaPmsConfig(
     production,
     operationsEnabled: env.XENIA_PMS_OPERATIONS_ENABLED === "true",
     commercialModulesEnabled,
+    commercialReportsEnabled,
     dailyReportEnabled,
     housekeepingEnabled,
     maintenanceEnabled,

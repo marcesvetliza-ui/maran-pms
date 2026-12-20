@@ -31,6 +31,9 @@ import {XENIA_PMS_ROLES,isOperationalPropertyRole,xeniaProfileHome} from '../../
 import {supportedOperationalProfiles} from '../../shared/xeniaOperationalProfiles';
 import {assertOperationalProfiles,assertOperationalProfileConfig} from './operational-profiles-schema';
 import {operationalProfileRequestAllowed,registerOperationalProfileReadViews} from './operational-profiles-access';
+import {assertCommercialReports,assertCommercialReportsConfig} from './commercial-reports-schema';
+import {commercialReportRequestAllowed} from './commercial-reports-access';
+import {commercialReportResource} from '../../shared/xeniaCommercialReports';
 
 type PmsSession = {
   identity: XeniaPmsIdentity;
@@ -239,6 +242,7 @@ export function registerXeniaPmsRuntime(
   if(config.assistantEnabled&&!assistantConfiguration(process.env))throw Error('Falta configurar el asistente privado.');
   assertOperationalModuleConfig(config);
   assertOperationalProfileConfig(config);
+  assertCommercialReportsConfig(config);
   const preparationOnly = pmsInstallationMode(config) === 'commercial_setup';
   const validationOnly = pmsInstallationMode(config) === 'commercial_validation';
   const catalogConfiguration = preparationOnly || validationOnly;
@@ -278,7 +282,7 @@ export function registerXeniaPmsRuntime(
   };
   app.get("/healthz", (_req, res) => {
     void assertXeniaPmsBinding(pool, config)
-      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config); await assertOperationalProfiles(pool,config); return state; })
+      .then(async () => { const state=await requireReadyInstance(pool); await assertCoreModelRuntime(pool); if (config.operationsEnabled) await assertQaOperationsSchema(pool); if (validationOnly) await assertValidationCashSchema(pool); if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config); await assertOperationalProfiles(pool,config); await assertCommercialReports(pool,config); return state; })
       .then(state =>
         res.json({
           status: "ok",
@@ -291,7 +295,7 @@ export function registerXeniaPmsRuntime(
           operationsEnabled: config.operationsEnabled,
           template: config.template,
           propertyName: config.propertyName,
-          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{}),...(config.assistantEnabled?{assistant:true}:{})},
+          capabilities:{commercialAccounts:!!config.commercialModulesEnabled,commercialReports:!!config.commercialReportsEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{}),...(config.assistantEnabled?{assistant:true}:{})},
           ...(config.operationalProfilesEnabled?{operationalRoles:supportedOperationalProfiles(config)}:{}),
         }),
       )
@@ -306,7 +310,7 @@ export function registerXeniaPmsRuntime(
       controlOrigin: config.controlOrigin,
       startPath: "/xenia/start",
       operationsEnabled: config.operationsEnabled,
-      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{}),...(config.assistantEnabled?{assistant:true}:{})},
+      capabilities:{commercialAccounts:!!config.commercialModulesEnabled,commercialReports:!!config.commercialReportsEnabled,housekeepingDailyReport:!!config.dailyReportEnabled,housekeeping:!!config.housekeepingEnabled,maintenance:!!config.maintenanceEnabled,...(config.operationalProfilesEnabled?{operationalProfiles:true}:{}),...(config.assistantEnabled?{assistant:true}:{})},
       ...(config.operationalProfilesEnabled?{operationalRoles:supportedOperationalProfiles(config)}:{}),
     }),
   );
@@ -493,6 +497,9 @@ export function registerXeniaPmsRuntime(
             "Tu acceso a este establecimiento es de consulta.",
           );
       }
+      const commercialReportRequest=commercialReportRequestAllowed(req,config);
+      if(commercialReportResource(req.method,req.path)&&!commercialReportRequest)
+        throw new PmsAccessError(403,'Tu acceso no permite consultar estos informes en el establecimiento.');
       const reportRequest=!!config.dailyReportEnabled && dailyReportRequest(req.method,req.path);
       if(reportRequest&&!hasPermission(req.user.role,XENIA_DAILY_REPORT_RESOURCE))
         throw new PmsAccessError(403,'Tu perfil no permite consultar la planilla diaria de Housekeeping.');
@@ -551,7 +558,7 @@ export function registerXeniaPmsRuntime(
             throw error;
           }
         }
-      } else if (!commercialRequest && !reportRequest && !operationalRequest &&
+      } else if (!commercialRequest && !commercialReportRequest && !reportRequest && !operationalRequest &&
         !readPaths.some(
           (path) => req.path === path || req.path.startsWith(path + "/"),
         ) && !(config.operationsEnabled && qaOperationReadPath(req.path)) && !(catalogConfiguration && commercialCatalogReadPath(req.path)) && !(validationOnly && validationCashReadPath(req.path))
@@ -584,7 +591,7 @@ export function announceXeniaPmsReady(pool: pg.Pool, config: XeniaPmsConfig) {
       const state = await requireReadyInstance(pool);
       if (config.operationsEnabled) await assertQaOperationsSchema(pool);
       if (pmsInstallationMode(config) === 'commercial_validation') await assertValidationCashSchema(pool);
-      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config);await assertOperationalProfiles(pool,config);
+      if(config.commercialModulesEnabled)await assertCommercialSchema(pool); if(config.dailyReportEnabled)await assertDailyReportSchema(pool); await assertOperationalModules(pool,config);await assertOperationalProfiles(pool,config); await assertCommercialReports(pool,config);
       const instance = (await pool.query("SELECT database_instance_id FROM xenia_pms.installation WHERE singleton=true")).rows[0];
       await controlRequest(config, "/api/pms/ready", { databaseId: instance.database_instance_id, propertyId: config.propertyId, revision: BUILD_REVISION,
         template: "custom", mode: pmsInstallationMode(config), operationsEnabled: config.operationsEnabled, runtimeId:state.runtime_id,operationalRoles:supportedOperationalProfiles(config) },state.runtime_id);

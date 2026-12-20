@@ -1,4 +1,8 @@
 import {LodgingNotice} from "@/components/lodging-notice";
+import { isXeniaPmsQa } from '@/components/xenia-pms-context';
+import { XeniaCommercialReportsGate } from '@/components/xenia-commercial-reports-gate';
+import { PackageSalesPanel, ReservationSegmentsPanel } from '@/components/commercial-reports';
+import type { PackageSalesReport, ReservationSegmentsReport } from '@shared/commercialReports';
 import { OccupancyMethodology } from '@/components/occupancy-methodology';
 import { fetchReportJson } from "@/lib/report-request";
 import { ReportQueryError } from "@/components/report-query-error";
@@ -179,6 +183,11 @@ type HousekeepingData = { daily: { date: string; completed: number; pending: num
 type RestaurantData = { totalOrders: number; totalRevenue: number; totalCovers: number; avgTicket: number; topItems: { name: string; count: number; revenue: number }[]; byArea: { name: string; orders: number; revenue: number; covers: number }[] };
 
 export default function ReportsPage() {
+  if (isXeniaPmsQa) return <XeniaCommercialReportsGate><ReportsWorkspace commercialOnly /></XeniaCommercialReportsGate>;
+  return <ReportsWorkspace />;
+}
+
+function ReportsWorkspace({ commercialOnly = false }: { commercialOnly?: boolean }) {
   const defaults = getPresetDates("month");
   const [from, setFrom] = useState(defaults.from);
   const [to, setTo] = useState(defaults.to);
@@ -186,7 +195,7 @@ export default function ReportsPage() {
   // Los presets lo actualizan al instante; el input manual requiere "Aplicar".
   const [appliedFrom, setAppliedFrom] = useState(defaults.from);
   const [appliedTo, setAppliedTo] = useState(defaults.to);
-  const [activeTab, setActiveTab] = useState("occupancy");
+  const [activeTab, setActiveTab] = useState(commercialOnly ? 'package-sales' : 'occupancy');
   const [statusFilter, setStatusFilter] = useState("all");
   const [groupPaymentsGroupFilter, setGroupPaymentsGroupFilter] = useState("all");
   const [groupPaymentsStatusFilter, setGroupPaymentsStatusFilter] = useState("all");
@@ -207,6 +216,17 @@ export default function ReportsPage() {
   const datesChanged = from !== appliedFrom || to !== appliedTo;
 
   const fetchReport = fetchReportJson;
+
+  const packageSales = useQuery<PackageSalesReport>({
+    queryKey: ['/api/reports/commercial/package-sales', appliedFrom, appliedTo],
+    queryFn: () => fetchReport(`/api/reports/commercial/package-sales?from=${appliedFrom}&to=${appliedTo}`),
+    enabled: activeTab === 'package-sales',
+  });
+  const reservationSegments = useQuery<ReservationSegmentsReport>({
+    queryKey: ['/api/reports/commercial/reservation-segments', appliedFrom, appliedTo],
+    queryFn: () => fetchReport(`/api/reports/commercial/reservation-segments?from=${appliedFrom}&to=${appliedTo}`),
+    enabled: activeTab === 'reservation-segments',
+  });
 
   const occupancy = useQuery<OccupancyRow[]>({
     queryKey: ["/api/reports/occupancy", appliedFrom, appliedTo],
@@ -438,6 +458,7 @@ export default function ReportsPage() {
   });
 
   const AREA_TABS: Record<string, { label: string; tabs: string[] }> = {
+    comercial: { label: 'Comercial', tabs: ['package-sales', 'reservation-segments'] },
     hoteleria: { label: "Hotelería", tabs: ["occupancy", "revenue-type", "channel", "reservations", "arrivals-departures", "pending-balances", "top-guests", "forecast"] },
     restaurant: { label: "Restaurant", tabs: ["restaurant", "restaurant-cmv", "restaurant-mozo", "restaurant-foodcost"] },
     spa: { label: "Spa", tabs: ["spa"] },
@@ -449,7 +470,7 @@ export default function ReportsPage() {
   const TAB_TO_AREA: Record<string, string> = Object.fromEntries(
     Object.entries(AREA_TABS).flatMap(([area, v]) => v.tabs.map((t) => [t, area]))
   );
-  const [activeArea, setActiveArea] = useState(TAB_TO_AREA[activeTab] || "hoteleria");
+  const [activeArea, setActiveArea] = useState(commercialOnly ? 'comercial' : TAB_TO_AREA[activeTab] || "hoteleria");
 
   function selectArea(area: string) {
     setActiveArea(area);
@@ -457,11 +478,30 @@ export default function ReportsPage() {
   }
 
   const reportQueries = {"occupancy":occupancy,"revenue-type":revenueByType,"channel":byChannel,"reservations":reservations,"payments":payments,"top-guests":topGuests,"forecast":forecastReport,"housekeeping":housekeeping,"housekeeping-productivity":hkProductivityReport,"restaurant":restaurant,"restaurant-cmv":restaurantCmvReport,"restaurant-mozo":restaurantMozoReport,"restaurant-foodcost":restaurantFoodCostReport,"billing":billing,"group-payments":groupPayments,"arrivals-departures":arrDep,"pending-balances":pendingBalances,"spa":spaReport,"events":eventsReport,"maintenance":maintenanceReport,"inventory":inventoryReport};
-  const currentReport = reportQueries[activeTab as keyof typeof reportQueries];
+  const currentReport = activeTab === 'package-sales' ? packageSales : activeTab === 'reservation-segments' ? reservationSegments : reportQueries[activeTab as keyof typeof reportQueries];
 
   const handleExportCSV = () => {
     if (currentReport?.isError || currentReport?.isFetching || !currentReport?.data) return;
     switch (activeTab) {
+      case 'package-sales':
+        if (packageSales.data) exportCSV(
+          ['Desde (creación)', 'Hasta (creación)', 'Mes de creación', 'Paquete actual', 'Vendidos', 'Pendientes / tentativas', 'Canceladas', 'Menciones sin vínculo (total período)'],
+          packageSales.data.rows.map(r => [appliedFrom, appliedTo, r.month, r.name, String(r.sold), String(r.pending), String(r.cancelled), String(packageSales.data!.totals.unlinked)]),
+          'paquetes-por-creacion'
+        );
+        break;
+      case 'reservation-segments':
+        if (reservationSegments.data) {
+          const d = reservationSegments.data;
+          exportCSV(['Desde (creación)', 'Hasta (creación)', 'Dimensión (no sumar entre dimensiones)', 'Clasificación', 'Reservas'], [
+            ...d.channels.map(r => [appliedFrom, appliedTo, 'Canal', r.label, String(r.count)]),
+            ...d.profiles.map(r => [appliedFrom, appliedTo, 'Perfil actual del huésped (no motivo declarado)', r.label, String(r.count)]),
+            ...[['Grupos', d.groups], ['Walk-in identificado por notas', d.walkIns], ['Con empresa asociada', d.companies]].map(([label, count]) => [appliedFrom, appliedTo, 'Modalidades que pueden coincidir', String(label), String(count)]),
+            [appliedFrom, appliedTo, 'Dato no registrado', 'De paso', 'Sin dato'],
+            [appliedFrom, appliedTo, 'Excluidas del desglose', 'Canceladas', String(d.cancelled)],
+          ], 'segmentos-por-creacion');
+        }
+        break;
       case "occupancy":
         if (occupancy.data) {
           exportCSV(
@@ -669,7 +709,7 @@ export default function ReportsPage() {
       </Card>
 
       <div className="flex flex-wrap gap-1" data-testid="area-selector">
-        {Object.entries(AREA_TABS).map(([area, cfg]) => (
+        {Object.entries(AREA_TABS).filter(([area]) => !commercialOnly || area === 'comercial').map(([area, cfg]) => (
           <Button
             key={area}
             size="sm"
@@ -684,6 +724,16 @@ export default function ReportsPage() {
 
       {['occupancy','revenue-type','channel'].includes(activeTab)&&!currentReport?.isError&&<LodgingNotice showExplanation={activeTab !== "occupancy"} report={{advertencias:(currentReport?.data as any)?.[0]?.lodgingWarnings}} />}
       <Tabs value={activeTab} onValueChange={setActiveTab} data-testid="tabs-reports">
+        {activeArea === 'comercial' && <TabsList>
+          <TabsTrigger value="package-sales" data-testid="tab-package-sales">Paquetes vendidos</TabsTrigger>
+          <TabsTrigger value="reservation-segments" data-testid="tab-reservation-segments">Reservas por segmento</TabsTrigger>
+        </TabsList>}
+        <TabsContent value="package-sales" className="mt-4">
+          {packageSales.isError ? <ReportQueryError retry={packageSales.refetch} /> : !packageSales.data ? <p role="status">Consultando paquetes…</p> : <PackageSalesPanel data={packageSales.data} />}
+        </TabsContent>
+        <TabsContent value="reservation-segments" className="mt-4">
+          {reservationSegments.isError ? <ReportQueryError retry={reservationSegments.refetch} /> : !reservationSegments.data ? <p role="status">Consultando segmentos…</p> : <ReservationSegmentsPanel data={reservationSegments.data} />}
+        </TabsContent>
         {activeArea === "hoteleria" && (
           <TabsList className="flex flex-wrap h-auto gap-1">
             <TabsTrigger value="occupancy" data-testid="tab-occupancy">
