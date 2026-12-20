@@ -103,12 +103,28 @@ async function run(){
  step='viewer';const viewer=await login(['consulta.ensayo.20261216b','consulta.ensayo.20261216'],process.env.ENSAYO_VIEWER_PASSWORD,false,'viewer');
  await walk(viewer,[['/reservations','text-reservations-title'],['/rooms','text-rooms-title'],['/guests','text-guests-title']]);
  step='viewer-readonly';await viewer.p.goto(PMS+'/planning');await expect(viewer.p.getByTestId('text-planning-title')).toBeVisible();
- for(const id of ['nav-new-reservation','nav-check-in','nav-check-out','nav-cash-register'])await expect(viewer.p.getByTestId(id)).toHaveCount(0);
+ // The existing seed grants operations screens as READ views to xenia_viewer.
+ // Only XENIA_QA_OPERATE_STAY is absent (setup.ts seedQaOperations).
+ await expect(viewer.p.getByTestId('nav-new-reservation')).toHaveCount(0);
+ for(const id of ['nav-check-in','nav-check-out','nav-cash-register'])await expect(viewer.p.getByTestId(id)).toBeVisible();
+ await walk(viewer,[['/check-in','text-checkin-title'],['/check-out','text-checkout-title']]);
+ step='viewer-cash-readonly';await viewer.p.goto(PMS+'/cash-register');
+ await expect(viewer.p.getByRole('heading',{name:'Caja de recepción · Prueba',exact:true})).toBeVisible();
+ await expect(viewer.p.getByTestId('tab-reception')).toBeVisible();
+ await expect(viewer.p.locator('[data-testid^="btn-open-shift-"]:enabled,[data-testid^="btn-close-shift-header-"]:enabled,[data-testid^="btn-tomar-turno-"]:enabled')).toHaveCount(0);
+ step='viewer-operation-rejection';
+ // Empty bodies and nonexistent IDs cannot form valid financial operations.
+ // The role boundary must reject them with 403 BEFORE validation or handlers.
+ const fixture='00000000-0000-4000-8000-000000000001';
+ for(const path of ['/api/reservations/'+fixture+'/check-in','/api/reservations/'+fixture+'/check-out','/api/charges','/api/payments','/api/cash/shifts/open','/api/cash/shifts/'+fixture+'/close']){
+  const r=await viewer.c.request.post(PMS+path,{headers:{Origin:PMS},data:{},timeout:12000});assert.equal(r.status(),403);
+  const body=await r.json();assert.equal(body.error??body.message,'Tu acceso a este establecimiento es de consulta.');
+ }
  await response(viewer.c,'/api/xenia/assistant/usage',403);
  step='viewer-report-permission';await denied(viewer);await response(viewer.c,'/api/companies/'+demoCompanyId+'/commercial-summary',403);await closeSession(viewer.c);
  step='operating-data';assert.equal(await operatingSnapshot(admin.c),operatingBefore);
  step='budget';const after=await get(admin.c,'/api/xenia/assistant/usage');assert.equal(after.dailyUsd,.25);assert.equal(after.spentUsd,before.spentUsd);assert.equal(after.responsesUsed,before.responsesUsed);assert.equal(after.reservedUsd,0);
- assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_demo_profiles_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:4,viewerOperationsNavigationHidden:true,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
+ assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_demo_profiles_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:7,viewerOperationsReadViews:true,viewerNewReservationHidden:true,viewerCashControlsDisabled:true,viewerDeniedMutationProbes:6,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
 }
 async function cleanup(){for(const c of contexts)await closeSession(c);return contexts.filter(c=>c.closed).length;}
 module.exports={scope,permitted,csvRows,safeLocation};
