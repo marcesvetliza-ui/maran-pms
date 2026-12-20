@@ -46,3 +46,17 @@ test('provider errors do not expose credentials and daily cap is bounded, preser
  assert.equal(agentConfiguration(settings)?.dailyCapMicros,1000000);assert.equal(agentConfiguration({...settings,SUPPORT_AGENT_DAILY_CAP_USD:'0.25'})?.dailyCapMicros,250000);
  for(const cap of ['NaN','2','0','-1','0.001'])assert.throws(()=>agentConfiguration({...settings,SUPPORT_AGENT_DAILY_CAP_USD:cap}));
 });
+test('capture-only messages retain their retry key and expose only an attachment marker',async()=>{
+ const bodies:any[]=[];
+ const image={name:'captura.png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='};
+ const net=(async(_url:any,init:any)=>{bodies.push(JSON.parse(init.body));return Response.json({id:randomUUID(),title:'Captura',status:'received',messages:[{id:randomUUID(),author:'user',text:'Adjunté una captura.',createdAt:new Date().toISOString(),images:[{id:randomUUID(),name:'nombre-privado.png',dataUrl:'private'}]}]},{status:201});}) as typeof fetch;
+ const base=await app({propertyId:property,principalId:principal,role:'reception'},true,net);
+ const body={requestId:randomUUID(),text:'',images:[image],page:'/planning'};
+ for(let i=0;i<2;i++){
+  const response=await fetch(base+'/chat',{method:'POST',headers:{Origin:config.origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal(response.status,201);const value=await response.json();assert.equal(value.messages[0].hasImage,true);assert.equal('images' in value.messages[0],false);assert.ok(!JSON.stringify(value).includes('nombre-privado'));
+ }
+ assert.deepEqual(bodies,[body,body]);
+ const viewer=await app({propertyId:property,principalId:principal,role:'viewer'},true,net);
+ assert.equal((await fetch(viewer+'/chat',{method:'POST',headers:{Origin:config.origin,'Content-Type':'application/json'},body:JSON.stringify(body)})).status,403);assert.equal(bodies.length,2);
+});
