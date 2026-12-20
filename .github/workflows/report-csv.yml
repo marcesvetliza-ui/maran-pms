@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - client/src/pages/reports.tsx
+      - client/src/pages/reports-forward-occupancy.test.tsx
       - client/src/lib/csv.ts
       - client/src/lib/csv.test.ts
       - docs/security/report-csv-20261220.md
@@ -25,7 +26,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Verify reports and literal CSV cells
-        run: npx vitest run client/src/components/commercial-reports.test.tsx client/src/lib/csv.test.ts
+        run: npx vitest run client/src/components/commercial-reports.test.tsx client/src/lib/csv.test.ts client/src/pages/reports-forward-occupancy.test.tsx
       - name: Check TypeScript
         run: npx tsc --noEmit --incremental false
       - name: Build the PMS
