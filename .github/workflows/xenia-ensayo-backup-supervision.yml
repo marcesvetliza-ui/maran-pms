@@ -1,0 +1,28 @@
+name: Supervisión de respaldos del asistente de ensayo
+on:
+  pull_request:
+    paths:
+      - 'services/assistant-backup-supervision/**'
+      - 'server/xenia-pms/supervision-evidence.ts'
+      - 'server/xenia-operations/alerts.ts'
+      - '.github/workflows/xenia-ensayo-backup-supervision.yml'
+  push:
+    branches: ['feat/xenia-ensayo-backup-supervision-20261220']
+permissions:
+  contents: read
+jobs:
+  validate-monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: services/assistant-backup-supervision/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: services/assistant-backup-supervision
+      - run: node services/assistant-backup-supervision/build-tests.mjs
+      - run: node --test dist/assistant-backup-supervision/monitor.test.cjs
+      - run: node services/assistant-backup-supervision/build.mjs
+      - run: node dist/assistant-backup-supervision/monitor.cjs check-once

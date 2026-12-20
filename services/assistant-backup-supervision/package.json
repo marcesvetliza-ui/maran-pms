@@ -1,0 +1,8 @@
+{
+  "name": "xenia-ensayo-assistant-backup-supervision",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@aws-sdk/client-s3": "3.1187.0", "zod": "3.25.76" },
+  "devDependencies": { "esbuild": "0.25.12" }
+}
