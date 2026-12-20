@@ -6,6 +6,7 @@ import { GROUP_ASSIGNMENT_SCHEMA_SQL } from './groupAssignmentSchema';
 import { RATE_PLAN_MISSING_CURRENCY_SQL } from "./ratePlanCurrencyMigration";
 import { BILLING_OPERATION_SCHEMA_SQL } from "./billing/operationJournal";
 import { CASH_CARD_RECTIFICATIONS_SQL } from './billing/cashCardRectifications';
+import { CASH_TENDER_RECTIFICATIONS_SQL } from './billing/cashTenderRectificationSchema';
 import {ensureCcManualTrackingSchema} from './ccManualTracking';
 import { SALES_ARCHIVE_SCHEMA_SQL } from './salesArchive';
 import {importStockWorkbook} from './inventoryWorkbookImport';
@@ -5073,6 +5074,7 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE recipes ADD COLUMN is_active text NOT NULL DEFAULT 'true'`)));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE inventory_items ADD COLUMN purchase_enabled boolean NOT NULL DEFAULT true`)));
   await db.execute(sql.raw(createTableWithoutRerunNotice('cash_card_rectifications',CASH_CARD_RECTIFICATIONS_SQL.replace('IF NOT EXISTS ',''))));
+  await db.execute(sql.raw(CASH_TENDER_RECTIFICATIONS_SQL));
   for (const statement of BILLING_OPERATION_SCHEMA_SQL.split(';').map(value => value.trim()).filter(Boolean)) {
     if (statement.startsWith('CREATE TABLE')) {
       await db.execute(sql.raw(createTableWithoutRerunNotice('billing_operations', statement.replace('IF NOT EXISTS ', ''))));

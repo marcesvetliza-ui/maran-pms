@@ -27,6 +27,9 @@ export function cardRequestFingerprint(invoiceId:number,method:string,action:Car
 export async function prepareCardRectification(tx:any,context:any,action:CardCorrection) {
  const {invoice,payment,cash,shift,method,invoices}=context;
  const oldMethod=normalizeToSpanishPaymentMethod(cash.payment_method);
+ const partialSchema=(await tx.execute(sql`SELECT to_regclass('cash_tender_rectifications') AS t`)).rows[0]?.t;
+ if(partialSchema&&(await tx.execute(sql`SELECT 1 FROM cash_tender_rectifications WHERE shift_id=${shift?.id||''} AND kind='apply' AND reversed_at IS NULL LIMIT 1`)).rows.length)
+  throw fail('El cierre ya tiene una rectificación parcial. Revisá ese historial antes de usar la corrección de tarjetas.');
  if(!shift||shift.status!=='closed'||!['tarjeta_credito','tarjeta_debito'].includes(oldMethod)||
     !['tarjeta_credito','tarjeta_debito'].includes(method)||method===oldMethod)throw fail('La rectificación de cierre sólo admite cambiar Crédito ↔ Débito de un cobro existente.');
  if(action.reason.trim().length<5||action.reason.length>1000||action.evidenceRef.trim().length<3||action.evidenceRef.length>500)throw fail('Indicá un motivo y una referencia de comprobación para rectificar el cierre.');
