@@ -67,3 +67,34 @@ export function assistantBackupSupervisionSource(options: {
     },
   };
 }
+
+/** Additional release point, never a substitute for the scheduled point. Uses
+ * the worker's unchanged authentication and schemas, with one exact manual slot. */
+export async function assistantReleaseBackupEvidence(options: {
+  installation: string; revision: string; key: Buffer; manualSlot: string;
+  notBefore: string; windowEnd: string;
+}, raw: SignedAssistantEvidence, signal: AbortSignal, now: Date): Promise<AssistantBackupObservation> {
+  const before = Date.parse(options.notBefore), end = Date.parse(options.windowEnd);
+  if (!/^\d{4}-\d{2}-\d{2}Tmanual-[a-f0-9-]{36}$/.test(options.manualSlot) ||
+      !z.string().uuid().safeParse(options.manualSlot.slice(18)).success ||
+      !Number.isFinite(before) || !Number.isFinite(end) || before >= end || end - before > 12 * 3600_000)
+    throw Error('Invalid release point configuration.');
+  await assistantBackupSupervisionSource({ ...options, mode: 'live',
+    readLatest: async () => ({ owner: raw.owner, attempt: null, receipt: null }),
+  }).read(signal, now);
+  if (!raw.attempt) throw Error('Missing release attempt.');
+  const attempt = attemptSchema.extend({ slot: z.literal(options.manualSlot) }).parse(authenticate(raw.attempt, options.key));
+  const started = Date.parse(attempt.startedAt), prefix = `assistant/${options.installation}/archives/${options.manualSlot}-`;
+  if (!attempt.objectKey.startsWith(prefix) || !attempt.objectKey.endsWith('.xab') ||
+      !z.string().uuid().safeParse(attempt.objectKey.slice(prefix.length, -4)).success ||
+      !Number.isFinite(started) || started < before || started >= end || started > now.getTime() ||
+      new Date(started).toISOString().slice(0, 10) !== options.manualSlot.slice(0, 10)) throw Error('Invalid release attempt.');
+  const base = { installation: options.installation, revision: options.revision, observedAt: now.toISOString() };
+  if (!raw.receipt) return { ...base, backup: { state: 'unverified', lastAttemptAt: attempt.startedAt,
+    lastVerifiedAt: null, verificationId: null, archiveDigest: null, archiveBytes: null } };
+  const receipt = receiptSchema.extend({ slot: z.literal(options.manualSlot) }).parse(authenticate(raw.receipt, options.key));
+  if (receipt.installation !== options.installation || receipt.revision !== options.revision ||
+      receipt.objectKey !== attempt.objectKey || receipt.createdAt !== attempt.startedAt) throw Error('Invalid release receipt.');
+  return { ...base, backup: { state: 'verified', lastAttemptAt: attempt.startedAt,
+    lastVerifiedAt: receipt.createdAt, verificationId: receipt.pointId, archiveDigest: receipt.digest, archiveBytes: receipt.bytes } };
+}

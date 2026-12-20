@@ -131,3 +131,59 @@ test("delivery probe is explicitly authorized, expires and is visibly separated 
   const message = noticeMessage(config(), slot, id); assert.match(message.body.subject, /PRUEBA/); assert.match(message.body.text, /No informa una falla real/);
   assert.notEqual(message.key, noticeMessage(config(), slot).key);
 });
+
+const nextRevision='8'.repeat(40), manualSlot='2026-12-20Tmanual-e42d6ec1-3cbf-40f6-85ca-5085cda6ae55';
+const manualClaimKey=`assistant/${SCOPE.installation}/attempts/${manualSlot}.json`;
+const manualObjectKey=`assistant/${SCOPE.installation}/archives/${manualSlot}-d42d6ec1-3cbf-40f6-85ca-5085cda6ae55.xab`;
+const releaseEnv={...env,SUPPORT_APP_VERSION:nextRevision,XENIA_ENSAYO_RELEASE_PREVIOUS_REVISION:revision,
+ XENIA_ENSAYO_RELEASE_SLOT:slot,XENIA_ENSAYO_RELEASE_MANUAL_SLOT:manualSlot,XENIA_ENSAYO_RELEASE_PUBLISHED_AT:'2026-12-20T13:00:00.000Z'};
+const manualAttempt={...attempt,slot:manualSlot,objectKey:manualObjectKey,startedAt:'2026-12-20T13:05:00.000Z'};
+const manualReceipt={...receipt,revision:nextRevision,pointId:'c42d6ec1-3cbf-40f6-85ca-5085cda6ae55',slot:manualSlot,objectKey:manualObjectKey,createdAt:manualAttempt.startedAt};
+function releaseStore(){const objects=store();objects.set(manualClaimKey,sign(manualAttempt));objects.set(manualObjectKey+'.receipt.json',sign(manualReceipt));return objects;}
+async function releaseCheck(objects=releaseStore(),at=now){return check(readConfig(releaseEnv)!,{now:at,client:client(objects),fetchImpl:transport(200,{...health,version:nextRevision}).fetchImpl,notify:false});}
+test('a release requires the previous scheduled point and an additional verified point for the exact running revision',async()=>{
+ const s=client(releaseStore()),t=transport(200,{...health,version:nextRevision});
+ const result=await check(readConfig(releaseEnv)!,{now,client:s,fetchImpl:t.fetchImpl});
+ assert.equal(result.state,'current');assert.equal(result.needsNotice,false);assert.equal(result.releaseTransition,true);
+ assert.equal(result.sourceRevision,nextRevision);assert.equal(result.scheduledRevision,revision);assert.equal(result.releasePointVerified,true);
+ assert.equal(result.releaseWindowEnds,'2026-12-20T18:00:00.000Z');assert.equal(s.calls.length,10);assert.equal(t.mails.length,0);
+ assert.ok(s.calls.every(p=>!p.endsWith('.xab')));assert.equal(result.storageWrites,0);assert.equal(result.modelCalls,0);
+});
+test('a verified release point never replaces a missing or failed scheduled point',async()=>{
+ const missing=releaseStore();missing.delete(claimKey);const a=await releaseCheck(missing);assert.equal(a.state,'missing');assert.equal(a.needsNotice,true);
+ const failed=releaseStore();failed.delete(objectKey+'.receipt.json');const b=await releaseCheck(failed);assert.equal(b.state,'failed');assert.equal(b.needsNotice,true);
+});
+test('an old revision, incomplete point, reused point id, bad signature or invalid time fails the release check',async()=>{
+ for(const change of [null,sign({...manualReceipt,revision}),sign({...manualReceipt,pointId:id}),
+  Buffer.from(JSON.stringify({data:manualReceipt,signature:'0'.repeat(64)}))]){
+  const objects=releaseStore();if(change===null)objects.delete(manualObjectKey+'.receipt.json');else objects.set(manualObjectKey+'.receipt.json',change);
+  const result=await releaseCheck(objects);assert.equal(result.state,'release_copy_unverified');assert.equal(result.needsNotice,true);
+ }
+ for(const startedAt of ['2026-12-20T12:59:59.000Z','2026-12-20T15:00:00.000Z','2026-12-19T13:05:00.000Z']){
+  const objects=releaseStore();objects.set(manualClaimKey,sign({...manualAttempt,startedAt}));objects.set(manualObjectKey+'.receipt.json',sign({...manualReceipt,createdAt:startedAt}));
+  assert.equal((await releaseCheck(objects)).state,'release_copy_unverified');
+ }
+});
+test('release evidence cannot escape its exact slot and archive prefix or change during the read',async()=>{
+ const objects=releaseStore();objects.set(manualClaimKey,sign({...manualAttempt,objectKey:'assistant/foreign/archives/point.xab'}));
+ const c=client(objects);const a=await check(readConfig(releaseEnv)!,{now,client:c,fetchImpl:transport(200,{...health,version:nextRevision}).fetchImpl,notify:false});
+ assert.equal(a.state,'release_copy_unverified');assert.ok(c.calls.every(p=>!p.startsWith('assistant/foreign')));
+ const s=client(releaseStore()),original=s.send.bind(s);let count=0;
+ s.send=async command=>command.input.Key===manualClaimKey&&++count===2?{Body:Readable.from([sign({...manualAttempt,startedAt:'2026-12-20T13:06:00.000Z'})]) as any,$metadata:{}}:original(command);
+ assert.equal((await check(readConfig(releaseEnv)!,{now,client:s,fetchImpl:transport(200,{...health,version:nextRevision}).fetchImpl,notify:false})).state,'release_copy_unverified');
+});
+test('the next scheduled window ignores release metadata and requires the current revision again',async()=>{
+ const at=new Date('2026-12-20T18:31:00Z'),objects=releaseStore();
+ const missing=await releaseCheck(objects,at);assert.equal(missing.state,'missing');assert.equal(missing.needsNotice,true);assert.equal(missing.releaseTransition,undefined);
+ const nextSlot='2026-12-20T18',nextObject=objectKey.replace(slot,nextSlot),startedAt='2026-12-20T18:00:00.000Z';
+ objects.set(`assistant/${SCOPE.installation}/attempts/${nextSlot}.json`,sign({...attempt,slot:nextSlot,objectKey:nextObject,startedAt}));
+ objects.set(nextObject+'.receipt.json',sign({...receipt,revision:nextRevision,slot:nextSlot,objectKey:nextObject,createdAt:startedAt}));
+ const s=client(objects),ok=await check(readConfig(releaseEnv)!,{now:at,client:s,fetchImpl:transport(200,{...health,version:nextRevision}).fetchImpl});
+ assert.equal(ok.state,'current');assert.ok(s.calls.every(p=>!p.includes('manual')));
+});
+test('a release window has complete configuration and cannot be extended beyond one scheduled interval',()=>{
+ for(const values of [{XENIA_ENSAYO_RELEASE_SLOT:''},{XENIA_ENSAYO_RELEASE_PREVIOUS_REVISION:nextRevision},
+  {XENIA_ENSAYO_RELEASE_SLOT:'2026-02-30T06'},{XENIA_ENSAYO_RELEASE_MANUAL_SLOT:'arbitrary'},
+  {XENIA_ENSAYO_RELEASE_PUBLISHED_AT:'2026-12-20T05:59:59.000Z'},
+  {XENIA_ENSAYO_RELEASE_PUBLISHED_AT:'2026-12-20T18:00:00.000Z'}])assert.throws(()=>readConfig({...releaseEnv,...values}));
+});

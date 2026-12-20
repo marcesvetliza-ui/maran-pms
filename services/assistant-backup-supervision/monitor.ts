@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { GetObjectCommand, S3Client, type GetObjectCommandOutput } from "@aws-sdk/client-s3";
-import { assistantBackupSupervisionSource, type SignedAssistantEvidence } from "../../server/xenia-pms/supervision-evidence";
+import { assistantBackupSupervisionSource, assistantReleaseBackupEvidence, type SignedAssistantEvidence } from "../../server/xenia-pms/supervision-evidence";
 import { expectedAssistantSlot, noticeConfig, type NoticeConfig } from "../../server/xenia-operations/alerts";
 
 export const SCOPE = Object.freeze({
@@ -20,6 +20,7 @@ export type Config = {
   installation: string; revision: string; health: string; start: string; key: Buffer;
   storage: { endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string };
   notice?: NoticeConfig;
+  release?: { previousRevision: string; slot: string; manualSlot: string; publishedAt: string };
 };
 export class ConfigurationError extends Error {
   constructor(readonly check: string) { super("ensayo_assistant_monitor_configuration"); }
@@ -57,8 +58,18 @@ export function readConfig(env: NodeJS.ProcessEnv): Config | undefined {
       const hashes = (env.XENIA_ENSAYO_MONITOR_RECIPIENT_HASHES ?? "").split(",");
       if (hashes.some(h => !/^[a-f0-9]{64}$/.test(h)) || !hashes.includes(sha(notice.to.toLowerCase()))) throw Error();
     }
+    check = "release_window";
+    const previousRevision = env.XENIA_ENSAYO_RELEASE_PREVIOUS_REVISION ?? '', slot = env.XENIA_ENSAYO_RELEASE_SLOT ?? '',
+      manualSlot = env.XENIA_ENSAYO_RELEASE_MANUAL_SLOT ?? '', publishedAt = env.XENIA_ENSAYO_RELEASE_PUBLISHED_AT ?? '';
+    const hasRelease = [previousRevision, slot, manualSlot, publishedAt].some(Boolean);
+    if (hasRelease && (!/^[a-f0-9]{40}$/.test(previousRevision) || previousRevision === revision ||
+        !slotPattern.test(slot) || !/^\d{4}-\d{2}-\d{2}Tmanual-[a-f0-9-]{36}$/.test(manualSlot) ||
+        !uuid.test(manualSlot.slice(18)) || !Number.isFinite(Date.parse(publishedAt)) ||
+        !Number.isFinite(Date.parse(slot + ':00:00Z')) || new Date(slot + ':00:00Z').toISOString().slice(0,13) !== slot ||
+        Date.parse(publishedAt) < Date.parse(slot + ':00:00Z') || Date.parse(publishedAt) >= Date.parse(slot + ':00:00Z') + 12 * 3600_000)) throw Error();
     return { installation, revision, health: SCOPE.health, start, key,
-      storage: { endpoint: SCOPE.endpoint, bucket, region, accessKeyId, secretAccessKey }, notice };
+      storage: { endpoint: SCOPE.endpoint, bucket, region, accessKeyId, secretAccessKey }, notice,
+      ...(hasRelease ? { release: { previousRevision, slot, manualSlot, publishedAt } } : {}) };
   } catch { throw new ConfigurationError(check); }
 }
 export type Evidence = Awaited<ReturnType<ReturnType<typeof assistantBackupSupervisionSource>["read"]>>;
@@ -129,6 +140,22 @@ async function healthMatches(config: Config, signal: AbortSignal, fetchImpl: typ
       typeof value.chatRuntime?.id === "string" && value.chatRuntime.id.length > 0;
   } finally { await response.body?.cancel().catch(() => {}); }
 }
+async function readReleasePoint(config: Config, now: Date, signal: AbortSignal, client: StorageRead) {
+  const release = config.release!;
+  const get = async (key: string) => body(await client.send(new GetObjectCommand({ Bucket: config.storage.bucket, Key: key }), { abortSignal: signal }), signal);
+  const ownerKey = 'xenia-assistant-owner.v1.json', claimKey = `assistant/${config.installation}/attempts/${release.manualSlot}.json`;
+  const owner = await get(ownerKey), attempt = await get(claimKey);
+  const options = { installation: config.installation, revision: config.revision, key: config.key,
+    manualSlot: release.manualSlot, notBefore: release.publishedAt,
+    windowEnd: new Date(Date.parse(release.slot + ':00:00Z') + 12 * 3600_000).toISOString() };
+  // Authenticate the claim and exact archive prefix before following its key.
+  await assistantReleaseBackupEvidence(options, { owner, attempt, receipt: null }, signal, now);
+  const objectKey = JSON.parse(attempt.toString()).data.objectKey as string;
+  const receipt = await get(objectKey + '.receipt.json');
+  const result = await assistantReleaseBackupEvidence(options, { owner, attempt, receipt }, signal, now);
+  if (!(await get(ownerKey)).equals(owner) || !(await get(claimKey)).equals(attempt)) throw Error('evidence_changed');
+  return result;
+}
 export function assess(config: Config, evidence: Evidence | undefined, sourceMatches: boolean, now: Date) {
   if (!Number.isFinite(now.getTime())) throw Error("invalid_clock");
   const slot = expectedAssistantSlot(now), at = Date.parse(slot + ":00:00Z");
@@ -175,17 +202,29 @@ export async function check(config: Config, options: { now?: Date; fetchImpl?: t
   const owned = options.client ? undefined : new S3Client({ ...config.storage, region: config.storage.region, forcePathStyle: true, maxAttempts: 1,
     credentials: { accessKeyId: config.storage.accessKeyId, secretAccessKey: config.storage.secretAccessKey } });
   let evidence: Evidence | undefined, sourceMatches = false;
+  const release = config.release?.slot === expectedAssistantSlot(now) ? config.release : undefined;
+  const scheduledConfig = release ? { ...config, revision: release.previousRevision } : config;
   try {
     const results = await Promise.allSettled([
-      readScheduledEvidence(config, expectedAssistantSlot(now), now, signal, options.client ?? owned!),
+      readScheduledEvidence(scheduledConfig, expectedAssistantSlot(now), now, signal, options.client ?? owned!),
       healthMatches(config, signal, fetchImpl),
+      ...(release ? [readReleasePoint(config, now, signal, options.client ?? owned!)] : []),
     ]);
     if (results[0].status === "fulfilled") evidence = results[0].value;
     if (results[1].status === "fulfilled") sourceMatches = results[1].value;
-    const assessment = assess(config, evidence, sourceMatches, now);
+    let assessment: ReturnType<typeof assess> | { slot: string; lastVerifiedAt: string | null; sourceMatches: boolean; state: 'release_copy_unverified'; needsNotice: true } = assess(scheduledConfig, evidence, sourceMatches, now);
+    const manual = results[2]?.status === 'fulfilled' ? results[2].value as Evidence : undefined;
+    const releasePointVerified = !!release && manual?.backup?.state === 'verified' &&
+      manual.installation === config.installation && manual.revision === config.revision && manual.observedAt === now.toISOString() &&
+      manual.backup.verificationId !== evidence?.backup?.verificationId &&
+      !!evidence?.backup?.lastVerifiedAt && Date.parse(evidence.backup.lastVerifiedAt) <= Date.parse(release.publishedAt);
+    if (release && !releasePointVerified && assessment.state === 'current') assessment = { ...assessment, state: 'release_copy_unverified', needsNotice: true };
     const notice = assessment.needsNotice && options.notify !== false ? await sendNotice(config, assessment.slot, fetchImpl)
       : config.notice ? "not_needed" as const : "disabled" as const;
     return { status: "ensayo_assistant_backup_monitor_checked", ...assessment, notice,
+      ...(release ? { releaseTransition: true, sourceRevision: config.revision, scheduledRevision: release.previousRevision,
+        releasePointVerified, releasePointAt: manual?.backup?.lastVerifiedAt ?? null,
+        releaseWindowEnds: new Date(Date.parse(release.slot + ':00:00Z') + 12 * 3600_000).toISOString() } : {}),
       readOnly: true, metadataOnly: true, storageWrites: 0, sourceDatabaseConnected: false, modelCalls: 0 };
   } finally { owned?.destroy(); }
 }
