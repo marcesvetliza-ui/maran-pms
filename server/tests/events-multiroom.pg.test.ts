@@ -79,6 +79,15 @@ suite("one event in multiple physical spaces through the real events endpoints",
     expect(results.map(r => r.status).sort()).toEqual([201, 409]);
     expect((await pool.query("SELECT count(*) n FROM events")).rows[0].n).toBe("1");
   });
+  it("rolls back the event if persisting its module-owned room selection fails", async () => {
+    const before = (await pool.query("SELECT * FROM events ORDER BY id")).rows;
+    await pool.query(`CREATE FUNCTION "${namespace}".reject_selection() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Synthetic selection failure'; END $$;
+      CREATE TRIGGER reject_selection BEFORE UPDATE OF event_room_ids ON "${namespace}".events FOR EACH ROW EXECUTE FUNCTION "${namespace}".reject_selection()`);
+    try {
+      expect((await request("/api/events", booking(["m", "s"]))).status).toBe(500);
+      expect((await pool.query("SELECT * FROM events ORDER BY id")).rows).toEqual(before);
+    } finally { await pool.query(`DROP TRIGGER reject_selection ON "${namespace}".events`); }
+  });
   it("allows separate wings and adjacent times, but rejects a time-only update without partial writes", async () => {
     const first = await request("/api/events", booking(["m"]));expect(first.status).toBe(201);
     expect((await request("/api/events", booking(["r"]))).status).toBe(201);

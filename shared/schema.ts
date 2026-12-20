@@ -1089,7 +1089,6 @@ export type EventRoomStatus = "available" | "occupied" | "maintenance" | "reserv
 export const eventRooms = pgTable("event_rooms", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
-  componentRoomIds: text("component_room_ids").array(),
   capacity: integer("capacity").notNull().default(50),
   status: text("status").$type<EventRoomStatus>().notNull().default("available"),
   description: text("description"),
@@ -1097,9 +1096,9 @@ export const eventRooms = pgTable("event_rooms", {
   isActive: text("is_active").default("true"),
 });
 
-export const insertEventRoomSchema = createInsertSchema(eventRooms).omit({ id: true });
+export const insertEventRoomSchema = createInsertSchema(eventRooms).omit({ id: true }).extend({ componentRoomIds: z.array(z.string()).nullable().optional() });
 export type InsertEventRoom = z.infer<typeof insertEventRoomSchema>;
-export type EventRoom = typeof eventRooms.$inferSelect;
+export type EventRoom = typeof eventRooms.$inferSelect & { componentRoomIds?: string[] | null };
 
 // Event Types (Tipos de evento)
 export type EventType = "corporate" | "social" | "wedding" | "conference" | "seminar" | "cocktail" | "meeting" | "table_event" | "other";
@@ -1113,7 +1112,6 @@ export const events = pgTable("events", {
   eventCode: text("event_code").notNull(),
   name: text("name").notNull(),
   eventRoomId: varchar("event_room_id").notNull(),
-  eventRoomIds: text("event_room_ids").array(),
   eventType: text("event_type").$type<EventType>().notNull().default("corporate"),
   contactName: text("contact_name").notNull(),
   contactPhone: text("contact_phone"),
@@ -1142,9 +1140,9 @@ export const events = pgTable("events", {
   createdAt: timestamp("created_at").notNull(),
 });
 
-export const insertEventSchema = createInsertSchema(events).omit({ id: true });
+export const insertEventSchema = createInsertSchema(events).omit({ id: true }).extend({ eventRoomIds: z.array(z.string()).nullable().optional() });
 export type InsertEvent = z.infer<typeof insertEventSchema>;
-export type Event = typeof events.$inferSelect;
+export type Event = typeof events.$inferSelect & { eventRoomIds?: string[] | null };
 
 // Event Charge Types (Tipos de cargo predefinidos)
 export const eventChargeTypes = pgTable("event_charge_types", {

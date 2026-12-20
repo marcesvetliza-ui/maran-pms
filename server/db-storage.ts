@@ -1,3 +1,4 @@
+import { eventPlanningColumns, eventRoomPlanningColumns, saveEventRoomIds, saveEventRoomComponents } from "./eventPlanningColumns";
 import { prepareEventSchedule, assertEventScheduleAvailable } from "./eventScheduling";
 import { calendarDay, eventOccupiesDay, eventRoomResources, selectedEventRoomIds, isParqueUrquiza, parqueUrquizaParts } from "@shared/eventPlanning";
 import { generateShortReservationCode } from "./reservationCodes";
@@ -6512,30 +6513,32 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getEventRooms(): Promise<EventRoom[]> {
-    return db.select().from(eventRooms).where(sql`${eventRooms.id} NOT LIKE 'restaurant-event-area-%' AND NOT EXISTS(SELECT 1 FROM events e JOIN restaurant_events re ON re.event_id=e.id WHERE e.event_room_id=${eventRooms.id})`);
+    return db.select(eventRoomPlanningColumns()).from(eventRooms).where(sql`${eventRooms.id} NOT LIKE 'restaurant-event-area-%' AND NOT EXISTS(SELECT 1 FROM events e JOIN restaurant_events re ON re.event_id=e.id WHERE e.event_room_id=${eventRooms.id})`);
   }
 
   async getEventRoom(id: string): Promise<EventRoom | undefined> {
-    const [room] = await db.select().from(eventRooms).where(eq(eventRooms.id, id));
+    const [room] = await db.select(eventRoomPlanningColumns()).from(eventRooms).where(eq(eventRooms.id, id));
     return room;
   }
 
   async createEventRoom(room: InsertEventRoom): Promise<EventRoom> {
     return withDatabaseTransaction(async () => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('events:room-bookings'))`);
-      const catalog = await db.select().from(eventRooms);
+      const catalog = await db.select(eventRoomPlanningColumns()).from(eventRooms);
       const candidate = { ...room, id: randomUUID() };
       if (isParqueUrquiza(candidate) && !candidate.componentRoomIds?.length) candidate.componentRoomIds = parqueUrquizaParts(catalog);
       try { eventRoomResources([candidate.id], [...catalog, candidate]); } catch (e: any) { throw Object.assign(e, { statusCode: 400 }); }
-      const [created] = await db.insert(eventRooms).values(candidate as any).returning();
-      return created;
+      const { componentRoomIds, ...core } = candidate;
+      const [created] = await db.insert(eventRooms).values(core as any).returning();
+      await saveEventRoomComponents(created.id, componentRoomIds);
+      return { ...created, componentRoomIds };
     });
   }
 
   async updateEventRoom(id: string, room: Partial<InsertEventRoom>): Promise<EventRoom | undefined> {
     return withDatabaseTransaction(async () => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('events:room-bookings'))`);
-      const catalog = await db.select().from(eventRooms), current = catalog.find(r => r.id === id);
+      const catalog = await db.select(eventRoomPlanningColumns()).from(eventRooms), current = catalog.find(r => r.id === id);
       if (!current) return undefined;
       const candidate = { ...current, ...room, id };
       if (isParqueUrquiza(candidate) && !candidate.componentRoomIds?.length) candidate.componentRoomIds = parqueUrquizaParts(catalog);
@@ -6545,8 +6548,10 @@ export class DatabaseStorage implements IStorage {
         const parent = await db.execute(sql`SELECT 1 FROM event_rooms WHERE ${id}=ANY(component_room_ids) LIMIT 1`);
         if (used.rows.length || parent.rows.length) throw Object.assign(new Error('El espacio combinado ya tiene historial. Conservamos sus salones integrantes.'), { statusCode: 409 });
       }
-      const [updated] = await db.update(eventRooms).set({ ...room, componentRoomIds: candidate.componentRoomIds } as Partial<EventRoom>).where(eq(eventRooms.id, id)).returning();
-      return updated;
+      const { componentRoomIds: _components, ...core } = room;
+      const [updated] = Object.keys(core).length ? await db.update(eventRooms).set(core as Partial<EventRoom>).where(eq(eventRooms.id, id)).returning() : [current];
+      await saveEventRoomComponents(id, candidate.componentRoomIds);
+      return { ...updated, componentRoomIds: candidate.componentRoomIds };
     });
   }
 
@@ -6562,7 +6567,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   private async enrichEvent(event: HotelEvent): Promise<EventWithDetails> {
-    const roomCatalog = await db.select().from(eventRooms);
+    const roomCatalog = await db.select(eventRoomPlanningColumns()).from(eventRooms);
     const includedIds = selectedEventRoomIds(event).some(id => id.startsWith("restaurant-event-area-")) ? selectedEventRoomIds(event) : [...selectedEventRoomIds(event), ...eventRoomResources(selectedEventRoomIds(event), roomCatalog.filter(room => !room.id.startsWith("restaurant-event-area-")))];
     const selectedRooms = roomCatalog.filter(room => includedIds.includes(room.id));
     const eventRoom = selectedRooms.find(room => room.id === event.eventRoomId);
@@ -6579,7 +6584,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getEvents(): Promise<EventWithDetails[]> {
-    const allEvents = await db.select().from(events).where(sql`NOT EXISTS(SELECT 1 FROM restaurant_events re WHERE re.event_id=${events.id})`);
+    const allEvents = await db.select(eventPlanningColumns()).from(events).where(sql`NOT EXISTS(SELECT 1 FROM restaurant_events re WHERE re.event_id=${events.id})`);
     const results: EventWithDetails[] = [];
     for (const event of allEvents) {
       results.push(await this.enrichEvent(event));
@@ -6588,13 +6593,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getEvent(id: string): Promise<EventWithDetails | undefined> {
-    const [event] = await db.select().from(events).where(eq(events.id, id));
+    const [event] = await db.select(eventPlanningColumns()).from(events).where(eq(events.id, id));
     if (!event) return undefined;
     return this.enrichEvent(event);
   }
 
   async getEventsByDateRange(startDate: string, endDate: string): Promise<EventWithDetails[]> {
-    const eventsInRange = await db.select().from(events).where(
+    const eventsInRange = await db.select(eventPlanningColumns()).from(events).where(
       and(
         sql`${events.startDate} <= ${endDate}`,
         sql`${events.endDate} >= ${startDate}`,
@@ -6613,7 +6618,7 @@ export class DatabaseStorage implements IStorage {
     const rooms = await this.getEventRooms();
     // All writers serialize before reading conflicts, so two simultaneous
     // bookings cannot both see a free Mitre / Rivadavia / Parque Urquiza.
-    const existing = await db.select().from(events).where(and(
+    const existing = await db.select(eventPlanningColumns()).from(events).where(and(
       sql`${events.startDate} <= (${candidate.endDate}::date + 1)::date`,
       sql`${events.endDate} >= (${candidate.startDate}::date - 1)::date`,
       ne(events.status, 'cancelled'),
@@ -6627,20 +6632,24 @@ export class DatabaseStorage implements IStorage {
     return withDatabaseTransaction(async () => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('events:room-bookings'))`);
       const candidate = source === "restaurant" ? event : await this.validateEventSchedule(event);
-      const [created] = await db.insert(events).values(candidate).returning();
-      return created;
+      const { eventRoomIds, ...core } = candidate;
+      const [created] = await db.insert(events).values(core).returning();
+      await saveEventRoomIds(created.id, eventRoomIds);
+      return { ...created, eventRoomIds };
     });
   }
 
   async updateEvent(id: string, event: Partial<InsertEvent>, source?: "restaurant"): Promise<HotelEvent | undefined> {
     return withDatabaseTransaction(async () => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('events:room-bookings'))`);
-      const [current] = await db.select().from(events).where(eq(events.id, id)).for('update');
+      const [current] = await db.select(eventPlanningColumns()).from(events).where(eq(events.id, id)).for('update');
       if (!current) return undefined;
       const scheduling = ['eventRoomId', 'eventRoomIds', 'startDate', 'endDate', 'startTime', 'endTime'].some(key => key in event) || (current.status === 'cancelled' && event.status && event.status !== 'cancelled');
       const update = scheduling && source !== "restaurant" ? { ...event, ...await this.validateEventSchedule({ ...event, id }, current) } : event;
-      const [updated] = await db.update(events).set(update).where(eq(events.id, id)).returning();
-      return updated;
+      const { eventRoomIds, ...core } = update;
+      const [updated] = await db.update(events).set(core).where(eq(events.id, id)).returning();
+      await saveEventRoomIds(id, eventRoomIds);
+      return { ...updated, eventRoomIds: eventRoomIds === undefined ? current.eventRoomIds : eventRoomIds };
     });
   }
 
@@ -6883,7 +6892,7 @@ export class DatabaseStorage implements IStorage {
     const allEventRooms = await this.getEventRooms();
     const visibleRooms = allEventRooms.filter(room => room.isActive === 'true');
     const days = Array.from({ length: Math.round((last - first) / 86400000) + 1 }, (_, i) => new Date(first + i * 86400000).toISOString().slice(0, 10));
-    const eventsInRange = await db.select().from(events).where(and(
+    const eventsInRange = await db.select(eventPlanningColumns()).from(events).where(and(
       sql`${events.startDate} <= ${endDate}`,
       sql`${events.endDate} >= (${startDate}::date - 1)::date`,
       ne(events.status, 'cancelled'),

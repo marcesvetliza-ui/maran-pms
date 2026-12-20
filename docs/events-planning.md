@@ -16,7 +16,7 @@ Los eventos propios de Restaurant conservan su circuito y quedan fuera de la ocu
 
 ## Migración
 
-Se agregan `events.event_room_ids` y `event_rooms.component_room_ids`, ambas columnas opcionales. No se modifican cargos, pagos ni comprobantes. La composición inicial de Parque Urquiza se completa sólo si el catálogo identifica de forma única a Mitre y Rivadavia, sin reemplazar configuraciones existentes. Una composición usada en eventos no se cambia ni se borra: se conserva el historial.
+Se agregan `events.event_room_ids` y `event_rooms.component_room_ids`, ambas columnas opcionales, pertenecientes a la extensión de Eventos. Sus proyecciones y escrituras se mantienen separadas del modelo de instalación del núcleo compartido; se conserva su verificación de versiones. No se modifican cargos, pagos ni comprobantes. La composición inicial de Parque Urquiza se completa sólo si el catálogo identifica de forma única a Mitre y Rivadavia, sin reemplazar configuraciones existentes. Una composición usada en eventos no se cambia ni se borra: se conserva el historial.
 
 ## Validación
 
