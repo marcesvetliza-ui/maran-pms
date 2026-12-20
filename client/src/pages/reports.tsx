@@ -1,4 +1,6 @@
 import {LodgingNotice} from "@/components/lodging-notice";
+import { PackageSalesPanel, ReservationSegmentsPanel } from '@/components/commercial-reports';
+import type { PackageSalesReport, ReservationSegmentsReport } from '@shared/commercialReports';
 import { OccupancyMethodology } from '@/components/occupancy-methodology';
 import { fetchReportJson } from "@/lib/report-request";
 import { ReportQueryError } from "@/components/report-query-error";
@@ -207,6 +209,17 @@ export default function ReportsPage() {
   const datesChanged = from !== appliedFrom || to !== appliedTo;
 
   const fetchReport = fetchReportJson;
+
+  const packageSales = useQuery<PackageSalesReport>({
+    queryKey: ['/api/reports/commercial/package-sales', appliedFrom, appliedTo],
+    queryFn: () => fetchReport(`/api/reports/commercial/package-sales?from=${appliedFrom}&to=${appliedTo}`),
+    enabled: activeTab === 'package-sales',
+  });
+  const reservationSegments = useQuery<ReservationSegmentsReport>({
+    queryKey: ['/api/reports/commercial/reservation-segments', appliedFrom, appliedTo],
+    queryFn: () => fetchReport(`/api/reports/commercial/reservation-segments?from=${appliedFrom}&to=${appliedTo}`),
+    enabled: activeTab === 'reservation-segments',
+  });
 
   const occupancy = useQuery<OccupancyRow[]>({
     queryKey: ["/api/reports/occupancy", appliedFrom, appliedTo],
@@ -438,6 +451,7 @@ export default function ReportsPage() {
   });
 
   const AREA_TABS: Record<string, { label: string; tabs: string[] }> = {
+    comercial: { label: 'Comercial', tabs: ['package-sales', 'reservation-segments'] },
     hoteleria: { label: "Hotelería", tabs: ["occupancy", "revenue-type", "channel", "reservations", "arrivals-departures", "pending-balances", "top-guests", "forecast"] },
     restaurant: { label: "Restaurant", tabs: ["restaurant", "restaurant-cmv", "restaurant-mozo", "restaurant-foodcost"] },
     spa: { label: "Spa", tabs: ["spa"] },
@@ -457,11 +471,30 @@ export default function ReportsPage() {
   }
 
   const reportQueries = {"occupancy":occupancy,"revenue-type":revenueByType,"channel":byChannel,"reservations":reservations,"payments":payments,"top-guests":topGuests,"forecast":forecastReport,"housekeeping":housekeeping,"housekeeping-productivity":hkProductivityReport,"restaurant":restaurant,"restaurant-cmv":restaurantCmvReport,"restaurant-mozo":restaurantMozoReport,"restaurant-foodcost":restaurantFoodCostReport,"billing":billing,"group-payments":groupPayments,"arrivals-departures":arrDep,"pending-balances":pendingBalances,"spa":spaReport,"events":eventsReport,"maintenance":maintenanceReport,"inventory":inventoryReport};
-  const currentReport = reportQueries[activeTab as keyof typeof reportQueries];
+  const currentReport = activeTab === 'package-sales' ? packageSales : activeTab === 'reservation-segments' ? reservationSegments : reportQueries[activeTab as keyof typeof reportQueries];
 
   const handleExportCSV = () => {
     if (currentReport?.isError || currentReport?.isFetching || !currentReport?.data) return;
     switch (activeTab) {
+      case 'package-sales':
+        if (packageSales.data) exportCSV(
+          ['Desde (creación)', 'Hasta (creación)', 'Mes de creación', 'Paquete actual', 'Vendidos', 'Pendientes / tentativas', 'Canceladas', 'Menciones sin vínculo (total período)'],
+          packageSales.data.rows.map(r => [appliedFrom, appliedTo, r.month, r.name, String(r.sold), String(r.pending), String(r.cancelled), String(packageSales.data!.totals.unlinked)]),
+          'paquetes-por-creacion'
+        );
+        break;
+      case 'reservation-segments':
+        if (reservationSegments.data) {
+          const d = reservationSegments.data;
+          exportCSV(['Desde (creación)', 'Hasta (creación)', 'Dimensión (no sumar entre dimensiones)', 'Clasificación', 'Reservas'], [
+            ...d.channels.map(r => [appliedFrom, appliedTo, 'Canal', r.label, String(r.count)]),
+            ...d.profiles.map(r => [appliedFrom, appliedTo, 'Perfil actual del huésped (no motivo declarado)', r.label, String(r.count)]),
+            ...[['Grupos', d.groups], ['Walk-in identificado por notas', d.walkIns], ['Con empresa asociada', d.companies]].map(([label, count]) => [appliedFrom, appliedTo, 'Modalidades que pueden coincidir', String(label), String(count)]),
+            [appliedFrom, appliedTo, 'Dato no registrado', 'De paso', 'Sin dato'],
+            [appliedFrom, appliedTo, 'Excluidas del desglose', 'Canceladas', String(d.cancelled)],
+          ], 'segmentos-por-creacion');
+        }
+        break;
       case "occupancy":
         if (occupancy.data) {
           exportCSV(
@@ -684,6 +717,16 @@ export default function ReportsPage() {
 
       {['occupancy','revenue-type','channel'].includes(activeTab)&&!currentReport?.isError&&<LodgingNotice showExplanation={activeTab !== "occupancy"} report={{advertencias:(currentReport?.data as any)?.[0]?.lodgingWarnings}} />}
       <Tabs value={activeTab} onValueChange={setActiveTab} data-testid="tabs-reports">
+        {activeArea === 'comercial' && <TabsList>
+          <TabsTrigger value="package-sales" data-testid="tab-package-sales">Paquetes vendidos</TabsTrigger>
+          <TabsTrigger value="reservation-segments" data-testid="tab-reservation-segments">Reservas por segmento</TabsTrigger>
+        </TabsList>}
+        <TabsContent value="package-sales" className="mt-4">
+          {packageSales.isError ? <ReportQueryError retry={packageSales.refetch} /> : !packageSales.data ? <p role="status">Consultando paquetes…</p> : <PackageSalesPanel data={packageSales.data} />}
+        </TabsContent>
+        <TabsContent value="reservation-segments" className="mt-4">
+          {reservationSegments.isError ? <ReportQueryError retry={reservationSegments.refetch} /> : !reservationSegments.data ? <p role="status">Consultando segmentos…</p> : <ReservationSegmentsPanel data={reservationSegments.data} />}
+        </TabsContent>
         {activeArea === "hoteleria" && (
           <TabsList className="flex flex-wrap h-auto gap-1">
             <TabsTrigger value="occupancy" data-testid="tab-occupancy">
