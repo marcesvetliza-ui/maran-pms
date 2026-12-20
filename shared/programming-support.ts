@@ -162,6 +162,7 @@ export type SupportTicket = {
     inputTokens?: number; outputTokens?: number; cachedTokens?: number;
     requestedModel?: string; reportedModels?: string[];
     finishedAt?: string; elapsedMs?: number; usageIncomplete?: boolean;
+    usageGuidance?: { reviewed: true; steps: number; evidence: { path: string; start: number; end: number }[] };
   };
   visualContext?: string;
   investigator?: {engine:'codex';requestedModel:string;effectiveModel:string|null;providerTurns:number;inputTokens:number;cachedInputTokens:number;outputTokens:number};

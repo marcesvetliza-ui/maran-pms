@@ -2,6 +2,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { randomUUID } from 'node:crypto';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import { createService } from '../service';
 import { ChatStore } from '../chat-store';
 import { officialRuntime } from './runtime';
@@ -19,7 +22,7 @@ before(() => { admin = new pg.Pool({ connectionString: database }); });
 after(async () => { await admin.end(); });
 const prices = { model: 'gpt-6.2-sol', input: 5, cachedInput: 5, output: 10, conservative: true };
 
-async function setup(transform?: (answer: any, request: any) => any) {
+async function setup(transform?: (answer: any, request: any) => any, options: {sourceRoot?:string;dailyCapMicros?:number} = {}) {
   const schema = 'demo_sdk_' + randomUUID().replaceAll('-', '');
   await admin.query(`CREATE SCHEMA ${schema}`);
   const url = new URL(database!); url.searchParams.set('options', `-c search_path=${schema}`);
@@ -31,10 +34,18 @@ async function setup(transform?: (answer: any, request: any) => any) {
     const data = await response.json();
     if (!String(input).endsWith('/responses')) return Response.json(data);
     data.model = 'gpt-6.2-sol';
+    if(JSON.stringify(body.input).includes('GUIA_USO'))for(const item of data.output||[])if(item.type==='function_call'&&item.name==='read_code')
+      item.arguments=JSON.stringify({path:'client/src/pages/reservations.tsx',start:1,end:5});
     for (const item of data.output || []) for (const content of item.content || []) {
       if (content.type !== 'output_text') continue;
       let answer = JSON.parse(content.text);
-      if (body.text?.format?.schema?.properties?.reasonCode) {
+      if (body.text?.format?.schema?.properties?.procedureOnly) {
+        const last=body.input.filter((x:any)=>x.role==='user').at(-1);
+        const payload=JSON.parse(typeof last.content==='string'?last.content:last.content.map((x:any)=>x.text||'').join(''));
+        const quote=payload.evidence[0].content.split('\n').find((line:string)=>line.includes('Nueva reserva'));
+        answer={approved:true,procedureOnly:true,diagnosesIncident:false,claimsExecution:false,unsafeRetry:false,
+          checks:Array.from({length:payload.stepCount},(_,stepIndex)=>({stepIndex,evidenceIndex:0,codeQuote:quote,supported:true}))};
+      } else if (body.text?.format?.schema?.properties?.reasonCode) {
         answer = { approved: false, reasonCode: 'already_provided', explanation: 'El usuario ya indicó que hay lugares vacíos.' };
       } else if (body.text?.format?.schema?.properties?.checks) {
         const last = body.input.filter((x: any) => x.role === 'user').at(-1);
@@ -60,9 +71,10 @@ async function setup(transform?: (answer: any, request: any) => any) {
   const makeRuntime = async () => {
     const budget = new PersistentAgentBudget(pool, 'xenia-demo', 'fixture'); await budget.initialize();
     return officialRuntime({ installationId: 'xenia-demo', propertyName: 'Hotel ficticio', budget,
-      fetch: wire, apiKey: 'synthetic-only-key', mode: 'fixture', maxOutput: 2500 });
+      fetch: wire, apiKey: 'synthetic-only-key', mode: 'fixture', maxOutput: 2500,
+      dailyCapMicros:options.dailyCapMicros??1000000,caseLimitMicros:Math.min(500000,options.dailyCapMicros??1000000) });
   };
-  const config = { databaseUrl: url.toString(), secret, version, sourceRoot: source!, apiKey: 'synthetic-only-key',
+  const config = { databaseUrl: url.toString(), secret, version, sourceRoot: options.sourceRoot||source!, apiKey: 'synthetic-only-key',
     model: 'gpt-6.2-sol', engine: 'codex' as const, codexTransport: 'responses' as const,
     codexPaidEnabled: true, conversational: true, dailyLimit: 10, proposalReview: true };
   let service = await createService({ ...config, chatRuntime: await makeRuntime() });
@@ -446,4 +458,51 @@ test('the actual service factory applies a reduced daily cap to both health and 
  try{assert.equal((await (await fetch(base+'/health')).json()).chatRuntime.dailyCapUsd,.25);
  const usage=await (await fetch(base+'/usage',{headers:{Authorization:'Bearer '+secret,'X-Support-User':'fixture_owner','X-Support-Installation':settings.installationId}})).json();assert.equal(usage.dailyUsd,.25);assert.equal(usage.maximumDailyUsd,.25);assert.equal(usage.spentUsd,0);assert.equal(calls,0);
  }finally{await new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();});await service.stop();await admin.query(`DROP SCHEMA ${schema} CASCADE`);}
+});
+
+const usageReply={kind:'reply',text:'1. En Reservas, abrí Nueva reserva.\n2. Revisá huésped y fechas antes de guardar.',certainty:null,cause:null,nextStep:null,evidence:[],technicalFollowUp:null,recommendedAction:null,proposedTests:[]};
+async function usageFixture(change?:(answer:any,request:any)=>any){
+ const root=await mkdtemp(path.join(tmpdir(),'xenia-usage-source-'));
+ await mkdir(path.join(root,'client/src/pages'),{recursive:true});
+ await writeFile(path.join(root,'client/src/pages/reservations.tsx'),"export const ReservationScreen = () => (\n  <main>\n    <h1>Reservas</h1>\n    <button>Nueva reserva</button>\n    <p>Revisá huésped y fechas antes de guardar.</p>\n  </main>\n);\n");
+ try{
+  const f=await setup((answer,request)=>{const value=answer.kind?{...answer,...usageReply}:answer;return change?change(value,request):value;},{sourceRoot:root,dailyCapMicros:250000});
+  return {...f,async close(){try{await f.close();}finally{await rm(root,{recursive:true,force:true});}}};
+ }catch(error){await rm(root,{recursive:true,force:true});throw error;}
+}
+test('code-backed usage steps get a bounded independent review without being turned into a diagnosis',async()=>{
+ const f=await usageFixture();try{
+  const body={requestId:randomUUID(),text:'LEER_CODIGO GUIA_USO: ¿Cómo registro una reserva?',images:[]};
+  assert.equal((await f.request('/chat',body)).status,201);await f.service.tick();
+  const saved=(await f.request('/cases')).data[0];assert.equal(saved.status,'needs_info');assert.equal(saved.report,null);assert.equal(saved.changeCandidate,undefined);
+  assert.equal(saved.messages.at(-1).text,usageReply.text);assert.equal(saved.chatRuntime.reviews,1);assert.equal(saved.chatRuntime.tools,1);
+  assert.equal(saved.chatRuntime.usageGuidance.reviewed,true);assert.equal(saved.chatRuntime.usageGuidance.steps,2);
+  assert.deepEqual(saved.chatRuntime.usageGuidance.evidence.map((r:any)=>r.path),['client/src/pages/reservations.tsx']);
+  const audit=f.provider.generations.find((r:any)=>r.text?.format?.schema?.properties?.procedureOnly);assert.ok(audit);assert.equal(audit.max_output_tokens,700);
+  assert.equal(f.provider.generations.length,3);const usage=(await f.request('/usage')).data;assert.equal(usage.dailyUsd,.25);assert.ok(usage.spentUsd>0&&usage.spentUsd<=.25);assert.equal(usage.reservedUsd,0);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM support_sdk_attempts')).rows[0].n,1);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM support_provider_calls WHERE status='settled'")).rows[0].n,3);
+  await f.request('/chat',body);await f.service.tick();assert.equal(f.provider.generations.length,3);assert.equal((await f.request('/usage')).data.spentUsd,usage.spentUsd);
+ }finally{await f.close();}
+});
+test('a report of an actual incident cannot bypass diagnosis by asking for usage steps',async()=>{
+ const f=await usageFixture();try{
+  await f.request('/chat',{requestId:randomUUID(),text:'LEER_CODIGO GUIA_USO: ¿Cómo corrijo un error al registrar una reserva?',images:[]});await f.service.tick();
+  const saved=(await f.request('/cases')).data[0];assert.equal(saved.status,'failed');assert.equal(saved.chatRuntime.errorCode,'evidence');
+  assert.equal(saved.messages.filter((m:any)=>m.author==='assistant').length,0);assert.equal(saved.chatRuntime.usageGuidance,undefined);assert.equal(f.provider.generations.length,2);
+ }finally{await f.close();}
+});
+test('a rejected usage audit or an invented quote never publishes the steps or retries automatically',async()=>{
+ for(const changed of [{approved:false},{unsafeRetry:true},{checks:[{stepIndex:0,evidenceIndex:0,codeQuote:'Una cita inexistente en el código leído',supported:true}]}]){
+  const f=await usageFixture((answer,request)=>request.text?.format?.schema?.properties?.procedureOnly?{...answer,...changed}:answer);
+  try{await f.request('/chat',{requestId:randomUUID(),text:'LEER_CODIGO GUIA_USO: ¿Cómo registro una reserva?',images:[]});await f.service.tick();
+   const saved=(await f.request('/cases')).data[0];assert.equal(saved.status,'failed');assert.equal(saved.chatRuntime.errorCode,'usage_guidance_review');assert.equal(saved.messages.filter((m:any)=>m.author==='assistant').length,0);assert.equal(f.provider.generations.length,3);
+  }finally{await f.close();}
+ }
+});
+test('a code-change proposal cannot be presented as an ordinary usage reply',async()=>{
+ const f=await usageFixture(answer=>answer.kind?{...answer,technicalFollowUp:'Cambiar la implementación.',recommendedAction:'code_change',proposedTests:['Probar el cambio.']}:answer);
+ try{await f.request('/chat',{requestId:randomUUID(),text:'LEER_CODIGO GUIA_USO: ¿Cómo registro una reserva?',images:[]});await f.service.tick();
+  const saved=(await f.request('/cases')).data[0];assert.equal(saved.status,'failed');assert.equal(saved.chatRuntime.errorCode,'evidence');assert.equal(saved.changeCandidate,undefined);assert.equal(f.provider.generations.length,2);
+ }finally{await f.close();}
 });
