@@ -113,6 +113,8 @@ function clearAccount() {
   clearPmsCredentials();
   $("#pms-workspace").hidden = true;
   $("#open-pms").removeAttribute("href");
+  $("#onboarding-status").hidden = true;
+  $("#onboarding-continue").removeAttribute("href");
   dirty = false;
   for (const id of [
     "team-list",
@@ -393,7 +395,7 @@ async function refreshProperties(preferred) {
   );
 }
 async function refreshOnboarding(property, version) {
-  const section=$("#onboarding-status");section.hidden=true;
+  const section=$("#onboarding-status"),link=$("#onboarding-continue");section.hidden=true;link.removeAttribute("href");
   if(!property||property.storageKind!=="pms"||!state.user?.platformAdmin&&property.role!=="customer_admin")return;
   try {
     const result=await api(`/properties/${property.id}/onboarding`);
@@ -405,10 +407,18 @@ async function refreshOnboarding(property, version) {
     }));
     $("#onboarding-next").textContent=result.readyToValidate?"Conexión preparada para probar. Esta etapa todavía no habilita la operación productiva.":"El alta se conserva mientras completás los pasos pendientes.";
     $("#onboarding-checks").replaceChildren(...result.remainingChecks.map(text=>node("li","",text)));
-    const link=$("#onboarding-continue"),pms=state.pmsLinks.find(link=>link.propertyId===property.id);
+    const pms=state.pmsLinks.find(link=>link.propertyId===property.id);
     link.hidden=!state.user.platformAdmin&&!result.readyToValidate;
-    link.href=result.readyToValidate&&pms?new URL("/xenia/start",pms.origin).href:"#pms-configuration";
-    link.textContent=result.readyToValidate?"Probar ingreso al establecimiento":"Continuar alta";
+    if(result.readyToValidate&&pms){
+      link.href=new URL("/xenia/start",pms.origin).href;link.textContent="Probar ingreso al establecimiento";
+    }else if(result.nextStep==="administrator"){
+      link.href="#customer-admin-form";link.textContent="Crear administrador del cliente";
+    }else if(result.nextStep==="connection"){
+      link.href="#pms-configuration";link.textContent="Preparar conexión del establecimiento";
+    }else{
+      link.href="#onboarding-status";link.textContent="Actualizar comprobación";
+      $("#onboarding-next").textContent="La conexión ya está creada. Completá la instalación y actualizá esta comprobación para continuar.";
+    }
     section.hidden=false;
   } catch {
     if(version!==generation)return;
@@ -417,8 +427,20 @@ async function refreshOnboarding(property, version) {
   }
 }
 $("#onboarding-continue").addEventListener("click",event=>{
-  if(event.currentTarget.getAttribute("href")!=="#pms-configuration")return;
-  event.preventDefault();$("#admin-tab").click();$("#pms-configuration").scrollIntoView({block:"start"});$("#pms-template").focus();
+  const target=event.currentTarget.getAttribute("href"),property=state.selected;
+  if(!property||!state.user?.platformAdmin)return;
+  if(target==="#onboarding-status"){
+    event.preventDefault();void refreshOnboarding(property,generation);return;
+  }
+  if(target!=="#customer-admin-form"&&target!=="#pms-configuration")return;
+  event.preventDefault();$("#admin-tab").click();
+  if(target==="#customer-admin-form"){
+    $("#customer-admin-organization").value=property.organizationId;
+    $("#customer-admin-organization").dispatchEvent(new Event("change"));
+    $(target).scrollIntoView({block:"start"});$("#customer-admin-name").focus();
+  }else{
+    $(target).scrollIntoView({block:"start"});$("#pms-template").focus();
+  }
 });
 async function selectProperty(property) {
   const version = ++generation;
@@ -1133,6 +1155,7 @@ $("#customer-admin-form").addEventListener("submit", event => {
     sessionStorage.removeItem(pending.key);
     if (state.user?.id !== actorId || !state.user.platformAdmin) return;
     form.reset(); $("#customer-admin-organization").value = organizationId; await refreshCustomerAdministrators();
+    if(state.selected?.organizationId===organizationId)await refreshOnboarding(state.selected,generation);
     notice(result.replayed ? "La cuenta ya estaba creada; se recuperó el resultado." : "Administrador creado para este cliente.");
   });
 });
