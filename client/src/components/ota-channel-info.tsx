@@ -3,7 +3,6 @@ import { OtaSourcePriceSummary } from "./ota-source-pricing";
 import {
   otaBookingPaymentLabels,
   otaHotelPaymentLabels,
-  otaPaymentTypes,
 } from "@shared/otaChannelInfo";
 export function OtaChannelInfoSummary({
   information,
@@ -40,16 +39,6 @@ export function OtaChannelInfoSummary({
               : information.paymentCollect === "property"
                 ? "El alojamiento"
                 : "Sin dato disponible"}
-          </dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-muted-foreground">
-            Instrumento de pago informado
-          </dt>
-          <dd className="font-medium">
-            {information.paymentType
-              ? otaPaymentTypes[information.paymentType]
-              : "Sin dato disponible"}
           </dd>
         </div>
         <div>
