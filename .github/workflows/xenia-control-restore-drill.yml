@@ -1,0 +1,47 @@
+name: Xenia central restore drill
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/xenia-control-restore-drill.yml'
+      - 'script/xenia-control-restore-drill*'
+      - 'script/xenia-control-postgres.mjs'
+      - 'server/xenia-control/**'
+      - 'server/xenia-backup/**'
+  push:
+    branches: [feat/xenia-control-recovery-drill-20261214]
+    paths:
+      - '.github/workflows/xenia-control-restore-drill.yml'
+      - 'script/xenia-control-restore-drill*'
+permissions:
+  contents: read
+jobs:
+  isolated-postgres18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install PostgreSQL 18 and shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common shellcheck
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get update
+          sudo apt-get install -y postgresql-18
+      - run: npm ci --no-audit --no-fund
+      - name: Syntax and shell analysis
+        run: |
+          bash -n script/xenia-control-restore-drill.sh
+          shellcheck -S warning script/xenia-control-restore-drill.sh
+      - name: Restore only fictitious data in owned Unix-socket clusters
+        env:
+          XENIA_PG_BIN: /usr/lib/postgresql/18/bin
+        run: |
+          export PATH="$XENIA_PG_BIN:$PATH"
+          node --import tsx script/xenia-control-restore-drill.test.mjs
