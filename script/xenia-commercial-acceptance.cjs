@@ -59,12 +59,26 @@ async function run(){
  assert.equal(process.env.RAILWAY_SERVICE_ID,"4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62");assert.equal(process.env.RAILWAY_PROJECT_ID,"04d6392e-514a-4a35-963e-1322c0671eb7");assert.equal(process.env.RAILWAY_ENVIRONMENT_ID,"4d702160-f43b-4fb4-b47d-d5531cfae523");
  assert.match(process.env.ENSAYO_ACCEPTANCE_RUN_ID||"",/^[a-f0-9-]{36}$/);assert.match(process.env.ENSAYO_EXPECTED_PMS_REVISION||"",/^[a-f0-9]{40}$/);assert.match(process.env.ENSAYO_EXPECTED_CONTROL_REVISION||"",/^[a-f0-9]{40}$/);
  const expiry=Date.parse(process.env.ENSAYO_ACCESS_VALID_UNTIL||"");assert.ok(expiry>Date.now()&&expiry-Date.now()<=3600000);
- assert.equal(passwords().length,3);for(const p of passwords())assert.ok(p.length>=32);
+ const inspectOnly=process.env.ENSAYO_PHASE==="inspect_existing_case";
+ assert.equal(passwords().length,inspectOnly?1:3);for(const p of passwords())assert.ok(p.length>=32);
  for(const [name,value]of Object.entries(process.env))if(value&&(/^(OWNER_|XENIA_INITIAL_ADMIN_|OPENAI_|ANTHROPIC_|RESEND_API_KEY$|SUPPORT_SHARED_SECRET$)/.test(name)||/(^|_)DATABASE_URL$/.test(name)||/^(PGPASSWORD|POSTGRES_PASSWORD|RAILWAY_TOKEN)$/.test(name)))throw Error("broad_credentials");
  const proxy=process.env.HTTPS_PROXY||process.env.https_proxy||process.env.HTTP_PROXY||process.env.http_proxy;
  browser=await chromium.launch({headless:true,executablePath:"/usr/bin/chromium",...(proxy?{proxy:{server:proxy}}:{}),args:["--no-sandbox","--disable-dev-shm-usage"]});
  step="mobile_customer_entry";const admin=await login(["admin.ensayo.20261216"],process.env.ENSAYO_PASSWORD,true);
  assert.equal((await get(admin.c,CONTROL+"/healthz")).revision,process.env.ENSAYO_EXPECTED_CONTROL_REVISION);
+ if(inspectOnly){
+  step="inspect_existing_case";
+  const marker=process.env.ENSAYO_ACCEPTANCE_RUN_ID;
+  const cases=(await get(admin.c,ROOT+"/cases")).filter(c=>c.messages.some(m=>m.author==="user"&&m.text.includes(marker)));
+  assert.ok(cases.length>=1&&cases.length<=3,"existing_owned_acceptance_case");
+  const usage=await get(admin.c,ROOT+"/usage");
+  proof={status:"xenia_commercial_assistant_case_diagnosed",propertyId:PROPERTY,revision:admin.health.revision,
+   readOnly:true,modelCalls:0,financialWrites:0,readyForProduction:false,
+   cases:cases.map(c=>({id:c.id,status:c.status,notice:c.notice||null,messageCount:c.messages.length,
+    assistantReplies:c.messages.filter(m=>m.author==="assistant").map(m=>redact(m.text).slice(0,3500))})),
+   usage:{dailyUsd:usage.dailyUsd,spentUsd:usage.spentUsd,reservedUsd:usage.reservedUsd,remainingUsd:usage.remainingUsd,responsesUsed:usage.responsesUsed,paused:usage.paused}};
+  return;
+ }
  await expect(admin.p.getByTestId("text-planning-title")).toBeVisible();await expect(admin.p.getByTestId("xenia-pms-context")).toContainText("DATOS FICTICIOS");
  // The entire screen belongs to the explicitly scoped fictitious property. No login UI or user computer is captured.
  const picture=await admin.p.screenshot({type:"jpeg",quality:50,fullPage:false});assert.ok(picture.length<500000);
