@@ -1,0 +1,25 @@
+name: Recuperación funcional aislada de Maran
+on:
+  pull_request:
+    paths:
+      - 'script/maran-recovery-lab/**'
+      - 'Dockerfile.maran-functional-recovery'
+      - '.github/workflows/maran-functional-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compilar el ejecutor con la aplicación sin modificar
+        run: docker build -f Dockerfile.maran-functional-recovery -t maran-functional-recovery:test .
+      - name: Probar esquema completo y navegador con datos ficticios sin red
+        run: docker run --rm --network none --memory 2g --cpus 2 --pids-limit 256 --entrypoint node maran-functional-recovery:test dist/recovery/fixture.mjs
+      - name: Rechazar rutas, enlaces y hashes inseguros del archivo
+        run: docker run --rm --network none --entrypoint node maran-functional-recovery:test --test dist/recovery/extract.test.mjs
+      - name: Comprobar rechazo del ejecutor sin identidad autorizada
+        run: |
+          if docker run --rm --network none --read-only maran-functional-recovery:test > /tmp/maran-recovery-guard.json; then exit 1; fi
+          node -e 'const r=JSON.parse(require("node:fs").readFileSync("/tmp/maran-recovery-guard.json","utf8"));if(r.status!=="maran_functional_recovery_failed"||r.code!=="platform_guard_failed")process.exit(1)'
