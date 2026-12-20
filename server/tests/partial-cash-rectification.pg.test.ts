@@ -13,6 +13,7 @@ import { getAvailableReservationAdvancePayments } from "../../shared/reservation
 const allowed = process.env.DATABASE_URL && ["127.0.0.1", "localhost"].includes(new URL(process.env.DATABASE_URL).hostname) && new URL(process.env.DATABASE_URL).pathname.endsWith("/maran_test");
 const suite = allowed ? describe : describe.skip;
 const schema = `partial_cash_${process.pid}_${Date.now()}`;
+const fallbackSchema = `${schema}_fallback`;
 const root = allowed ? new pg.Pool({ connectionString: process.env.DATABASE_URL }) : null;
 let pool: pg.Pool, server: Server, base: string;
 const tables = ["reservations", "payments", "sales_invoices", "cash_shifts", "cash_movements", "cash_closing_summaries", "folios", "folio_movements", "account_movements", "audit_logs", "sales_control_archive"];
@@ -49,8 +50,12 @@ async function fixture() {
 }
 suite("partial tender correction through the authenticated administrative endpoint", () => {
   beforeAll(async () => {
-    await root!.query(`CREATE SCHEMA "${schema}"`);
-    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: `-c search_path=${schema},public` });
+    await root!.query(`CREATE SCHEMA "${schema}"; CREATE SCHEMA "${fallbackSchema}"`);
+    // A same-named index in a later namespace must not satisfy readiness for
+    // the selected table after its own unique index is removed.
+    const fallback = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: `-c search_path=${fallbackSchema}` });
+    try { await fallback.query(CASH_TENDER_RECTIFICATIONS_SQL); } finally { await fallback.end(); }
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: `-c search_path=${schema},${fallbackSchema},public` });
     for (const table of tables) await pool.query(`CREATE TABLE "${schema}".${table} (LIKE public.${table} INCLUDING ALL)`);
     await pool.query(`CREATE SEQUENCE "${schema}".invoice_fixture_seq; CREATE SEQUENCE "${schema}".cash_movements_receipt_number_seq;
       ALTER TABLE "${schema}".sales_invoices ALTER COLUMN id SET DEFAULT nextval('"${schema}".invoice_fixture_seq')`);
@@ -64,7 +69,7 @@ suite("partial tender correction through the authenticated administrative endpoi
   beforeEach(async () => {
     await pool.query(`TRUNCATE ${[...tables, "cash_tender_rectifications", "cash_card_rectifications"].map(t => `"${schema}".${t}`).join(",")} CASCADE`);
   });
-  afterAll(async () => { if (server) await new Promise<void>(r => server.close(() => r())); await pool?.end(); await root?.query(`DROP SCHEMA "${schema}" CASCADE`); await root?.end(); const { pool: globalPool } = await import("../db"); await globalPool.end(); });
+  afterAll(async () => { if (server) await new Promise<void>(r => server.close(() => r())); await pool?.end(); await root?.query(`DROP SCHEMA "${schema}" CASCADE; DROP SCHEMA "${fallbackSchema}" CASCADE`); await root?.end(); const { pool: globalPool } = await import("../db"); await globalPool.end(); });
   it("keeps preview read-only and restricts both write endpoints to authenticated administration", async () => {
     const f = await fixture(), before = await state();
     for (const [role, status] of [["anonymous", 401], ["reception", 403], ["jefe_recepcion", 403]] as const) {

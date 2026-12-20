@@ -16,7 +16,8 @@ async function transaction<T>(pool: Pool, action: (c: PoolClient) => Promise<T>,
   try {
     await c.query(readOnly ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN"); await c.query("SET LOCAL lock_timeout='5s'"); await c.query("SET LOCAL statement_timeout='15s'");
     const ready = (await c.query(`SELECT to_regclass('cash_tender_rectifications') IS NOT NULL AND EXISTS(
-      SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('cash_tender_rectifications_invoice_active') AND indisvalid AND indisunique) AS ok`)).rows[0];
+      SELECT 1 FROM pg_index WHERE indrelid=to_regclass('cash_tender_rectifications')
+        AND indexrelid=to_regclass('cash_tender_rectifications_invoice_active') AND indisvalid AND indisunique) AS ok`)).rows[0];
     if (!ready?.ok) throw fail("La rectificación parcial no está disponible: falta verificar su migración.", 503);
     const result = await action(c); await c.query("COMMIT"); return result;
   } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
