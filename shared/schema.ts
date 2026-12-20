@@ -1089,6 +1089,7 @@ export type EventRoomStatus = "available" | "occupied" | "maintenance" | "reserv
 export const eventRooms = pgTable("event_rooms", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
+  componentRoomIds: text("component_room_ids").array(),
   capacity: integer("capacity").notNull().default(50),
   status: text("status").$type<EventRoomStatus>().notNull().default("available"),
   description: text("description"),
@@ -1112,6 +1113,7 @@ export const events = pgTable("events", {
   eventCode: text("event_code").notNull(),
   name: text("name").notNull(),
   eventRoomId: varchar("event_room_id").notNull(),
+  eventRoomIds: text("event_room_ids").array(),
   eventType: text("event_type").$type<EventType>().notNull().default("corporate"),
   contactName: text("contact_name").notNull(),
   contactPhone: text("contact_phone"),
@@ -1250,7 +1252,8 @@ export type EventTablePayment = typeof eventTablePayments.$inferSelect;
 
 // Extended Event types
 export type EventWithDetails = Event & {
-  eventRoom: EventRoom;
+  eventRoom?: EventRoom;
+  eventRooms?: EventRoom[];
   company?: Company;
   charges?: EventChargeWithType[];
   payments?: EventPayment[];
@@ -1273,7 +1276,7 @@ export type EventPlanningData = {
   rooms: EventRoom[];
   days: string[];
   occupancy: Record<string, EventPlanningCellStatus[]>;
-  events: Record<string, { id: string; name: string; contactName: string; startDate: string; endDate: string; status: EventStatus; eventType: EventType }>;
+  events: Record<string, { id: string; name: string; contactName: string; startDate: string; endDate: string; status: EventStatus; eventType: EventType; startTime?: string | null; endTime?: string | null; attendees?: number | null; eventRoomId?: string; eventRoomIds?: string[] | null }>;
   cellEvents: Record<string, Record<string, string[]>>; // roomId -> date -> event IDs
 };
 

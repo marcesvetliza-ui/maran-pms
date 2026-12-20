@@ -1,3 +1,4 @@
+import { EVENT_ROOM_COMPOSITION_SQL } from "./eventRoomComposition";
 import { ensureDailyProductionSchema } from "./productionDaily";
 import { BOOKING_HOTEL_INFO_CORRECTION_SQL } from './bookingHotelInfoCorrection';
 import { CHANNEX_ASSIGNMENT_PERMISSION_SEED_SQL } from "./channex/assignmentPermissionSeed";
@@ -5073,6 +5074,10 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   await db.execute(sql.raw(addColumnWithoutRerunNotice("rooms", "bed_config_revision", "integer NOT NULL DEFAULT 0")));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE recipes ADD COLUMN is_active text NOT NULL DEFAULT 'true'`)));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE inventory_items ADD COLUMN purchase_enabled boolean NOT NULL DEFAULT true`)));
+  await db.execute(sql.raw(addColumnWithoutRerunNotice("events", "event_room_ids", "text[]")));
+  await db.execute(sql.raw(addColumnWithoutRerunNotice("event_rooms", "component_room_ids", "text[]")));
+  await db.execute(sql.raw(EVENT_ROOM_COMPOSITION_SQL));
+
   await db.execute(sql.raw(createTableWithoutRerunNotice('cash_card_rectifications',CASH_CARD_RECTIFICATIONS_SQL.replace('IF NOT EXISTS ',''))));
   for (const statement of CASH_TENDER_RECTIFICATIONS_SQL.split(';').map(value => value.trim().replace('IF NOT EXISTS ', '')).filter(Boolean)) {
     const indexName = statement.match(/^CREATE UNIQUE INDEX (\S+)/)?.[1];

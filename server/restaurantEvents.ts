@@ -214,7 +214,7 @@ export async function createRestaurantEvent(
         status: "confirmed",
         notes: input.description,
         createdAt: new Date(),
-      });
+      }, "restaurant");
       await db.execute(
         sql`INSERT INTO restaurant_events(event_id,area_id,adult_price,child_price,includes,menu,capacity) VALUES(${event.id},${area.id},${input.adultPrice},${input.childPrice},${input.description},${JSON.stringify(input.menu)}::jsonb,${input.capacity})`,
       );
@@ -276,7 +276,7 @@ export async function updateRestaurantEvent(
         endTime: input.endTime,
         attendees: input.capacity,
         notes: input.description,
-      });
+      }, "restaurant");
       await db.execute(
         sql`UPDATE restaurant_events SET area_id=${area.id},adult_price=${input.adultPrice},child_price=${input.childPrice},includes=${input.description},menu=${JSON.stringify(input.menu)}::jsonb,capacity=${input.capacity} WHERE event_id=${id}`,
       );
