@@ -11,7 +11,7 @@ import { openLab, fingerprints, ownedUrl, networkFence } from './lab';
 // This compiled bundle resolves the same isolated dependency directory as the deployed image.
 // @ts-expect-error Built by pretest.
 import { runIsolated, copyProof, REVISION,labEnabled } from './dist/runner.mjs';
-let retainedCaseId:string;
+let retainedCaseId:string,retainedFailedCaseId:string;
 let lab: Awaited<ReturnType<typeof openLab>>, pool: pg.Pool, encrypted: Buffer, rows: Awaited<ReturnType<typeof fingerprints>>, tables: string[];
 const key = randomBytes(32), identity = { installation: 'fixture-assistant', mode: 'fixture' as const, revision: REVISION };
 before(async () => {
@@ -27,15 +27,18 @@ before(async () => {
   for (const delivery of ['pending','sending','disabled','sent']) await pool.query("INSERT INTO support_alerts(id,event_key,kind,title,body,case_id,delivery) VALUES($1,$2,'owner_review','Aviso ficticio','No enviar',$3,$4)", [randomUUID(), 'fictional/' + delivery, id, delivery]);
   retainedCaseId=randomUUID();const now=new Date().toISOString();
   await pool.query('INSERT INTO support_cases VALUES($1,$2,$3,$4)',[retainedCaseId,'retained_fixture_owner',randomUUID(),{id:retainedCaseId,title:'Conversación ficticia recuperada',module:'recepcion',actual:'Ayuda ficticia del sistema',expected:'Conservar la respuesta',status:'closed',createdBy:'retained_fixture_owner',createdAt:now,updatedAt:now,version:'946bf87b1e18f73adc645fc908a53622d4bf3580',environment:'pilot',messages:[{id:randomUUID(),author:'user',text:'Pregunta ficticia de ensayo.',createdAt:now},{id:randomUUID(),author:'assistant',text:'Respuesta ficticia que debe permanecer legible.',createdAt:now}]}]);
+  retainedFailedCaseId=randomUUID();
+  await pool.query('INSERT INTO support_cases VALUES($1,$2,$3,$4)',[retainedFailedCaseId,'retained_fixture_owner',randomUUID(),{id:retainedFailedCaseId,title:'Fallo ficticio anterior a la actualización',module:'recepcion',actual:'Consulta histórica de uso',expected:'Conservar el fallo sin inventar una respuesta',status:'failed',lastError:'Revisión histórica no aprobada.',createdBy:'retained_fixture_owner',createdAt:now,updatedAt:now,version:'946bf87b1e18f73adc645fc908a53622d4bf3580',environment:'pilot',messages:[{id:randomUUID(),author:'user',text:'Pregunta ficticia que no obtuvo respuesta publicada.',createdAt:now}]}]);
+  await pool.query('INSERT INTO support_usage_days(day,spent_micros,reserved_micros) VALUES(current_date,216375,0)');
   const captured = await capture({ databaseUrl: lab.url('fixture_source'), identity, key, pgBin: lab.bin }); encrypted = captured.encrypted; tables = captured.manifest.tables;
   rows = await fingerprints(pool, tables);
 }, { timeout: 120000 });
 after(async () => { await pool?.end(); await lab?.close(); key.fill(0); encrypted?.fill(0); });
 test('recovered API works with fresh authorization while old work, providers and source stay isolated', { timeout: 240000 }, async () => {
-  const proof = await runIsolated({ encrypted, key, identity, bin: lab.bin,expectedCaseId:retainedCaseId,expectedCaseRevision:'946bf87b1e18f73adc645fc908a53622d4bf3580' });
+  const proof = await runIsolated({ encrypted, key, identity, bin: lab.bin,expectedCaseId:retainedCaseId,expectedCaseRevision:'946bf87b1e18f73adc645fc908a53622d4bf3580',expectedFailedCaseId:retainedFailedCaseId,expectedFailedCaseRevision:'946bf87b1e18f73adc645fc908a53622d4bf3580' });
   assert.equal(proof.status, 'assistant_remote_functional_restore_verified');
   for (const k of ['recoveredHistoryReadable','budgetConfigurationPreserved','applicationVerified','apiVerified','recoveryHoldEnforced','httpLoopbackOnly','newSecretOnly','importedOutboxStillHeld','importedRowsUnchangedAfterPreparation','caseCreated','caseHistoryReadable','messagesPersisted','retriesIdempotent','caseClosed','ownerBoundaryEnforced','anonymousDenied','budgetWriteDenied','usageReadable','paidAnalysisDenied','networkFenceVerified','temporaryPostgresRemoved','temporaryFilesRemoved']) assert.equal(proof[k], true, k);
-  assert.equal(proof.usageLedgerPreserved,true);assert.equal(proof.recoveredHistoryRevision,'946bf87b1e18f73adc645fc908a53622d4bf3580');assert.equal(proof.recoveredConversationId,retainedCaseId);assert.equal(proof.recoveredMessageCount,2);
+  assert.equal(proof.failedHistoryPreserved,true);assert.equal(proof.recoveredFailedCaseRevision,'946bf87b1e18f73adc645fc908a53622d4bf3580');assert.equal(proof.usageLedgerPreserved,true);assert.equal(proof.recoveredHistoryRevision,'946bf87b1e18f73adc645fc908a53622d4bf3580');assert.equal(proof.recoveredConversationId,retainedCaseId);assert.equal(proof.recoveredMessageCount,2);
   assert.equal(proof.importedJobsQuarantined, 1); assert.equal(proof.heldAlerts, 3);
   for (const k of ['sourceDatabaseConnected','workerReceivedStorageCredentials','officialAgentRuntimeExercised','productionActivationVerified','nativeSnapshotRestored']) assert.equal(proof[k], false, k);
   for (const k of ['storageWrites','modelCalls','mailCalls','screenshotsWritten']) assert.equal(proof[k], 0, k);

@@ -46,7 +46,7 @@ async function runWorker(path: string, input: unknown) {
     child.send(input);
   });
 }
-export async function runIsolated(o: { encrypted: Buffer; key: Buffer; identity: Identity; bin: string; worker?: string; tempParent?: string; progress?: (stage: string) => void; expectedCaseId?: string; expectedCaseRevision?: string; expectedFailedCaseId?: string }) {
+export async function runIsolated(o: { encrypted: Buffer; key: Buffer; identity: Identity; bin: string; worker?: string; tempParent?: string; progress?: (stage: string) => void; expectedCaseId?: string; expectedCaseRevision?: string; expectedFailedCaseId?: string; expectedFailedCaseRevision?: string }) {
   const { manifest, dump } = unseal(o.encrypted, o.key, o.identity); o.progress?.('archive_authenticated');
   const lab = await openLab(o.bin, o.tempParent);
   let pool: pg.Pool | undefined, proof: Record<string, unknown>;
@@ -70,7 +70,7 @@ export async function runIsolated(o: { encrypted: Buffer; key: Buffer; identity:
     // Only the documented outbox hold and timestamp rendering are normalized.
     for (const name of manifest.tables) check(JSON.stringify(before[name]) === JSON.stringify(after[name]), 'restored_data_mismatch');
     await pool.end(); pool = undefined; o.progress?.('technical_restore_verified');
-    const app = await runWorker(o.worker || fileURLToPath(new URL('./worker.mjs', import.meta.url)), { root: lab.root, socket: lab.socket, url, tables: manifest.tables, pointId: manifest.pointId, expectedCaseId:o.expectedCaseId, expectedCaseRevision:o.expectedCaseRevision, expectedFailedCaseId:o.expectedFailedCaseId });
+    const app = await runWorker(o.worker || fileURLToPath(new URL('./worker.mjs', import.meta.url)), { root: lab.root, socket: lab.socket, url, tables: manifest.tables, pointId: manifest.pointId, expectedCaseId:o.expectedCaseId, expectedCaseRevision:o.expectedCaseRevision, expectedFailedCaseId:o.expectedFailedCaseId, expectedFailedCaseRevision:o.expectedFailedCaseRevision });
     proof = { status: 'assistant_remote_functional_restore_verified', pointId: manifest.pointId, archiveSha256: sha256(o.encrypted), archiveBytes: o.encrypted.length,
       productRevision: REVISION, postgresMajor: 18, tables: manifest.tables.length, dumpDataRoundtripMatches: true, retainedDataFingerprint: hash(JSON.stringify(before)),
       heldAlerts: restore.heldAlerts, constraintsValid: true, sourceDatabaseConnected: false, storageWrites: 0, nativeSnapshotRestored: false, ...app };
@@ -102,7 +102,7 @@ async function main() {
   try {
     encrypted=await downloadVerified(config,ENSAYO_OBJECT);
     for(const name of ['XENIA_ASSISTANT_BACKUP_ACCESS_KEY_ID','XENIA_ASSISTANT_BACKUP_SECRET_ACCESS_KEY','XENIA_ASSISTANT_BACKUP_ENCRYPTION_KEY'])delete process.env[name];
-    const proof=await runIsolated({encrypted,key:config.key,identity:config.id,bin:process.env.RECOVERY_LAB_PG_BIN||'/usr/lib/postgresql/18/bin',expectedCaseId:ENSAYO_CASE,expectedCaseRevision:'946bf87b1e18f73adc645fc908a53622d4bf3580',expectedFailedCaseId:'8ed60845-3d7d-40e4-8571-4f04ba8a4e78',
+    const proof=await runIsolated({encrypted,key:config.key,identity:config.id,bin:process.env.RECOVERY_LAB_PG_BIN||'/usr/lib/postgresql/18/bin',expectedCaseId:ENSAYO_CASE,expectedCaseRevision:'946bf87b1e18f73adc645fc908a53622d4bf3580',expectedFailedCaseId:'8ed60845-3d7d-40e4-8571-4f04ba8a4e78',expectedFailedCaseRevision:'946bf87b1e18f73adc645fc908a53622d4bf3580',
       progress:stage=>console.log(JSON.stringify({status:'ensayo_assistant_recovery_progress',stage}))});
     check(proof.recoveredHistoryReadable===true&&proof.recoveredConversationId===ENSAYO_CASE&&proof.budgetConfigurationPreserved===true&&proof.failedHistoryPreserved===true&&proof.usageLedgerPreserved===true,'recovered_history_not_verified');
     return {...proof,status:'ensayo_assistant_functional_restore_verified',installation:ENSAYO_INSTALLATION,objectKey:ENSAYO_OBJECT};

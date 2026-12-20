@@ -4,7 +4,7 @@ import { Socket } from 'node:net';
 import { createService } from '../service';
 import { check, LabError, ownedRoot, ownedUrl, networkFence, fingerprints, retained } from './lab';
 
-export async function exercise(input: { root: string; socket: string; url: string; tables: string[]; pointId: string; expectedCaseId?:string; expectedCaseRevision?:string; expectedFailedCaseId?:string }) {
+export async function exercise(input: { root: string; socket: string; url: string; tables: string[]; pointId: string; expectedCaseId?:string; expectedCaseRevision?:string; expectedFailedCaseId?:string; expectedFailedCaseRevision?:string }) {
   ownedRoot(input.root, input.socket); ownedUrl(input.url, input.socket, 'assistant_review');
   check(!Object.keys(process.env).some(k => /^(XENIA_|OPENAI_|SUPPORT_|RESEND_|DATABASE_URL|ASSISTANT_DATABASE_URL|SESSION_SECRET|RAILWAY.*TOKEN|AWS_)/.test(k)), 'worker_credentials_present');
   const ports = new Set<number>(), fence = networkFence(input.socket, ports);
@@ -50,7 +50,7 @@ export async function exercise(input: { root: string; socket: string; url: strin
     if(input.expectedFailedCaseId){
       check(/^[a-f0-9-]{36}$/.test(input.expectedFailedCaseId),'expected_failed_case_invalid');
       const row=(await pool.query('SELECT data FROM support_cases WHERE id=$1',[input.expectedFailedCaseId])).rows[0];
-      check(row&&row.data.status==='failed'&&row.data.version===config.version&&Array.isArray(row.data.messages)&&!row.data.messages.some((m:any)=>m.author==='assistant'),'failed_history_changed');
+      check(row&&row.data.status==='failed'&&row.data.version===(input.expectedFailedCaseRevision||config.version)&&Array.isArray(row.data.messages)&&!row.data.messages.some((m:any)=>m.author==='assistant'),'failed_history_changed');
       failedHistoryPreserved=true;
     }
     const usageBefore=(await pool.query('SELECT to_jsonb(t)::text AS value FROM support_usage_days t ORDER BY day')).rows;
@@ -79,7 +79,7 @@ export async function exercise(input: { root: string; socket: string; url: strin
     retained(before, await fingerprints(pool, input.tables));
     check(JSON.stringify(usageBefore)===JSON.stringify((await pool.query('SELECT to_jsonb(t)::text AS value FROM support_usage_days t ORDER BY day')).rows)&&callsBefore===Number((await pool.query('SELECT count(*)::int AS n FROM support_provider_calls')).rows[0].n),'usage_ledger_changed');
     check(Number((await pool.query("SELECT count(*)::int AS n FROM public.support_alerts WHERE delivery IN ('pending','sending','disabled')")).rows[0].n) === 0, 'old_outbox_resumed');
-    return { failedHistoryPreserved,usageLedgerPreserved:true,recoveredHistoryRevision:input.expectedCaseRevision||config.version,recoveredHistoryReadable,recoveredConversationId:input.expectedCaseId??null,recoveredMessageCount,budgetConfigurationPreserved:true,applicationVerified: true, apiVerified: true, recoveryHoldEnforced: true, activation: 'isolated_local_only', productionActivationVerified: false,
+    return { failedHistoryPreserved,recoveredFailedCaseRevision:input.expectedFailedCaseRevision||null,usageLedgerPreserved:true,recoveredHistoryRevision:input.expectedCaseRevision||config.version,recoveredHistoryReadable,recoveredConversationId:input.expectedCaseId??null,recoveredMessageCount,budgetConfigurationPreserved:true,applicationVerified: true, apiVerified: true, recoveryHoldEnforced: true, activation: 'isolated_local_only', productionActivationVerified: false,
       httpLoopbackOnly: true, newSecretOnly: true, importedJobsQuarantined: paused.rowCount || 0, importedOutboxStillHeld: true, importedRowsUnchangedAfterPreparation: true,
       caseCreated: true, caseHistoryReadable: true, messagesPersisted: true, retriesIdempotent: true, caseClosed: true, ownerBoundaryEnforced: true,
       anonymousDenied: true, budgetWriteDenied: true, usageReadable: true, paidAnalysisDenied: true, networkFenceVerified: true,
