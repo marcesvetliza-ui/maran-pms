@@ -1,6 +1,24 @@
 import { expect, it } from "vitest";
 import { channelInfo } from "../channex/channelInfo";
 import { redactBooking } from "../channex/bookingRevision";
+it("reads Despegar's source confirmation ID as the PNR, separately from its booking ID", () => {
+  for (const confirmation of ["123456789", 123456789]) {
+    const raw = { attributes: { ota_name: "Despegar", ota_reservation_code: "DESPEGAR-SYNTHETIC-123", meta: { confirmation_id: confirmation } } };
+    const before = structuredClone(raw);
+    expect(channelInfo(redactBooking(raw))).toMatchObject({ reference: "DESPEGAR-SYNTHETIC-123", pnr: "123456789" });
+    expect(raw).toEqual(before);
+  }
+});
+it("keeps explicit PNR precedence and does not relabel other channels' confirmation IDs", () => {
+  const meta = { confirmation_id: "123456789", pnr: "EXPLICIT-PNR" };
+  expect(channelInfo({ attributes: { ota_name: "Decolar.com", meta } }).pnr).toBe("EXPLICIT-PNR");
+  expect(channelInfo({ attributes: { ota_name: "Decolar.com", meta: { confirmation_id: "123456789" } } }).pnr).toBe("123456789");
+  expect(channelInfo({ attributes: { ota_name: "Booking.com", meta: { confirmation_id: "ANOTHER-CONFIRMATION" } } }).pnr).toBeNull();
+  expect(channelInfo({ attributes: { meta: { confirmation_id: "UNKNOWN-CHANNEL" } } }).pnr).toBeNull();
+  for (const confirmation of [-1, 1.5, {}, "[redacted]", "bad\nvalue"]) {
+    expect(channelInfo({ attributes: { ota_name: "Despegar", meta: { confirmation_id: confirmation } } }).pnr).toBeNull();
+  }
+});
 it("keeps an explicit PNR distinct from OTA and Channex references, without payment instruments", () => {
   const raw = {
     id: "private-revision",
