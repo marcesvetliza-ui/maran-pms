@@ -84,6 +84,7 @@ import { registerExportRoutes } from "./exports";
 import { registerAdminCashRoutes } from "./adminCash";
 import { registerBillingRoutes } from "./billing/routes";
 import { registerReportsRoutes } from "./reports/routes";
+import { registerCommercialReportRoutes } from "./routes/commercialReports";
 import { registerOperationalReportRoutes } from "./reports/operational";
 import { registerHospitalityRoutes } from "./routes/hospitality";
 import { registerOtaRoutes } from "./routes/ota";
@@ -3761,6 +3762,7 @@ export async function registerRoutes(
   registerAdminCashRoutes(app);
   registerBillingRoutes(app);
   registerReportsRoutes(app);
+  registerCommercialReportRoutes(app);
   registerOperationalReportRoutes(app);
 
   // ==================== NIGHT AUDIT ====================
