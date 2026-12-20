@@ -20,7 +20,7 @@ El permiso de informes se inicializa una sola vez para Administración, Gerencia
 
 La nueva capacidad es `commercialReports`. La pantalla de Xenia espera esa capacidad y el permiso antes de consultar los informes; sólo presenta la categoría Comercial. Una consulta que falla no se presenta como un cero ni permite exportar cifras anteriores. Los demás informes comunes conservan sus propias dependencias y permanecen fuera de esta habilitación de Xenia. Maran conserva todas sus categorías y su diseño.
 
-La exportación compartida del informe escapa encabezados y celdas CSV y trata como texto los valores que una planilla podría evaluar como fórmulas. Los números, fechas y etiquetas habituales conservan su representación.
+La exportación compartida del informe escapa encabezados y celdas CSV y trata como texto los valores que una planilla podría evaluar como fórmulas. Los números, fechas y etiquetas habituales conservan su representación. Los encabezados comunes conservan su formato anterior; los especiales reciben el escape necesario.
 
 ## Preparación controlada
 
@@ -49,7 +49,7 @@ En el ensayo actual se alcanzó la cuota de diez puntos nativos manuales del PMS
 ```sh
 npm ci
 npm run xenia:pms:build
-npx vitest run client/src/components/commercial-reports.test.tsx client/src/components/xenia-commercial-reports.test.tsx client/src/lib/csv.test.ts
+npx vitest run client/src/components/commercial-reports.test.tsx client/src/components/xenia-commercial-reports.test.tsx client/src/lib/csv.test.ts client/src/pages/reports-forward-occupancy.test.tsx
 npx vitest run --config vitest.server.config.ts server/tests/commercial-reports-access.test.ts server/tests/xenia-commercial-access.test.ts
 node --import tsx --test --test-concurrency=1 server/xenia-pms/commercial-reports.test.ts server/xenia-pms/operational-profiles.test.ts server/xenia-pms/recovery.test.ts
 node --import tsx script/test-commercial-reports-postgres.mts
@@ -57,4 +57,4 @@ node --import tsx script/test-commercial-reports-postgres.mts
 
 Las pruebas nativas y el último comando crean y eliminan sus propios clústeres PostgreSQL por socket Unix. No toman `DATABASE_URL` como destino; se puede indicar la carpeta de binarios con `XENIA_PG_BIN`. No requieren claves del asistente ni de proveedores. Ejecutar primero la compilación y después las pruebas: las pruebas de comandos comprueban los artefactos que produce esa compilación.
 
-La comprobación local del 20/12/2026 pasó con PostgreSQL 18: 24 pruebas de preparación, perfiles y recuperación; 12 de pantalla; diez de exportación CSV; 11 de rutas y acceso; cuatro de cálculos SQL. Se verificaron también dos propiedades físicas con identidades de empresa independientes, el rechazo de otra propiedad o cliente, la conservación de configuración y revocaciones, y la recuperación funcional que conserva el nuevo metadato. El esquema público generado coincide con el núcleo aprobado. La aceptación autenticada de esta nueva capacidad en Railway queda como paso posterior a la publicación y preparación del ensayo.
+La comprobación local del 20/12/2026 pasó con PostgreSQL 18: 24 pruebas de preparación, perfiles y recuperación; 12 de pantalla; once de exportación CSV; tres de compatibilidad de ocupación y exportación; 11 de rutas y acceso; cuatro de cálculos SQL. Se verificaron también dos propiedades físicas con identidades de empresa independientes, el rechazo de otra propiedad o cliente, la conservación de configuración y revocaciones, y la recuperación funcional que conserva el nuevo metadato. El esquema público generado coincide con el núcleo aprobado. La aceptación autenticada de esta nueva capacidad en Railway queda como paso posterior a la publicación y preparación del ensayo.

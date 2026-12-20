@@ -8,6 +8,7 @@ on:
       - '**/*commercial*reports*'
       - server/xenia-pms/**
       - client/src/pages/reports.tsx
+      - client/src/pages/reports-forward-occupancy.test.tsx
       - client/src/pages/companies.tsx
       - client/src/components/app-sidebar.tsx
       - client/src/lib/csv.ts
@@ -36,7 +37,7 @@ jobs:
       - name: Install local PostgreSQL tools for owned disposable clusters
         run: sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client
       - name: Verify the shared UI and Xenia property gates
-        run: npx vitest run client/src/components/commercial-reports.test.tsx client/src/components/xenia-commercial-reports.test.tsx client/src/lib/csv.test.ts
+        run: npx vitest run client/src/components/commercial-reports.test.tsx client/src/components/xenia-commercial-reports.test.tsx client/src/lib/csv.test.ts client/src/pages/reports-forward-occupancy.test.tsx
       - name: Verify route permissions and existing commercial access
         run: npx vitest run --config vitest.server.config.ts server/tests/commercial-reports-access.test.ts server/tests/xenia-commercial-access.test.ts
       - name: Check TypeScript
