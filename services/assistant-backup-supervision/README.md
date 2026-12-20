@@ -19,3 +19,11 @@ Cron cada diez minutos; treinta minutos de margen para finalizar cada copia. El 
 Pruebas aisladas de identidad, permisos de destino, firmas, tamaño, cambios concurrentes, ausencia de copias, margen, idempotencia y resultado de entrega. Compilación y ejecución desactivada sin red. La comprobación real debe acreditarse después de desplegar con un verificador de Railway y registros positivos de ejecución. La recuperación nativa de la base es una etapa diferente; este monitor no la acredita.
 
 No se cambian las versiones del PMS/asistente ni de Maran. La activación comercial y el segundo factor personal no se declaran completados por este trabajo.
+
+## Cambio de revisión dentro de una ventana
+
+Una actualización entre dos horarios programados puede declarar una sola ventana exacta, la revisión anterior, el instante de publicación y el slot manual exacto de la revisión nueva. Para considerarse vigente deben comprobarse ambas copias: la programada de la revisión anterior y una copia manual adicional de la nueva revisión, posterior al inicio de la publicación. Una copia manual nunca sustituye un intento programado ausente o fallido.
+
+El monitor autentica propietario, intento y recibo con el protocolo existente, confirma la revisión realmente activa y repite las lecturas para detectar cambios. No descarga archivos de respaldo ni escribe al almacenamiento. Son diez GET de metadatos acotados durante esa transición y cinco en funcionamiento normal. La transición deja de aplicarse automáticamente en el próximo horario programado; entonces vuelve a exigirse el intento programado exacto de la revisión actual. Sus variables no permiten ampliar ese intervalo ni adoptar otro bucket o instalación.
+
+Si falta el punto adicional, cambia su identidad, no corresponde a su intento o queda fuera de tiempo, el resultado sigue requiriendo aviso. No se modifica la evidencia antigua, no se reemplaza su recibo y no se reinicia la tolerancia de treinta minutos.
