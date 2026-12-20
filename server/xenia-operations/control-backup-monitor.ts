@@ -154,6 +154,13 @@ export async function checkCentralBackup(config: MonitorConfig, options: {
   return { status: "central_backup_monitor_checked", ...assessment, notice };
 }
 
+/** A detected backup incident is not a crashed monitor when its operator notice
+ * was accepted. Keep the unhealthy assessment; fail the job if its notice could
+ * not be delivered so Railway remains the fallback failure channel. */
+export function monitorCompletionExitCode(result: Pick<Awaited<ReturnType<typeof checkCentralBackup>>, "needsNotice" | "notice">): 0 | 1 {
+  return result.needsNotice && result.notice !== "accepted" ? 1 : 0;
+}
+
 /** Safe preview: checks the existing private route without sending any message. */
 export function centralNoticePreview(config: MonitorConfig, now = new Date()) {
   if (!config.notice) throw Error("central_notice_disabled");

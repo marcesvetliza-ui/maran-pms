@@ -7,7 +7,7 @@ import { readControlConfig } from "../xenia-control/config";
 import { ControlStore } from "../xenia-control/store";
 import { prepareOffsiteJournal } from "../xenia-backup/journal";
 import { backupAssessment, centralNotice, centralNoticePreview, checkCentralBackup, monitorConfig,
-  readBackupSnapshot, type BackupRow, type MonitorConfig, type Snapshot } from "./control-backup-monitor";
+  readBackupSnapshot, monitorCompletionExitCode, type BackupRow, type MonitorConfig, type Snapshot } from "./control-backup-monitor";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const env = {
@@ -73,6 +73,7 @@ test("healthy, pre-activation and grace checks send zero emails; mismatched heal
   const fetchImpl: typeof fetch = async (url) => { if (String(url).includes("resend")) mails++; return health(); };
   const good = await checkCentralBackup(config, { now: at(), read: async () => snapshot(), fetchImpl });
   assert.equal(good.state, "current"); assert.equal(good.notice, "not_needed");
+  assert.equal(monitorCompletionExitCode(good), 0);
   for (const time of ["2026-12-18T05:00:00Z", "2026-12-18T06:20:00Z"])
     await checkCentralBackup(config, { now: at(time), read: async () => { throw Error("sensitive-db-url"); }, fetchImpl });
   assert.equal(mails, 0);
@@ -90,6 +91,8 @@ test("real transport contract is bounded and deduplicates changing failures with
   const first = await checkCentralBackup(config, { now: at(), read: async () => snapshot([]), fetchImpl });
   const second = await checkCentralBackup(config, { now: at("2026-12-18T07:00:00Z"), read: async () => snapshot([row({ status: "failed", failure_code: "sensitive-value" })]), fetchImpl });
   assert.equal(first.notice, "accepted"); assert.equal(second.notice, "accepted");
+  assert.equal(first.needsNotice, true); assert.equal(second.state, "failed");
+  assert.equal(monitorCompletionExitCode(first), 0); assert.equal(monitorCompletionExitCode(second), 0);
   assert.equal(sent.length, 2); assert.equal(sent[0].body, sent[1].body);
   assert.equal((sent[0].headers as any)["Idempotency-Key"], (sent[1].headers as any)["Idempotency-Key"]);
   assert.notEqual(centralNotice(config, "2026-12-18T06").key, centralNotice(config, "2026-12-18T18").key);
@@ -104,10 +107,28 @@ test("provider refusal, network errors and oversized health responses stay sanit
   for (const failed of [async () => new Response("private-provider-error", { status: 403 }), async () => { throw Error("secret-key"); }]) {
     const result = await checkCentralBackup(config, { now: at(), read: async () => { throw Error("secret-db-url"); }, fetchImpl: failed });
     assert.equal(result.notice, "failed"); assert.equal(JSON.stringify(result).includes("secret"), false);
+    assert.equal(monitorCompletionExitCode(result), 1);
   }
   const result = await checkCentralBackup({ ...config, notice: undefined }, { now: at(), read: async () => snapshot(),
     fetchImpl: async () => new Response("x".repeat(4097)) });
   assert.equal(result.state, "source_unavailable");
+  assert.equal(result.notice, "disabled"); assert.equal(monitorCompletionExitCode(result), 1);
+});
+
+test("a revision mismatch remains unhealthy but its accepted stable notice does not crash each scheduled check", async () => {
+  const sent: RequestInit[] = [];
+  const fetchImpl: typeof fetch = async (url, init) => {
+    if (String(url) === "https://api.resend.com/emails") { sent.push(init!); return new Response("{}", { status: 200 }); }
+    return new Response(JSON.stringify({ status: "ok", controlId: config.controlId, runtimeId, revision: "b".repeat(40) }));
+  };
+  for (const time of ["2026-12-18T06:40:00Z", "2026-12-18T06:50:00Z"]) {
+    const result = await checkCentralBackup(config, { now: at(time), read: async () => snapshot(), fetchImpl });
+    assert.equal(result.sourceMatches, false); assert.equal(result.state, "source_unavailable");
+    assert.equal(result.needsNotice, true); assert.equal(result.notice, "accepted");
+    assert.equal(monitorCompletionExitCode(result), 0);
+  }
+  assert.equal(sent.length, 2); assert.equal(sent[0].body, sent[1].body);
+  assert.equal((sent[0].headers as Record<string, string>)["Idempotency-Key"], (sent[1].headers as Record<string, string>)["Idempotency-Key"]);
 });
 
 let fixture: ReturnType<typeof createDisposableXeniaPostgres>, store: ControlStore, local: MonitorConfig;
