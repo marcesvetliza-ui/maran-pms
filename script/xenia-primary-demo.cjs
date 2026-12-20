@@ -1,12 +1,12 @@
 "use strict";
 const {createHash}=require('node:crypto');
 const assert=require('node:assert/strict'),{chromium,expect,request}=require('@playwright/test');
-const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com',PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98',REVISION='f40a5578ad9718b291219df115a5cbad1a9dd3e3';
-const contexts=[],runtimeErrors=[];let step='disabled',proof,demoCompanyId,currentPage,currentProfile='none';
+const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com',PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98',REVISION='e6c9aaf8f99cfe3a65ba9c1516c40d7ac9637f5b';
+const contexts=[],runtimeErrors=[];let blockedAssistantWrites=0;let step='disabled',proof,demoCompanyId,currentPage,currentProfile='none';
 const DEMO_NAME='Empresa Demo Xenia - Ficticia',DEMO_CUIT='00-00000000-0',DEMO_NOTES="Registro ficticio exclusivo de la demo principal de Xenia. Sin validez fiscal; no enviar comunicaciones, emitir comprobantes ni registrar cobros reales.";
 function scope(e,now=Date.now()){
  assert.equal(e.RAILWAY_PROJECT_ID,'04d6392e-514a-4a35-963e-1322c0671eb7');assert.equal(e.RAILWAY_ENVIRONMENT_ID,'4d702160-f43b-4fb4-b47d-d5531cfae523');assert.equal(e.RAILWAY_SERVICE_ID,'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62');
- assert.equal(e.ENSAYO_AUTHORIZATION,'ACCEPT_DEMO_PROFILES_READONLY_20261220');assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
+ assert.equal(e.ENSAYO_AUTHORIZATION,'ACCEPT_ASSISTANT_CAPTURE_UI_20261220');assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
  const until=Date.parse(e.ENSAYO_ACCESS_VALID_UNTIL||'');assert.ok(until>now&&until-now<=3600000);
  assert.ok(!Object.entries(e).some(([k,v])=>v&&(/^(OPENAI_|AI_INTEGRATIONS_|OWNER_|XENIA_INITIAL_ADMIN_|SUPPORT_SHARED_SECRET$|RAILWAY_TOKEN$)/.test(k)||/DATABASE_URL$/.test(k))));
 }
@@ -16,9 +16,9 @@ async function get(c,path){return(await response(c,path)).json();}
 async function login(names,password,mobile=false,profile){
  assert.ok(password&&password!=='RETIRED');currentProfile=profile;
  const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
- const context=await browser.newContext({acceptDownloads:true,locale:'es-AR',timezoneId:'America/Argentina/Buenos_Aires',viewport:mobile?{width:390,height:844}:{width:1280,height:900}});
+ const context=await browser.newContext({acceptDownloads:true,deviceScaleFactor:2,locale:'es-AR',timezoneId:'America/Argentina/Buenos_Aires',viewport:mobile?{width:390,height:844}:{width:1280,height:900}});
  const c={request:context.request,context,browser,detached:false,closed:false};contexts.push(c);
- await context.route('**/*',r=>permitted(r.request().method(),r.request().url())?r.continue():r.abort());
+ await context.route('**/*',r=>{const q=r.request();if(permitted(q.method(),q.url()))return r.continue();if(q.method()==='POST'&&q.url().startsWith(PMS+'/api/xenia/assistant/'))blockedAssistantWrites++;return r.abort();});
  const p=await context.newPage();currentPage=p;p.setDefaultTimeout(12000);
  p.on('pageerror',e=>{if(runtimeErrors.length<8)runtimeErrors.push({profile,name:e.name,message:safeText(e.message)});});
  let ok=false;
@@ -94,6 +94,25 @@ async function run(){
  for(const path of['package-sales','reservation-segments']){await response(admin.c,'/api/reports/commercial/'+path+'?from=invalid&to='+to,400);await response(admin.c,'/api/reports/commercial/'+path+'?from='+to+'&to='+from,400);}
  step='company-ui';const companies=await get(admin.c,'/api/companies');const company=companies.find(c=>c.id===demoCompanyId);assert.ok(company);const missing='/api/companies/00000000-0000-4000-8000-000000000001/commercial-summary';await response(admin.c,missing,404);
  await admin.p.goto(PMS+'/companies');await expect(admin.p.getByTestId('page-companies')).toBeVisible();if(company){const summary=await get(admin.c,'/api/companies/'+company.id+'/commercial-summary');assert.equal(summary.reservationCount,0);assert.equal(summary.cancelledCount,0);assert.equal(summary.latestCreatedDate,null);assert.deepEqual(summary.billing,[]);await admin.p.getByTestId('input-search-company').fill(company.razonSocial);await admin.p.getByTestId('button-detail-company-'+company.id).click();const summaryPanel=admin.p.getByTestId('company-commercial-summary');await expect(summaryPanel).toBeVisible();await expect(summaryPanel).toContainText('Incluye '+summary.cancelledCount+' canceladas');await expect(summaryPanel).toContainText('No es cobro ni saldo de cuenta corriente');}else{assert.equal(companies.length,0);await expect(admin.p.getByText('No hay empresas registradas',{exact:true})).toBeVisible();}
+
+ step='capture-picker';await admin.p.goto(PMS+'/planning');await expect(admin.p.getByTestId('text-planning-title')).toBeVisible();
+ const capture=await admin.p.screenshot({fullPage:false,animations:'disabled'});
+ await admin.p.getByTestId('button-xenia-assistant').click();await expect(admin.p.getByTestId('assistant-budget')).toBeVisible();
+ const dialog=admin.p.getByRole('dialog');await expect(dialog).toBeVisible();
+ async function chooseCapture(){
+  const choosing=admin.p.waitForEvent('filechooser');await admin.p.getByTestId('button-attach-xenia-assistant').click();
+  await (await choosing).setFiles({name:'captura-ensayo.png',mimeType:'image/png',buffer:capture});
+  const image=admin.p.getByTestId('xenia-assistant-capture-preview').getByRole('img');
+  await expect(image).toBeVisible();await expect(image).toHaveJSProperty('complete',true);await expect(admin.p.getByTestId('button-send-xenia-assistant')).toBeEnabled();
+  const dimensions=await image.evaluate(i=>({width:i.naturalWidth,height:i.naturalHeight,source:i.src}));
+  assert.ok(dimensions.width>0&&dimensions.height>0&&dimensions.width<=1600&&dimensions.height<=1600);
+  const raw=Buffer.from(dimensions.source.split(',')[1],'base64');assert.ok(raw.length>=24&&raw.length<=500000);
+ }
+ await chooseCapture();await admin.p.getByRole('button',{name:'Quitar captura',exact:true}).click();await expect(admin.p.getByTestId('xenia-assistant-capture-preview')).toHaveCount(0);
+ await expect(admin.p.getByTestId('button-send-xenia-assistant')).toBeDisabled();
+ step='capture-new-draft';await chooseCapture();await admin.p.getByRole('button',{name:'Nueva consulta',exact:true}).click();
+ await expect(admin.p.getByTestId('xenia-assistant-capture-preview')).toHaveCount(0);await expect(admin.p.getByTestId('button-send-xenia-assistant')).toBeDisabled();
+ await admin.p.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
  await detachUI(admin);
  step='staff';const staff=await login(['recepcion.ensayo.20261216b','recepcion.ensayo.20261216'],process.env.ENSAYO_STAFF_PASSWORD,false,'reception');
  await walk(staff,[['/reservations','text-reservations-title'],['/check-in','text-checkin-title'],['/check-out','text-checkout-title'],['/rooms','text-rooms-title'],['/guests','text-guests-title']]);
@@ -102,6 +121,7 @@ async function run(){
  step='staff-report-permission';await denied(staff);await closeSession(staff.c);
  step='viewer';const viewer=await login(['consulta.ensayo.20261216b','consulta.ensayo.20261216'],process.env.ENSAYO_VIEWER_PASSWORD,false,'viewer');
  await walk(viewer,[['/reservations','text-reservations-title'],['/rooms','text-rooms-title'],['/guests','text-guests-title']]);
+ step='viewer-assistant-hidden';await expect(viewer.p.getByTestId('button-xenia-assistant')).toHaveCount(0);
  step='viewer-readonly';await viewer.p.goto(PMS+'/planning');await expect(viewer.p.getByTestId('text-planning-title')).toBeVisible();
  // The existing seed grants operations screens as READ views to xenia_viewer.
  // Only XENIA_QA_OPERATE_STAY is absent (setup.ts seedQaOperations).
@@ -124,8 +144,8 @@ async function run(){
  step='viewer-report-permission';await denied(viewer);await response(viewer.c,'/api/companies/'+demoCompanyId+'/commercial-summary',403);await closeSession(viewer.c);
  step='operating-data';assert.equal(await operatingSnapshot(admin.c),operatingBefore);
  step='budget';const after=await get(admin.c,'/api/xenia/assistant/usage');assert.equal(after.dailyUsd,.25);assert.equal(after.spentUsd,before.spentUsd);assert.equal(after.responsesUsed,before.responsesUsed);assert.equal(after.reservedUsd,0);
- assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_demo_profiles_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:7,viewerOperationsReadViews:true,viewerNewReservationHidden:true,viewerCashControlsDisabled:true,viewerDeniedMutationProbes:6,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
+ assert.equal(blockedAssistantWrites,0);assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_assistant_capture_ui_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,capturePickerVerified:true,captureBoundsVerified:true,captureDraftDiscardVerified:true,assistantWriteAttempts:blockedAssistantWrites,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,renewsAt:after.renewsAt,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:7,viewerOperationsReadViews:true,viewerNewReservationHidden:true,viewerCashControlsDisabled:true,viewerDeniedMutationProbes:6,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
 }
 async function cleanup(){for(const c of contexts)await closeSession(c);return contexts.filter(c=>c.closed).length;}
 module.exports={scope,permitted,csvRows,safeLocation};
-if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_demo_profiles_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_demo_profiles_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
+if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
