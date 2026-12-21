@@ -89,7 +89,7 @@ async function submitCase(actor,index){
  await actor.page.getByTestId('input-xenia-assistant').fill(PROMPTS[index].text);expectedChat=index;phase=PROMPTS[index].kind+':send';
  const pending=actor.page.waitForResponse(r=>r.url()===PMS+ROOT+'/chat'&&r.request().method()==='POST',{timeout:20000});
  await actor.page.getByTestId('button-send-xenia-assistant').click();const r=await pending;expectedChat=-1;assert.equal(r.status(),201);
- const first=await r.json();assert.ok(UUID.test(first.id));created.push(first.id);
+ const first=await r.json();assert.ok(UUID.test(first.id));created.push(first.id);assert.equal(first.status,'queued');assert.equal(first.notice,undefined);
  console.log(JSON.stringify({status:'xenia_real_assistant_case_started',kind:PROMPTS[index].kind,caseId:first.id,paidChatRequests}));
  phase=PROMPTS[index].kind+':answer';let finished;
  await expect.poll(async()=>{const cases=await get(actor,ROOT+'/cases');const item=cases.find(c=>c.id===first.id);if(!item)return 'missing';if(['failed','closed','needs_review'].includes(item.status))throw Error('case_failed');const answer=item.messages.find(m=>m.author==='assistant');if(answer&&!['queued','investigating'].includes(item.status)){finished={item,answer};return 'answered';}return 'pending';},{timeout:180000,intervals:[2500]}).toBe('answered');
