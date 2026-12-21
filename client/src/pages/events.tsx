@@ -1093,7 +1093,7 @@ export default function EventsPage() {
   const detailTabCount = selectedEvent?.eventType === "table_event" ? 4 : 3;
 
   return (
-    <div className="flex flex-col h-full p-4 gap-4">
+    <div className="flex min-h-full flex-col p-4 gap-4">
       <EventsPlanning rooms={eventRooms} data={planningData} loading={planningLoading}
         error={planningError} onRetry={() => void refreshPlanning()}
         weekStart={weekStart} onDateChange={setWeekStart}
