@@ -532,7 +532,7 @@ export function GroupFormDialog({
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl w-[95vw] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-5xl w-[95vw] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{isEditing ? "Editar Grupo" : "Nuevo Grupo"}</DialogTitle>
           <DialogDescription>
@@ -940,7 +940,7 @@ export function GroupFormDialog({
 
     {/* 6a: Conflict resolution dialog — shown when some rooms are occupied on new dates */}
     <Dialog open={showConflictDialog} onOpenChange={(o) => { if (!o) setShowConflictDialog(false); }}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-amber-500" />
@@ -1007,7 +1007,7 @@ export function GroupFormDialog({
 
     {/* 6a: Final confirmation dialog */}
     <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
-      <AlertDialogContent className="max-w-2xl">
+      <AlertDialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto">
         <AlertDialogHeader>
           <AlertDialogTitle>{stayPreview ? "Revisar fechas y alojamiento" : "Confirmar cambios del grupo"}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -1442,7 +1442,7 @@ export default function GroupsPage() {
       />
 
       <Dialog open={!!deleteConfirmGroup} onOpenChange={() => setDeleteConfirmGroup(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Confirmar Eliminación</DialogTitle>
             <DialogDescription asChild>

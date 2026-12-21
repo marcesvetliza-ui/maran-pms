@@ -378,7 +378,7 @@ function AddBlockDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl w-[95vw] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl w-[95vw] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Agregar Bloque de Habitaciones</DialogTitle>
           <DialogDescription>
@@ -686,7 +686,7 @@ export function AssignBlockDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             Asignar Pasajeros — {block.roomType?.name}
@@ -3468,7 +3468,7 @@ export default function GroupDetailPage() {
 
       {/* Group Invoice Dialog */}
       <Dialog open={showInvoiceDialog} onOpenChange={setShowInvoiceDialog}>
-        <DialogContent className="max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto print:max-w-none print:max-h-none print:overflow-visible">
+        <DialogContent className="max-w-6xl w-[95vw] max-h-[90dvh] overflow-y-auto print:max-w-none print:max-h-none print:overflow-visible">
           <DialogHeader className="print:mb-4">
             <DialogTitle className="flex items-center gap-2">
               <FileText className="h-5 w-5" />
@@ -3718,7 +3718,7 @@ export default function GroupDetailPage() {
 
       {/* Rooming List Dialog */}
       <Dialog open={showRoomingListDialog} onOpenChange={setShowRoomingListDialog}>
-        <DialogContent className="max-w-6xl w-[95vw] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-6xl w-[95vw] max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users2 className="h-5 w-5" />
@@ -3864,7 +3864,7 @@ export default function GroupDetailPage() {
       </Dialog>
 
       <AlertDialog open={showCheckInConfirm} onOpenChange={setShowCheckInConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <CheckCircle className="h-5 w-5" />
@@ -3900,7 +3900,7 @@ export default function GroupDetailPage() {
       </AlertDialog>
 
       <AlertDialog open={showCheckOutConfirm} onOpenChange={setShowCheckOutConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <AlertCircle className="h-5 w-5" />
@@ -3952,7 +3952,7 @@ export default function GroupDetailPage() {
           resetGroupPaymentDialogFields();
         }
       }}>
-        <DialogContent className="max-w-4xl w-[95vw] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-4xl w-[95vw] max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <DollarSign className="h-5 w-5" />
@@ -5097,7 +5097,7 @@ export default function GroupDetailPage() {
 
       {/* ─── Dialog: Agregar cargo al folio grupal ─── */}
       <Dialog open={showAddGroupChargeDialog} onOpenChange={setShowAddGroupChargeDialog}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Agregar Cargo al Folio Grupal</DialogTitle>
             <DialogDescription>
@@ -5170,7 +5170,7 @@ export default function GroupDetailPage() {
 
       {/* ─── Dialog: Pago desde Folio Grupal ─── */}
       <Dialog open={showFolioPaymentDialog} onOpenChange={setShowFolioPaymentDialog}>
-        <DialogContent className="max-w-4xl w-[95vw] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-4xl w-[95vw] max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CreditCard className="h-5 w-5" />
@@ -5305,7 +5305,7 @@ export default function GroupDetailPage() {
 
       {/* ─── Confirm: Transferir cargo al folio grupal ─── */}
       <AlertDialog open={!!transferChargeTarget} onOpenChange={(open) => !open && setTransferChargeTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>Transferir cargo al folio grupal</AlertDialogTitle>
             <AlertDialogDescription>
@@ -5339,7 +5339,7 @@ export default function GroupDetailPage() {
       )}
 
       <Dialog open={!!editingRateRes} onOpenChange={(open) => { if (!open) { setEditingRateRes(null); setEditingRate(""); setEditingEarlyCheckin(false); setEditingEarlyCheckinTime(""); setEditingLateCheckout(false); setEditingLateCheckoutTime(""); } }}>
-        <DialogContent className={editingRateRes?.pricingScheme === "nightly_v1" ? "max-w-4xl max-h-[90dvh] overflow-y-auto" : "max-w-sm"}>
+        <DialogContent className={editingRateRes?.pricingScheme === "nightly_v1" ? "max-w-4xl max-h-[90dvh] overflow-y-auto" : "max-w-sm max-h-[90dvh] overflow-y-auto"}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Pencil className="h-4 w-4" />
@@ -5445,7 +5445,7 @@ export default function GroupDetailPage() {
       {/* ─── DESASIGNAR HABITACIÓN ─── */}
       {/* ─── ANULAR PAGO MAESTRO ─── */}
       <AlertDialog open={!!deletingMasterPaymentId} onOpenChange={(open) => { if (!open) setDeletingMasterPaymentId(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <Trash2 className="h-5 w-5 text-destructive" />
@@ -5470,7 +5470,7 @@ export default function GroupDetailPage() {
 
       {/* ─── ELIMINAR CARGO GRUPAL ─── */}
       <AlertDialog open={!!deletingGroupChargeId} onOpenChange={(open) => { if (!open) setDeletingGroupChargeId(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <Trash2 className="h-5 w-5 text-destructive" />
@@ -5513,7 +5513,7 @@ export default function GroupDetailPage() {
 
       {/* ─── CAMBIAR HABITACIÓN ─── */}
       <Dialog open={!!changingReservation} onOpenChange={(open) => { if (!open) { setChangingReservation(null); setChangeRoomId(""); } }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ArrowLeftRight className="h-5 w-5" />
@@ -5594,7 +5594,7 @@ export default function GroupDetailPage() {
 
       {/* ── Dialog: Agregar cargo individual a reserva del grupo ── */}
       <Dialog open={!!chargingReservation} onOpenChange={(open) => { if (!open) { setChargingReservation(null); setIndivChargePreset(""); setIndivChargeDesc(""); setIndivChargeAmount(""); setIndivChargeQty(1); setIndivChargeCategory("otros"); } }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Agregar Cargo a Reserva</DialogTitle>
             <DialogDescription>
