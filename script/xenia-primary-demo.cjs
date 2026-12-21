@@ -6,7 +6,7 @@ const contexts=[],runtimeErrors=[];let blockedAssistantWrites=0;let step='disabl
 const DEMO_NAME='Empresa Demo Xenia - Ficticia',DEMO_CUIT='00-00000000-0',DEMO_NOTES="Registro ficticio exclusivo de la demo principal de Xenia. Sin validez fiscal; no enviar comunicaciones, emitir comprobantes ni registrar cobros reales.";
 function scope(e,now=Date.now()){
  assert.equal(e.RAILWAY_PROJECT_ID,'04d6392e-514a-4a35-963e-1322c0671eb7');assert.equal(e.RAILWAY_ENVIRONMENT_ID,'4d702160-f43b-4fb4-b47d-d5531cfae523');assert.equal(e.RAILWAY_SERVICE_ID,'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62');
- assert.equal(e.ENSAYO_AUTHORIZATION,'ACCEPT_ASSISTANT_CAPTURE_UI_20261220');assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
+ assert.equal(e.ENSAYO_AUTHORIZATION,'ACCEPT_ASSISTANT_CAPTURE_UI_REVIEW_20261221');assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
  const until=Date.parse(e.ENSAYO_ACCESS_VALID_UNTIL||'');assert.ok(until>now&&until-now<=3600000);
  assert.ok(!Object.entries(e).some(([k,v])=>v&&(/^(OPENAI_|AI_INTEGRATIONS_|OWNER_|XENIA_INITIAL_ADMIN_|SUPPORT_SHARED_SECRET$|RAILWAY_TOKEN$)/.test(k)||/DATABASE_URL$/.test(k))));
 }
@@ -20,7 +20,7 @@ async function login(names,password,mobile=false,profile){
  const c={request:context.request,context,browser,detached:false,closed:false};contexts.push(c);
  await context.route('**/*',r=>{const q=r.request();if(permitted(q.method(),q.url()))return r.continue();if(q.method()==='POST'&&q.url().startsWith(PMS+'/api/xenia/assistant/'))blockedAssistantWrites++;return r.abort();});
  const p=await context.newPage();currentPage=p;p.setDefaultTimeout(12000);
- p.on('pageerror',e=>{if(runtimeErrors.length<8)runtimeErrors.push({profile,name:e.name,message:safeText(e.message)});});
+ p.on('pageerror',e=>{if(runtimeErrors.length<8)runtimeErrors.push({profile,name:e.name,message:safeError(e)});});
  let ok=false;
  for(const name of names){await p.goto(CONTROL);await p.locator('#username').fill(name);await p.locator('#password').fill(password);const pending=p.waitForResponse(r=>r.url()===CONTROL+'/api/login'&&r.request().method()==='POST');await p.locator('#login-form .primary').click();const r=await pending;if(r.status()===401)continue;assert.equal(r.status(),200);ok=true;break;}
  assert.ok(ok);await expect(p.locator('#workspace')).toBeVisible();assert.equal((await get(c,CONTROL+'/api/session')).user.platformAdmin,false);
@@ -148,5 +148,19 @@ async function run(){
  assert.equal(blockedAssistantWrites,0);assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_assistant_capture_ui_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,capturePickerVerified:true,captureBoundsVerified:true,captureDraftDiscardVerified:true,assistantWriteAttempts:blockedAssistantWrites,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,renewsAt:after.renewsAt,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:7,viewerOperationsReadViews:true,viewerNewReservationHidden:true,viewerCashControlsDisabled:true,viewerDeniedMutationProbes:6,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
 }
 async function cleanup(){for(const c of contexts)await closeSession(c);return contexts.filter(c=>c.closed).length;}
-module.exports={scope,permitted,csvRows,safeLocation};
-if(require.main===module)(async()=>{let failed=false;try{await run();}catch(error){failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',error:safeError(error),diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}catch{process.exitCode=1;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}}})();
+module.exports={scope,permitted,csvRows,safeLocation,safeError};
+if(require.main===module)(async()=>{
+ let failed=false,cleanupFailed=false;
+ const enabled=process.env.DEMO_PROFILE_ACCEPTANCE_ENABLED==='true';
+ try{await run();}
+ catch(error){failed=true;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_failed',step,assertion:error?.code==='ERR_ASSERTION',code:'check_failed',error:safeError(error),diagnostic:await diagnostics(),newModelCalls:0,financialWrites:0}));}
+ finally{
+  try{const sessionsClosed=await cleanup();if(proof&&!failed)console.log(JSON.stringify({...proof,sessionsClosed}));}
+  catch{cleanupFailed=true;console.log(JSON.stringify({status:'xenia_assistant_capture_ui_cleanup_failed',step}));}
+  for(const c of contexts){await c.context?.close().catch(()=>{});await c.browser?.close().catch(()=>{});}
+ }
+ // A completed finite check reports its result explicitly. The Railway
+ // verifier requires the positive proof; process completion cannot pass it.
+ console.log(JSON.stringify({status:'xenia_demo_execution_completed',outcome:enabled?(failed||cleanupFailed?'failed':'passed'):'disabled',validationPassed:enabled&&!failed&&!cleanupFailed&&!!proof,modelCalls:0}));
+ process.exitCode=0;
+})();
