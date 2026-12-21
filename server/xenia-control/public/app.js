@@ -392,9 +392,38 @@ async function refreshProperties(preferred) {
       null,
   );
 }
+async function refreshOnboarding(property, version) {
+  const section=$("#onboarding-status");section.hidden=true;
+  if(!property||property.storageKind!=="pms"||!state.user?.platformAdmin&&property.role!=="customer_admin")return;
+  try {
+    const result=await api(`/properties/${property.id}/onboarding`);
+    if(version!==generation||state.selected?.id!==property.id)return;
+    $("#onboarding-progress").textContent=`${result.completed} de ${result.total} pasos de conexión comprobados`;
+    $("#onboarding-steps").replaceChildren(...result.steps.map(step=>{
+      const item=node("li");item.dataset.complete=String(step.complete);
+      item.append(node("strong","",(step.complete?"✓ ":"○ ")+step.title),node("p","muted",step.detail));return item;
+    }));
+    $("#onboarding-next").textContent=result.readyToValidate?"Conexión preparada para probar. Esta etapa todavía no habilita la operación productiva.":"El alta se conserva mientras completás los pasos pendientes.";
+    $("#onboarding-checks").replaceChildren(...result.remainingChecks.map(text=>node("li","",text)));
+    const link=$("#onboarding-continue"),pms=state.pmsLinks.find(link=>link.propertyId===property.id);
+    link.hidden=!state.user.platformAdmin&&!result.readyToValidate;
+    link.href=result.readyToValidate&&pms?new URL("/xenia/start",pms.origin).href:"#pms-configuration";
+    link.textContent=result.readyToValidate?"Probar ingreso al establecimiento":"Continuar alta";
+    section.hidden=false;
+  } catch {
+    if(version!==generation)return;
+    $("#onboarding-progress").textContent="No se pudo actualizar el estado del alta.";
+    $("#onboarding-steps").replaceChildren();$("#onboarding-checks").replaceChildren();$("#onboarding-next").textContent="Volvé a elegir el establecimiento para reintentar.";$("#onboarding-continue").hidden=true;section.hidden=false;
+  }
+}
+$("#onboarding-continue").addEventListener("click",event=>{
+  if(event.currentTarget.getAttribute("href")!=="#pms-configuration")return;
+  event.preventDefault();$("#admin-tab").click();$("#pms-configuration").scrollIntoView({block:"start"});$("#pms-template").focus();
+});
 async function selectProperty(property) {
   const version = ++generation;
   state.selected = property;
+  void refreshOnboarding(property,version);
   clearPmsCredentials();
   const pms = state.pmsLinks.find((link) => link.propertyId === property?.id);
   $("#pms-workspace").hidden = !pms || property?.status !== "active";

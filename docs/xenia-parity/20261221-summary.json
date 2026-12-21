@@ -1,0 +1,62 @@
+{
+  "formatVersion": 1,
+  "references": {
+    "maran": "742481371731ca9c9ed868faac23e213e40939c5",
+    "xeniaPrepared": "96472794320bbbd2a87aa1739343a96a014ca0bb"
+  },
+  "counts": {
+    "maranTrackedFiles": 3784,
+    "xeniaPreparedTrackedFiles": 3927,
+    "identicalPathsAndBlobs": 3753,
+    "changedPaths": 174,
+    "different": 31,
+    "only_xenia": 143,
+    "exportedTechnicalPaths": 149,
+    "countOnlyPaths": 25
+  },
+  "categories": {
+    "assistant_source_for_review": {
+      "only_xenia": 82,
+      "total": 82
+    },
+    "automated_tests": {
+      "different": 6,
+      "only_xenia": 13,
+      "total": 19
+    },
+    "build_and_delivery": {
+      "different": 4,
+      "only_xenia": 4,
+      "total": 8
+    },
+    "documentation_and_memory": {
+      "different": 1,
+      "only_xenia": 15,
+      "total": 16
+    },
+    "non_code_assets_and_other": {
+      "only_xenia": 9,
+      "total": 9
+    },
+    "operational_tools": {
+      "different": 3,
+      "total": 3
+    },
+    "pms_source_for_review": {
+      "different": 7,
+      "only_xenia": 11,
+      "total": 18
+    },
+    "xenia_adapters_and_controlplane": {
+      "different": 10,
+      "only_xenia": 9,
+      "total": 19
+    }
+  },
+  "limitations": [
+    "Changed paths are not missing features; additions, tests, adapters and documentation are included.",
+    "A shared file does not establish runtime availability, functional equivalence, deployment or production readiness.",
+    "Path categories are review aids, not product exceptions. Hotel commercial operations remain part of the shared PMS.",
+    "Individual documentation, memory and non-code asset paths are omitted from the exported inventory."
+  ]
+}

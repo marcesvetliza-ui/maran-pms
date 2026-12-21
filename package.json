@@ -36,6 +36,7 @@
     "xenia:backup:test": "node --import tsx --test server/xenia-backup/offsite.test.ts",
     "xenia:recovery": "node dist/xenia-control/recovery.js",
     "xenia:recovery:test": "node --import tsx --test server/xenia-control/recovery.test.ts",
+    "xenia:pms:commercial:reports:test": "node --import tsx --test --test-concurrency=1 server/xenia-pms/commercial-reports.test.ts",
     "xenia:pms:build": "node script/build-xenia-pms.mjs",
     "xenia:pms:setup": "node --import tsx server/xenia-pms/setup.ts",
     "xenia:pms:setup:production": "NODE_ENV=production node dist/xenia-pms/setup.js",

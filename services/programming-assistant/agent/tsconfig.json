@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["./**/*.ts"],
+  "exclude": ["node_modules"],
+  "compilerOptions": { "tsBuildInfoFile": "../../../node_modules/typescript/assistant-agent.tsbuildinfo" }
+}

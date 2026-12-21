@@ -1,6 +1,6 @@
 # Paridad funcional del PMS de Maran y Xenia
 
-Estado de referencia: 19 de diciembre de 2026, UTC. Este documento registra el criterio de producto indicado por el propietario y el alcance comprobado de la revisión. La paridad completa sigue pendiente.
+Estado de referencia: 21 de diciembre de 2026, UTC. Este documento registra el criterio de producto indicado por el propietario y el alcance comprobado de la revisión. La paridad completa sigue pendiente.
 
 ## Criterio de producto
 
@@ -16,6 +16,14 @@ Las funciones comerciales del hotel —reservas, empresas, agencias, grupos, pre
 Xenia conserva su identidad visual acordada. Nombre, logo, datos, habitaciones, usuarios, roles asignados, conexiones, claves y configuración de cada establecimiento siguen siendo propios. La igualdad de funciones permite configurar cada instalación; no implica copiar datos o credenciales entre hoteles.
 
 La central, el acceso verificado a un establecimiento y las bases independientes son infraestructura de Xenia. Deben sostener el funcionamiento completo del PMS y el aislamiento entre clientes. La arquitectura actual de bases vinculadas por instalación se conserva durante la alineación.
+
+## Actualización del 21 de diciembre: correcciones recientes integradas
+
+La revisión técnica `96472794320bbbd2a87aa1739343a96a014ca0bb` incorpora en Xenia las correcciones de Maran estable `742481371731ca9c9ed868faac23e213e40939c5`: identificación de reservas OTA/Despegar, rectificaciones parciales auditadas de medios de cobro y reservas de eventos con varias habitaciones. Conserva los adaptadores, la identidad y los permisos de Xenia. La [aceptación técnica de esta integración](xenia/preclient-core-20261221.md) distingue las pruebas locales de la publicación y sus comprobaciones.
+
+El [inventario actualizado](xenia-parity/20261221-summary.json) contiene 3753 rutas y blobs idénticos, 31 archivos distintos y 143 archivos adicionales de Xenia. No quedan archivos exclusivos de Maran en estos dos árboles. Las 174 diferencias incluyen el asistente, adaptadores de la central, pruebas y herramientas. Las siete diferencias de fuente común de la interfaz corresponden al asistente, las capacidades de informes y la protección de los dos historiales opcionales de rectificaciones de Caja; los once archivos compartidos adicionales son contratos del asistente de soporte. El [CSV técnico](xenia-parity/20261221-technical-paths.csv) permite revisar cada ruta. Esto acredita la incorporación de código y conserva como pendientes explícitos la habilitación y aceptación de los módulos todavía restringidos.
+
+El modelo SQL común generado sigue idéntico: 92154 bytes, SHA256 `0fbadb57104f329d4af43246b502ae4897768a7f12ad2e2af17df5eb0c4c7b44`. No se sustituyen los manifiestos aprobados ni se ejecutan las migraciones históricas de datos de Maran en Xenia.
 
 ## Actualización del 19 de diciembre: núcleo común publicado
 

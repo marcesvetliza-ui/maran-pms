@@ -1,5 +1,7 @@
 import {LodgingNotice} from "@/components/lodging-notice";
 import { quoteCsvCell, formatCsvHeader } from '@/lib/csv';
+import { isXeniaPmsQa } from '@/components/xenia-pms-context';
+import { XeniaCommercialReportsGate } from '@/components/xenia-commercial-reports-gate';
 import { PackageSalesPanel, ReservationSegmentsPanel } from '@/components/commercial-reports';
 import type { PackageSalesReport, ReservationSegmentsReport } from '@shared/commercialReports';
 import { OccupancyMethodology } from '@/components/occupancy-methodology';
@@ -182,6 +184,11 @@ type HousekeepingData = { daily: { date: string; completed: number; pending: num
 type RestaurantData = { totalOrders: number; totalRevenue: number; totalCovers: number; avgTicket: number; topItems: { name: string; count: number; revenue: number }[]; byArea: { name: string; orders: number; revenue: number; covers: number }[] };
 
 export default function ReportsPage() {
+  if (isXeniaPmsQa) return <XeniaCommercialReportsGate><ReportsWorkspace commercialOnly /></XeniaCommercialReportsGate>;
+  return <ReportsWorkspace />;
+}
+
+function ReportsWorkspace({ commercialOnly = false }: { commercialOnly?: boolean }) {
   const defaults = getPresetDates("month");
   const [from, setFrom] = useState(defaults.from);
   const [to, setTo] = useState(defaults.to);
@@ -189,7 +196,7 @@ export default function ReportsPage() {
   // Los presets lo actualizan al instante; el input manual requiere "Aplicar".
   const [appliedFrom, setAppliedFrom] = useState(defaults.from);
   const [appliedTo, setAppliedTo] = useState(defaults.to);
-  const [activeTab, setActiveTab] = useState("occupancy");
+  const [activeTab, setActiveTab] = useState(commercialOnly ? 'package-sales' : 'occupancy');
   const [statusFilter, setStatusFilter] = useState("all");
   const [groupPaymentsGroupFilter, setGroupPaymentsGroupFilter] = useState("all");
   const [groupPaymentsStatusFilter, setGroupPaymentsStatusFilter] = useState("all");
@@ -464,7 +471,7 @@ export default function ReportsPage() {
   const TAB_TO_AREA: Record<string, string> = Object.fromEntries(
     Object.entries(AREA_TABS).flatMap(([area, v]) => v.tabs.map((t) => [t, area]))
   );
-  const [activeArea, setActiveArea] = useState(TAB_TO_AREA[activeTab] || "hoteleria");
+  const [activeArea, setActiveArea] = useState(commercialOnly ? 'comercial' : TAB_TO_AREA[activeTab] || "hoteleria");
 
   function selectArea(area: string) {
     setActiveArea(area);
@@ -703,7 +710,7 @@ export default function ReportsPage() {
       </Card>
 
       <div className="flex flex-wrap gap-1" data-testid="area-selector">
-        {Object.entries(AREA_TABS).map(([area, cfg]) => (
+        {Object.entries(AREA_TABS).filter(([area]) => !commercialOnly || area === 'comercial').map(([area, cfg]) => (
           <Button
             key={area}
             size="sm"

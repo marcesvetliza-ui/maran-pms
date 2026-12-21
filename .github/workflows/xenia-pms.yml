@@ -12,6 +12,7 @@ on:
         release/xenia-control,
         feat/xenia-control-mfa-20261218,
         integrate/xenia-reception-20261219,
+        feat/xenia-assistant-captures-20261220,
       ]
     paths:
       - "server/**"
@@ -31,7 +32,7 @@ permissions:
 jobs:
   pms-qa:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -39,6 +40,7 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant/agent --ignore-scripts --no-audit --no-fund
       - name: Preparar herramientas de pruebas
         run: |
           sudo apt-get update
@@ -68,7 +70,11 @@ jobs:
           npm run xenia:pms:test
           npm run xenia:pms:commercial:test
           npm run xenia:pms:commercial:modules:test
+          npm run xenia:pms:commercial:reports:test
+          node --import tsx --test server/xenia-pms/assistant.test.ts
+          npx vitest run client/src/lib/xenia-assistant-capture.test.ts client/src/components/xenia-assistant-chat.test.tsx
           npm run xenia:pms:cash:evidence:test
+          node --import tsx script/test-xenia-common-core-postgres.mts
           npm run xenia:pms:recovery:test
           npm run xenia:recovery:test
           npm run xenia:backup:test

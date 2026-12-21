@@ -101,6 +101,7 @@ const AccountingAccountsAbmPage = lazy(() => import("@/pages/accounting-accounts
 const CostCentersAbmPage = lazy(() => import("@/pages/cost-centers-abm"));
 const SeguridadPage = lazy(() => import("@/pages/seguridad"));
 const SurveyPage = lazy(() => import("@/pages/survey"));
+const XeniaAssistantChat = lazy(() => import("@/components/xenia-assistant-chat"));
 const HelpChat = lazy(() => import("@/components/help-chat"));
 const GroupFiscalCollectionWatcher = lazy(() => import("@/components/group-fiscal-collection-watcher"));
 const MozoPage = lazy(() => import("@/pages/mozo"));
@@ -447,6 +448,7 @@ function AppLayout() {
           </main>
         </div>
       </div>
+      {isXeniaPmsQa && user?.role!=="xenia_viewer" && <Suspense fallback={null}><XeniaAssistantChat /></Suspense>}
       {!isXeniaPmsQa && <Suspense fallback={null}>
         <HelpChat />
       </Suspense>}

@@ -2,7 +2,8 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { CashTenderRectification } from "./cash-tender-rectification";
+import { CashTenderRectification, CashTenderRectificationHistory } from "./cash-tender-rectification";
+import { CashCardRectificationHistory } from "./cash-card-rectification";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queryClient", () => ({ apiRequest: request, parseApiError: (e: Error) => e.message }));
@@ -16,6 +17,27 @@ function mount(onSaved = vi.fn()) {
 }
 afterEach(() => { cleanup(); sessionStorage.clear(); request.mockReset(); });
 describe("administrative partial cash correction", () => {
+  it.each([
+    {name:'cards', Component:CashCardRectificationHistory, suffix:'card-rectifications'},
+    {name:'tenders', Component:CashTenderRectificationHistory, suffix:'tender-rectifications'},
+  ])("preserves the default authenticated read of $name history", async ({Component,suffix}) => {
+    const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    request.mockResolvedValue({json:async()=>[]});
+    render(<QueryClientProvider client={client}><Component shiftId="fixture-closed-shift" /></QueryClientProvider>);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('GET','/api/cash/shifts/fixture-closed-shift/'+suffix));
+    expect(screen.queryByRole('alert')).toBeNull();
+    client.clear();
+  });
+  it("does not request administrative history when the profile or installation has it disabled", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mounted = render(<QueryClientProvider client={client}><CashTenderRectificationHistory shiftId="fixture-closed-shift" enabled={false} /></QueryClientProvider>);
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    request.mockResolvedValue({ json: async () => [] });
+    mounted.rerender(<QueryClientProvider client={client}><CashTenderRectificationHistory shiftId="fixture-closed-shift" enabled /></QueryClientProvider>);
+    await waitFor(() => expect(request).toHaveBeenCalledWith('GET', '/api/cash/shifts/fixture-closed-shift/tender-rectifications'));
+    client.clear();
+  });
   it("shows the selected portion and unchanged remainder and requires review before confirmation", async () => {
     const user = userEvent.setup(); request.mockImplementation(async (_method, url) => ({ json: async () => url.endsWith("/preview") ? preview : url.endsWith("tender-rectifications") ? [] : {} }));
     const saved = mount(); await user.click(screen.getByText("Rectificar medio en un turno cerrado"));

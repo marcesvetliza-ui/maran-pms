@@ -1,0 +1,54 @@
+name: Xenia commercial reports
+
+on:
+  push:
+    branches: [feat/xenia-commercial-reports-20261220]
+  pull_request:
+    paths:
+      - '**/*commercial*reports*'
+      - server/xenia-pms/**
+      - client/src/pages/reports.tsx
+      - client/src/pages/reports-forward-occupancy.test.tsx
+      - client/src/pages/companies.tsx
+      - client/src/components/app-sidebar.tsx
+      - client/src/lib/csv.ts
+      - client/src/lib/csv.test.ts
+      - shared/xeniaCommercial.ts
+      - shared/xeniaCommercialReports.ts
+      - script/build-xenia-pms.mjs
+      - script/test-commercial-reports-postgres.mts
+      - .github/workflows/xenia-commercial-reports.yml
+
+permissions:
+  contents: read
+
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Install local PostgreSQL tools for owned disposable clusters
+        run: sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client
+      - name: Verify the shared UI and Xenia property gates
+        run: npx vitest run client/src/components/commercial-reports.test.tsx client/src/components/xenia-commercial-reports.test.tsx client/src/lib/csv.test.ts client/src/pages/reports-forward-occupancy.test.tsx
+      - name: Verify route permissions and existing commercial access
+        run: npx vitest run --config vitest.server.config.ts server/tests/commercial-reports-access.test.ts server/tests/xenia-commercial-access.test.ts
+      - name: Check TypeScript
+        run: npx tsc --noEmit --incremental false
+      - name: Build the Xenia PMS and guarded preparation commands
+        run: npm run xenia:pms:build
+      - name: Verify property binding, revocations and functional recovery
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          server/xenia-pms/commercial-reports.test.ts
+          server/xenia-pms/operational-profiles.test.ts
+          server/xenia-pms/recovery.test.ts
+      - name: Verify report calculations in a fresh disposable PostgreSQL database
+        run: node --import tsx script/test-commercial-reports-postgres.mts

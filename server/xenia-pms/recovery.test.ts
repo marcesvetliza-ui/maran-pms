@@ -173,6 +173,7 @@ before(
       mode: "commercial_validation",
       template: "custom",
       commercialModulesEnabled: true,
+      commercialReportsEnabled: true,
       dailyReportEnabled: true,
       housekeepingEnabled:true,
       maintenanceEnabled:true,
@@ -197,7 +198,7 @@ before(
     targetPool = pool(target);
     // Exercise recovery of an existing property after an explicit common-model upgrade.
     const legacySchema = await readFile(new URL("./fixtures/legacy-model-b1a5096d.sql", import.meta.url), "utf8");
-    await setupXeniaPms({...source,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false,operationalProfilesEnabled:false}, legacySchema);
+    await setupXeniaPms({...source,commercialReportsEnabled:false,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false,operationalProfilesEnabled:false}, legacySchema);
     await upgradeXeniaPmsModel(source, schema, true);
     const {prepareDailyReportPms}=await import("./daily-report-cli");
     await prepareDailyReportPms(source,schema,true);
@@ -205,6 +206,9 @@ before(
     await prepareOperationalModulesPms(source,schema,true);
     const {prepareOperationalProfilesPms}=await import('./operational-profiles-cli');
     await prepareOperationalProfilesPms(source,schema,true);
+    const {prepareCommercialReportsPms}=await import('./commercial-reports-cli');
+    await prepareCommercialReportsPms(source,schema,true);
+    await sourcePool.query("DELETE FROM role_permissions WHERE role='comercial' AND resource_key='sidebar:/reports'");
     await sourcePool.query("INSERT INTO maintenance_equipment(name,location)VALUES('Equipo recuperable','Sector ficticio')");
     await setupXeniaPms(source, schema);
     sourceRuntime = (await recoveryState(sourcePool)).runtime_id;
@@ -372,6 +376,7 @@ test("a controlled backup drains in-flight SQL writers, encrypts all data and le
     "UPDATE maintenance_equipment SET name='no'",
     "DELETE FROM xenia_pms.operational_module_schema",
     "DELETE FROM xenia_pms.operational_profiles_schema",
+    "DELETE FROM xenia_pms.commercial_reports_schema",
     "DELETE FROM role_permissions WHERE role='housekeeping'",
     "TRUNCATE payments CASCADE",
     "INSERT INTO system_settings(key,value) VALUES('no','no')",
@@ -388,6 +393,7 @@ test("a controlled backup drains in-flight SQL writers, encrypts all data and le
   assert.equal(decoded.bundle.files.length, 1);
   assert.equal(decoded.bundle.identity.databaseId, databaseId);
   assert.equal(decoded.bundle.identity.operationalProfilesEnabled,true);
+  assert.equal(decoded.bundle.identity.commercialReportsEnabled,true);
   assert.equal(decoded.archiveDigest, freezeResult.archiveDigest);
 });
 
@@ -445,6 +451,7 @@ test("wrong keys, tampering, identity/revision changes and reused destinations f
   await assert.rejects(()=>restoreRecovery(options({...target,housekeepingEnabled:false},targetRoot)),/configuración/);
   await assert.rejects(()=>restoreRecovery(options({...target,maintenanceEnabled:false},targetRoot)),/configuración/);
   await assert.rejects(()=>restoreRecovery(options({...target,operationalProfilesEnabled:false},targetRoot)),/configuración/);
+  await assert.rejects(()=>restoreRecovery(options({...target,commercialReportsEnabled:false},targetRoot)),/configuración/);
   const sqlBefore = await sourcePool.query("SELECT count(*) FROM payments");
   await assert.rejects(
     () =>
@@ -523,6 +530,9 @@ test("source registration is idempotent and restoration retains business records
   assert.deepEqual(await snapshot(targetPool), initialSnapshot);
   const {assertOperationalProfiles}=await import('./operational-profiles-schema');
   await assertOperationalProfiles(targetPool,target);
+  const {assertCommercialReports}=await import('./commercial-reports-schema');
+  await assertCommercialReports(targetPool,target);
+  assert.equal((await targetPool.query("SELECT count(*) FROM role_permissions WHERE role='comercial' AND resource_key='sidebar:/reports'")).rows[0].count,'0');
   assert.ok(Number((await targetPool.query("SELECT count(*) FROM role_permissions WHERE role='housekeeping'")).rows[0].count)>0);
   assert.equal(
     await readFile(join(targetRoot, "documentos/instrucciones.txt"), "utf8"),

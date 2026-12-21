@@ -224,6 +224,21 @@ jobs:
     1,
     /malformed-shell\.yml:\d+:1: .+ \[shell-syntax\]/,
   );
+
+  runAssertion("independent-state-for-multiple-workflows", () => {
+    const result = spawnSync(process.execPath, ["script/check-workflows.mjs",
+      ".github/workflows/test.yml", ".github/workflows/xenia-pms.yml"], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Workflow lint passed: 2 file\(s\) checked\./);
+  });
+  runAssertion("a-later-workflow-error-still-blocks-the-combined-check", () => {
+    const result = spawnSync(process.execPath, ["script/check-workflows.mjs",
+      path.join(temporaryDirectory, "valid-workflow.yml"),
+      path.join(temporaryDirectory, "malformed-shell.yml")], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /malformed-shell\.yml:\d+:1: .+ \[shell-syntax\]/);
+    assert.match(result.stderr, /Workflow lint failed: .+ in 2 file\(s\)\./);
+  });
 } finally {
   await rm(temporaryDirectory, { recursive: true, force: true });
 }
