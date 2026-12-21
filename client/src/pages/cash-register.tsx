@@ -1,5 +1,6 @@
 import { buildCashClosingHtml, compactClosingIdentity } from '@/lib/cash-closing-print';
 import { CashCardRectificationHistory } from '@/components/cash-card-rectification';
+import { CashTenderRectificationHistory } from '@/components/cash-tender-rectification';
 import { CASH_DOCUMENT_LABELS, cashDocumentSummary, type CashDocumentEvidence } from "@shared/cash-document-classification";
 import { ReservationCancellationHistory } from "@/components/reservation-cancellation-history";
 import { canOperateCash, hasGlobalCashAccess } from "@shared/cash-user-access";
@@ -1996,6 +1997,7 @@ function HistorialTab() {
           {shiftDetail?.shift.area === "spa" && detailShiftId && <SpaCancellationHistory shiftId={detailShiftId} />}
           {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <ReservationCancellationHistory shiftId={detailShiftId} />}
           {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <CashCardRectificationHistory shiftId={detailShiftId} />}
+          {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <CashTenderRectificationHistory shiftId={detailShiftId} />}
           {detailLoading ? (
             <div className="space-y-2">
               {[...Array(3)].map((_, i) => (

@@ -1,5 +1,6 @@
 import { channelSourcePricing } from "./sourcePricing";
 import type { OtaChannelInfo } from "@shared/otaChannelInfo";
+import { otaAgencyChannel } from "@shared/otaAgencyOrigin";
 const reference = (v: unknown) =>
   typeof v === "string" &&
   /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,159}$/.test(v.trim()) &&
@@ -42,12 +43,18 @@ export function channelInfo(payload: any): OtaChannelInfo {
         ? hotel
         : null;
   const pricing = channelSourcePricing(payload);
+  // Despegar's confirmed source uses meta.confirmation_id for its PNR.
+  // Other channels may use that identifier differently; keep this fallback scoped.
+  const despegarConfirmation = otaAgencyChannel(a.ota_name)?.key === "despegar"
+    ? meta.confirmation_id : null;
+  const confirmationPnr = typeof despegarConfirmation === "number" && Number.isSafeInteger(despegarConfirmation) && despegarConfirmation > 0
+    ? String(despegarConfirmation) : despegarConfirmation;
   return {
     ...(bookingPayment ? { bookingPayment } : {}),
     ...(hotelPayment ? { hotelPayment } : {}),
     ...(pricing ? { pricing } : {}),
     reference: reference(a.ota_reservation_code),
-    pnr: reference(meta.pnr) || reference(a.pnr),
+    pnr: reference(meta.pnr) || reference(a.pnr) || reference(confirmationPnr),
     paymentCollect:
       collect === "ota" || collect === "property" ? collect : null,
     paymentType:

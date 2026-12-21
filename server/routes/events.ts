@@ -64,7 +64,7 @@ export function registerEventsRoutes(app: Express) {
       const room = await storage.createEventRoom(req.body);
       res.status(201).json(room);
     } catch (error) {
-      res.status(500).json({ error: "Error creating event room" });
+      res.status((error as any)?.statusCode || 500).json({ error: (error as any)?.statusCode ? (error as Error).message : "Error creating event room" });
     }
   });
 
@@ -74,7 +74,7 @@ export function registerEventsRoutes(app: Express) {
       if (!room) return res.status(404).json({ error: "Event room not found" });
       res.json(room);
     } catch (error) {
-      res.status(500).json({ error: "Error updating event room" });
+      res.status((error as any)?.statusCode || 500).json({ error: (error as any)?.statusCode ? (error as Error).message : "Error updating event room" });
     }
   });
 
@@ -83,7 +83,7 @@ export function registerEventsRoutes(app: Express) {
       await storage.deleteEventRoom(req.params.id);
       res.status(204).send();
     } catch (error) {
-      res.status(500).json({ error: "Error deleting event room" });
+      res.status((error as any)?.statusCode || 500).json({ error: (error as any)?.statusCode ? (error as Error).message : "Error deleting event room" });
     }
   });
 
@@ -100,7 +100,7 @@ export function registerEventsRoutes(app: Express) {
       const planningData = await storage.getEventPlanningData(startDate, endDate);
       res.json(planningData);
     } catch (error) {
-      res.status(500).json({ error: "Error fetching event planning data" });
+      res.status((error as any)?.statusCode || 500).json({ error: (error as any)?.statusCode ? (error as Error).message : "No se pudo cargar el planning de eventos" });
     }
   });
 
@@ -164,26 +164,6 @@ export function registerEventsRoutes(app: Express) {
 
   app.post("/api/events", async (req, res) => {
     try {
-      const { eventRoomId, startDate, endDate, startTime, endTime } = req.body;
-      if (eventRoomId && startDate && endDate) {
-        const activeStatuses = ["tentative", "confirmed", "in_progress"];
-        const existingEvents = await storage.getEventsByDateRange(startDate, endDate);
-        for (const existing of existingEvents) {
-          if (existing.eventRoomId !== eventRoomId) continue;
-          if (!activeStatuses.includes(existing.status)) continue;
-          if (existing.startDate <= endDate && existing.endDate >= startDate) {
-            // Si ambos eventos tienen horario definido, verificar superposición de horario
-            if (startTime && endTime && existing.startTime && existing.endTime) {
-              if (startTime >= existing.endTime || endTime <= existing.startTime) continue;
-            }
-            const room = await storage.getEventRoom(eventRoomId);
-            return res.status(409).json({
-              error: "Superposición de evento",
-              message: `El salón '${room?.name || eventRoomId}' ya tiene el evento '${existing.name}' reservado del ${formatDisplayDate(existing.startDate)} al ${formatDisplayDate(existing.endDate)}${existing.startTime ? ` (${existing.startTime}–${existing.endTime})` : ""}.`,
-            });
-          }
-        }
-      }
       const eventCode = storage.generateEventCode();
       const event = await storage.createEvent({
         ...req.body,
@@ -192,7 +172,7 @@ export function registerEventsRoutes(app: Express) {
       });
       res.status(201).json(event);
     } catch (error) {
-      res.status(500).json({ error: "Error creating event" });
+      res.status((error as any)?.statusCode || 500).json({ error: (error as any)?.statusCode ? (error as Error).message : "Error creating event" });
     }
   });
 
@@ -201,37 +181,10 @@ export function registerEventsRoutes(app: Express) {
       const current = await storage.getEvent(req.params.id);
       if (!current) return res.status(404).json({ error: "Event not found" });
 
-      const eventRoomId = req.body.eventRoomId || current.eventRoomId;
-      const startDate = req.body.startDate || current.startDate;
-      const endDate = req.body.endDate || current.endDate;
-
-      if (req.body.eventRoomId || req.body.startDate || req.body.endDate) {
-        const startTime = req.body.startTime ?? current.startTime;
-        const endTime = req.body.endTime ?? current.endTime;
-        const activeStatuses = ["tentative", "confirmed", "in_progress"];
-        const existingEvents = await storage.getEventsByDateRange(startDate, endDate);
-        for (const existing of existingEvents) {
-          if (existing.id === req.params.id) continue;
-          if (existing.eventRoomId !== eventRoomId) continue;
-          if (!activeStatuses.includes(existing.status)) continue;
-          if (existing.startDate <= endDate && existing.endDate >= startDate) {
-            // Si ambos eventos tienen horario definido, verificar superposición de horario
-            if (startTime && endTime && existing.startTime && existing.endTime) {
-              if (startTime >= existing.endTime || endTime <= existing.startTime) continue;
-            }
-            const room = await storage.getEventRoom(eventRoomId);
-            return res.status(409).json({
-              error: "Superposición de evento",
-              message: `El salón '${room?.name || eventRoomId}' ya tiene el evento '${existing.name}' reservado del ${formatDisplayDate(existing.startDate)} al ${formatDisplayDate(existing.endDate)}${existing.startTime ? ` (${existing.startTime}–${existing.endTime})` : ""}.`,
-            });
-          }
-        }
-      }
-
       const event = await storage.updateEvent(req.params.id, req.body);
       res.json(event);
     } catch (error) {
-      res.status(500).json({ error: "Error updating event" });
+      res.status((error as any)?.statusCode || 500).json({ error: (error as any)?.statusCode ? (error as Error).message : "Error updating event" });
     }
   });
 

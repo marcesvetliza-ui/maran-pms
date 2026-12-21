@@ -1,3 +1,4 @@
+import { eventRoomNames } from "../shared/eventPlanning";
 import PDFDocument from "pdfkit";
 import fs from "fs";
 import path from "path";
@@ -593,7 +594,7 @@ export async function generateHojaFuncionPdf(event: EventWithDetails): Promise<B
     doc.fillColor("#888888").fontSize(6.5).font("Helvetica")
       .text("HOJA DE FUNCIÓN — USO INTERNO", margin, titleY, { characterSpacing: 2 });
     doc.fillColor("#1a1a1a").fontSize(15).font("Helvetica-Bold")
-      .text(HOTEL_NAME, margin, titleY + 10, { width: 340 });
+      .text(HOTEL_NAME, margin, titleY + 10, { width: 340, characterSpacing: 0 });
     doc.fillColor("#666666").fontSize(8).font("Helvetica")
       .text("Hotel & Spa · Paraná, Entre Ríos", margin, titleY + 28);
 
@@ -604,7 +605,7 @@ export async function generateHojaFuncionPdf(event: EventWithDetails): Promise<B
     doc.fillColor("#888888").fontSize(6.5).font("Helvetica")
       .text("CÓDIGO DE EVENTO", codeBoxX, titleY + 6, { width: codeBoxW, align: "center", characterSpacing: 0.3 });
     doc.fillColor("#333333").fontSize(11).font("Helvetica-Bold")
-      .text(event.eventCode, codeBoxX, titleY + 17, { width: codeBoxW, align: "center" });
+      .text(event.eventCode, codeBoxX, titleY + 17, { width: codeBoxW, align: "center", characterSpacing: 0 });
     doc.fillColor("#aaaaaa").fontSize(6.5).font("Helvetica")
       .text(`Generado: ${formatArgentinaDate(new Date())}`, codeBoxX, titleY + 30, { width: codeBoxW, align: "center" });
 
@@ -613,15 +614,20 @@ export async function generateHojaFuncionPdf(event: EventWithDetails): Promise<B
     y += 8;
 
     // ── EVENT NAME + DETAILS ─────────────────────────────────────────────
-    doc.fillColor("#1a1a1a").fontSize(13).font("Helvetica-Bold").text(event.name, margin, y);
-    y += 17;
+    doc.fillColor("#1a1a1a").fontSize(13).font("Helvetica-Bold");
+    const nameHeight = doc.heightOfString(event.name, { width: contentW, characterSpacing: 0 });
+    checkOverflow(nameHeight + 5);
+    doc.text(event.name, margin, y, { width: contentW, characterSpacing: 0 });
+    y += nameHeight + 5;
     doc.fillColor("#666666").fontSize(8.5).font("Helvetica")
       .text(`Tipo: ${eventTypeLabel(event.eventType)}`, margin, y);
     y += 12;
 
     // Data grid — compact rows
     const row = (label1: string, val1: string, label2?: string, val2?: string) => {
-      checkOverflow(13);
+      doc.fontSize(8.5).font("Helvetica");
+      const rh = Math.max(13, doc.heightOfString(val1, { width: 120 }) + 3, val2 ? doc.heightOfString(val2, { width: 110 }) + 3 : 0);
+      checkOverflow(rh);
       const ry = y;
       doc.fontSize(8.5).font("Helvetica-Bold").fillColor("#555555").text(label1, col1, ry, { width: 126 });
       doc.fontSize(8.5).font("Helvetica").fillColor("#1a1a1a").text(val1, col2, ry, { width: 120 });
@@ -629,10 +635,10 @@ export async function generateHojaFuncionPdf(event: EventWithDetails): Promise<B
         doc.fontSize(8.5).font("Helvetica-Bold").fillColor("#555555").text(label2, col3, ry, { width: 120 });
         doc.fontSize(8.5).font("Helvetica").fillColor("#1a1a1a").text(val2, col4, ry, { width: 110 });
       }
-      y += 13;
+      y += rh;
     };
 
-    row("Salón:", event.eventRoom?.name || "—", "Asistentes:", desglosarAsistentes(event));
+    row("Salones:", eventRoomNames(event), "Asistentes:", desglosarAsistentes(event));
     row(
       "Fecha:",
       event.startDate === event.endDate
@@ -648,34 +654,6 @@ export async function generateHojaFuncionPdf(event: EventWithDetails): Promise<B
 
     doc.moveTo(margin, y).lineTo(margin + contentW, y).strokeColor("#cccccc").lineWidth(0.5).stroke();
     y += 8;
-
-    // ── SERVICIOS ────────────────────────────────────────────────────────
-    if (event.charges && event.charges.length > 0) {
-      checkOverflow(46);
-      doc.fillColor(NAVY).fontSize(10).font("Helvetica-Bold").text("Servicios contratados", margin, y);
-      y += 14;
-      doc.roundedRect(margin, y, contentW, 18, 4).fill(NAVY);
-      doc.fillColor("white").fontSize(7.5).font("Helvetica-Bold")
-        .text("Descripción", margin + 6, y + 5, { width: 360 });
-      doc.text("Cantidad", margin + 6, y + 5, { width: contentW - 12, align: "right" });
-      y += 20;
-      for (const charge of event.charges) {
-        const descH = doc.heightOfString(charge.description, { width: 350 });
-        const notesH = charge.notes ? doc.heightOfString(charge.notes, { width: 350 }) + 4 : 0;
-        const rh = Math.max(16, descH + notesH + 6);
-        checkOverflow(rh);
-        doc.rect(margin, y, contentW, rh).fill("#fafafa").stroke("#e8e8e8");
-        doc.fillColor("#1a1a1a").fontSize(8.5).font("Helvetica")
-          .text(charge.description, margin + 6, y + 4, { width: 350 });
-        doc.text(String(charge.quantity), margin + 6, y + 4, { width: contentW - 12, align: "right" });
-        if (charge.notes) {
-          doc.fillColor("#666666").fontSize(7).font("Helvetica")
-            .text(charge.notes, margin + 6, y + descH + 6, { width: 350 });
-        }
-        y += rh;
-      }
-      y += 8;
-    }
 
     // ── NOTAS + ÁREAS ────────────────────────────────────────────────────
     if (event.notes) {
@@ -784,7 +762,7 @@ export async function generateConfirmacionEventoPdf(event: EventWithDetails): Pr
 
     // ── KEY DATA GRID ────────────────────────────────────────────────────────
     const gridCells: { label: string; value: string }[] = [
-      { label: "SALÓN",      value: event.eventRoom?.name || "—" },
+      { label: "SALÓN",      value: eventRoomNames(event) },
       { label: "FECHA",      value: event.startDate === event.endDate ? fmtDate(event.startDate) : `${fmtDate(event.startDate)} — ${fmtDate(event.endDate)}` },
       { label: "HORARIO",    value: event.startTime ? `${event.startTime}${event.endTime ? ` — ${event.endTime}` : ""}` : "—" },
       { label: "ASISTENTES", value: desglosarAsistentes(event) },

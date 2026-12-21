@@ -8,6 +8,7 @@ import { groupRoomAdvanceInvoicePreview } from './groupRoomAdvanceInvoice';
 import {isStandaloneSpaCashReceipt,settleStandaloneSpaCashReceipt} from './spaReceiptSettlement';
 import {validateIndividualGroupPlan,assertIndividualGroupInvoice,assertGroupBillingAction} from './individualGroupFolio';
 import { reconcileClosedCorrectionAccount } from './closedCorrectionAccount';
+import { registerCashTenderRectificationRoutes } from './cashTenderRectificationRoutes';
 import { closedCorrectionProof, loadClosedCorrection, correctionInvoiceBody, correctionError } from './closedReservationCorrection';
 import { requireCreditNoteAccess } from './restaurantCreditNoteAccess';
 import { restaurantInvoiceScope } from './restaurantInvoiceScope';
@@ -1209,6 +1210,7 @@ export function registerBillingRoutes(app: Express) {
   registerReceptionOperationRoutes(app);
   registerAdvanceInvoiceReviewRoute(app);
   registerCashCardRectificationRoutes(app);
+  registerCashTenderRectificationRoutes(app);
 
   app.get('/api/reservations/:id/payments/:paymentId/invoice-preview', requireAuth, requirePermission('sidebar:/reservations'), async (req, res) => {
     try { res.json(await groupRoomAdvanceInvoicePreview(req.params.id, req.params.paymentId)); }
