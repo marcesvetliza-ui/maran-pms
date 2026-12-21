@@ -9,6 +9,8 @@ import {XENIA_QA_OPERATE_STAY} from '../../shared/xeniaPms';
 import {commercialRoute} from './commercial-access';
 import {commercialReportResource} from '../../shared/xeniaCommercialReports';
 import {commercialReportRequestAllowed} from './commercial-reports-access';
+import {xeniaFollowupRequest} from '../../shared/commercialFollowup';
+import {commercialFollowupRequestAllowed} from './commercial-followup-access';
 const read=(method:string)=>['GET','HEAD'].includes(method);
 const may=(req:Request,key:string)=>hasPermission(req.user?.role||'',key);
 /** Additional limits apply only to newly prepared central profiles. Existing
@@ -18,6 +20,7 @@ export function operationalProfileRequestAllowed(req:Request,config:XeniaPmsConf
  if(!config.operationalProfilesEnabled||!supportedOperationalProfiles(config).includes(role))return false;
  const path=req.path,method=req.method;
  if(commercialReportResource(method,path))return commercialReportRequestAllowed(req,config);
+ if(xeniaFollowupRequest(method,path))return commercialFollowupRequestAllowed(req,config);
  if(read(method)&&['/api/auth/me','/api/permissions/mine','/api/reservation-edit-permission','/api/notifications/unread-count','/api/pos-configs'].includes(path))return true;
  const operational=operationalModuleRequest(method,path);
  if(operational){

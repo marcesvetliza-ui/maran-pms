@@ -5,6 +5,21 @@ export const COMMERCIAL = {
   manage: "api:commercial:followup:manage",
 } as const;
 export const COMMERCIAL_ROOT = "/api/commercial-followup";
+/** Independent opt-in permissions: historical grants never reactivate Maran. */
+export const XENIA_FOLLOWUP = {
+  view: "sidebar:/xenia/commercial-followup",
+  create: "sidebar:/xenia/commercial-followup/new",
+  manage: "api:xenia:commercial-followup:manage",
+} as const;
+export const XENIA_FOLLOWUP_ROOT = "/api/xenia/commercial-followup";
+export function xeniaFollowupRequest(method: string, path: string): boolean {
+  const root = XENIA_FOLLOWUP_ROOT;
+  if (method === "GET") return path === root || path === root + "/" ||
+    ["/source", "/owners", "/lookup"].some(p => path === root + p) ||
+    new RegExp("^" + root + "/(?:operations/)?[0-9a-f-]{36}$", "i").test(path);
+  return method === "POST" && (path === root || path === root + "/" || path === root + "/preview" ||
+    new RegExp("^" + root + "/[0-9a-f-]{36}/(?:edit|actions)$", "i").test(path));
+}
 export const COMMERCIAL_OUTCOMES = {
   open: "Abierto",
   won: "Concretado",

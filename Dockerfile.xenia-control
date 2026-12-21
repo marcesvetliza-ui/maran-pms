@@ -8,6 +8,8 @@ COPY server/xenia-backup server/xenia-backup
 COPY server/xenia-pms server/xenia-pms
 COPY server/xenia-operations server/xenia-operations
 COPY server/buildRevision.ts server/buildRevision.ts
+COPY server/commercialFollowupSql.ts server/commercialFollowupSql.ts
+COPY server/hospitalitySpecialDatesSchema.ts server/hospitalitySpecialDatesSchema.ts
 COPY shared/xeniaPms.ts shared/xeniaPms.ts
 COPY shared/xeniaPropertyRoles.ts shared/xeniaPropertyRoles.ts
 COPY shared/user-roles.ts shared/user-roles.ts

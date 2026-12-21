@@ -71,6 +71,9 @@ jobs:
           npm run xenia:pms:commercial:test
           npm run xenia:pms:commercial:modules:test
           npm run xenia:pms:commercial:reports:test
+          node --import tsx --test server/xenia-pms/commercial-followup.test.ts
+          node --import tsx script/test-xenia-commercial-followup-postgres.mts
+          npx vitest run client/src/components/commercial-followup.test.tsx client/src/components/xenia-commercial-followup-page.test.tsx client/src/pages/presupuestos.commercial-followup.test.tsx
           node --import tsx --test server/xenia-pms/assistant.test.ts
           npx vitest run client/src/lib/xenia-assistant-capture.test.ts client/src/components/xenia-assistant-chat.test.tsx
           npm run xenia:pms:cash:evidence:test

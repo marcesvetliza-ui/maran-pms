@@ -8,6 +8,7 @@ import {hospitalityNotificationLink} from '@shared/hospitalityNotifications';
 import {useChannexAccess} from '@/hooks/use-channex-access';
 import { isXeniaPmsQa, useXeniaInstallation } from "@/components/xenia-pms-context";
 import { XENIA_COMMERCIAL_RESOURCE_KEYS } from '@shared/xeniaCommercial';
+import { XENIA_FOLLOWUP } from '@shared/commercialFollowup';
 import {isOperationalPropertyRole} from '@shared/xeniaPropertyRoles';
 import { canViewCash } from "@shared/cash-user-access";
 import { useState, useEffect, useRef } from "react";
@@ -142,6 +143,7 @@ const menuSections = [
       { label: "Agencias",          icon: Briefcase,         href: "/agencies",             resourceKey: "sidebar:/agencies" },
       { label: "Paquetes",          icon: Package,           href: "/packages",             resourceKey: "sidebar:/packages" },
       { label: "Presupuestos",      icon: ClipboardList,     href: "/presupuestos",         resourceKey: "sidebar:/presupuestos" },
+      { label: "Seguimiento comercial", icon: ClipboardList, href: "/xenia/commercial-followup", resourceKey: XENIA_FOLLOWUP.view },
     ],
   },
 
@@ -439,6 +441,7 @@ export function AppSidebar() {
   const { user, hasPermission: roleHasPermission } = useAuth();
   const {data:otaAccess}=useChannexAccess({poll:true});
   const hasPermission=(key:string)=>{
+    if((Object.values(XENIA_FOLLOWUP) as string[]).includes(key)&&(!isXeniaPmsQa||!installation?.capabilities?.commercialFollowup))return false;
     if(isXeniaPmsQa&&(XENIA_COMMERCIAL_RESOURCE_KEYS as readonly string[]).includes(key)&&!installation?.capabilities?.commercialAccounts)return false;
     if(isXeniaPmsQa&&key==='sidebar:/housekeeping'&&!installation?.capabilities?.housekeeping)return false;
     if(isXeniaPmsQa&&key==='sidebar:/maintenance'&&!installation?.capabilities?.maintenance)return false;

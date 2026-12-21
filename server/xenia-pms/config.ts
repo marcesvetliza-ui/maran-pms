@@ -14,6 +14,7 @@ export type XeniaPmsConfig = {
   operationsEnabled: boolean;
   commercialModulesEnabled?: boolean;
   commercialReportsEnabled?: boolean;
+  commercialFollowupEnabled?: boolean;
   dailyReportEnabled?: boolean;
   housekeepingEnabled?: boolean;
   maintenanceEnabled?: boolean;
@@ -62,6 +63,11 @@ export function readXeniaPmsConfig(
   if (env.XENIA_PMS_COMMERCIAL_REPORTS_ENABLED !== undefined && !['true','false'].includes(env.XENIA_PMS_COMMERCIAL_REPORTS_ENABLED))
     invalid.push('XENIA_PMS_COMMERCIAL_REPORTS_ENABLED: requiere true o false.');
   const commercialReportsEnabled = env.XENIA_PMS_COMMERCIAL_REPORTS_ENABLED === 'true';
+  if (env.XENIA_PMS_COMMERCIAL_FOLLOWUP_ENABLED !== undefined && !['true','false'].includes(env.XENIA_PMS_COMMERCIAL_FOLLOWUP_ENABLED))
+    invalid.push('XENIA_PMS_COMMERCIAL_FOLLOWUP_ENABLED: requiere true o false.');
+  const commercialFollowupEnabled = env.XENIA_PMS_COMMERCIAL_FOLLOWUP_ENABLED === 'true';
+  if (commercialFollowupEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true' || !commercialModulesEnabled))
+    invalid.push('El seguimiento comercial requiere una propiedad custom de validación con operaciones y módulos comerciales preparados.');
   if (commercialReportsEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true' || !commercialModulesEnabled))
     invalid.push('Los informes comerciales requieren una propiedad custom de validación con operaciones y módulos comerciales preparados.');
   if (commercialModulesEnabled && (mode !== 'commercial_validation' || env.XENIA_PMS_TEMPLATE !== 'custom' || env.XENIA_PMS_OPERATIONS_ENABLED !== 'true'))
@@ -190,6 +196,7 @@ export function readXeniaPmsConfig(
     operationsEnabled: env.XENIA_PMS_OPERATIONS_ENABLED === "true",
     commercialModulesEnabled,
     commercialReportsEnabled,
+    commercialFollowupEnabled,
     dailyReportEnabled,
     housekeepingEnabled,
     maintenanceEnabled,

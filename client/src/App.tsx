@@ -1,4 +1,5 @@
 import { COSTINGS } from '@shared/costings';
+import { XeniaCommercialFollowupPage } from '@/components/xenia-commercial-followup-page';
 import { InternalNews } from "@/components/internal-news";
 import { NEWS } from "@shared/internalNews";
 import { AreaNewsAccess } from "@/components/area-news-access";
@@ -329,6 +330,8 @@ function Router() {
         <Route path="/reports" component={ReportsPage} />
         <Route path="/revenue-management" component={RevenueManagementPage} />
         <Route path="/executive" component={DashboardExecutivePage} />
+        <Route path="/xenia/commercial-followup/new">{() => <XeniaCommercialFollowupPage createOnly />}</Route>
+        <Route path="/xenia/commercial-followup">{() => <XeniaCommercialFollowupPage />}</Route>
         <Route path="/cash-register">{() => <CashAccessRoute component={CashRegisterPage} />}</Route>
         <Route path="/admin" component={AdminPage} />
         <Route path="/pos-configs" component={PosConfigsPage} />

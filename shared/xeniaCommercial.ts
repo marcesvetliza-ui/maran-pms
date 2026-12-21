@@ -8,7 +8,7 @@ export const XENIA_COMMERCIAL_RESOURCE_KEYS = [
 ] as const;
 
 export type XeniaCommercialResource = typeof XENIA_COMMERCIAL_RESOURCE_KEYS[number];
-export type XeniaPmsCapabilities = { commercialAccounts: boolean; commercialReports?: boolean; housekeepingDailyReport?: boolean;housekeeping?:boolean;maintenance?:boolean;operationalProfiles?:boolean;assistant?:boolean };
+export type XeniaPmsCapabilities = { commercialAccounts: boolean; commercialReports?: boolean; commercialFollowup?:boolean; housekeepingDailyReport?: boolean;housekeeping?:boolean;maintenance?:boolean;operationalProfiles?:boolean;assistant?:boolean };
 
 /** Selector pages only need their own entity balances. The accounting page
  * grants access to all entity types; other local roles receive empty arrays. */

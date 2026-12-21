@@ -8,6 +8,8 @@ import { RECONCILIATION_PERMISSION, RECONCILIATION_MENU } from '@shared/bankReco
 import { registerCostingRoutes } from './costings';
 import { COSTINGS } from '@shared/costings';
 import { registerCommercialFollowup } from "./commercialFollowup";
+import { registerXeniaCommercialFollowupRoutes } from './xenia-pms/commercial-followup-routes';
+import { readXeniaPmsConfig } from './xenia-pms/config';
 import { registerPersonalDashboard } from "./personalDashboard";
 import { COMMERCIAL } from "@shared/commercialFollowup";
 import { visibleHospitalityGiftAudit } from "./hospitalityGiftsAccess";
@@ -3748,6 +3750,8 @@ export async function registerRoutes(
   registerRevenueRoutes(app);
   registerHospitalityRoutes(app);
   registerCommercialFollowup(app);
+  const xeniaFollowup = readXeniaPmsConfig();
+  if (xeniaFollowup?.commercialFollowupEnabled) registerXeniaCommercialFollowupRoutes(app, xeniaFollowup);
   registerCostingRoutes(app);
   registerBankReconciliation(app);
   registerMonthlyFinancialClose(app);
