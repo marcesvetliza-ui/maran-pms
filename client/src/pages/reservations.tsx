@@ -1,5 +1,6 @@
 import { OnlinePaymentLinks } from "@/components/online-payment-links";
 import { ReservationInternalNews } from "@/components/internal-news";
+import { CommercialEntry } from '@/components/commercial-entry';
 import { resolvePackagePrice } from "@shared/packagePricing";
 import { guestCountAfterCompanionChange } from "@shared/reservationGuestCount";
 import { OtaRoomDetailsSummary } from "@/components/ota-room-details";
@@ -5037,6 +5038,7 @@ export function ReservationDetailDialog({
               setBulkTransferNote("");
               setShowBulkTransfer(true);
             }} data-testid="button-bulk-transfer"><ArrowRightLeft className="h-3.5 w-3.5 mr-1.5"/>Transferir folio</Button>}
+            <CommercialEntry type="reservation" id={reservation.id} />
             {onEdit && reservation.status !== "cancelled" && reservation.status !== "checked_out" && (
               <Button
                 variant="outline"

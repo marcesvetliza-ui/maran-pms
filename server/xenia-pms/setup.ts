@@ -26,6 +26,8 @@ import {assertOperationalModules,assertOperationalModuleConfig,operationalModule
 import {OPERATIONAL_MODULES} from '../../shared/xeniaOperationalModules';
 import {assertOperationalProfiles,prepareOperationalProfiles} from './operational-profiles-schema';
 import {assertCommercialReports,assertCommercialReportsConfig,prepareCommercialReports} from './commercial-reports-schema';
+import {assertFollowupConfig,prepareCommercialFollowup} from './commercial-followup-schema';
+import {RECOVERY_LOCK} from './recovery-state';
 export { schemaDigest } from './model-digest';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
@@ -84,6 +86,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
     throw Error('La validación comercial requiere custom y su circuito de pruebas.');
   assertOperationalModuleConfig(config);
   assertCommercialReportsConfig(config);
+  assertFollowupConfig(config);
   if(config.dailyReportEnabled&&(pmsInstallationMode(config)!=='commercial_validation'||config.template!=='custom'||!config.operationsEnabled))
     throw Error('La planilla diaria requiere una instalación custom de validación con operaciones habilitadas.');
   if (
@@ -100,6 +103,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
   try {
     await connection.query("BEGIN");
     await connection.query("SELECT pg_advisory_xact_lock(87934230)");
+    if(config.commercialFollowupEnabled)await connection.query('SELECT pg_advisory_xact_lock($1)',[RECOVERY_LOCK]);
     const existing = await connection.query(
       "SELECT to_regclass('xenia_pms.installation') AS binding",
     );
@@ -123,6 +127,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
         return { alreadyInitialized: true };
       }
       // Explicit, additive preparation of old QA databases; their mode remains QA.
+      if(config.commercialFollowupEnabled)await prepareCommercialFollowup(connection,config);
       await connection.query("ALTER TABLE xenia_pms.installation ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'qa' CHECK(mode IN ('qa','commercial_setup'))");
       await seedAccommodationPermission(connection);
       await seedReceptionPreparation(connection, mode);
@@ -230,6 +235,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
     for(const module of OPERATIONAL_MODULES)if(operationalModuleEnabled(config,module))await prepareOperationalModuleSchema(connection,module);
     if(config.operationalProfilesEnabled)await prepareOperationalProfiles(connection,config);
     if(config.commercialReportsEnabled)await prepareCommercialReports(connection,config);
+    if(config.commercialFollowupEnabled)await prepareCommercialFollowup(connection,config);
     await prepareOffsiteJournal(connection,'xenia_pms');await prepareRecoverySchema(connection);
     await connection.query("COMMIT");
     return { alreadyInitialized: false };

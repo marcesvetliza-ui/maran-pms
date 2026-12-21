@@ -45,6 +45,7 @@ export function XeniaPmsLogin() {
             ? "Prueba de estadías: reservas, ingreso, consumos, cobros y Caja de recepción con datos ficticios."
             : "Prueba de Alojamiento: planning, habitaciones, huéspedes y reservas con datos ficticios."}
           {installation.data?.capabilities?.commercialAccounts && ' También podés probar grupos, empresas, agencias, presupuestos y cuentas corrientes.'}
+          {installation.data?.capabilities?.commercialFollowup && ' Seguimiento de consultas y presupuestos disponible según tus permisos.'}
           {installation.data?.capabilities?.housekeeping && ' Gobernanta disponible según tus permisos.'}
           {installation.data?.capabilities?.maintenance && ' Mantenimiento disponible según tus permisos.'}
           {installation.data?.capabilities?.housekeepingDailyReport && ' Planilla diaria de Housekeeping disponible según tus permisos.'}

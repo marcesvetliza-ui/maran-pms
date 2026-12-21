@@ -1,4 +1,5 @@
 import { isSelectableGuest } from "@shared/guest-selection";
+import { CommercialEntry } from '@/components/commercial-entry';
 import { GuestFiscalHistory } from "@/components/guest-fiscal-history";
 import { GuestAccountHistory } from "@/components/guest-account-history";
 import type { GuestHistory } from "@shared/guestHistory";
@@ -1572,6 +1573,7 @@ export default function GuestsPage() {
                   </TableCell>
                   <TableCell>{guest.nationality || "Argentina"}</TableCell>
                   <TableCell>
+                    <CommercialEntry type="guest" id={guest.id} compact />
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" data-testid={`btn-guest-menu-${guest.id}`}>

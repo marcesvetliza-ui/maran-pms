@@ -174,6 +174,7 @@ before(
       template: "custom",
       commercialModulesEnabled: true,
       commercialReportsEnabled: true,
+      commercialFollowupEnabled: true,
       dailyReportEnabled: true,
       housekeepingEnabled:true,
       maintenanceEnabled:true,
@@ -198,7 +199,7 @@ before(
     targetPool = pool(target);
     // Exercise recovery of an existing property after an explicit common-model upgrade.
     const legacySchema = await readFile(new URL("./fixtures/legacy-model-b1a5096d.sql", import.meta.url), "utf8");
-    await setupXeniaPms({...source,commercialReportsEnabled:false,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false,operationalProfilesEnabled:false}, legacySchema);
+    await setupXeniaPms({...source,commercialFollowupEnabled:false,commercialReportsEnabled:false,dailyReportEnabled:false,housekeepingEnabled:false,maintenanceEnabled:false,operationalProfilesEnabled:false}, legacySchema);
     await upgradeXeniaPmsModel(source, schema, true);
     const {prepareDailyReportPms}=await import("./daily-report-cli");
     await prepareDailyReportPms(source,schema,true);
@@ -211,6 +212,10 @@ before(
     await sourcePool.query("DELETE FROM role_permissions WHERE role='comercial' AND resource_key='sidebar:/reports'");
     await sourcePool.query("INSERT INTO maintenance_equipment(name,location)VALUES('Equipo recuperable','Sector ficticio')");
     await setupXeniaPms(source, schema);
+    await sourcePool.query("INSERT INTO commercial_opportunities(id,name,interest,notes,created_by,created_by_name) VALUES('12345678-1234-4234-8234-123456789abc','Consulta recuperable','Estadía','Próxima acción conservada','recovery-test','Operador de prueba')");
+    await sourcePool.query("INSERT INTO commercial_activities(id,opportunity_id,kind,notes,actor_id,actor_name) VALUES('12345678-1234-4234-8234-123456789abd','12345678-1234-4234-8234-123456789abc','contact','Historial recuperable','recovery-test','Operador de prueba')");
+    await sourcePool.query("INSERT INTO commercial_contact_preferences(contact_key,blocked,note,updated_by) VALUES('email:recovery@example.test',true,'Pedido de no contacto','recovery-test')");
+    await sourcePool.query("DELETE FROM role_permissions WHERE role='comercial' AND resource_key='sidebar:/xenia/commercial-followup'");
     sourceRuntime = (await recoveryState(sourcePool)).runtime_id;
     databaseId = (
       await sourcePool.query(
@@ -532,6 +537,12 @@ test("source registration is idempotent and restoration retains business records
   await assertOperationalProfiles(targetPool,target);
   const {assertCommercialReports}=await import('./commercial-reports-schema');
   await assertCommercialReports(targetPool,target);
+  const {assertCommercialFollowup}=await import('./commercial-followup-schema');
+  await assertCommercialFollowup(targetPool,target);
+  assert.equal((await targetPool.query("SELECT notes FROM commercial_opportunities WHERE id='12345678-1234-4234-8234-123456789abc'")).rows[0].notes,'Próxima acción conservada');
+  assert.equal((await targetPool.query("SELECT notes FROM commercial_activities WHERE opportunity_id='12345678-1234-4234-8234-123456789abc'")).rows[0].notes,'Historial recuperable');
+  assert.equal((await targetPool.query("SELECT blocked FROM commercial_contact_preferences WHERE contact_key='email:recovery@example.test'")).rows[0].blocked,true);
+  assert.equal((await targetPool.query("SELECT count(*) FROM role_permissions WHERE role='comercial' AND resource_key='sidebar:/xenia/commercial-followup'")).rows[0].count,'0');
   assert.equal((await targetPool.query("SELECT count(*) FROM role_permissions WHERE role='comercial' AND resource_key='sidebar:/reports'")).rows[0].count,'0');
   assert.ok(Number((await targetPool.query("SELECT count(*) FROM role_permissions WHERE role='housekeeping'")).rows[0].count)>0);
   assert.equal(
