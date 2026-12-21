@@ -40,7 +40,7 @@ const tables = {
     can_inspect boolean NOT NULL DEFAULT false`,
 };
 const digest = createHash("sha256").update(JSON.stringify(tables)).digest("hex");
-const names = Object.keys(tables);
+const names = Object.keys(tables) as (keyof typeof tables)[];
 
 async function transaction<T>(pool: pg.Pool, action: (db: Client) => Promise<T>) {
   const db = await pool.connect();
@@ -82,28 +82,34 @@ async function resolve(db: Client, context: Context): Promise<Identity> {
   return id;
 }
 
-// Compare physical columns, defaults and validated constraints with the DDL of
-// this version. Temporary reference tables disappear on commit or rollback.
+// Physical signatures of the v1 DDL above, obtained from PostgreSQL 17's
+// catalog on fresh reference tables. An empty installation also has to match
+// these pins. Never learn a reference from the installation being inspected.
+const physicalV1: Record<keyof typeof tables, string> = {
+  executive_identity: "e6df91d3b91c5909c5f46105f9e50aa0b312cd947171ff19ffd0ed0ab7a2926e",
+  executive_control: "91e99ad0fa5485f9c7e4d90a87c6d262872ef793fa7da38d1604f7eeb16dd2c3",
+  executive_permissions: "1c68e2727688d3f116999e70b9d9b7d84d836819faa57695ed35b364049bcceb",
+};
+
 async function validateSchema(db: Client, xenia: boolean) {
-  for (const [name, definition] of Object.entries(tables)) {
-    await db.query(`CREATE TEMP TABLE expected_${name} (${definition}) ON COMMIT DROP`);
+  // Hold ordinary read locks until transaction end, including during describe.
+  await db.query(`LOCK TABLE ${names.map(name => "public." + name).join(", ")} IN ACCESS SHARE MODE`);
+  for (const name of names) {
     const { rows } = await db.query(`SELECT c.relpersistence, c.relkind,
       (SELECT jsonb_agg(jsonb_build_array(a.attname,a.atttypid,a.attnotnull,
         a.atttypmod,pg_get_expr(d.adbin,d.adrelid)) ORDER BY a.attnum)
        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
        WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS fields,
-      (SELECT jsonb_agg(pg_get_constraintdef(oid) ORDER BY pg_get_constraintdef(oid))
-       FROM pg_constraint WHERE conrelid=c.oid) AS rules,
+      (SELECT jsonb_agg(pg_get_constraintdef(oid) ORDER BY pg_get_constraintdef(oid) COLLATE "C")
+       FROM pg_constraint WHERE conrelid=c.oid AND (contype <> 'n' OR NOT convalidated)) AS rules,
       (SELECT count(*)::int FROM pg_trigger WHERE tgrelid=c.oid AND NOT tgisinternal) AS triggers,
       EXISTS(SELECT FROM pg_trigger WHERE tgrelid=c.oid AND tgname='xenia_write_fence'
         AND tgtype=62 AND tgenabled IN ('O','A') AND tgqual IS NULL
         AND tgfoid=to_regprocedure('xenia_pms.require_writable()')) AS protected
-      FROM pg_class c WHERE c.oid IN ($1::regclass,$2::regclass) ORDER BY c.relpersistence`,
-      ['public.' + name, 'pg_temp.expected_' + name]);
-    const [actual, expected] = rows;
-    if (rows.length !== 2 || actual.relpersistence !== "p" || actual.relkind !== "r" ||
-        JSON.stringify(actual.fields) !== JSON.stringify(expected.fields) ||
-        JSON.stringify(actual.rules) !== JSON.stringify(expected.rules) ||
+      FROM pg_class c WHERE c.oid=$1::regclass`, ['public.' + name]);
+    const [actual] = rows;
+    if (!actual || actual.relpersistence !== "p" || actual.relkind !== "r" ||
+        createHash("sha256").update(JSON.stringify([actual.fields, actual.rules])).digest("hex") !== physicalV1[name] ||
         actual.triggers !== Number(xenia) || actual.protected !== xenia)
       throw Error("Estructura incompatible: " + name);
   }
@@ -151,6 +157,7 @@ export async function inspectExecutive(pool: pg.Pool, context: Context, principa
   return transaction(pool, async db => {
     await db.query("SET TRANSACTION READ ONLY");
     const id = await resolve(db, context);
+    await validateSchema(db, id.kind === "xenia");
     if (!await check(db, id)) return null;
     const grant = await db.query(`SELECT 1 FROM public.executive_permissions
       WHERE principal=$1 AND can_inspect IS TRUE`, [principal]);

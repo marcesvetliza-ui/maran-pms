@@ -57,8 +57,19 @@ No existe CLI de activación ni importación desde el PMS.
 2. Se toma el bloqueo transaccional de preparación del PMS y, en Xenia,
    el compartido de recuperación. Las tres tablas de public se crean juntas.
    Ninguna concesión automática. Repetir valida estructura, versión e identidad.
-   Las referencias temporales de validación desaparecen al finalizar.
+   Preparación y consulta comparten validateSchema. En cada ejecución compara
+   el catálogo físico con huellas SHA-256 de referencia obtenidas del DDL v1
+   en tablas limpias de PostgreSQL 17.12. Se usa JSON.stringify de [fields, rules]
+   con columnas en orden físico y restricciones ordenadas con COLLATE "C".
+   La nulabilidad se comprueba mediante attnotnull. El tipo de relación,
+   persistencia y protección de escritura se verifican aparte. La prueba de
+   instalación desde cero detecta divergencias entre DDL y huellas. Un cambio
+   de representación en otra versión de PostgreSQL puede exigir revisión.
+   No recalibrar las huellas a partir de una instalación en uso.
 3. inspectExecutive está apagado por defecto y retorna antes de obtener conexión.
+   Si se solicita la consulta, valida en la misma conexión de sólo lectura,
+   sin DDL ni reparaciones. Mantiene ACCESS SHARE hasta terminar la transacción
+   para evitar DDL que requiera ACCESS EXCLUSIVE durante la consulta.
    La simulación requiere además enabled, autorización de continuidad y
    can_inspect del principal autenticado por el servidor. SourceV1 sólo ofrece
    una descripción sintética. No recibe acceso a la base. Desactivar la opción

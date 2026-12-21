@@ -93,7 +93,10 @@ test("1A · preparación, PMS, recuperación y revocaciones", { timeout: 120000 
       "SELECT FROM pg_tables WHERE tablename LIKE 'executive_%'")).rowCount, 0);
     await t.test("Ausente y denegado por defecto", async () => {
       await absent();
-      assert.equal(await inspectExecutive(db, context, "qa", source), null);
+      const disconnected = new pg.Pool({ connectionString: urls.aurora });
+      await disconnected.end(); // connect() would reject even if no SQL was issued.
+      assert.equal(await inspectExecutive(disconnected, context, "qa", source), null);
+      assert.equal(calls, 0);
       await assert.rejects(prepareExecutive(db, { ...context, hotel: {
         kind:"xenia", config: { ...config, propertyId: randomUUID() } } }), /identidad/i);
       await absent();
@@ -141,11 +144,13 @@ test("1A · preparación, PMS, recuperación y revocaciones", { timeout: 120000 
       assert.deepEqual(await report(),baseline);
       assert.equal((await db.query("SELECT FROM role_permissions WHERE role='reception'")).rowCount,0);
     });
-    await t.test("Congelamiento y restauración completa en base vacía", async()=>{
+    await t.test("Congelamiento y restauración completa en base vacía", async t => {
       // Simulate even the stronger case of restoring a previously enabled flag and valid grant.
       await db.query("INSERT INTO executive_permissions VALUES('allowed',true)");
       await db.query("UPDATE executive_control SET enabled=true");
       await freezeChecks(db,context,"frozen");
+      await assert.rejects(inspect("allowed"), /mantenimiento/);
+      assert.equal(calls, 1);
       await empty(restored);
       const archive = join(fixture.base,"qa.dump");
       const bin = process.env.XENIA_PG_BIN!;
@@ -166,8 +171,45 @@ test("1A · preparación, PMS, recuperación y revocaciones", { timeout: 120000 
       assert.equal(await inspectExecutive(restored,review,"allowed",source,true),null);
       await restored.query("UPDATE executive_control SET enabled=true");
       await assert.rejects(inspectExecutive(restored,review,"qa",source,true),/denegado/);
-      await restored.query("ALTER TABLE executive_permissions ALTER COLUMN can_inspect DROP NOT NULL");
-      await assert.rejects(prepareExecutive(restored,review),/Estructura/);
+      await t.test("Consulta válida en la misma transacción de sólo lectura", async () => {
+        let active: pg.PoolClient | undefined;
+        let connections = 0;
+        const acquired = (client: pg.PoolClient) => { active = client; connections++; };
+        restored.on("acquire", acquired);
+        try {
+          const result = await inspectExecutive(restored, review, "allowed", {
+            version: 1,
+            async describe(identity) {
+              assert.ok(active);
+              assert.equal((await active.query("SHOW transaction_read_only")).rows[0].transaction_read_only, "on");
+              return source.describe(identity);
+            }
+          }, true);
+          assert.deepEqual(result, { version: 1, synthetic: true });
+          assert.equal(connections, 1);
+          assert.equal(calls, 2);
+        } finally { restored.off("acquire", acquired); }
+      });
+      for (const [label, damage, probe, reset] of [
+        ["NOT NULL ausente", "ALTER TABLE executive_permissions ALTER COLUMN can_inspect DROP NOT NULL",
+          "SELECT attnotnull AS ok FROM pg_attribute WHERE attrelid='executive_permissions'::regclass AND attname='can_inspect'",
+          "ALTER TABLE executive_permissions ALTER COLUMN can_inspect SET NOT NULL"],
+        ["Trigger ausente", "DROP TRIGGER xenia_write_fence ON executive_permissions",
+          "SELECT EXISTS(SELECT FROM pg_trigger WHERE tgrelid='executive_permissions'::regclass AND tgname='xenia_write_fence') AS ok",
+          "CREATE TRIGGER xenia_write_fence BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON executive_permissions FOR EACH STATEMENT EXECUTE FUNCTION xenia_pms.require_writable()"],
+      ]) {
+        await t.test(label + " impide consultar sin reparar", async () => {
+          const before = calls;
+          await restored.query(damage);
+          try {
+            await assert.rejects(inspectExecutive(restored, review, "allowed", source, true),
+              /Estructura incompatible: executive_permissions/);
+            assert.equal(calls - before, 0, "llamadas indebidas a la fuente");
+            assert.equal((await restored.query(probe)).rows[0].ok, false);
+            await assert.rejects(prepareExecutive(restored,review),/Estructura/);
+          } finally { await restored.query(reset); } // Only the fixture restores the original DDL.
+        });
+      }
     });
     await t.test("SQL de Maran reconstruido con DDL versionado en otro destino vacío", async()=>{
       const origin = open(urls.extra), dest = open(fixture.env.XENIA_CONTROL_DATABASE_URL);
