@@ -148,6 +148,7 @@ afterEach(() => {
   cleanup();
   client.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
 const show = () =>
@@ -156,6 +157,60 @@ const show = () =>
       <RestaurantEvents onOpenOrder={onOpenOrder} />
     </QueryClientProvider>,
   );
+function printWindow() {
+  const popup = { opener: window, closed: false, close: vi.fn(), document: {
+    title: "", body: { textContent: "" }, open: vi.fn(), write: vi.fn(), close: vi.fn(),
+  } };
+  vi.spyOn(window, "open").mockReturnValue(popup as any);
+  return popup;
+}
+it("prints fresh reservations, table assignments and balances without creating any payment or modifying reservations", async () => {
+  const user = userEvent.setup();
+  const popup = printWindow();
+  show();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  await screen.findByText("Familia Prueba");
+  currentBookings = [{ ...booking, guestName: "Titular actualizado", adults: 8, children: 2,
+    tables: [{ id: "two", number: "2" }], contracted_total: "900", advances: "200", notes: "Sin gluten" }];
+  await user.click(screen.getByRole("button", { name: "Imprimir detalle" }));
+  await waitFor(() => expect(popup.document.write).toHaveBeenCalledOnce());
+  const html = popup.document.write.mock.calls[0][0];
+  expect(html).toContain("Titular actualizado");
+  expect(html).toContain("8 adultos · 2 niños");
+  expect(html).toContain("<td>2</td>");
+  expect(html).toContain("700,00");
+  expect(html).toContain("Sin gluten");
+  expect(popup.document.close).toHaveBeenCalledOnce();
+  expect(popup.opener).toBeNull();
+  expect(requests).toHaveLength(0);
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/restaurant/events/event")).toHaveLength(2);
+});
+it("explains a blocked popup and keeps the event usable", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(window, "open").mockReturnValue(null);
+  show();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  await user.click(await screen.findByRole("button", { name: "Imprimir detalle" }));
+  expect(notices).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("ventanas emergentes") }));
+  expect(screen.getByRole("button", { name: "Imprimir detalle" })).toBeEnabled();
+  expect(requests).toHaveLength(0);
+});
+it("prevents duplicate print requests and closes the placeholder if fresh data cannot be read", async () => {
+  const user = userEvent.setup();
+  const popup = printWindow();
+  show();
+  await user.click(await screen.findByRole("button", { name: /Navidad/ }));
+  await screen.findByText("Familia Prueba");
+  let resolve!: (response: Response) => void;
+  delayedDetail = new Promise(done => { resolve = done; });
+  await user.click(screen.getByRole("button", { name: "Imprimir detalle" }));
+  expect(screen.getByRole("button", { name: "Preparando planilla…" })).toBeDisabled();
+  resolve(new Response(JSON.stringify({ error: "No disponible" }), { status: 503 }));
+  await waitFor(() => expect(popup.close).toHaveBeenCalledOnce());
+  expect(popup.document.write).not.toHaveBeenCalled();
+  expect(notices).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("No disponible") }));
+  expect(requests).toHaveLength(0);
+});
 async function openEvent(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /Navidad/ }));
   await screen.findByText("Familia Prueba");

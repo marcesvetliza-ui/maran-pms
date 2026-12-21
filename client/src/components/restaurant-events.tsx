@@ -22,6 +22,7 @@ import {
   ChevronLeft,
   ChevronDown,
   Plus,
+  Printer,
   Users,
   UtensilsCrossed,
   Wallet,
@@ -40,6 +41,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { apiRequest, parseApiError } from "@/lib/queryClient";
+import { printRestaurantEventReservations } from "@/lib/restaurant-event-print";
 import { useToast } from "@/hooks/use-toast";
 import { getArgentinaToday, toArgentinaDateStr } from "@/lib/utils";
 import {
@@ -164,6 +166,8 @@ function RestaurantEventsWorkspace({
   const [expandedBookingId, setExpandedBookingId] = useState("");
   const cancelledListId = useId();
   const [loadingBooking, setLoadingBooking] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const printRead = useRef(false);
   const bookingRead = useRef(false);
   const { user } = useAuth();
   const userId = user!.id;
@@ -772,6 +776,30 @@ function RestaurantEventsWorkspace({
               >
                 <ChevronLeft className="mr-1 h-4 w-4" />
                 Eventos
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={loadingBooking || !e || printing}
+                onClick={async () => {
+                  if (printRead.current) return;
+                  printRead.current = true;
+                  setPrinting(true);
+                  try {
+                    await printRestaurantEventReservations(eventId);
+                  } catch (error) {
+                    toast({
+                      title: "No se pudo preparar la planilla",
+                      description: parseApiError(error),
+                      variant: "destructive",
+                    });
+                  } finally {
+                    printRead.current = false;
+                    if (alive.current) setPrinting(false);
+                  }
+                }}
+              >
+                <Printer className="mr-1 h-4 w-4" />
+                {printing ? "Preparando planilla…" : "Imprimir detalle"}
               </Button>
               <Button
                 variant="secondary"
