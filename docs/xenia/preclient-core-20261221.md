@@ -1,12 +1,12 @@
 # Integración técnica previa al primer cliente — 21 de diciembre de 2026
 
-Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo de Xenia, cuya referencia anterior era `e6c9aaf8f99cfe3a65ba9c1516c40d7ac9637f5b`. El código revisado es `235a872fb801da244b8d03079974e8a8ba3e4441`. Este documento registra una preparación técnica; la publicación exacta, el resultado de CI y las comprobaciones sobre Railway se registran en la PR y el documento maestro. La existencia de este archivo no los acredita.
+Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo de Xenia, cuya referencia anterior era `e6c9aaf8f99cfe3a65ba9c1516c40d7ac9637f5b`. El código revisado, incluida la corrección del historial de tarjetas, es `dd6614015ed4ec25c26ce97c0f99e60708d3d4fb`. La publicación exacta, su CI y las comprobaciones de Railway se registran en la PR y el documento maestro. La existencia de este archivo no los acredita.
 
 ## Cambios y alcance
 
 - Se integran las correcciones compartidas de OTA/Despegar, rectificación parcial de medios de cobro y eventos con varias habitaciones. Las funciones comerciales del hotel pertenecen al núcleo común.
 - Se conservan el acceso desde la central, los permisos, el diseño y los datos propios del ensayo. Las tres resoluciones de conflictos mantienen las barreras de capacidades de informes de Xenia; no eliminan las reglas de negocio compartidas.
-- Se corrige una consulta indebida del nuevo historial de rectificaciones: se carga únicamente para un administrador del contexto habilitado. En Xenia, donde la ruta de facturación todavía está restringida, no se presenta ni se consulta una función no habilitada. La restricción continúa como pendiente de paridad funcional de ese módulo.
+- Se corrigen las consultas indebidas de los historiales de rectificaciones de tarjetas y de medios: se cargan únicamente para un administrador del contexto habilitado. En Xenia, donde las rutas de facturación todavía están restringidas, no se presentan ni se consultan funciones no habilitadas. La restricción continúa como pendiente de paridad funcional de ese módulo.
 - Se añade a CI una prueba con PostgreSQL descartable de las correcciones compartidas. El proceso ignora cualquier destino de base recibido del entorno, crea su propio clúster con socket local y elimina la instalación temporal al terminar.
 - Se conserva el control estricto de workflows: cada archivo recibe una instancia independiente de actionlint para evitar el fallo del runtime WASM al reutilizarla. Se revisan todos los archivos con las mismas reglas, con regresiones que prueban tanto la revisión múltiple como el rechazo de errores en archivos posteriores.
 
@@ -14,7 +14,7 @@ Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo 
 
 | Comprobación | Evidencia y alcance |
 | --- | --- |
-| Interfaz compartida | 44 casos en ocho archivos; después de la protección del historial, sus tres casos pasan, incluido el que comprueba que no se realiza ninguna petición cuando está deshabilitado. |
+| Interfaz compartida | 44 casos en ocho archivos en la integración inicial; después de proteger ambos historiales, pasan trece casos específicos de tarjetas, medios y cierres, incluidos los que comprueban la ausencia de peticiones cuando están deshabilitados. |
 | Reglas del servidor | 39 casos en cinco archivos. |
 | PostgreSQL compartido | 21 casos de rectificación parcial y eventos sobre una base nueva PostgreSQL 18.7. No se usa ninguna base de Railway. |
 | Contexto Xenia | 22 casos de informes comerciales, perfiles operativos y Caja de validación. |
@@ -24,6 +24,12 @@ Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo 
 | Workflows | Los 16 archivos pasan la revisión completa y pasan las 16 regresiones del verificador. |
 
 Las primeras ejecuciones locales detectaron herramientas ausentes del entorno y falta de espacio para los archivos generados. Se prepararon las herramientas PostgreSQL reales y un directorio temporal de compilación; las ejecuciones finales de la tabla aprobaron. No se redujeron expectativas ni se alteraron límites de prueba para conseguir esos resultados.
+
+## Primera publicación y corrección posterior
+
+La primera publicación `d551d1e3ef2310e69070b40c0d38ee5ecf98fb71` completó sus cinco workflows: 2503 casos de cliente, 1716 de servidor y 2206 de PostgreSQL en la suite general; los 293 omitidos de PostgreSQL no se presentan como cobertura. El despliegue `bf72dad4-6f30-4e02-89ad-67d0f4ac7137` aprobó identidad, entrada visual de Xenia y rechazo anónimo del historial del asistente.
+
+La revisión autenticada adicional del detalle de Caja detectó el historial anterior de tarjetas, que seguía consultando `/api/cash/shifts/:id/card-rectifications` en Xenia. El registro HTTP del 21/12 a las 01:16:47 UTC confirma 403 y el comprobador falló ante el aviso visible. No emitió evidencia positiva y cerró su sesión. La corrección de `dd661401` aplica al historial anterior la misma protección de perfil e instalación del historial nuevo. Se conserva el fallo y se exige una nueva publicación y la misma aceptación, sin eliminar la comprobación de avisos ni elevar sus tiempos.
 
 ## Publicación y recuperación
 
