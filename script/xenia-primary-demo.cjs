@@ -1,12 +1,12 @@
 "use strict";
 const {createHash}=require('node:crypto');
 const assert=require('node:assert/strict'),{chromium,expect,request}=require('@playwright/test');
-const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com',PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98',REVISION='d551d1e3ef2310e69070b40c0d38ee5ecf98fb71';
-const contexts=[],runtimeErrors=[];let blockedAssistantWrites=0,tenderHistoryRequests=0;let step='disabled',proof,demoCompanyId,currentPage,currentProfile='none';
+const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com',PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98',REVISION='cf9c31a23d9fc15b8f882cb576470965fcabbe04';
+const contexts=[],runtimeErrors=[];let blockedAssistantWrites=0,tenderHistoryRequests=0,cardHistoryRequests=0;let step='disabled',proof,demoCompanyId,currentPage,currentProfile='none';
 const DEMO_NAME='Empresa Demo Xenia - Ficticia',DEMO_CUIT='00-00000000-0',DEMO_NOTES="Registro ficticio exclusivo de la demo principal de Xenia. Sin validez fiscal; no enviar comunicaciones, emitir comprobantes ni registrar cobros reales.";
 function scope(e,now=Date.now()){
  assert.equal(e.RAILWAY_PROJECT_ID,'04d6392e-514a-4a35-963e-1322c0671eb7');assert.equal(e.RAILWAY_ENVIRONMENT_ID,'4d702160-f43b-4fb4-b47d-d5531cfae523');assert.equal(e.RAILWAY_SERVICE_ID,'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62');
- assert.equal(e.ENSAYO_AUTHORIZATION,'ACCEPT_XENIA_SHARED_CORE_20261221');assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
+ assert.equal(e.ENSAYO_AUTHORIZATION,'ACCEPT_XENIA_SHARED_CORE_FIX_20261221');assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
  const until=Date.parse(e.ENSAYO_ACCESS_VALID_UNTIL||'');assert.ok(until>now&&until-now<=3600000);
  assert.ok(!Object.entries(e).some(([k,v])=>v&&(/^(OPENAI_|AI_INTEGRATIONS_|OWNER_|XENIA_INITIAL_ADMIN_|SUPPORT_SHARED_SECRET$|RAILWAY_TOKEN$)/.test(k)||/DATABASE_URL$/.test(k))));
 }
@@ -18,7 +18,7 @@ async function login(names,password,mobile=false,profile){
  const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
  const context=await browser.newContext({acceptDownloads:true,deviceScaleFactor:2,locale:'es-AR',timezoneId:'America/Argentina/Buenos_Aires',viewport:mobile?{width:390,height:844}:{width:1280,height:900}});
  const c={request:context.request,context,browser,detached:false,closed:false};contexts.push(c);
- await context.route('**/*',r=>{const q=r.request();if(q.method()==='GET'&&new URL(q.url()).origin===PMS&&/^\/api\/cash\/shifts\/[^/]+\/tender-rectifications$/.test(new URL(q.url()).pathname))tenderHistoryRequests++;if(permitted(q.method(),q.url()))return r.continue();if(q.method()==='POST'&&q.url().startsWith(PMS+'/api/xenia/assistant/'))blockedAssistantWrites++;return r.abort();});
+ await context.route('**/*',r=>{const q=r.request();if(q.method()==='GET'&&new URL(q.url()).origin===PMS&&/^\/api\/cash\/shifts\/[^/]+\/tender-rectifications$/.test(new URL(q.url()).pathname))tenderHistoryRequests++;if(q.method()==='GET'&&new URL(q.url()).origin===PMS&&/^\/api\/cash\/shifts\/[^/]+\/card-rectifications$/.test(new URL(q.url()).pathname))cardHistoryRequests++;if(permitted(q.method(),q.url()))return r.continue();if(q.method()==='POST'&&q.url().startsWith(PMS+'/api/xenia/assistant/'))blockedAssistantWrites++;return r.abort();});
  const p=await context.newPage();currentPage=p;p.setDefaultTimeout(12000);
  p.on('pageerror',e=>{if(runtimeErrors.length<8)runtimeErrors.push({profile,name:e.name,message:safeError(e)});});
  let ok=false;
@@ -71,9 +71,9 @@ async function cashHistory(actor){
  const dialog=actor.p.getByRole('dialog',{name:'Detalle del Turno',exact:true});
  await expect(dialog).toBeVisible();await expect(dialog.getByText('Cerrado · solo lectura',{exact:true})).toBeVisible();
  await expect(dialog.getByTestId('cash-detail-scroll')).toContainText('Totales registrados en el cierre');
- await expect(dialog.getByRole('alert')).toHaveCount(0);
+ step=currentProfile+':cash-history-no-alerts';await expect(dialog.getByRole('alert')).toHaveCount(0);
  await expect(dialog.getByText('Rectificaciones de medios — cierre original conservado',{exact:true})).toHaveCount(0);
- assert.equal(tenderHistoryRequests,0);await actor.p.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+ assert.equal(tenderHistoryRequests,0);assert.equal(cardHistoryRequests,0);await actor.p.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
 }
 async function companySummary(actor){
  const summary=await get(actor.c,'/api/companies/'+demoCompanyId+'/commercial-summary');
@@ -167,7 +167,7 @@ async function run(){
  step='viewer-report-permission';await denied(viewer);await response(viewer.c,'/api/companies/'+demoCompanyId+'/commercial-summary',403);await closeSession(viewer.c);
  step='operating-data';assert.equal(await operatingSnapshot(admin.c),operatingBefore);
  step='budget';const after=await get(admin.c,'/api/xenia/assistant/usage');assert.equal(after.dailyUsd,.25);assert.equal(after.spentUsd,before.spentUsd);assert.equal(after.responsesUsed,before.responsesUsed);assert.equal(after.reservedUsd,0);
- assert.equal(blockedAssistantWrites,0);assert.equal(tenderHistoryRequests,0);assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_shared_core_ui_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,cashHistoryProfiles:3,cashHistoryReadOnlyVerified:true,optionalTenderHistoryRequests:tenderHistoryRequests,capturePickerVerified:true,captureBoundsVerified:true,captureDraftDiscardVerified:true,assistantWriteAttempts:blockedAssistantWrites,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,renewsAt:after.renewsAt,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:7,viewerOperationsReadViews:true,viewerNewReservationHidden:true,viewerCashControlsDisabled:true,viewerDeniedMutationProbes:6,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
+ assert.equal(blockedAssistantWrites,0);assert.equal(tenderHistoryRequests,0);assert.equal(cardHistoryRequests,0);assert.deepEqual(runtimeErrors,[]);proof={status:'xenia_shared_core_ui_verified',revision:REVISION,propertyId:PROPERTY,primaryDemo:true,cashHistoryProfiles:3,cashHistoryReadOnlyVerified:true,optionalTenderHistoryRequests:tenderHistoryRequests,optionalCardHistoryRequests:cardHistoryRequests,capturePickerVerified:true,captureBoundsVerified:true,captureDraftDiscardVerified:true,assistantWriteAttempts:blockedAssistantWrites,failedCaseVersionHidden:true,failedCasePreserved:true,companyId:demoCompanyId,companyReused:true,companyWriteRequests:0,operationalReadSnapshotsUnchanged:true,remainingUsd:after.remainingUsd,renewsAt:after.renewsAt,packageTotalsMatch:true,segmentTotalsMatch:true,commercialAreaOnly:true,companySummaryVerified:!!company,companyEmptyStateVerified:!company,invalidPeriodsRejected:true,missingCompany404:true,staffReportDenied:true,staffCompanyPermitted:true,staffOperationalScreens:7,viewerReadScreens:7,viewerOperationsReadViews:true,viewerNewReservationHidden:true,viewerCashControlsDisabled:true,viewerDeniedMutationProbes:6,viewerAssistantDenied:true,viewerDenied:true,isolatedBrowserPerRole:true,csvPeriodMatches:true,csvRows:rows.length-1,mobileWidth:390,dailyUsd:after.dailyUsd,spentUsd:after.spentUsd,newModelCalls:0,financialWrites:0,personalAccountChanges:0,readyForProduction:false};
 }
 async function cleanup(){for(const c of contexts)await closeSession(c);return contexts.filter(c=>c.closed).length;}
 module.exports={scope,permitted,csvRows,safeLocation,safeError};

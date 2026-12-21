@@ -19,7 +19,7 @@ test('browser allowlist refuses external origins, operational and assistant writ
 
 test('authorization expires within one hour and refuses inherited database targets',()=>{
  const now=Date.parse('2026-12-21T01:00:00Z');
- const env={RAILWAY_PROJECT_ID:'04d6392e-514a-4a35-963e-1322c0671eb7',RAILWAY_ENVIRONMENT_ID:'4d702160-f43b-4fb4-b47d-d5531cfae523',RAILWAY_SERVICE_ID:'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62',ENSAYO_AUTHORIZATION:'ACCEPT_XENIA_SHARED_CORE_20261221',ENSAYO_EXPECTED_PMS_REVISION:'d551d1e3ef2310e69070b40c0d38ee5ecf98fb71',ENSAYO_ACCESS_VALID_UNTIL:'2026-12-21T01:30:00Z'};
+ const env={RAILWAY_PROJECT_ID:'04d6392e-514a-4a35-963e-1322c0671eb7',RAILWAY_ENVIRONMENT_ID:'4d702160-f43b-4fb4-b47d-d5531cfae523',RAILWAY_SERVICE_ID:'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62',ENSAYO_AUTHORIZATION:'ACCEPT_XENIA_SHARED_CORE_FIX_20261221',ENSAYO_EXPECTED_PMS_REVISION:'cf9c31a23d9fc15b8f882cb576470965fcabbe04',ENSAYO_ACCESS_VALID_UNTIL:'2026-12-21T01:30:00Z'};
  assert.doesNotThrow(()=>helper.scope(env,now));
  assert.throws(()=>helper.scope({...env,ENSAYO_ACCESS_VALID_UNTIL:'2026-12-21T00:59:00Z'},now));
  assert.throws(()=>helper.scope({...env,ENSAYO_ACCESS_VALID_UNTIL:'2026-12-21T02:01:00Z'},now));
