@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feat/xenia-assistant-captures-20261220]
 
 jobs:
   test:
@@ -60,6 +60,9 @@ jobs:
 
       - name: Instalar dependencias
         run: npm ci --no-audit --no-fund
+
+      - name: Instalar SDK del asistente
+        run: npm ci --prefix services/programming-assistant/agent --ignore-scripts --no-audit --no-fund
 
       - name: Verificar tipos
         run: npm run check
@@ -170,6 +173,9 @@ jobs:
 
       - name: Instalar dependencias
         run: npm ci --no-audit --no-fund
+
+      - name: Instalar SDK del asistente
+        run: npm ci --prefix services/programming-assistant/agent --ignore-scripts --no-audit --no-fund
 
       - name: Migrar la base descartable del circuito de reservas
         run: npm run db:migrate:ci

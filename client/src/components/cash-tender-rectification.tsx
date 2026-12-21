@@ -84,8 +84,9 @@ export function CashTenderRectification({ invoiceId, method, onSaved }: { invoic
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </div>;
 }
-export function CashTenderRectificationHistory({ shiftId }: { shiftId: string }) {
-  const { data, error } = useQuery<any[]>({ queryKey: ["/api/cash/shifts", shiftId, "tender-rectifications"], queryFn: async () => (await apiRequest("GET", `/api/cash/shifts/${shiftId}/tender-rectifications`)).json() });
+export function CashTenderRectificationHistory({ shiftId, enabled = true }: { shiftId: string; enabled?: boolean }) {
+  const { data, error } = useQuery<any[]>({ queryKey: ["/api/cash/shifts", shiftId, "tender-rectifications"], enabled, queryFn: async () => (await apiRequest("GET", `/api/cash/shifts/${shiftId}/tender-rectifications`)).json() });
+  if (!enabled) return null;
   if (error) return <p role="alert">No se pudieron consultar las rectificaciones de medios de este cierre.</p>;
   if (!data?.length) return null;
   return <section className="rounded border border-amber-500 p-3 space-y-2"><h3 className="font-semibold">Rectificaciones de medios — cierre original conservado</h3>

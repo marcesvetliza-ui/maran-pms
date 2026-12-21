@@ -1772,6 +1772,7 @@ function AreaTab({ area, config, shiftRefreshToken }: { area: string; config: Ca
 }
 
 function HistorialTab() {
+  const {user}=useAuth();
   const {data:qaInstallation}=useXeniaInstallation();
   const propertyContext=isXeniaPmsQa&&qaInstallation?{name:qaInstallation.name,validation:qaInstallation.mode==='commercial_validation'}:undefined;
   const [areaFilter, setAreaFilter] = useState("all");
@@ -1997,7 +1998,7 @@ function HistorialTab() {
           {shiftDetail?.shift.area === "spa" && detailShiftId && <SpaCancellationHistory shiftId={detailShiftId} />}
           {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <ReservationCancellationHistory shiftId={detailShiftId} />}
           {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <CashCardRectificationHistory shiftId={detailShiftId} />}
-          {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <CashTenderRectificationHistory shiftId={detailShiftId} />}
+          {shiftDetail && ["reception", "recepcion"].includes(shiftDetail.shift.area) && detailShiftId && <CashTenderRectificationHistory shiftId={detailShiftId} enabled={!isXeniaPmsQa && user?.role==='admin'} />}
           {detailLoading ? (
             <div className="space-y-2">
               {[...Array(3)].map((_, i) => (
