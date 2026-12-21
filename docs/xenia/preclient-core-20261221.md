@@ -1,12 +1,12 @@
 # Integración técnica previa al primer cliente — 21 de diciembre de 2026
 
-Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo de Xenia, cuya referencia anterior era `e6c9aaf8f99cfe3a65ba9c1516c40d7ac9637f5b`. El código revisado, incluida la corrección del historial de tarjetas, es `dd6614015ed4ec25c26ce97c0f99e60708d3d4fb`. La publicación exacta, su CI y las comprobaciones de Railway se registran en la PR y el documento maestro. La existencia de este archivo no los acredita.
+Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo de Xenia, cuya referencia anterior era `e6c9aaf8f99cfe3a65ba9c1516c40d7ac9637f5b`. El código revisado, incluida la corrección del historial de tarjetas, es `96472794320bbbd2a87aa1739343a96a014ca0bb`. La publicación exacta, su CI y las comprobaciones de Railway se registran en la PR y el documento maestro. La existencia de este archivo no los acredita.
 
 ## Cambios y alcance
 
 - Se integran las correcciones compartidas de OTA/Despegar, rectificación parcial de medios de cobro y eventos con varias habitaciones. Las funciones comerciales del hotel pertenecen al núcleo común.
 - Se conservan el acceso desde la central, los permisos, el diseño y los datos propios del ensayo. Las tres resoluciones de conflictos mantienen las barreras de capacidades de informes de Xenia; no eliminan las reglas de negocio compartidas.
-- Se corrigen las consultas indebidas de los historiales de rectificaciones de tarjetas y de medios: se cargan únicamente para un administrador del contexto habilitado. En Xenia, donde las rutas de facturación todavía están restringidas, no se presentan ni se consultan funciones no habilitadas. La restricción continúa como pendiente de paridad funcional de ese módulo.
+- Se corrigen las consultas indebidas de los historiales de rectificaciones de tarjetas y de medios: se cargan cuando la instalación habilita esas rutas, conservando las lecturas autenticadas de Maran. En Xenia, donde las rutas de facturación todavía están restringidas, no se presentan ni se consultan funciones no habilitadas. La restricción continúa como pendiente de paridad funcional de ese módulo.
 - Se añade a CI una prueba con PostgreSQL descartable de las correcciones compartidas. El proceso ignora cualquier destino de base recibido del entorno, crea su propio clúster con socket local y elimina la instalación temporal al terminar.
 - Se conserva el control estricto de workflows: cada archivo recibe una instancia independiente de actionlint para evitar el fallo del runtime WASM al reutilizarla. Se revisan todos los archivos con las mismas reglas, con regresiones que prueban tanto la revisión múltiple como el rechazo de errores en archivos posteriores.
 
@@ -14,7 +14,7 @@ Se incorpora Maran estable `742481371731ca9c9ed868faac23e213e40939c5` al ensayo 
 
 | Comprobación | Evidencia y alcance |
 | --- | --- |
-| Interfaz compartida | 44 casos en ocho archivos en la integración inicial; después de proteger ambos historiales, pasan trece casos específicos de tarjetas, medios y cierres, incluidos los que comprueban la ausencia de peticiones cuando están deshabilitados. |
+| Interfaz compartida | 44 casos en ocho archivos en la integración inicial; después de proteger ambos historiales, pasan quince casos específicos de tarjetas, medios y cierres, incluidos los que comprueban la ausencia de peticiones cuando están deshabilitados. |
 | Reglas del servidor | 39 casos en cinco archivos. |
 | PostgreSQL compartido | 21 casos de rectificación parcial y eventos sobre una base nueva PostgreSQL 18.7. No se usa ninguna base de Railway. |
 | Contexto Xenia | 22 casos de informes comerciales, perfiles operativos y Caja de validación. |
@@ -46,3 +46,5 @@ La igualdad del árbol de código no equivale a habilitación o aceptación comp
 El asistente conserva su presupuesto y su historial. La aceptación de capturas ya realizada se distingue de las respuestas reales pendientes con proveedor. No se eleva el tope ni se modifica un registro de consumo para habilitar una prueba.
 
 El primer cliente y la oferta comercial no se crean en esta revisión. La activación personal del segundo factor y la confirmación de recepción de avisos corresponden al propietario, al igual que los precios, moneda, alcance de acompañamiento y condiciones de soporte. Las decisiones y evidencias anteriores permanecen en el documento maestro y el protocolo del piloto.
+
+La consulta de estos historiales y la rectificación son permisos distintos. Sus rutas GET de Maran requieren sesión autenticada; se conserva esa lectura, incluidos los perfiles operativos que ya consultan Caja. La protección adicional del PMS de ensayo depende de la instalación Xenia, donde esas rutas todavía no están habilitadas. No se añade un filtro de administrador a las lecturas de Maran. Las operaciones de rectificación mantienen sus permisos administrativos propios.
