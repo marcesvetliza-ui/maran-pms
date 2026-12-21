@@ -17,7 +17,7 @@ import {
 import pg from "pg";
 import { z } from "zod";
 import { assertXeniaPmsBinding } from "./binding";
-import { assertCommercialFollowup } from './commercial-followup-schema';
+import { assertCommercialFollowupSnapshot } from './commercial-followup-contract';
 import { pmsInstallationMode, type XeniaPmsConfig } from "./config";
 import {
   recoveryState,
@@ -589,7 +589,7 @@ export async function activateRecovery(options: Options) {
     connection = await pool.connect();
   try {
     await assertXeniaPmsBinding(connection, options.config);
-    await assertCommercialFollowup(connection, options.config);
+    await assertCommercialFollowupSnapshot(connection, options.config);
     const actualFiles = await collectFiles(options.filesRoot);
     if (JSON.stringify(actualFiles) !== JSON.stringify(bundle.files))
       throw Error(
