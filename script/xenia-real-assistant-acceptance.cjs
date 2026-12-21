@@ -5,7 +5,7 @@ const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com';
 const PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98';
 const REVISION='af000ac7cc3c45fcc78e81ca4c5c2f482a15e826';
 const CONTROL_REVISION='8d4dbd46f46947fdf62f48f9613bdfecfb1b8577';
-const PURPOSE='ACCEPT_XENIA_REAL_ASSISTANT_20261221';
+const PURPOSE='ACCEPT_XENIA_ASSISTANT_AFTER_PREFLIGHT_20261221';
 const ROOT='/api/xenia/assistant';
 const PROMPTS=Object.freeze([
  {kind:'reservation-check-in',text:'Prueba ficticia de aceptación de Xenia. Quiero aprender a crear una reserva y luego registrar su ingreso. ¿En qué pantallas lo hago y qué reviso antes de confirmar? Dame una guía breve. No realices ninguna operación ni uses datos reales.'},
@@ -18,6 +18,7 @@ function scope(e,now=Date.now()){
  assert.equal(e.RAILWAY_ENVIRONMENT_ID,'4d702160-f43b-4fb4-b47d-d5531cfae523');
  assert.equal(e.RAILWAY_SERVICE_ID,'4b8d9bf7-b1f3-42e6-87ab-ed53d1fd6c62');
  assert.equal(e.ENSAYO_AUTHORIZATION,PURPOSE);assert.equal(e.ENSAYO_EXPECTED_PMS_REVISION,REVISION);
+ assert.notEqual(e.XENIA_ASSISTANT_PREFLIGHT_ENABLED,'true');
  assert.equal(e.ENSAYO_EXPECTED_CONTROL_REVISION,CONTROL_REVISION);
  const until=Date.parse(e.ENSAYO_ACCESS_VALID_UNTIL||'');assert.ok(until>now&&until-now<=3600000);
  for(const[k,v]of Object.entries(e))if(v)assert.ok(!(/^(OPENAI_|AI_INTEGRATIONS_|OWNER_|XENIA_INITIAL_ADMIN_|SUPPORT_|RAILWAY_TOKEN$)/.test(k)||/DATABASE_URL$|ENCRYPTION_KEY$|ACCESS_KEY_ID$|SECRET_ACCESS_KEY$/.test(k)));
@@ -54,6 +55,7 @@ async function response(actor,path,status=200){const url=path.startsWith('https:
 async function get(actor,path){return(await response(actor,path)).json();}
 async function operatingSnapshot(actor){const rows=[];for(const path of['/api/rooms','/api/rate-plans','/api/reservations','/api/cash/shifts?area=reception'])rows.push([path,await get(actor,path)]);return digest(rows);}
 async function login(profile){
+ phase=profile+':browser-launch';
  const {chromium}=require('@playwright/test');
  const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
  const context=await browser.newContext({locale:'es-AR',timezoneId:'America/Argentina/Buenos_Aires',viewport:{width:390,height:844}});
@@ -69,16 +71,20 @@ async function login(profile){
  });
  const page=await context.newPage();actor.page=page;page.setDefaultTimeout(12000);
  const names={admin:['admin.ensayo.20261216','admin.ensayo.20261215'],staff:['recepcion.ensayo.20261216b','recepcion.ensayo.20261216'],viewer:['consulta.ensayo.20261216b','consulta.ensayo.20261216']}[profile];
- const password=process.env[{admin:'ENSAYO_PASSWORD',staff:'ENSAYO_STAFF_PASSWORD',viewer:'ENSAYO_VIEWER_PASSWORD'}[profile]];assert.ok(password&&password!=='RETIRED');
+ phase=profile+':credential-presence';const password=process.env[{admin:'ENSAYO_PASSWORD',staff:'ENSAYO_STAFF_PASSWORD',viewer:'ENSAYO_VIEWER_PASSWORD'}[profile]];assert.ok(password&&password!=='RETIRED');
+ phase=profile+':login-response';
  let logged=false;for(const name of names){await page.goto(CONTROL);await page.locator('#username').fill(name);await page.locator('#password').fill(password);const pending=page.waitForResponse(r=>r.url()===CONTROL+'/api/login'&&r.request().method()==='POST');await page.locator('#login-form .primary').click();const r=await pending;if(r.status()===401)continue;assert.equal(r.status(),200);logged=true;break;}
- assert.ok(logged);await expect(page.locator('#workspace')).toBeVisible();
+ assert.ok(logged);phase=profile+':workspace-visible';await expect(page.locator('#workspace')).toBeVisible();
+ phase=profile+':session';
  assert.equal((await get(actor,CONTROL+'/api/session')).user.platformAdmin,false);
- const properties=await get(actor,CONTROL+'/api/properties');assert.equal(properties.length,1);assert.equal(properties[0].id,PROPERTY);
+ phase=profile+':properties';const properties=await get(actor,CONTROL+'/api/properties');assert.equal(properties.length,1);assert.equal(properties[0].id,PROPERTY);
+ phase=profile+':central-revision';
  assert.equal((await get(actor,CONTROL+'/healthz')).revision,CONTROL_REVISION);
- await page.locator('#open-pms').click();await expect(page).toHaveURL(PMS+'/planning');
+ phase=profile+':open-pms';await page.locator('#open-pms').click();await expect(page).toHaveURL(PMS+'/planning');
+ phase=profile+':pms-identity';
  const h=await get(actor,'/healthz');assert.equal(h.revision,REVISION);assert.equal(h.propertyId,PROPERTY);assert.equal(h.mode,'commercial_validation');assert.equal(h.readyForProduction,false);assert.equal(h.capabilities.assistant,true);
- assert.equal((await get(actor,'/api/auth/me')).role,{admin:'admin',staff:'reception',viewer:'xenia_viewer'}[profile]);
- await expect(page.getByTestId('text-planning-title')).toBeVisible();await expect(page.getByTestId('xenia-pms-context')).toContainText('DATOS FICTICIOS');return actor;
+ phase=profile+':local-role';assert.equal((await get(actor,'/api/auth/me')).role,{admin:'admin',staff:'reception',viewer:'xenia_viewer'}[profile]);actor.authorizedPms=true;
+ phase=profile+':planning-visible';await expect(page.getByTestId('text-planning-title')).toBeVisible();await expect(page.getByTestId('xenia-pms-context')).toContainText('DATOS FICTICIOS');return actor;
 }
 async function submitCase(actor,index){
  phase=PROMPTS[index].kind+':budget';const usage=await get(actor,ROOT+'/usage');assert.ok(budgetAllowed(usage,index===0?0.20:0.01),'budget_insufficient');
@@ -105,9 +111,9 @@ async function submitCase(actor,index){
 async function run(){
  if(process.env.XENIA_REAL_ASSISTANT_ACCEPTANCE_ENABLED!=='true'){console.log(JSON.stringify({status:'xenia_real_assistant_acceptance_disabled',paidChatRequests:0,credentialsReady:['ENSAYO_PASSWORD','ENSAYO_STAFF_PASSWORD','ENSAYO_VIEWER_PASSWORD'].some(k=>!!process.env[k]&&process.env[k]!=='RETIRED')}));return;}
  phase='scope';scope(process.env);({expect}=require('@playwright/test'));
- phase='admin';const admin=await login('admin');const operatingBefore=await operatingSnapshot(admin);
- const before=await get(admin,ROOT+'/usage');assert.ok(budgetAllowed(before,0.20));
- const previous=await get(admin,ROOT+'/cases'),failed=previous.find(c=>c.id==='8ed60845-3d7d-40e4-8571-4f04ba8a4e78');assert.ok(failed&&failed.status==='failed');const previousFailure=digest(failed);
+ phase='admin';const admin=await login('admin');phase='initial-operational-reads';const operatingBefore=await operatingSnapshot(admin);
+ phase='initial-budget';const before=await get(admin,ROOT+'/usage');assert.ok(budgetAllowed(before,0.20));
+ phase='historical-failed-case';const previous=await get(admin,ROOT+'/cases'),failed=previous.find(c=>c.id==='8ed60845-3d7d-40e4-8571-4f04ba8a4e78');assert.ok(failed&&failed.status==='failed');const previousFailure=digest(failed);
  for(let i=0;i<PROMPTS.length;i++)await submitCase(admin,i);
  phase='staff-isolation';const staff=await login('staff');const staffCases=await get(staff,ROOT+'/cases');assert.ok(!staffCases.some(c=>created.includes(c.id)));await expect(staff.page.getByTestId('button-xenia-assistant')).toBeVisible();
  phase='viewer-denial';const viewer=await login('viewer');await response(viewer,ROOT+'/cases',403);await response(viewer,ROOT+'/usage',403);await expect(viewer.page.getByTestId('button-xenia-assistant')).toHaveCount(0);
@@ -116,5 +122,6 @@ async function run(){
  proof={status:'xenia_real_assistant_acceptance_verified',revision:REVISION,controlRevision:CONTROL_REVISION,propertyId:PROPERTY,acceptedConversations:3,paidChatRequests,visibleAnswers:3,captureSent:true,staffHistoryIsolated:true,viewerDenied:true,failedCasePreserved:true,operationalReadsUnchanged:true,financialWriteRequests:0,blockedWrites,dailyUsd:after.dailyUsd,spentUsdBefore:before.spentUsd,spentUsdAfter:after.spentUsd,remainingUsd:after.remainingUsd,responsesUsedBefore:before.responsesUsed,responsesUsedAfter:after.responsesUsed,readyForProduction:false,caseIds:created};
 }
 async function cleanup(){let closed=0;for(const actor of contexts){try{assert.equal((await actor.context.request.post(PMS+'/api/auth/logout',{headers:{Origin:PMS},data:{},timeout:8000})).status(),200);const session=await get(actor,CONTROL+'/api/session');if(session.user)assert.equal((await actor.context.request.post(CONTROL+'/api/logout',{headers:{Origin:CONTROL,'X-CSRF-Token':session.csrfToken},data:{},timeout:8000})).status(),200);assert.equal((await actor.context.request.get(PMS+'/api/auth/me',{timeout:8000})).status(),401);assert.ok(!(await get(actor,CONTROL+'/api/session')).user);closed++;}finally{await actor.browser.close();}}return closed;}
+async function failureObservation(){const actor=contexts.find(c=>c.profile==='admin'&&c.authorizedPms);if(!actor)return;try{const u=await get(actor,ROOT+'/usage'),cases=await get(actor,ROOT+'/cases');console.log(JSON.stringify({status:'xenia_real_assistant_failure_context',phase,budget:{day:u.day,dailyUsd:u.dailyUsd,spentUsd:u.spentUsd,reservedUsd:u.reservedUsd,remainingUsd:u.remainingUsd,paused:u.paused},createdCases:cases.filter(c=>created.includes(c.id)).map(c=>({id:c.id,status:c.status,assistantMessages:c.messages.filter(m=>m.author==='assistant').length,noticePresent:!!c.notice}))}));}catch{}}
 module.exports={scope,permitted,assistantPayloadAllowed,budgetAllowed,evaluateAnswer,PROMPTS,REVISION,CONTROL_REVISION,PURPOSE};
-if(require.main===module)(async()=>{let failed=false,passed=false;try{await run();}catch{failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_real_assistant_acceptance_failed',phase,code:'check_failed',paidChatRequests,acceptedConversations:answers.length,financialWriteRequests:0}));}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed){assert.equal(sessionsClosed,3);passed=true;console.log(JSON.stringify({...proof,sessionsClosed}));}}catch{failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_real_assistant_cleanup_failed',phase,paidChatRequests}));}console.log(JSON.stringify({status:'xenia_real_assistant_execution_completed',outcome:failed?'failed':passed?'passed':'disabled',validationPassed:passed&&!failed,paidChatRequests}));}})();
+if(require.main===module)(async()=>{let failed=false,passed=false;try{await run();}catch(error){failed=true;process.exitCode=1;const errorName=['AssertionError','TimeoutError','TypeError','Error'].includes(error?.name)?error.name:'Error';console.log(JSON.stringify({status:'xenia_real_assistant_acceptance_failed',phase,code:'check_failed',errorName,paidChatRequests,acceptedConversations:answers.length,financialWriteRequests:0}));await failureObservation();}finally{try{const sessionsClosed=await cleanup();if(proof&&!failed){assert.equal(sessionsClosed,3);passed=true;console.log(JSON.stringify({...proof,sessionsClosed}));}}catch{failed=true;process.exitCode=1;console.log(JSON.stringify({status:'xenia_real_assistant_cleanup_failed',phase,paidChatRequests}));}console.log(JSON.stringify({status:'xenia_real_assistant_execution_completed',outcome:failed?'failed':passed?'passed':'disabled',validationPassed:passed&&!failed,paidChatRequests}));}})();
