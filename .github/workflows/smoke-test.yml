@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      expected_revision:
+        description: Revisión completa de Maran a comprobar; vacía usa la publicación declarada.
+        required: false
+        type: string
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,20 +26,46 @@ jobs:
     steps:
       - name: Checkout código
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: "20"
 
-      - name: Probar verificador de despliegue
-        run: node scripts/wait-for-revision.test.js
+      - name: Probar selección de publicación y verificador
+        run: node --test scripts/published-target.test.mjs scripts/wait-for-revision.test.js
+
+      - name: Elegir publicación declarada de Maran
+        id: published
+        env:
+          REQUESTED_REVISION: ${{ github.event.inputs.expected_revision }}
+        run: node scripts/published-target.mjs
+
+      - name: Obtener las pruebas de la versión publicada
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.published.outputs.revision }}
+          path: .published-maran
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /package.json
 
       - name: Verificar revisión exacta y disponibilidad
-        run: node scripts/wait-for-revision.js https://maranpms.com.ar "$GITHUB_SHA"
+        env:
+          PUBLISHED_ORIGIN: ${{ steps.published.outputs.origin }}
+          PUBLISHED_REVISION: ${{ steps.published.outputs.revision }}
+        run: node scripts/wait-for-revision.js "$PUBLISHED_ORIGIN" "$PUBLISHED_REVISION"
 
       - name: Correr smoke tests
-        run: node scripts/smoke-test.js https://maranpms.com.ar admin ${{ secrets.SMOKE_TEST_PASSWORD }}
+        env:
+          PUBLISHED_ORIGIN: ${{ steps.published.outputs.origin }}
+          SMOKE_TEST_USER: admin
+          SMOKE_TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+        run: node .published-maran/scripts/smoke-test.js "$PUBLISHED_ORIGIN"
 
       - name: Notificar resultado en GitHub
         if: failure()
