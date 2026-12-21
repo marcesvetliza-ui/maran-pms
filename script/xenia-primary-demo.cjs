@@ -1,7 +1,7 @@
 "use strict";
 const {createHash}=require('node:crypto');
 const assert=require('node:assert/strict'),{chromium,expect,request}=require('@playwright/test');
-const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com',PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98',REVISION='cf9c31a23d9fc15b8f882cb576470965fcabbe04';
+const CONTROL='https://app.xeniapms.com',PMS='https://ensayo.qa.xeniapms.com',PROPERTY='d779ecbf-b470-45e3-999f-102b1e3d7c98',REVISION='380189299d7f869b9972997fdc42ed621eb2e482';
 const contexts=[],runtimeErrors=[];let blockedAssistantWrites=0,tenderHistoryRequests=0,cardHistoryRequests=0;let step='disabled',proof,demoCompanyId,currentPage,currentProfile='none';
 const DEMO_NAME='Empresa Demo Xenia - Ficticia',DEMO_CUIT='00-00000000-0',DEMO_NOTES="Registro ficticio exclusivo de la demo principal de Xenia. Sin validez fiscal; no enviar comunicaciones, emitir comprobantes ni registrar cobros reales.";
 function scope(e,now=Date.now()){
