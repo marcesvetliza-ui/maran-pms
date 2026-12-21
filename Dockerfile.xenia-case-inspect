@@ -1,0 +1,8 @@
+FROM node:22-bookworm-slim
+WORKDIR /app
+COPY services/programming-assistant/backup/package.json services/programming-assistant/backup/package-lock.json ./
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY script/xenia-assistant-case-inspect.mjs ./inspect.mjs
+RUN node --check inspect.mjs
+USER node
+CMD ["timeout", "-k", "3s", "45s", "node", "inspect.mjs"]
