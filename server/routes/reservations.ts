@@ -127,7 +127,7 @@ export function registerReservationsRoutes(app: Express) {
   app.use("/api/payments",(req,_res,next)=>{
     if(req.body&&typeof req.body==='object')for(const field of ['invoiceData','invoiceRef']){
       const value=req.body[field];
-      try {const ref=typeof value==='string'?JSON.parse(value):value;if(ref&&typeof ref==='object'&&!Array.isArray(ref)){const {fundingReleases,reapplications,...safe}=ref;req.body[field]=typeof value==='string'?JSON.stringify(safe):safe;}}catch{/* Existing validation reports malformed references. */}
+      try {const ref=typeof value==='string'?JSON.parse(value):value;if(ref&&typeof ref==='object'&&!Array.isArray(ref)){const {fundingReleases,reapplications,cashRectificationOperationId,...safe}=ref;req.body[field]=typeof value==='string'?JSON.stringify(safe):safe;}}catch{/* Existing validation reports malformed references. */}
     }
     next();
   });
@@ -3318,6 +3318,7 @@ export function registerReservationsRoutes(app: Express) {
       }
       const preservedRef = {...canonicalRef,
         ...(priorReapplications.length?{reapplications:priorReapplications}:{}),
+        ...(previousRef?.cashRectificationOperationId?{cashRectificationOperationId:previousRef.cashRectificationOperationId}:{}),
         ...(previousRef?.fundingReleases?{fundingReleases:previousRef.fundingReleases}:{})};
       const alreadyLinkedToTarget = Number(previousRef?.id) === Number(invoice.id);
       if (!alreadyLinkedToTarget) {

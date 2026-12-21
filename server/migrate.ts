@@ -1,3 +1,4 @@
+import { EVENT_ROOM_COMPOSITION_SQL } from "./eventRoomComposition";
 import { ensureDailyProductionSchema } from "./productionDaily";
 import { BOOKING_HOTEL_INFO_CORRECTION_SQL } from './bookingHotelInfoCorrection';
 import { CHANNEX_ASSIGNMENT_PERMISSION_SEED_SQL } from "./channex/assignmentPermissionSeed";
@@ -6,6 +7,7 @@ import { GROUP_ASSIGNMENT_SCHEMA_SQL } from './groupAssignmentSchema';
 import { RATE_PLAN_MISSING_CURRENCY_SQL } from "./ratePlanCurrencyMigration";
 import { BILLING_OPERATION_SCHEMA_SQL } from "./billing/operationJournal";
 import { CASH_CARD_RECTIFICATIONS_SQL } from './billing/cashCardRectifications';
+import { CASH_TENDER_RECTIFICATIONS_SQL } from './billing/cashTenderRectificationSchema';
 import {ensureCcManualTrackingSchema} from './ccManualTracking';
 import { SALES_ARCHIVE_SCHEMA_SQL } from './salesArchive';
 import {importStockWorkbook} from './inventoryWorkbookImport';
@@ -5072,7 +5074,17 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
   await db.execute(sql.raw(addColumnWithoutRerunNotice("rooms", "bed_config_revision", "integer NOT NULL DEFAULT 0")));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE recipes ADD COLUMN is_active text NOT NULL DEFAULT 'true'`)));
   await db.execute(sql.raw(incrementalDdlWithoutRerunNotice(`ALTER TABLE inventory_items ADD COLUMN purchase_enabled boolean NOT NULL DEFAULT true`)));
+  await db.execute(sql.raw(addColumnWithoutRerunNotice("events", "event_room_ids", "text[]")));
+  await db.execute(sql.raw(addColumnWithoutRerunNotice("event_rooms", "component_room_ids", "text[]")));
+  await db.execute(sql.raw(EVENT_ROOM_COMPOSITION_SQL));
+
   await db.execute(sql.raw(createTableWithoutRerunNotice('cash_card_rectifications',CASH_CARD_RECTIFICATIONS_SQL.replace('IF NOT EXISTS ',''))));
+  for (const statement of CASH_TENDER_RECTIFICATIONS_SQL.split(';').map(value => value.trim().replace('IF NOT EXISTS ', '')).filter(Boolean)) {
+    const indexName = statement.match(/^CREATE UNIQUE INDEX (\S+)/)?.[1];
+    await db.execute(sql.raw(indexName
+      ? createIndexWithoutRerunNotice(indexName, statement)
+      : createTableWithoutRerunNotice('cash_tender_rectifications', statement)));
+  }
   for (const statement of BILLING_OPERATION_SCHEMA_SQL.split(';').map(value => value.trim()).filter(Boolean)) {
     if (statement.startsWith('CREATE TABLE')) {
       await db.execute(sql.raw(createTableWithoutRerunNotice('billing_operations', statement.replace('IF NOT EXISTS ', ''))));

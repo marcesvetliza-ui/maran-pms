@@ -134,12 +134,11 @@ async function lintFile(file, actionlint) {
 
 const files =
   process.argv.length > 2 ? process.argv.slice(2) : await defaultWorkflowFiles();
-const actionlint = await createLinter();
-const diagnostics = (
-  await Promise.all(files.map((file) => lintFile(file, actionlint)))
-)
-  .flat()
-  .sort(
+// Give each file its own Go/WASM state. Reusing one instance across workflows
+// can trap even though every file passes independently.
+const diagnostics = [];
+for (const file of files) diagnostics.push(...await lintFile(file, await createLinter()));
+diagnostics.sort(
     (left, right) =>
       left.file.localeCompare(right.file) ||
       left.line - right.line ||

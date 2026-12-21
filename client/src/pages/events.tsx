@@ -1,3 +1,6 @@
+import { EventRoomPicker } from "@/components/event-room-picker";
+import { EventsPlanning, type PlanningEvent } from "@/components/events-planning";
+import { eventRoomNames, eventRoomSelection, selectedEventRoomIds } from "@shared/eventPlanning";
 import { useState, useMemo, useEffect } from "react";
 import { useAuth } from "@/App";
 import { fmtMoney } from "@/lib/utils";
@@ -61,6 +64,8 @@ type EventRoom = {
   id: string;
   name: string;
   capacity: number;
+  status?: string;
+  componentRoomIds?: string[] | null;
   description: string | null;
   isActive: boolean;
 };
@@ -144,6 +149,8 @@ type HotelEvent = {
   eventCode: string;
   name: string;
   eventRoomId: string;
+  eventRoomIds?: string[] | null;
+  eventRooms?: EventRoom[];
   eventType: "corporate" | "social" | "wedding" | "conference" | "meeting" | "table_event" | "other";
   contactName: string;
   contactPhone: string | null;
@@ -253,7 +260,7 @@ function safeFormatDate(dateStr: string, fmt: string, opts?: any): string {
 }
 
 const eventFormSchema = z.object({
-  eventRoomId: z.string().min(1, "Seleccione un salon"),
+  eventRoomIds: eventRoomSelection,
   name: z.string().min(1, "El nombre del evento es requerido"),
   eventType: z.enum(["corporate", "social", "wedding", "conference", "meeting", "table_event", "other"]),
   contactName: z.string().min(1, "El nombre de contacto es requerido"),
@@ -285,17 +292,6 @@ const chargeFormSchema = z.object({
 });
 
 type ChargeFormValues = z.infer<typeof chargeFormSchema>;
-
-type PlanningEvent = {
-  id: string;
-  name: string;
-  contactName: string;
-  startDate: string;
-  endDate: string;
-  status: "tentative" | "confirmed" | "in_progress" | "completed" | "cancelled" | "invoiced";
-  eventType: "corporate" | "social" | "wedding" | "conference" | "meeting" | "table_event" | "other";
-  ncId?: number | null;
-};
 
 type EventPlanningResponse = {
   rooms: EventRoom[];
@@ -372,11 +368,11 @@ export default function EventsPage() {
     queryKey: ["/api/events/charge-types"],
   });
 
-  const { data: planningData, isLoading: planningLoading } = useQuery<EventPlanningResponse>({
+  const { data: planningData, isLoading: planningLoading, isError: planningError, refetch: refreshPlanning } = useQuery<EventPlanningResponse>({
     queryKey: ["/api/events/planning", startDateStr, endDateStr],
     queryFn: () => 
       fetch(`/api/events/planning?start=${startDateStr}&end=${endDateStr}`)
-        .then(res => res.json()),
+        .then(async res => { if (!res.ok) throw new Error((await res.json()).error || "No se pudo cargar el planning"); return res.json(); }),
   });
 
   const { data: reservations = [] } = useQuery<Reservation[]>({
@@ -466,7 +462,7 @@ export default function EventsPage() {
   const eventForm = useForm<EventFormValues>({
     resolver: zodResolver(eventFormSchema),
     defaultValues: {
-      eventRoomId: "",
+      eventRoomIds: [],
       name: "",
       eventType: "corporate",
       contactName: "",
@@ -491,7 +487,7 @@ export default function EventsPage() {
   const editForm = useForm<EventFormValues>({
     resolver: zodResolver(eventFormSchema),
     defaultValues: {
-      eventRoomId: "",
+      eventRoomIds: [],
       name: "",
       eventType: "corporate",
       contactName: "",
@@ -914,7 +910,7 @@ export default function EventsPage() {
     setPrefilledRoomId(roomId);
     setPrefilledDate(dateStr);
     eventForm.reset({
-      eventRoomId: roomId,
+      eventRoomIds: [roomId],
       name: "",
       eventType: "corporate",
       contactName: "",
@@ -950,7 +946,7 @@ export default function EventsPage() {
   const handleOpenEdit = () => {
     if (!selectedEvent) return;
     editForm.reset({
-      eventRoomId: selectedEvent.eventRoomId,
+      eventRoomIds: selectedEventRoomIds(selectedEvent),
       name: selectedEvent.name,
       eventType: selectedEvent.eventType as EventFormValues["eventType"],
       contactName: selectedEvent.contactName,
@@ -1098,153 +1094,11 @@ export default function EventsPage() {
 
   return (
     <div className="flex flex-col h-full p-4 gap-4">
-      <Card>
-        <CardHeader className="pb-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <CardTitle className="flex items-center gap-2">
-              <Calendar className="h-5 w-5" />
-              Eventos - Planificacion Semanal
-            </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1">
-                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setWeekStart(subWeeks(weekStart, 1))} title="Semana anterior" data-testid="button-prev-week">
-                  <ChevronsLeft className="h-3.5 w-3.5" />
-                </Button>
-                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setWeekStart(subDays(weekStart, 1))} title="Día anterior" data-testid="button-prev-day">
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </Button>
-                <Button variant="outline" size="sm" className="h-8 px-3 text-xs" onClick={() => setWeekStart(startOfDay(new Date()))} data-testid="button-today">
-                  Hoy
-                </Button>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-8 px-3 text-xs" data-testid="button-date-picker">
-                      <CalendarSearch className="h-3.5 w-3.5 mr-1" />
-                      {format(weekStart, "d MMM", { locale: es })} – {format(addDays(weekStart, 6), "d MMM yyyy", { locale: es })}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="center">
-                    <CalendarPicker
-                      mode="single"
-                      selected={weekStart}
-                      onSelect={(date) => date && setWeekStart(startOfDay(date))}
-                      initialFocus
-                    />
-                  </PopoverContent>
-                </Popover>
-                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setWeekStart(addDays(weekStart, 1))} title="Día siguiente" data-testid="button-next-day">
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setWeekStart(addWeeks(weekStart, 1))} title="Semana siguiente" data-testid="button-next-week">
-                  <ChevronsRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <Button
-                onClick={() => {
-                  eventForm.reset();
-                  setPrefilledRoomId("");
-                  setPrefilledDate("");
-                  setIsNewDialogOpen(true);
-                }}
-                data-testid="button-new-event"
-              >
-                <Plus className="h-4 w-4 mr-2" />
-                Nuevo Evento
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ScrollArea className="w-full">
-            <div className="min-w-[900px]">
-              <Table className="border-collapse border border-border">
-                <TableHeader>
-                  <TableRow className="bg-muted/40">
-                    <TableHead className="w-[150px] sticky left-0 bg-muted z-10 border-r border-b border-border">Salon</TableHead>
-                    {weekDays.map((day) => (
-                      <TableHead key={day.toISOString()} className="text-center min-w-[120px] border-r border-b border-border">
-                        <div className="flex flex-col">
-                          <span className="text-xs text-muted-foreground">
-                            {format(day, "EEE", { locale: es })}
-                          </span>
-                          <span className={isSameDay(day, new Date()) ? "font-bold text-primary" : ""}>
-                            {format(day, "d")}
-                          </span>
-                        </div>
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {eventRooms.filter(r => r.isActive).map((room) => (
-                    <TableRow key={room.id}>
-                      <TableCell className="font-medium sticky left-0 bg-background z-10 border-r border-b border-border">
-                        <div className="flex flex-col">
-                          <span>{room.name}</span>
-                          <span className="text-xs text-muted-foreground">
-                            Cap: {room.capacity}
-                          </span>
-                        </div>
-                      </TableCell>
-                      {weekDays.map((day) => {
-                        const cellEvents = getEventsForCell(room.id, day);
-                        const isDayPast = isBefore(startOfDay(day), startOfDay(new Date()));
-                        return (
-                          <TableCell
-                            key={day.toISOString()}
-                            className={`p-1 align-top min-h-[80px] border-r border-b border-border ${isDayPast ? "" : "cursor-pointer hover-elevate"}`}
-                            onClick={() => !isDayPast && cellEvents.length === 0 && handleCellClick(room.id, day)}
-                            data-testid={`cell-${room.id}-${format(day, "yyyy-MM-dd")}`}
-                          >
-                            <div className="flex flex-col gap-1">
-                              {cellEvents.map((event) => {
-                                const isEventPast = isBefore(parseISO(event.endDate), startOfDay(new Date()));
-                                return (
-                                  <div
-                                    key={event.id}
-                                    className={`p-1.5 rounded-md text-xs cursor-pointer ${isEventPast ? "bg-gray-100 dark:bg-gray-800/50 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 opacity-70" : (eventTypeColors[event.eventType] || eventTypeColors.other)}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleEventClick(event.id);
-                                    }}
-                                    data-testid={`event-${event.id}`}
-                                  >
-                                    <div className="flex items-center gap-1">
-                                      <span className="font-medium truncate flex-1">{event.name}</span>
-                                      {event.ncId && (
-                                        <span className="shrink-0 inline-flex items-center rounded px-1 py-0 text-[9px] font-bold leading-tight bg-purple-600/20 text-purple-700 dark:text-purple-300 border border-purple-500/40" title="Nota de Crédito emitida">NC</span>
-                                      )}
-                                    </div>
-                                    <div className="text-xs opacity-80 truncate">{eventTypeLabels[event.eventType] || event.eventType}</div>
-                                  </div>
-                                );
-                              })}
-                              {cellEvents.length === 0 && (
-                                <div className="h-16 flex items-center justify-center">
-                                  <Plus className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                                </div>
-                              )}
-                            </div>
-                          </TableCell>
-                        );
-                      })}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <ScrollBar orientation="horizontal" />
-          </ScrollArea>
-          <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t" data-testid="event-type-legend">
-            {Object.entries(eventTypeLabels).map(([key, label]) => (
-              <div key={key} className="flex items-center gap-1.5">
-                <div className={`w-3 h-3 rounded-sm ${eventTypeColors[key]}`} />
-                <span className="text-xs text-muted-foreground">{label}</span>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      <EventsPlanning rooms={eventRooms} data={planningData} loading={planningLoading}
+        error={planningError} onRetry={() => void refreshPlanning()}
+        weekStart={weekStart} onDateChange={setWeekStart}
+        onOpenEvent={handleEventClick} onCreate={handleCellClick}
+        onNew={() => { eventForm.reset(); setPrefilledRoomId(""); setPrefilledDate(""); setIsNewDialogOpen(true); }} />
 
       {/* New Event Dialog */}
       <Dialog open={isNewDialogOpen} onOpenChange={setIsNewDialogOpen}>
@@ -1274,27 +1128,8 @@ export default function EventsPage() {
 
                 <FormField
                   control={eventForm.control}
-                  name="eventRoomId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Salon</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-event-room">
-                            <SelectValue placeholder="Seleccionar salon" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {eventRooms.filter(r => r.isActive && r.id).map((room) => (
-                            <SelectItem key={room.id} value={room.id}>
-                              {room.name} (Cap: {room.capacity})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+                  name="eventRoomIds"
+                  render={({ field }) => <FormItem className="col-span-2"><EventRoomPicker rooms={eventRooms} value={field.value} onChange={field.onChange} /><FormMessage /></FormItem>}
                 />
 
                 <FormField
@@ -1553,27 +1388,8 @@ export default function EventsPage() {
 
                 <FormField
                   control={editForm.control}
-                  name="eventRoomId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Salon</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-edit-event-room">
-                            <SelectValue placeholder="Seleccionar salon" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {eventRooms.filter(r => r.isActive && r.id).map((room) => (
-                            <SelectItem key={room.id} value={room.id}>
-                              {room.name} (Cap: {room.capacity})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+                  name="eventRoomIds"
+                  render={({ field }) => <FormItem className="col-span-2"><EventRoomPicker rooms={eventRooms} value={field.value} onChange={field.onChange} /><FormMessage /></FormItem>}
                 />
 
                 <FormField
@@ -1842,8 +1658,8 @@ export default function EventsPage() {
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-sm">
                       <Building2 className="h-4 w-4 text-muted-foreground" />
-                      <span className="font-medium">Salon:</span>
-                      <span>{selectedEvent.eventRoom?.name}</span>
+                      <span className="font-medium">Salones:</span>
+                      <span>{eventRoomNames(selectedEvent)}</span>
                     </div>
                     <div className="flex items-center gap-2 text-sm">
                       <Calendar className="h-4 w-4 text-muted-foreground" />
@@ -1953,34 +1769,6 @@ export default function EventsPage() {
                         data-testid="button-confirm-event"
                       >
                         Confirmar
-                      </Button>
-                    )}
-                    {selectedEvent.status === "confirmed" && (
-                      <Button
-                        onClick={() => {
-                          updateEventMutation.mutate({ 
-                            id: selectedEvent.id, 
-                            data: { status: "in_progress" } 
-                          });
-                          setSelectedEvent({ ...selectedEvent, status: "in_progress" });
-                        }}
-                        data-testid="button-start-event"
-                      >
-                        Iniciar
-                      </Button>
-                    )}
-                    {selectedEvent.status === "in_progress" && (
-                      <Button
-                        onClick={() => {
-                          updateEventMutation.mutate({ 
-                            id: selectedEvent.id, 
-                            data: { status: "completed" } 
-                          });
-                          setSelectedEvent({ ...selectedEvent, status: "completed" });
-                        }}
-                        data-testid="button-complete-event"
-                      >
-                        Completar
                       </Button>
                     )}
                     {(selectedEvent.status === "tentative" || selectedEvent.status === "confirmed") && (

@@ -28,6 +28,20 @@ export async function enrichCashDocumentEvidence<T extends Movement>(movements: 
     ${restaurantEvents}
     LEFT JOIN event_payments ep ON i.source_type='event_payment' AND ep.id=COALESCE(i.payment_id,i.source_id)
   `);
+  const rectifiedPayments=sources.rows.filter(row=>{
+    try{return Boolean(JSON.parse(row.reservation_ref||'null')?.cashRectificationOperationId);}catch{return false;}
+  }).map(row=>String(row.payment_id));
+  const ids=sql.join(rectifiedPayments.map(id=>sql`${id}`),sql`, `);
+  const rectified=rectifiedPayments.length?(await executor.execute(sql`SELECT payment_id,invoice_id,
+      after_state#>>'{childPayment,id}' AS child_payment_id,
+      (original_state#>>'{payment,invoice_ref}')::jsonb->>'id' AS original_invoice_id
+    FROM cash_tender_rectifications WHERE (payment_id IN (${ids}) OR after_state#>>'{childPayment,id}' IN (${ids}))
+      AND kind='apply' AND reversed_at IS NULL ORDER BY created_at,revision`)).rows:[];
+  const correctedInvoices=new Map<string,number>();
+  for(const row of rectified){
+    correctedInvoices.set(String(row.payment_id),Number(row.invoice_id));
+    if(row.child_payment_id)correctedInvoices.set(String(row.child_payment_id),Number(row.original_invoice_id));
+  }
   const evidence = sources.rows.map(row => {
     const ids = new Set<number>();
     let invalid_ref = false;
@@ -37,18 +51,19 @@ export async function enrichCashDocumentEvidence<T extends Movement>(movements: 
     for (const value of [row.group_invoice,row.spa_invoice,row.restaurant_event_invoice,row.source_type==='comprobante' ? row.source_id : null]) {
       const id=Number(value); if (Number.isSafeInteger(id) && id>0) ids.add(id);
     }
-    return {...row,invoice_ids:[...ids],invalid_ref};
+    const corrected=correctedInvoices.get(String(row.payment_id));
+    return {...row,invoice_ids:corrected?[corrected]:[...ids],corrected_invoice:corrected,invalid_ref};
   });
-  const claims=JSON.stringify(evidence.map(row=>({key:row.key,source_type:row.source_type,source_id:row.source_id,payment_id:row.payment_id,invoice_ids:row.invoice_ids})));
+  const claims=JSON.stringify(evidence.map(row=>({key:row.key,source_type:row.source_type,source_id:row.source_id,payment_id:row.payment_id,invoice_ids:row.invoice_ids,corrected_invoice:row.corrected_invoice??null})));
   const result = await executor.execute(sql`
-    WITH input AS (SELECT * FROM jsonb_to_recordset(${claims}::jsonb) AS i(key text,source_type text,source_id text,payment_id text,invoice_ids jsonb))
+    WITH input AS (SELECT * FROM jsonb_to_recordset(${claims}::jsonb) AS i(key text,source_type text,source_id text,payment_id text,invoice_ids jsonb,corrected_invoice integer))
     SELECT i.key, si.id, si.tipo_comprobante AS type, si.punto_venta AS "pointOfSale", si.numero AS number, si.estado AS status
     FROM input i JOIN sales_invoices si ON
       si.id IN (SELECT value::integer FROM jsonb_array_elements_text(i.invoice_ids))
       OR (i.source_type='reservation' AND si.payment_id=i.payment_id AND si.reserva_id=i.source_id)
       OR (i.source_type='group_payment' AND si.group_payment_id=COALESCE(i.payment_id,i.source_id))
       OR (i.source_type='restaurant_order' AND si.restaurant_order_id=i.source_id)
-    WHERE (i.source_type <> 'reservation' OR (si.reserva_id=i.source_id AND (si.payment_id IS NULL OR si.payment_id=i.payment_id)))
+    WHERE (i.source_type <> 'reservation' OR (si.reserva_id=i.source_id AND (si.payment_id IS NULL OR si.payment_id=i.payment_id OR si.id=i.corrected_invoice)))
       AND si.nota_credito_id IS NULL AND si.tipo_comprobante NOT LIKE 'NC%' AND si.tipo_comprobante NOT LIKE 'ND%'
     ORDER BY i.key, si.id
   `);
@@ -61,6 +76,7 @@ export async function enrichCashDocumentEvidence<T extends Movement>(movements: 
   return movements.map((movement,index) => {
     const source = sourcesByKey.get(String(index));
     let documents=documentsByKey.get(String(index)) || [];
+    if(source?.corrected_invoice)documents=documents.filter(d=>Number(d.id)===source.corrected_invoice);
     // A partial restaurant receipt belongs to its selected type, not every document on the order.
     if (movement.sourceType==='restaurant_order') documents=documents.filter(d=>d.type===movement.receiptType || ({factura_a:'FA',factura_b:'FB',factura_c:'FC'} as Record<string,string>)[movement.receiptType || '']===d.type);
     if (!documents.length && (source?.invalid_ref || source?.invoice_ids.length)) return {...movement,documentClass:"unclassified" as const,documentReference:"Vínculo de comprobante no verificable"};

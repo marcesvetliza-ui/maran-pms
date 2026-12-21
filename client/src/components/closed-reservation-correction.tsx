@@ -478,8 +478,11 @@ export function ClosedReservationCorrection({
                         </label>
                       )}
                       <p className="text-muted-foreground">
-                        Esta elección corresponde a la nueva factura. Los cobros
-                        registrados se gestionan por separado en Caja.
+                        Esta elección cambia la forma de pago de la nueva factura;
+                        no cambia el cobro ya registrado en Caja ni crea otro ingreso.
+                        Si el medio original estaba mal cargado, corregilo desde
+                        Facturación → Editar forma de pago. Un importe parcial de
+                        un turno cerrado requiere rectificación administrativa.
                       </p>
                       {wantsAccount && (
                         <>

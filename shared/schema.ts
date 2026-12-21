@@ -1096,9 +1096,9 @@ export const eventRooms = pgTable("event_rooms", {
   isActive: text("is_active").default("true"),
 });
 
-export const insertEventRoomSchema = createInsertSchema(eventRooms).omit({ id: true });
+export const insertEventRoomSchema = createInsertSchema(eventRooms).omit({ id: true }).extend({ componentRoomIds: z.array(z.string()).nullable().optional() });
 export type InsertEventRoom = z.infer<typeof insertEventRoomSchema>;
-export type EventRoom = typeof eventRooms.$inferSelect;
+export type EventRoom = typeof eventRooms.$inferSelect & { componentRoomIds?: string[] | null };
 
 // Event Types (Tipos de evento)
 export type EventType = "corporate" | "social" | "wedding" | "conference" | "seminar" | "cocktail" | "meeting" | "table_event" | "other";
@@ -1140,9 +1140,9 @@ export const events = pgTable("events", {
   createdAt: timestamp("created_at").notNull(),
 });
 
-export const insertEventSchema = createInsertSchema(events).omit({ id: true });
+export const insertEventSchema = createInsertSchema(events).omit({ id: true }).extend({ eventRoomIds: z.array(z.string()).nullable().optional() });
 export type InsertEvent = z.infer<typeof insertEventSchema>;
-export type Event = typeof events.$inferSelect;
+export type Event = typeof events.$inferSelect & { eventRoomIds?: string[] | null };
 
 // Event Charge Types (Tipos de cargo predefinidos)
 export const eventChargeTypes = pgTable("event_charge_types", {
@@ -1250,7 +1250,8 @@ export type EventTablePayment = typeof eventTablePayments.$inferSelect;
 
 // Extended Event types
 export type EventWithDetails = Event & {
-  eventRoom: EventRoom;
+  eventRoom?: EventRoom;
+  eventRooms?: EventRoom[];
   company?: Company;
   charges?: EventChargeWithType[];
   payments?: EventPayment[];
@@ -1273,7 +1274,7 @@ export type EventPlanningData = {
   rooms: EventRoom[];
   days: string[];
   occupancy: Record<string, EventPlanningCellStatus[]>;
-  events: Record<string, { id: string; name: string; contactName: string; startDate: string; endDate: string; status: EventStatus; eventType: EventType }>;
+  events: Record<string, { id: string; name: string; contactName: string; startDate: string; endDate: string; status: EventStatus; eventType: EventType; startTime?: string | null; endTime?: string | null; attendees?: number | null; eventRoomId?: string; eventRoomIds?: string[] | null }>;
   cellEvents: Record<string, Record<string, string[]>>; // roomId -> date -> event IDs
 };
 

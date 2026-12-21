@@ -92,6 +92,20 @@ suite("real PMS Channex inbox on disposable PostgreSQL",()=>{
   const inbox=await listInboundBookings(pool,f.id,'all',1);expect(inbox.bookings[0].reservations.map((r:any)=>r.remoteRoomId).sort()).toEqual(['remote-0','remote-1']);
   expect(await linked(f)).toEqual(before);expect(await money()).toEqual(initialMoney);
  });
+ it('projects the confirmed Despegar PNR from an already archived revision without changing its payload or financial records',async()=>{
+  const f=await fixture(1),raw:any=revision(f.id,'confirmation-'+f.id,randomUUID(),'new','2026-12-01T12:00:00.000001Z');
+  Object.assign(raw.attributes,{ota_name:'Despegar',ota_reservation_code:'DESPEGAR-SYNTHETIC-123',meta:{confirmation_id:'123456789'},payment_collect:'ota',payment_type:'bank_transfer'});
+  raw.attributes.rooms[0].meta={meal_plan_codes:['breakfast']};
+  await service.persistInboundRevision(pool,f.id,raw);
+  const snapshot=async()=>(await pool.query('SELECT payload,payload_hash,status,acked_at FROM channex_inbound_revisions WHERE connection_id=$1 AND revision_id=$2',[f.id,raw.id])).rows;
+  const money=async()=>(await pool.query('SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM account_movements) AS accounts,(SELECT count(*) FROM sales_invoices) AS invoices')).rows;
+  const before=await snapshot(),beforeMoney=await money();
+  const detail=await inboundBookingDetail(pool,f.id,raw.id,{name:'Synthetic Reception'});
+  expect(detail?.channelInfo).toMatchObject({reference:'DESPEGAR-SYNTHETIC-123',pnr:'123456789',paymentCollect:'ota',paymentType:'bank_transfer'});
+  expect(detail?.channelInfo?.bookingPayment).toBeUndefined();expect(detail?.channelInfo?.hotelPayment).toBeUndefined();
+  expect(detail?.request?.rooms[0].details?.bedRequest).toBeNull();
+  expect(await snapshot()).toEqual(before);expect(await money()).toEqual(beforeMoney);
+ });
  it('uses preceding channel information for a minimal cancellation without reading a later revision or another connection',async()=>{
   const f=await fixture(1),raw:any=revision(f.id,'channel-cancel-'+f.id,randomUUID(),'new','2026-12-01T12:00:00.000001Z');
   Object.assign(raw.attributes,{ota_name:'Despegar',ota_reservation_code:'OTA-OLD',meta:{pnr:'PNR-OLD'},payment_collect:'property',payment_type:'cash'});

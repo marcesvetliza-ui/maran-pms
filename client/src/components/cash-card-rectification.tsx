@@ -38,8 +38,9 @@ export function CashCardRectification({invoiceId,method,onSaved}:{invoiceId:numb
   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  </div>;
 }
-export function CashCardRectificationHistory({shiftId}:{shiftId:string}){
- const {data,error}=useQuery<any[]>({queryKey:['/api/cash/shifts',shiftId,'card-rectifications'],queryFn:async()=> (await apiRequest('GET',`/api/cash/shifts/${shiftId}/card-rectifications`)).json()});
+export function CashCardRectificationHistory({shiftId,enabled=true}:{shiftId:string;enabled?:boolean}){
+ const {data,error}=useQuery<any[]>({queryKey:['/api/cash/shifts',shiftId,'card-rectifications'],enabled,queryFn:async()=> (await apiRequest('GET',`/api/cash/shifts/${shiftId}/card-rectifications`)).json()});
+ if(!enabled)return null;
  if(error)return <p role="alert">No se pudieron consultar las rectificaciones de tarjetas de este cierre.</p>;
  if(!data?.length)return null;
  return <div className="space-y-2 rounded border border-amber-500 p-3"><h3 className="font-semibold">Rectificaciones de tarjetas — cierre original conservado</h3>{data.map(row=><div key={row.operation_id} className="text-sm">
