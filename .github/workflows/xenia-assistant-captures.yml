@@ -1,0 +1,37 @@
+name: Capturas del asistente de Xenia
+
+on:
+  pull_request:
+    branches: [release/xenia-ensayo-reports-20261220]
+    paths:
+      - 'client/src/components/xenia-assistant-chat*'
+      - 'client/src/lib/xenia-assistant-capture*'
+      - 'server/xenia-pms/assistant*'
+      - 'shared/support-chat.ts'
+      - '.github/workflows/xenia-assistant-captures.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xenia-assistant-captures-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  captures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix services/programming-assistant/agent --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - name: Probar preparación, interfaz, privacidad y reintentos sin proveedor real
+        run: |
+          npx vitest run client/src/lib/xenia-assistant-capture.test.ts client/src/components/xenia-assistant-chat.test.tsx --maxWorkers=2
+          node --import tsx --test server/xenia-pms/assistant.test.ts
+      - run: npm run xenia:pms:build

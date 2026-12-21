@@ -241,6 +241,34 @@ test(
         );
       }
       await capture("panel-mobile");
+      // A native independent-property creation exposes honest next steps on mobile.
+      await page.locator("#logout").click();await page.locator("[data-persona=owner]").click();
+      await page.locator("#admin-tab").click();await page.locator("#property-client").selectOption({index:1});await page.locator("#property-storage").selectOption("pms");
+      const onboardingOrganization=await page.locator("#property-client").inputValue();
+      await page.locator("#new-property-name").fill("Hotel Ensayo del Alta");await page.locator("#property-slug").fill("ensayo-del-alta");await page.locator("#property-form .primary").click();
+      await expect(page.locator("#property-name")).toHaveText("Hotel Ensayo del Alta");await expect(page.locator("#property-form .primary")).toBeEnabled();await page.locator("#operations-tab").click();
+      await expect(page.locator("#onboarding-status")).toBeVisible();await expect(page.locator("#onboarding-progress")).toHaveText("1 de 4 pasos de conexión comprobados");
+      await expect(page.locator("#onboarding-steps")).toContainText("Falta que el PMS confirme su instalación");await expect(page.locator("#open-pms")).not.toBeVisible();
+      await page.locator("#onboarding-status summary").click();await expect(page.locator("#onboarding-checks li")).toHaveCount(3);
+      await expect(page.locator("#onboarding-continue")).toHaveText("Crear administrador del cliente");
+      await page.locator("#onboarding-continue").click();await expect(page.locator("#customer-admin-form")).toBeVisible();await expect(page.locator("#customer-admin-name")).toBeFocused();
+      await expect(page.locator("#customer-admin-organization")).toHaveValue(onboardingOrganization);
+      await page.locator("#customer-admin-name").fill("Administración del alta ficticia");await page.locator("#customer-admin-username").fill("admin.alta.guiada");await page.locator("#customer-admin-password").fill("Ficticia-local-Alta-Guiada-2026");
+      await page.locator("#customer-admin-form .primary").click();await expect(page.locator("#customer-admin-list")).toContainText("admin.alta.guiada");
+      await page.locator("#operations-tab").click();await expect(page.locator("#onboarding-progress")).toHaveText("2 de 4 pasos de conexión comprobados");
+      await expect(page.locator("#onboarding-continue")).toHaveText("Preparar conexión del establecimiento");
+      await page.locator("#onboarding-continue").click();await expect(page.locator("#pms-form")).toBeVisible();await expect(page.locator("#pms-template")).toBeFocused();
+      await page.locator("#pms-template").selectOption("custom");await page.locator("#pms-origin").fill("http://127.0.0.1:5489");await page.locator("#pms-form .primary").click();
+      await expect(page.locator("#pms-credentials")).toBeVisible();await page.locator("#pms-hide-credentials").click();
+      const configuredBefore=(await control.store.central.query("SELECT secret_hash,verified_revision,active_runtime_id FROM xenia_control.pms_installations WHERE property_id=(SELECT id FROM xenia_control.properties WHERE slug='ensayo-del-alta')")).rows[0];
+      await page.locator("#operations-tab").click();await expect(page.locator("#onboarding-progress")).toHaveText("3 de 4 pasos de conexión comprobados");
+      await expect(page.locator("#onboarding-continue")).toHaveText("Actualizar comprobación");
+      const progressResponse=page.waitForResponse(response=>response.url().endsWith("/onboarding")&&response.status()===200);
+      await page.locator("#onboarding-continue").click();await progressResponse;await expect(page.locator("#onboarding-progress")).toHaveText("3 de 4 pasos de conexión comprobados");
+      await expect(page.locator("#operations-view")).toBeVisible();await expect(page.locator("#pms-credentials")).not.toBeVisible();
+      assert.deepEqual((await control.store.central.query("SELECT secret_hash,verified_revision,active_runtime_id FROM xenia_control.pms_installations WHERE property_id=(SELECT id FROM xenia_control.properties WHERE slug='ensayo-del-alta')")).rows[0],configuredBefore);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await capture("alta-independiente-mobile");
       assert.deepEqual(errors, []);
     } finally {
       if (browser) await browser.close();

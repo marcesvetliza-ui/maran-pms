@@ -1,5 +1,7 @@
 import { CcCorrectAllocationsAction } from "@/components/cc-correct-allocations-action";
 import { CompanyCommercialPanel } from "@/components/commercial-reports";
+import { isXeniaPmsQa } from '@/components/xenia-pms-context';
+import { XeniaCommercialReportsGate } from '@/components/xenia-commercial-reports-gate';
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect } from "react";
 import { fmtMoney } from "@/lib/utils";
@@ -861,7 +863,9 @@ export default function CompaniesPage() {
             </SheetDescription>
           </SheetHeader>
 
-          {viewingCompanyDetail && <CompanyCommercialPanel key={viewingCompanyDetail.id} company={viewingCompanyDetail} />}
+          {viewingCompanyDetail && (isXeniaPmsQa
+            ? <XeniaCommercialReportsGate resource="sidebar:/companies" quiet><CompanyCommercialPanel key={viewingCompanyDetail.id} company={viewingCompanyDetail} /></XeniaCommercialReportsGate>
+            : <CompanyCommercialPanel key={viewingCompanyDetail.id} company={viewingCompanyDetail} />)}
           <Tabs defaultValue="reservations">
             <TabsList className="w-full mb-4">
               <TabsTrigger value="reservations" className="flex-1">

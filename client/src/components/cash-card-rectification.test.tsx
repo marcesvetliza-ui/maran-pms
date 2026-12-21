@@ -1,12 +1,22 @@
 import {vi,it,expect,beforeEach} from 'vitest';
 import {render,screen,waitFor,cleanup} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 const {api}=vi.hoisted(()=>({api:vi.fn()}));
 vi.mock('@/lib/queryClient',()=>({apiRequest:api,parseApiError:(e:Error)=>e.message}));
-import {CashCardRectification} from './cash-card-rectification';
+import {CashCardRectification,CashCardRectificationHistory} from './cash-card-rectification';
 const preview={previewHash:'a'.repeat(64),shiftNumber:12,closedAt:'2026-11-04T01:14:00Z',revision:1,amount:163500,oldMethod:'tarjeta_credito',newMethod:'tarjeta_debito',before:{tarjeta_credito:16350000,tarjeta_debito:0},after:{tarjeta_credito:0,tarjeta_debito:16350000},reason:'Cupón verificado',evidenceRef:'Control POS'};
 const saved=vi.fn();
 beforeEach(()=>{cleanup();sessionStorage.clear();api.mockReset();saved.mockReset();});
+it('does not request card history when disabled and preserves the enabled query',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CashCardRectificationHistory shiftId="fixture-closed-shift" enabled={false}/></QueryClientProvider>);
+ expect(api).not.toHaveBeenCalled();expect(screen.queryByRole('alert')).toBeNull();
+ api.mockResolvedValue({json:async()=>[]});
+ view.rerender(<QueryClientProvider client={client}><CashCardRectificationHistory shiftId="fixture-closed-shift" enabled/></QueryClientProvider>);
+ await waitFor(()=>expect(api).toHaveBeenCalledWith('GET','/api/cash/shifts/fixture-closed-shift/card-rectifications'));
+ client.clear();
+});
 it('requires reviewing the closing and an explicit confirmation, without auto-saving',async()=>{
  api.mockResolvedValueOnce(Response.json(preview)).mockResolvedValueOnce(Response.json({id:84}));
  render(<CashCardRectification invoiceId={84} method="tarjeta_debito" onSaved={saved}/>);

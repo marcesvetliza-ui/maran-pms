@@ -25,6 +25,7 @@ import { assertDailyReportSchema,prepareDailyReportSchema } from './daily-report
 import {assertOperationalModules,assertOperationalModuleConfig,operationalModuleEnabled,prepareOperationalModuleSchema} from './operational-modules-schema';
 import {OPERATIONAL_MODULES} from '../../shared/xeniaOperationalModules';
 import {assertOperationalProfiles,prepareOperationalProfiles} from './operational-profiles-schema';
+import {assertCommercialReports,assertCommercialReportsConfig,prepareCommercialReports} from './commercial-reports-schema';
 export { schemaDigest } from './model-digest';
 
 // Upgrade bound QA installations once. Later local revocations stay revoked.
@@ -82,6 +83,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
   if (mode === 'commercial_validation' && (config.template !== 'custom' || !config.operationsEnabled))
     throw Error('La validación comercial requiere custom y su circuito de pruebas.');
   assertOperationalModuleConfig(config);
+  assertCommercialReportsConfig(config);
   if(config.dailyReportEnabled&&(pmsInstallationMode(config)!=='commercial_validation'||config.template!=='custom'||!config.operationsEnabled))
     throw Error('La planilla diaria requiere una instalación custom de validación con operaciones habilitadas.');
   if (
@@ -114,6 +116,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
       if (config.dailyReportEnabled) await assertDailyReportSchema(connection);
       await assertOperationalModules(connection,config);
       await assertOperationalProfiles(connection,config);
+      await assertCommercialReports(connection,config);
       if ((await connection.query("SELECT to_regclass('xenia_pms.recovery_state') AS present")).rows[0].present &&
           (await recoveryState(connection)).state !== 'ready') {
         await connection.query('COMMIT');
@@ -226,6 +229,7 @@ export async function setupXeniaPms(config: XeniaPmsConfig, schema: string) {
     if (config.dailyReportEnabled) await prepareDailyReportSchema(connection);
     for(const module of OPERATIONAL_MODULES)if(operationalModuleEnabled(config,module))await prepareOperationalModuleSchema(connection,module);
     if(config.operationalProfilesEnabled)await prepareOperationalProfiles(connection,config);
+    if(config.commercialReportsEnabled)await prepareCommercialReports(connection,config);
     await prepareOffsiteJournal(connection,'xenia_pms');await prepareRecoverySchema(connection);
     await connection.query("COMMIT");
     return { alreadyInitialized: false };

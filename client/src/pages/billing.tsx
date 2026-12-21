@@ -12,6 +12,8 @@ import {creditTypeForInvoice} from '@shared/fiscal-document-types';
 import { creditTypeForDebitNote } from '@shared/debitNoteActions';
 import { DebitNoteActionDialog } from '@/components/debit-note-action-dialog';
 import { CashCardRectification } from '@/components/cash-card-rectification';
+import { CashTenderRectification } from '@/components/cash-tender-rectification';
+import { useAuth } from '@/App';
 import { formatDisplayDate } from "@shared/date-display";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { PrefacturaDialog } from "@/components/PrefacturaDialog";
@@ -3350,6 +3352,7 @@ const EDIT_PAYMENT_METHODS = [
 
 export function EditarComprobanteDialog({ invoiceId, onClose }: { invoiceId: number; onClose: () => void }) {
   const { toast } = useToast();
+  const { user } = useAuth();
   const { data: invoice } = useQuery<any>({
     queryKey: ["/api/billing/invoices", invoiceId],
     queryFn: () => fetch(`/api/billing/invoices/${invoiceId}`, { credentials: "include" }).then(r => r.json()),
@@ -3504,6 +3507,13 @@ export function EditarComprobanteDialog({ invoiceId, onClose }: { invoiceId: num
                 <SelectContent>{EDIT_PAYMENT_METHODS.filter(([method]) => method !== "cuenta_corriente").map(([method, label]) => <SelectItem key={method} value={method}>{label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+            {user?.role==='admin'&&<CashTenderRectification invoiceId={invoiceId} method={reservaMethod} onSaved={()=>{
+              queryClient.invalidateQueries({queryKey:['/api/billing/invoices']});
+              queryClient.invalidateQueries({queryKey:['/api/cash/shifts']});
+              queryClient.invalidateQueries({queryKey:['/api/payments']});
+              queryClient.invalidateQueries({queryKey:['/api/reservations',String(invoice.reserva_id),'folio']});
+              toast({title:'Rectificación de medio registrada',description:'Se conservaron el total cobrado y el cierre original.'});onClose();
+            }}/>}
             {rectifyClosedCard&&['tarjeta_debito','tarjeta_credito'].includes(reservaMethod)&&<CashCardRectification invoiceId={invoiceId} method={reservaMethod} onSaved={()=>{
               queryClient.invalidateQueries({queryKey:['/api/billing/invoices']});
               queryClient.invalidateQueries({queryKey:['/api/cash/shifts']});

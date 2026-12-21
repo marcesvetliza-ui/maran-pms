@@ -47,6 +47,7 @@ test("a generic PMS catalog entry needs no panel database and concurrent creatio
   const pair = await Promise.all([request("/api/admin/properties", "POST", input), request("/api/admin/properties", "POST", input)]);
   assert.deepEqual(pair.map(r => r.status).sort(), [200, 201]); assert.equal(pair[0].data.id, pair[1].data.id);
   property = pair[0].data; assert.equal(property.storageKind, "pms"); assert.equal(property.status, "provisioning");
+  const progress=await request(`/api/properties/${property.id}/onboarding`);assert.equal(progress.status,200);assert.equal(progress.data.completed,1);assert.equal(progress.data.readyToValidate,false);assert.equal(progress.data.readyForProduction,false);assert.equal(progress.data.nextStep,'administrator');
   assert.equal((await control.store.central.query("SELECT database_key FROM xenia_control.properties WHERE id=$1", [property.id])).rows[0].database_key, null);
   assert.equal((await request("/api/admin/properties", "POST", { ...input, name: "Otro hotel" })).status, 409);
   assert.equal((await request(`/api/admin/properties/${property.id}/activate`, "POST", {})).status, 409);
@@ -61,6 +62,8 @@ test("a generic PMS catalog entry needs no panel database and concurrent creatio
 test("the custom connection is registered while pending and readiness requires its server credential", async () => {
   installation = await control.pms.configure(actor, property.id, "http://127.0.0.1:5398", "custom");
   assert.equal(installation.template, "custom"); assert.equal(installation.propertyName, "Hotel Costa");
+  const progress=await request(`/api/properties/${property.id}/onboarding`);assert.equal(progress.data.completed,2);assert.equal(progress.data.steps.find((s:any)=>s.id==='runtime').complete,false);
+  assert.ok(!JSON.stringify(progress.data).includes(installation.clientSecret));assert.ok(!JSON.stringify(progress.data).includes('secret_hash'));
   assert.equal((await request("/api/pms/ready", "POST", ready())).status, 401);
   assert.equal((await request("/api/pms/ready", "POST", { ...ready(), propertyId: randomUUID() }, basic())).status, 403);
   assert.equal((await request("/api/pms/ready", "POST", { ...ready(), revision: "inventada" }, basic())).status, 400);
@@ -112,4 +115,21 @@ test("production custom origins cannot reuse the reserved hotels or an unrelated
       await assert.rejects(() => broker.configure(actor, property.id, url, "custom"), /subdominio/);
     await assert.rejects(() => broker.configure(actor, property.id, "https://hotel-costa.qa.xeniapms.com", "aurora"), /tipo de conexión/);
   } finally { await store.close(); }
+});
+
+test('the onboarding checklist requires scoped administration and actual runtime binding; it never certifies backups or production',async()=>{
+ const {onboardingStatus}=await import('./onboarding-status');
+ await assert.rejects(onboardingStatus(control.store,{...actor,platformAdmin:false,id:randomUUID()},property.id),(error:any)=>error.status===404);
+ const viewer=await control.store.createUser(actor,{username:'onboarding.viewer',name:'Observador del ensayo',password:'Synthetic viewer password long enough',propertyIds:[property.id],role:'viewer'});
+ const viewerActor=(await control.store.principal(viewer.id))!;await assert.rejects(onboardingStatus(control.store,viewerActor,property.id),(error:any)=>error.status===403);
+ const before=await request(`/api/properties/${property.id}/onboarding`);assert.equal(before.data.readyToValidate,false);assert.equal(before.data.readyForProduction,false);
+ // This fixture deliberately has only legacy readiness, so a catalogue entry and
+ // a known database alone are not evidence of the fenced runtime.
+ assert.equal(before.data.steps.find((s:any)=>s.id==='runtime').complete,false);
+ await control.store.central.query('INSERT INTO xenia_control.organization_administrators(organization_id,principal_id) VALUES($1,$2)',[organizationId,viewer.id]);
+ const customer=await onboardingStatus(control.store,viewerActor,property.id);assert.equal(customer.steps.find(s=>s.id==='administrator')?.complete,true);
+ await control.store.central.query('UPDATE xenia_control.pms_installations SET active_runtime_id=$2 WHERE property_id=$1',[property.id,randomUUID()]);
+ const technical=await request(`/api/properties/${property.id}/onboarding`);assert.equal(technical.data.readyToValidate,true);assert.equal(technical.data.completed,4);assert.equal(technical.data.readyForProduction,false);assert.equal(technical.data.remainingChecks.length,3);
+ assert.equal((await fetch(origin+`/api/properties/${property.id}/onboarding`)).status,401);
+ assert.equal((await request(`/api/properties/${randomUUID()}/onboarding`)).status,404);
 });

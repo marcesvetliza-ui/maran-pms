@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ReportsPage from '@/pages/reports';
 import { CompanyCommercialPanel } from './commercial-reports';
+vi.mock('@/App', () => ({ useAuth: () => ({ user: { role: 'admin' }, hasPermission: () => true }) }));
 
 let client: QueryClient, failed: boolean;
 const packages = { period: { from: '2026-12-01', to: '2026-12-31' }, dateBasis: 'reservation_created', rows: [{ month: '2026-12', packageId: 'pkg', name: 'Synthetic holiday package', sold: 7, pending: 2, cancelled: 1 }], totals: { sold: 7, pending: 2, cancelled: 1, unlinked: 3 } };

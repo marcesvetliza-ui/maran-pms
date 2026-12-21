@@ -712,8 +712,8 @@ export interface IStorage {
   getEvents(): Promise<EventWithDetails[]>;
   getEvent(id: string): Promise<EventWithDetails | undefined>;
   getEventsByDateRange(startDate: string, endDate: string): Promise<EventWithDetails[]>;
-  createEvent(event: InsertEvent): Promise<HotelEvent>;
-  updateEvent(id: string, event: Partial<InsertEvent>): Promise<HotelEvent | undefined>;
+  createEvent(event: InsertEvent, source?: "restaurant"): Promise<HotelEvent>;
+  updateEvent(id: string, event: Partial<InsertEvent>, source?: "restaurant"): Promise<HotelEvent | undefined>;
   deleteEvent(id: string): Promise<boolean>;
   generateEventCode(): string;
 

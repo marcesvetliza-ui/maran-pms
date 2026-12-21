@@ -1,3 +1,4 @@
+import {onboardingStatus} from './onboarding-status';
 import express, {
   type RequestHandler,
   type ErrorRequestHandler,
@@ -529,6 +530,7 @@ export async function createControlApp(config: ControlConfig, options: { now?: (
     authorize,
     route(async (_req, res) => res.json(await store.properties(actor(res)))),
   );
+  app.get("/api/properties/:propertyId/onboarding",authorize,route(async(req,res)=>res.json(await onboardingStatus(store,actor(res),z.string().uuid().parse(req.params.propertyId)))));
   app.get(
     "/api/pms/installations",
     authorize,

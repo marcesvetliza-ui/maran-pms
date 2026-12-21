@@ -21,7 +21,7 @@ export function documentReference(document: CashDocument): string {
 }
 export function classifyCashDocument(input: {sourceType?: string; receiptType?: string | null; receiptNumber?: string | null}, documents: CashDocument[], knownPayment = false): CashDocumentEvidence {
   if (input.sourceType === "non_fiscal_void") return { documentClass: "other", documentReference: "Comprobante no fiscal eliminado · sin movimiento de dinero" };
-  const valid = documents.filter(d => !(isNonFiscalDocument(d.type) && d.status === "anulada") && ["emitida", "autorizada", "parcialmente_acreditada", "acreditada", "anulada"].includes(d.status || "") && Number(d.number) > 0);
+  const valid = documents.filter(d => !(isNonFiscalDocument(d.type) && d.status === "anulada") && ["emitida", "autorizada", "parcial", "parcialmente_acreditada", "acreditada", "anulada"].includes(d.status || "") && Number(d.number) > 0);
   const classes = new Set(valid.map(d => isNonFiscalDocument(d.type) ? "non_fiscal" : FISCAL.has(normalizedDocumentType(d.type)) ? "fiscal" : "unclassified"));
   // More than one document must never multiply the money or guess an allocation.
   if (classes.size > 1 || valid.length > 1) return {documentClass:"unclassified", documentReference:valid.map(documentReference).join(" · "), documents:valid};
