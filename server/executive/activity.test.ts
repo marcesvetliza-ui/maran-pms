@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,15 +18,16 @@ const rooms = Number(process.env.EXECUTIVE_ACTIVITY);
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const emit = (event: string, data: object) => console.log("QUIET", JSON.stringify({ rooms, event, ...data }));
 const wall = rooms === 24 ? 550 : rooms === 72 ? 750 : 1150;
-function start(url: string) {
+const timing=process.env.EXECUTIVE_YIELD==="1";
+function start(url: string, separate=false) {
   const cp = fork(new URL("./activity-child.fixture.ts", import.meta.url), [], {
-    env: { PATH: process.env.PATH, NODE_ENV: "test", DATABASE_URL: workerUrl(url), EXECUTIVE_ACTIVITY_LAB: "1" },
+    env: { PATH: process.env.PATH, NODE_ENV: "test", DATABASE_URL: workerUrl(url), EXECUTIVE_ACTIVITY_LAB: "1", EXECUTIVE_WATCH: timing?(separate?"thread":"local"):"" },
     execArgv: ["--max-old-space-size=1024", "--import", "tsx"], stdio: ["ignore", "ignore", "inherit", "ipc"]
   });
   const exited = new Promise(resolve => cp.once("exit", resolve));
   return { cp, exited, ready: receive<{ ready: boolean }>(cp) };
 }
-test("2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE_ACTIVITY, timeout: 600000 }, async t => {
+test(timing?"2C.5 · paired observers":"2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE_ACTIVITY, timeout: 600000 }, async t => {
   assert.ok([24, 72, 150].includes(rooms) && process.env.NODE_ENV === "test" && !process.env.DATABASE_URL);
   const disk = statfsSync("/tmp");
   assert.ok(disk.bavail * disk.bsize > 6 * 1024 ** 3);
@@ -64,11 +66,11 @@ test("2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE
       assert.ok(changes.rowCount);
       emit("history", { changes: changes.rowCount });
     }
-    let candidate=start(brisa);
+    let candidate=start(brisa,true);
     const reference=start(aurora);
     children.push(candidate,reference);
     await Promise.all(children.map(c=>c.ready));
-    emit("start",{node:process.version,pg:(await left.query("SHOW server_version")).rows[0].server_version,wall});
+    emit("start",{hz:timing?Number(execFileSync("getconf",["CLK_TCK"])):undefined,node:process.version,pg:(await left.query("SHOW server_version")).rows[0].server_version,wall});
     t.mock.timers.enable({apis:["Date"],now:Date.parse(dateAt(0)+"T07:30Z")});
     const photo=`SELECT (payload-'observed'-'databaseObserved')::text AS body,
       payload->>'observed' AS observed,payload->>'scheduled' AS scheduled,
@@ -100,7 +102,7 @@ test("2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE
       return values;
     };
     const windows=()=>shuffle(["control","repeat","capture"]);
-    const rounds=process.env.EXECUTIVE_QUICK==="1"?2:12;
+    const rounds=process.env.EXECUTIVE_QUICK==="1"?2:timing?2:12;
     for(let i=0;i<=rounds;i++) {
       t.mock.timers.setTime(Date.parse(dateAt(i)+"T07:30Z"));
       const lanes=i%2?1:2;
@@ -109,7 +111,7 @@ test("2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE
         if(i) await advance(i);
         const before=await fingerprint(db);
         const cp=mode==="reference"?reference.cp:candidate.cp;
-        const run=()=>request(cp,job(i),mode==="reference"?"immediate":"quiet");
+        const run=()=>request(cp,job(i),mode==="reference" && !timing?"immediate":"quiet");
         if(!i) {
           await operator.run(db,()=>load(db,i,()=>pause(200)));
           assert.equal((await run()).result.status,"complete");
@@ -158,27 +160,39 @@ test("2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE
       "SELECT status,reason FROM executive_attempts WHERE cut=$1 ORDER BY started",[dateAt(i)])).rows;
     let i=rounds;
     // Actual storage bursts triggered only once the first read is in progress.
-    for(let n=0;n<rounds/2;n++) {
+    const bursts=timing && !process.env.EXECUTIVE_QUICK?6:rounds/2;
+    for(let n=0;n<bursts;n++) {
       i++;
       t.mock.timers.setTime(Date.parse(dateAt(i)+"T07:30Z"));
       for(const twin of Object.values(twins)) await twin.advance(i);
-      const before=await fingerprint(right);
-      const lanes=n%2?2:1;
-      const burst=()=>Promise.all(Array.from({length:lanes},(_,lane)=>
-        operator.run(right,()=>load(right,i,()=>pause(350),lane))));
-      for(const state of windows()) {
-        const active=state==="capture";
-        let running:ReturnType<typeof burst>|undefined;
-        const worker=active?await request(candidate.cp,twins.trial.job(i),"quiet",4000,0,()=>{
-          running=burst();
-        }):undefined;
-        if(active) {assert.ok(running);assert.equal(worker?.result.status,"complete");}
-        const results=await (running??burst());
-        emit("window",{i,mode:"late",state,lanes,worker,results});
-        await pause(100);
+      const variants=timing?shuffle<"reference"|"trial">(["trial","reference"]):["trial" as const];
+      for(const variant of variants) {
+        const {db,job}=twins[variant];
+        const cp=variant==="trial"?candidate.cp:reference.cp;
+        const before=await fingerprint(db);
+        const lanes=n%2?2:1;
+        const burst=()=>Promise.all(Array.from({length:lanes},(_,lane)=>
+          operator.run(db,()=>load(db,i,()=>pause(350),lane))));
+        for(const state of windows()) {
+          const active=state==="capture";
+          let running:ReturnType<typeof burst>|undefined;
+          let begin=0;
+          const worker=active?await request(cp,job(i),"quiet",4000,0,()=>{
+            begin=Number(process.hrtime.bigint())/1e6;
+            running=burst();
+          }):undefined;
+          if(active) {assert.ok(running);assert.equal(worker?.result.status,"complete");}
+          const results=await (running??burst());
+          emit("window",{i,mode:"late",variant,begin,state,lanes,worker,results});
+          await pause(100);
+        }
+        assert.deepEqual(await fingerprint(db),before);
+        const attempts=(await db.query("SELECT status,reason FROM executive_attempts WHERE cut=$1 ORDER BY started",[dateAt(i)])).rows;
+        assert.equal(attempts.at(-1)?.status,"complete");
+        assert.ok(attempts.slice(0,-1).every(a=>a.status==="failed" && a.reason==="activity:DETECTED"));
+        emit("journal",{i,variant,attempts});
       }
-      assert.deepEqual(await fingerprint(right),before);
-      assert.equal((await request(reference.cp,twins.reference.job(i),"immediate")).result.status,"complete");
+      if(!timing) assert.equal((await request(reference.cp,twins.reference.job(i),"immediate")).result.status,"complete");
       await compare(i,true);
     }
     for(const kind of ["before","intermittent","reservation","cash","brief","limit","continuous"]) {
@@ -226,7 +240,7 @@ test("2C.4 · activity aware synthetic captures", { skip: !process.env.EXECUTIVE
       if(kind==="continuous" || kind==="cash") {
         candidate.cp.send("stop");
         assert.equal(await candidate.exited,0);
-        candidate=start(brisa);children.push(candidate);await candidate.ready;
+        candidate=start(brisa,true);children.push(candidate);await candidate.ready;
         const retry=await request(candidate.cp,job,"quiet",kind==="continuous"?550:4000,5000);
         assert.equal(retry.result.status,expected?"duplicate":"gap");
         assert.equal(retry.result.polls,0);

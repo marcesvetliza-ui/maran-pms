@@ -1,4 +1,5 @@
 // Explicit lab operation for one scheduled cut. No registration or timer on import.
+import { activitySQL, stamp, watch, type Stamp, type Trace } from "./watch.fixture";
 import type pg from "pg";
 import { performance } from "node:perf_hooks";
 import { setTimeout as pause } from "node:timers/promises";
@@ -15,20 +16,8 @@ export interface Observation {
   at: string;
 }
 
-// Both granted and waiting relation locks count. Never read query text, guest
-// records or other databases. Workers are excluded by backend PID, not username.
-const activitySQL = `SELECT EXISTS (
-  SELECT FROM pg_catalog.pg_locks l
-  JOIN pg_catalog.pg_class c ON c.oid=l.relation
-  WHERE l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
-    AND l.pid IS DISTINCT FROM pg_backend_pid()
-    AND l.pid IS DISTINCT FROM $1::int
-    AND c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
-    AND left(c.relname,10)<>'executive_'
-) AS busy`;
-
 export async function quietCapture(lab:Lab, policy:Policy,
-  notify:(event:Observation)=>void=()=>{}) {
+  notify:(event:Observation)=>void=()=>{}, experiment?:{separate:boolean; traces:Trace[]}) {
   if (!lab.enabled) return {status:"off" as const};
   const {intervalMs,quietMs,maxWaitMs}=policy;
   if (![intervalMs,quietMs,maxWaitMs].every(Number.isSafeInteger) ||
@@ -80,18 +69,34 @@ export async function quietCapture(lab:Lab, policy:Policy,
       }
       if (expired()) break;
       attempts++;
+      const trace:Trace={samples:[]};
+      experiment?.traces.push(trace);
+      let thread:ReturnType<typeof watch>|undefined;
+      const detect=(source:string,time:Stamp)=>{
+        if(!trace.detected || trace.detected.ms>time.ms) {
+          trace.detected=time;
+          trace.source=source;
+        }
+        interrupted=true;
+      };
       let pinned:pg.PoolClient|undefined;
       let stop=false, interrupted=false, failed=false;
       const wake=new AbortController();
       let watching:Promise<void>|undefined;
       const abortBusy=Error("activity detected"), abortDeadline=Error("activity deadline");
+      const cancel=()=>{
+        if(experiment) trace.stopped=stamp();
+        throw abortBusy;
+      };
       const check=async()=>{
-        if (failed || lost) throw Error("activity observer lost");
+        if (failed || lost || thread?.lost()) throw Error("activity observer lost");
         if (expired()) throw abortDeadline;
-        if (interrupted) throw abortBusy;
+        if (interrupted) cancel();
         const busy=await sample(pinned!);
-        if (failed || lost) throw Error("activity observer lost");
-        if (busy || interrupted) throw abortBusy;
+        if (failed || lost || thread?.lost()) throw Error("activity observer lost");
+        if (busy && experiment) detect("pinned",stamp());
+        else if(busy) interrupted=true;
+        if (interrupted) cancel();
         if (expired()) throw abortDeadline;
       };
       try {
@@ -100,12 +105,30 @@ export async function quietCapture(lab:Lab, policy:Policy,
             pinned=c;
             await check();
             const pid=(c as pg.PoolClient & {processID:number}).processID;
+            if(experiment?.separate) {
+              thread=watch(pid,intervalMs,m=>{
+                polls++;
+                probeMs+=m.duration!;
+                maxProbeMs=Math.max(maxProbeMs,m.duration!);
+                trace.samples.push(m.stamp.ms);
+                if(m.busy) {busyPolls++;detect("thread",m.stamp);}
+              });
+              await thread.online;
+              if(thread.lost()) throw Error("activity observer lost");
+              await check();
+              event("reading");
+              return;
+            }
             event("reading");
             watching=(async()=>{
               while (!stop) {
                 await pause(intervalMs,undefined,{signal:wake.signal}).catch(()=>{});
                 if (stop) break;
-                if (await sample(observer,pid)) {interrupted=true;break;}
+                const busy=await sample(observer,pid);
+                if(!experiment) {if(busy) {interrupted=true;break;} continue;}
+                const end=stamp();
+                trace.samples.push(end.ms);
+                if(busy) {detect("local",end);break;}
               }
             })().catch(()=>{failed=true;});
           },
@@ -113,6 +136,7 @@ export async function quietCapture(lab:Lab, policy:Policy,
           afterInsert:async()=>{
             event("savedPendingCommit");
             stop=true;wake.abort();
+            await thread?.stop();
             await watching;
             await check();
           }
@@ -121,10 +145,11 @@ export async function quietCapture(lab:Lab, policy:Policy,
         return finish(status);
       } catch(error) {
         if (error!==abortBusy && error!==abortDeadline) throw error;
+        if(experiment) trace.released=stamp();
         cancellations++; event("yield");
         quietSince=undefined;
         if (error===abortDeadline) break;
-      } finally {stop=true;wake.abort();await watching;}
+      } finally {stop=true;wake.abort();await thread?.stop();await watching;}
     }
     const reason=cancellations ? "activity:INTERRUPTED" :
       busyPolls ? "activity:NO_QUIET_WINDOW" : "activity:EXPIRED";

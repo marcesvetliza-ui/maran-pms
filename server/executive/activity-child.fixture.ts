@@ -1,4 +1,5 @@
 // One synthetic worker. Commands are serial, without an automatic scheduler.
+import type { Trace } from "./watch.fixture";
 import { mock } from "node:test";
 import assert from "node:assert/strict";
 import { requireFixture } from "./capture-schema";
@@ -30,15 +31,19 @@ async function main() {
     }};
     try {
       let result;
+      const traces:Trace[]=[];
+      const experiment=process.env.EXECUTIVE_WATCH ? {
+        separate:process.env.EXECUTIVE_WATCH==="thread", traces
+      }:undefined;
       if(action==="deny") {
-        await assert.rejects(quietCapture(lab,policy,event=>process.send!({event})),/capture denied|Continuidad no autorizada|mantenimiento/i);
+        await assert.rejects(quietCapture(lab,policy,event=>process.send!({event}),experiment),/capture denied|Continuidad no autorizada|mantenimiento/i);
         result={status:"denied"};
       } else if(action==="immediate") result={status:await tick(lab)};
-      else result=await quietCapture(lab,policy,event=>process.send!({event}));
+      else result=await quietCapture(lab,policy,event=>process.send!({event}),experiment);
       const usage=process.cpuUsage(cpu);
       assert.equal(pool.waitingCount,0);
       assert.equal(pool.totalCount,pool.idleCount);
-      process.send!({result,wall:performance.now()-began,cpu:(usage.user+usage.system)/1000,
+      process.send!({result,traces:experiment?.traces,wall:performance.now()-began,cpu:(usage.user+usage.system)/1000,
         rss:process.memoryUsage().rss});
     } finally {clearInterval(timer);busy=false;}
   });
