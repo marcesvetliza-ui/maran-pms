@@ -80,7 +80,7 @@ export function reconcile(categories:Bucket[],hotel:Cell[],physical:number,block
 }
 
 export async function readRevenueV1(db:pg.PoolClient, cut:string, horizon:number, currency:string,
-  guard:()=>void, afterBoard?:()=>Promise<void>) {
+  guard:()=>void, afterBoard?:()=>Promise<void>, onReconcileMs?:(ms:number)=>void) {
   const {computeRevenueBoard,resolveNightlyRate,todayArgentina} = await import("../revenue/metrics");
   if (todayArgentina()!==cut) throw Error("Revenue civil date");
   const end=addCalendarDays(cut,horizon);
@@ -131,7 +131,9 @@ export async function readRevenueV1(db:pg.PoolClient, cut:string, horizon:number
       add(hotel,r,price,currency);
     }
     const blocked=rooms.filter(r=>unavailable.has(r.id)).length;
+    const began=onReconcileMs ? performance.now() : 0;
     reconcile([...categories.values()],hotel,rooms.length,blocked,b);
+    onReconcileMs?.(performance.now()-began);
     return {date,operational:rooms.length,blocked,available:b.roomsAvailable,hotel,categories:[...categories.values()]};
   });
   if (todayArgentina()!==cut) throw Error("Revenue civil date");
