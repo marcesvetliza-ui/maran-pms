@@ -42,6 +42,20 @@ function add(cells:Cell[],stay:Stay,price:Price,baseCurrency:string) {
 export function reconcile(categories:Bucket[],hotel:Cell[],physical:number,blocked:number,
   board:Awaited<ReturnType<typeof import("../revenue/metrics").computeRevenueBoard>>[number]) {
   const fail = () => { throw Error("reconciliation"); };
+  const key = (c:Cell) => JSON.stringify([c.classification,c.currency,c.source]);
+  const groups = new Map<string, Cell[]>();
+  if (new Set(categories.map(b=>b.category)).size!==categories.length) fail();
+  for (const bucket of categories) {
+    const seen = new Set<string>();
+    for (const cell of bucket.cells) {
+      const k=key(cell);
+      if (seen.has(k)) fail();
+      seen.add(k);
+      const parts=groups.get(k)??[];
+      parts.push(cell);
+      groups.set(k,parts);
+    }
+  }
   const all = categories.flatMap(b=>b.cells);
   const sum = (fn:(c:Cell)=>number, cells=all) => cells.reduce((n,c)=>n+fn(c),0);
   if (categories.reduce((n,c)=>n+c.operational,0)!==physical ||
@@ -51,12 +65,15 @@ export function reconcile(categories:Bucket[],hotel:Cell[],physical:number,block
       sum(c=>c.estimated)!==board.estimatedRoomNights || sum(c=>c.missing)!==board.roomsWithMissingRate ||
       sum(c=>c.known+c.estimated)!==board.ratedRoomNights || sum(c=>c.nights,hotel)!==board.roomsSold) fail();
   for (const h of hotel) {
-    const parts = all.filter(c=>c.classification===h.classification && c.currency===h.currency && c.source===h.source);
+    const k=key(h);
+    const parts=groups.get(k)??fail();
+    groups.delete(k); // A second hotel row for the same key must fail.
     for(const k of ["known","estimated","missing","nights","complimentary","knownCents","estimatedCents"] as const) {
       if (!Number.isSafeInteger(h[k]??0) || sum(c=>c[k]??0,parts)!==(h[k]??0)) fail();
     }
     if (h.known+h.estimated+h.missing!==h.nights || h.complimentary>h.known+h.estimated) fail();
   }
+  if (groups.size) fail(); // Every category key needs exactly one hotel row.
   // Revenue's scalar has no currency dimension. Never interpret it as money across currencies.
   if (new Set(hotel.map(h=>h.currency)).size<=1 &&
       sum(c=>(c.knownCents??0)+(c.estimatedCents??0))!==Math.round(board.totalRevenue*100)) fail();

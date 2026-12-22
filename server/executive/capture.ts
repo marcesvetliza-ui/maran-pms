@@ -16,9 +16,37 @@ export type Faults = {
   afterBoard?:()=>Promise<void>; beforeRead?:(db:Client)=>Promise<void>;
   afterInsert?:()=>Promise<void>; afterCommit?:()=>Promise<void>;
 };
+// Only fixed identifiers may leave the worker. Never emit SQL, exception text or payloads.
+const reasons = new Map([
+  ["Revenue civil date","calendar:REVENUE_CIVIL_DATE"], ["window","calendar:WINDOW"],
+  ["start","calendar:START"], ["schedule","calendar:SCHEDULE"], ["cut","calendar:CUT"],
+  ["unknown currency","valuation:MISSING_CURRENCY"], ["currency","valuation:INVALID_CURRENCY"],
+  ["price","valuation:PRICE"], ["ambiguous group","valuation:AMBIGUOUS_GROUP"],
+  ["reconciliation","reconcile:MISMATCH"], ["inventory","revenue:INVENTORY"],
+  ["horizon","revenue:HORIZON"], ["capture deadline","capture:DEADLINE"],
+  ["capture denied","authorization:DENIED"], ["continuity","authorization:CONTINUITY"],
+  ["transaction context","capture:CONTEXT"], ["limits","configuration:LIMITS"],
+]);
+const stages=["configuration","calendar","journal","capture","authorization","revenue","save","commit"] as const;
+type Progress={stage:typeof stages[number]; reason?:string};
+const allowed=new Set(reasons.values());
+for(const stage of stages) {
+  for(const code of ["25P04","57014","55P03","40001","42501","22012","23505","55000","08006","57P01","CANCELLED","UNEXPECTED"])
+    allowed.add(stage+":"+code);
+}
+function diagnostic(error:unknown, stage:Progress["stage"]) {
+  const known=error instanceof Error && reasons.get(error.message);
+  if(known) return known;
+  if(stage==="calendar" && error instanceof RangeError) return "calendar:SCHEDULE";
+  const code=error instanceof Error && error.name==="AbortError" ? "CANCELLED" : (error as {code?:unknown})?.code;
+  const reason=stage+":"+(typeof code==="string"?code:"UNEXPECTED");
+  return allowed.has(reason)?reason:stage+":UNEXPECTED";
+}
+
 function bounds(lab:Lab) {
   requireFixture(process.env.DATABASE_URL,true);
-  if(lab.context.environment!=="synthetic" || !/^[A-Z]{3}$/.test(lab.currency)) throw Error("lab only");
+  if(lab.context.environment!=="synthetic") throw Error("lab only");
+  if(!/^[A-Z]{3}$/.test(lab.currency)) throw Error("currency");
   for(const [n,max] of [[lab.horizon,400],[lab.maxAttempts,3],[lab.totalMs,30000],
       [lab.queryMs,lab.totalMs],[lab.lockMs,lab.queryMs]]) {
     if(!Number.isInteger(n)||n<1||n>max) throw Error("limits");
@@ -41,33 +69,44 @@ async function limits(client:Client,lab:Lab) {
 }
 async function journal<T>(pool:pg.Pool,lab:Lab,run:(c:Client)=>Promise<T>) {
   const client=await pool.connect();
+  // A server timeout while awaiting JS is delivered through error events.
+  // Keep the first SQLSTATE even if the socket then emits a generic close.
+  let lost:Error|undefined;
+  const disconnect=(error:Error)=>{lost??=error;};
+  client.on("error",disconnect);
   let broken=false;
   try {
     await client.query("BEGIN");
     await limits(client,lab);
     const value=await run(client);
+    if(lost) throw lost;
     await client.query("COMMIT");
     return value;
   } catch(error) {
-    try { await client.query("ROLLBACK"); } catch { broken=true; }
-    throw error;
-  } finally { client.release(broken); }
+    if(!lost) {
+      try { await client.query("ROLLBACK"); } catch { broken=true; }
+    }
+    throw lost??error;
+  } finally {
+    client.off("error",disconnect);
+    client.release(broken || !!lost);
+  }
 }
 async function record(c:Client,lab:Lab,slot:Slot,id:string,action:string,reason:string|null=null,photo?:unknown) {
   await c.query("SELECT public.executive_record($1,$2,$3,$4,$5,$6,$7)",
     [action,id,lab.context.dataset,slot.cut,slot.scheduled,reason,photo??null]);
 }
 
-async function start(pool:pg.Pool,lab:Lab,slot:Slot,id:string) {
+async function start(pool:pg.Pool,lab:Lab,slot:Slot,id:string,progress:Progress) {
   return journal(pool,lab,async c=>{
     await access(c,lab);
     const key=[lab.context.dataset,slot.cut];
     const claim=await c.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1,23)) ok",[key.join("/")]);
     if(!claim.rows[0].ok) return "busy";
-    const rows=(await c.query(`SELECT a.id,status,p.attempt IS NOT NULL AS saved,
+    const rows=(await c.query(`SELECT a.id,status,a.reason,p.attempt IS NOT NULL AS saved,
         clock_timestamp()-started>interval '35 seconds' AS stale
       FROM public.executive_attempts a LEFT JOIN public.executive_photos p ON p.attempt=a.id
-      WHERE a.dataset=$1 AND a.cut=$2`,key)).rows;
+      WHERE a.dataset=$1 AND a.cut=$2 ORDER BY a.started DESC,a.id`,key)).rows;
     for(const r of rows) if(r.status==="running" && (r.saved||r.stale))
       await record(c,lab,slot,r.id,r.saved?"complete":"interrupted","restart");
     if(rows.some(r=>r.saved)) return "duplicate";
@@ -77,13 +116,18 @@ async function start(pool:pg.Pool,lab:Lab,slot:Slot,id:string) {
       await record(c,lab,slot,id,"gap",slot.scheduled?"expired":"skipped minute");
       return "gap";
     }
-    if(rows.filter(r=>r.status!=="busy").length>=lab.maxAttempts) return "exhausted";
+    if(rows.filter(r=>r.status!=="busy").length>=lab.maxAttempts) {
+      const last=rows.find(r=>r.status==="failed" || r.status==="interrupted" || r.stale);
+      progress.reason=last?.status==="failed" && allowed.has(last.reason) ? last.reason :
+        last?.status==="failed" ? "capture:UNEXPECTED" : "capture:INTERRUPTED";
+      return "exhausted";
+    }
     await record(c,lab,slot,id,"start");
     return "started";
   });
 }
 
-async function capture(lab:Lab,slot:Slot,id:string,faults:Faults,signal?:AbortSignal) {
+async function capture(lab:Lab,slot:Slot,id:string,progress:Progress,faults:Faults,signal?:AbortSignal) {
   const {db,pool,withRepeatableReadDatabaseTransaction}=await import("../db");
   // Drizzle owns the client. Match by backend PID instead of checking out another.
   const clients=new Map<number,Client>();
@@ -92,7 +136,7 @@ async function capture(lab:Lab,slot:Slot,id:string,faults:Faults,signal?:AbortSi
   // A transaction_timeout may arrive while JS is between queries. pg emits an
   // error in that case; rollback discards the terminated connection.
   let lost:Error|undefined, pinned:Client|undefined;
-  const disconnect=(error:Error)=>{lost=error;};
+  const disconnect=(error:Error)=>{lost??=error;};
   const deadline=performance.now()+lab.totalMs;
   function guard() {
     signal?.throwIfAborted();
@@ -111,6 +155,7 @@ async function capture(lab:Lab,slot:Slot,id:string,faults:Faults,signal?:AbortSi
       const key=lab.context.dataset+"/"+slot.cut;
       if (!(await c.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1,24)) ok",[key])).rows[0].ok)
         return "busy";
+      progress.stage="authorization";
       const identity=await access(c,lab);
       const existing=await c.query("SELECT FROM public.executive_photos WHERE dataset=$1 AND cut=$2",
         [identity.dataset,slot.cut]);
@@ -118,6 +163,7 @@ async function capture(lab:Lab,slot:Slot,id:string,faults:Faults,signal?:AbortSi
       const observed=new Date();
       if(slotFor(lab.schedule,slot.cut,observed).state!=="due") throw Error("window");
       guard();
+      progress.stage="revenue";
       await faults.beforeRead?.(c);
       guard();
       const days=await readRevenueV1(c,slot.cut,lab.horizon,lab.currency,guard,faults.afterBoard);
@@ -126,26 +172,36 @@ async function capture(lab:Lab,slot:Slot,id:string,faults:Faults,signal?:AbortSi
         scheduled:slot.scheduled,observed:observed.toISOString(),databaseObserved:pin.observed,
         zone:lab.schedule.zone,horizon:lab.horizon,defaultCurrency:lab.currency,days};
       guard();
+      progress.stage="authorization";
       if (civil(lab.schedule.zone,new Date())!==slot.cut ||
           (await access(c,lab)).dataset!==identity.dataset) throw Error("continuity");
       guard();
+      progress.stage="save";
       await record(c,lab,slot,id,"save",null,photo);
       await faults.afterInsert?.();
       guard();
+      progress.stage="commit";
       return "complete";
     });
-  } finally { pinned?.off("error",disconnect); pool.off("acquire",acquire); }
+  } catch(error) { throw lost??error; }
+  finally { pinned?.off("error",disconnect); pool.off("acquire",acquire); }
 }
 
 export async function tick(lab:Lab,faults:Faults={},signal?:AbortSignal) {
+  return execute(lab,{stage:"configuration"},faults,signal);
+}
+
+async function execute(lab:Lab,progress:Progress,faults:Faults,signal?:AbortSignal) {
   if(!lab.enabled) return "off";
   bounds(lab);
   const {pool}=await import("../db");
   if(pool.options.connectionString!==process.env.DATABASE_URL) throw Error("lab pool mismatch");
   let result="early";
+  progress.stage="calendar";
   const due=slots(lab.schedule,new Date());
   // A restart may cross several dates. Never scan or open a transaction per
   // historical day already settled. Running attempts still require reconciliation.
+  progress.stage="journal";
   const settled=new Set<string>();
   if(due.length>1) await journal(pool,lab,async c=>{
     await access(c,lab);
@@ -160,31 +216,35 @@ export async function tick(lab:Lab,faults:Faults={},signal?:AbortSignal) {
     if(slot.state==="early") continue;
     signal?.throwIfAborted();
     const id=randomUUID();
-    const state=await start(pool,lab,slot,id);
+    progress.stage="journal";
+    const state=await start(pool,lab,slot,id,progress);
     if(state!=="started") { result=state; continue; }
     try {
-      result=await capture(lab,slot,id,faults,signal);
+      progress.stage="capture";
+      result=await capture(lab,slot,id,progress,faults,signal);
     } catch(e) {
-      const code=String((e as {code?:string})?.code??"error");
+      const reason=diagnostic(e,progress.stage);
+      progress.stage="journal";
       // A fresh transaction also resolves a lost commit response / unique conflict.
       result=await journal(pool,lab,async c=>{
         const saved=(await c.query("SELECT attempt FROM public.executive_photos WHERE dataset=$1 AND cut=$2",
           [lab.context.dataset,slot.cut])).rows[0];
         const status=saved?(saved.attempt===id?"complete":"duplicate"):"failed";
-        await record(c,lab,slot,id,status,/^[0-9A-Z]{5}$/.test(code)?code:"error");
+        await record(c,lab,slot,id,status,reason);
         return status;
       });
-      if(result==="failed") throw e;
+      if(result==="failed") { progress.reason=reason; throw e; }
       continue;
     }
     if(result==="complete") await faults.afterCommit?.();
+    progress.stage="journal";
     await journal(pool,lab,c=>record(c,lab,slot,id,result));
   }
   return result;
 }
 
 // Explicit, cancellable lab loop. No registration on import or on PMS startup.
-export function runLab(lab:Lab,report:(status:string)=>void,intervalMs=60000) {
+export function runLab(lab:Lab,report:(status:string,reason?:string)=>void,intervalMs=60000) {
   if(!lab.enabled) return ()=>{};
   bounds(lab);
   if(!Number.isInteger(intervalMs)||intervalMs<100||intervalMs>3600000) throw Error("interval");
@@ -192,10 +252,12 @@ export function runLab(lab:Lab,report:(status:string)=>void,intervalMs=60000) {
   let timer:ReturnType<typeof setTimeout>;
   const poll=async()=>{
     if(!lab.enabled||abort.signal.aborted) return;
-    try { report(await tick(lab,{},abort.signal)); }
+    const progress:Progress={stage:"configuration"};
+    try { report(await execute(lab,progress,{},abort.signal),progress.reason); }
     catch (e) {
-      if (e instanceof Error && e.message==="capture denied") { report("disabled"); return; }
-      report("error");
+      const reason=progress.reason??diagnostic(e,progress.stage);
+      if (reason==="authorization:DENIED") { report("disabled",reason); return; }
+      report("error",reason);
     }
     if(!abort.signal.aborted && lab.enabled) timer=setTimeout(poll,intervalMs);
   };

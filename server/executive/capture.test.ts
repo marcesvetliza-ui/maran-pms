@@ -18,7 +18,7 @@ import {prepareExecutive,type Context} from "./base";
 import {prepareCapture,captureTables} from "./capture-schema";
 import {runLab,tick,type Lab} from "./capture";
 import {reconcile} from "./capture-revenue";
-import {slotFor,civil} from "./capture-clock";
+import {slotFor,civil,slots} from "./capture-clock";
 import {addCalendarDays} from "@shared/nightAuditDate";
 
 const zone="America/Argentina/Buenos_Aires";
@@ -34,6 +34,35 @@ test("Reloj local, medianoche, hora omitida y repetida",()=>{
   assert.equal(slotFor(plan,start,new Date(start+"T07:29Z")).state,"early");
   assert.equal(slotFor(plan,start,new Date(start+"T07:31Z")).state,"due");
   assert.equal(slotFor(plan,start,new Date(start+"T09:00Z")).state,"gap");
+});
+
+test("Inicio fijo no vence y sólo se revisan 400 días anteriores",()=>{
+  for(const age of [400,401,2000]) {
+    const today=addCalendarDays(start,age);
+    const window=slots(plan,new Date(today+"T07:35Z"));
+    assert.equal(window.length,401);
+    assert.equal(window[0].cut,addCalendarDays(today,-400));
+    assert.equal(window.at(-1)?.cut,today);
+    assert.equal(window.at(-1)?.state,"due");
+  }
+  assert.throws(()=>slots({...plan,start:"2027-02-30"},new Date()),/start/);
+});
+
+test("Conciliación exige claves únicas y correspondencia en ambos sentidos",()=>{
+  const firm={currency:"ARS",classification:"firm",source:"nightly_pricing",nights:1,
+    known:1,estimated:0,missing:0,complimentary:0,knownCents:500,estimatedCents:null} as const;
+  const provisional={...firm,classification:"provisional"} as const;
+  const bucket={category:"a",name:"A",operational:2,available:2,blocked:0,cells:[firm,provisional]};
+  const board={roomsAvailable:2,roomsSold:2,ratedRoomNights:2,estimatedRoomNights:0,
+    roomsWithMissingRate:0,totalRevenue:10} as Parameters<typeof reconcile>[4];
+  reconcile([bucket],[provisional,firm],2,0,board);
+  assert.throws(()=>reconcile([bucket],[firm,firm],2,0,board),/reconciliation/);
+  const double={...firm,nights:2,known:2,knownCents:1000};
+  assert.throws(()=>reconcile([{...bucket,cells:[firm,firm]}],[double],2,0,board),/reconciliation/);
+  const half={...bucket,operational:1,available:1,cells:[firm]};
+  assert.throws(()=>reconcile([half,half],[double],2,0,board),/reconciliation/);
+  reconcile([half,{...half,category:"b"}],[double],2,0,board);
+  assert.throws(()=>reconcile([bucket],[firm,{...provisional,currency:"USD"}],2,0,board),/reconciliation/);
 });
 
 async function seed(p:pg.Pool) {
@@ -245,6 +274,48 @@ test("2A · captura sintética y recuperación", {timeout:240000},async t=>{
       await assert.rejects(tick(day),/Revenue civil date/);
       assert.deepEqual(await logs(6),["gap"]);
     });
+    await t.test("Supervisión conserva causa y etapa incluso al agotar los intentos",{timeout:10000},async()=>{
+      const day=at(44,"23:00");
+      day.schedule.zone="Asia/Tokyo";
+      day.schedule.time="08:00";
+      const events:string[][]=[];
+      await new Promise<void>(resolve=>{
+        const stop=runLab(day,(status,reason?:string)=>{
+          events.push([status,reason??""]);
+          if(events.length===4){stop();resolve();}
+        },100);
+      });
+      const reasons=(await db.query("SELECT reason FROM executive_attempts WHERE cut=$1",[addCalendarDays(start,45)])).rows;
+      const expected="calendar:REVENUE_CIVIL_DATE";
+      assert.deepEqual(reasons.map(r=>r.reason),[expected,expected,expected]);
+      assert.deepEqual(events,["error","error","error","exhausted"].map(status=>[status,expected]));
+    });
+    await t.test("Timeout del diario durante autorización y reutilización del pool",async()=>{
+      const day=at(43);
+      const slow={...context,authorizeInstance:async()=>{
+        await new Promise(r=>setTimeout(r,650));
+        return true;
+      }};
+      await assert.rejects(tick({...day,context:slow,totalMs:350,queryMs:250,lockMs:100}),{code:"25P04"});
+      assert.deepEqual(await logs(43),[]);
+      assert.equal(await tick(day),"complete");
+      assert.equal(pool.idleCount,pool.totalCount);
+    });
+    await t.test("Códigos de valoración y conciliación sin mensajes ni códigos arbitrarios",async()=>{
+      const day=at(46);
+      await db.query("UPDATE reservations SET rate_plan_id='absent' WHERE reservation_code='sim480'");
+      try {
+        await assert.rejects(tick(day),/unknown currency/);
+      } finally {
+        await db.query("UPDATE reservations SET rate_plan_id=NULL WHERE reservation_code='sim480'");
+      }
+      await assert.rejects(tick(day,{afterBoard:async()=>{throw Error("reconciliation");}}),/reconciliation/);
+      const sensitive=Object.assign(Error("private fixture text"),{code:"ABCDE"});
+      await assert.rejects(tick(day,{beforeRead:async()=>{throw sensitive;}}),/private fixture/);
+      const {rows}=await db.query("SELECT reason FROM executive_attempts WHERE cut=$1 ORDER BY started",[day.schedule.start]);
+      assert.deepEqual(rows.map(r=>r.reason),["valuation:MISSING_CURRENCY","reconcile:MISMATCH","revenue:UNEXPECTED"]);
+      assert.equal(await photo(46),undefined);
+    });
     await t.test("Estado congelado, instalación no autorizada y estructura alterada",async()=>{
       const day=at(9);
       await db.query("UPDATE xenia_pms.recovery_state SET state='frozen'");
@@ -357,7 +428,7 @@ test("2A · captura sintética y recuperación", {timeout:240000},async t=>{
       console.log("LAB_CAPTURE",JSON.stringify({initial,peak,meanMs:mean(durations),maxMs:Math.max(...durations),
         cpuMs:mean(cpu),queries:mean(counts),pool:pool.totalCount,baselineN:baseline.length,baselineP95:p95(baseline),
         simultaneousN:simultaneous.length,simultaneousP95:p95(simultaneous)}));
-      assert.equal((await db.query("SELECT FROM executive_photos WHERE cut >= $1",[addCalendarDays(start,12)])).rowCount,30);
+      assert.equal((await db.query("SELECT FROM executive_photos WHERE cut BETWEEN $1 AND $2",[addCalendarDays(start,12),addCalendarDays(start,41)])).rowCount,30);
     });
     await t.test("Tablas operativas y pace intactos",async()=>{
       assert.deepEqual(await operational(),unchanged);

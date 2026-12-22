@@ -11,10 +11,15 @@ Usar un checkout aislado con Node 24, dependencias del lockfile y PostgreSQL
 de sistema. No usar archivos de configuración ni conexiones de hoteles. Desde
 la raíz del checkout, con XENIA_PG_BIN apuntando al directorio de binarios:
 
+    node script/build-xenia-pms.mjs --schema-only
     env -i PATH="$XENIA_PG_BIN:$PATH" HOME=/tmp NODE_ENV=test XENIA_PG_BIN="$XENIA_PG_BIN" \
       node --import tsx --test --test-concurrency=1 server/executive/capture.test.ts
 
-Para repetir el conjunto de regresiones, usar el mismo entorno y ejecutar en Bash:
+Para repetir el conjunto de regresiones desde una copia limpia, preparar
+también el CLI de actualización del modelo. El primer comando es necesario
+para las pruebas que lo ejecutan desde dist. Usar Bash:
+
+    node script/build-xenia-pms.mjs --schema-only
 
     env -i PATH="$XENIA_PG_BIN:$PATH" HOME=/tmp NODE_ENV=test XENIA_PG_BIN="$XENIA_PG_BIN" \
       node --import tsx --test --test-concurrency=1 server/executive/{capture,base}.test.ts \
@@ -66,7 +71,9 @@ No hay despliegue, publicación, cambios de dependencias ni migración global.
 Se evalúa un calendario civil IANA por hotel. Se toma la primera aparición de
 una hora repetida. Una hora inexistente genera un hueco. La ventana no cruza
 el fin del día. El inicio de seguimiento se configura explícitamente para el
-ensayo, con hasta 400 días de revisión de huecos. No se crean fotos atrasadas
+ensayo. Se revisan los 400 días anteriores como máximo y el día actual.
+Una fecha de inicio más antigua no impide capturar hoy. No se purgan fotos
+ni se revisan automáticamente huecos anteriores a esa ventana. No se crean fotos atrasadas
 a partir de reservas actuales. Los intentos conservan reloj físico de base y
 la foto distingue observación del reloj controlado y del servidor.
 
@@ -97,6 +104,21 @@ de PostgreSQL 17 (máximo 30 s), statement_timeout y lock_timeout. El ensayo usa
 ya enviada puede tardar hasta su límite. La adquisición y el registro técnico
 son separados. El plazo no equivale a un SLA de extremo a extremo.
 
+## Diagnóstico del ejecutor
+
+El campo reason de los intentos fallidos contiene etapa:código. El callback de
+runLab recibe el estado habitual y, como segundo argumento opcional, la causa.
+El estado exhausted vuelve a leer la última causa persistida incluso al reiniciar.
+Se distinguen calendar:REVENUE_CIVIL_DATE, valuation:MISSING_CURRENCY,
+valuation:INVALID_CURRENCY y reconcile:MISMATCH. Sólo se registran códigos
+permitidos. Un error no reconocido produce UNEXPECTED en la etapa correspondiente.
+No se copian mensajes de excepción ni SQL. Los intentos antiguos no se reescriben.
+
+Durante el diario se escucha el evento error del cliente hasta liberarlo.
+Se conserva el primer error de desconexión y se descarta el cliente dañado.
+Si la autorización supera transaction_timeout antes de confirmar el inicio,
+la supervisión puede informar journal:25P04 sin que exista un intento persistido.
+
 ## Contenido económico provisional
 
 - Horizonte de 1 a 400 fechas, salida excluida. Se conserva capacidad operativa,
@@ -121,7 +143,9 @@ son separados. El plazo no equivale a un SLA de extremo a extremo.
   por moneda las categorías contra el agregado hotelero de las mismas noches.
   No hay fuente externa independiente de totales monetarios multimoneda.
 - Cada fecha concilia capacidad, noches, cobertura, procedencias y centavos.
-  Una diferencia aborta el lote completo. No hay datos personales en el JSON,
+  Cada categoría aparece una vez. Cada combinación de clasificación, moneda y
+  procedencia aparece una vez por categoría y una vez en el hotel. Se exige
+  correspondencia en ambos sentidos. Una diferencia aborta el lote completo. No hay datos personales en el JSON,
   resultados contables, atribución de ventas nuevas ni predicciones.
 
 ## Recuperación y medición

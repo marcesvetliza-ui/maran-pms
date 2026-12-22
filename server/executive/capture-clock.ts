@@ -29,9 +29,10 @@ export function slotFor(plan:Schedule, cut:string, now:Date):Slot {
 
 export function slots(plan:Schedule,now:Date) {
   const today=civil(plan.zone,now);
-  if (!/^\d{4}-\d\d-\d\d$/.test(plan.start) || addCalendarDays(plan.start,0)!==plan.start ||
-    plan.start<addCalendarDays(today,-400)) throw Error("start");
+  if (!/^\d{4}-\d\d-\d\d$/.test(plan.start) || addCalendarDays(plan.start,0)!==plan.start) throw Error("start");
   const result:Slot[]=[];
-  for(let cut=plan.start;cut<=today;cut=addCalendarDays(cut,1)) result.push(slotFor(plan,cut,now));
+  // Bound gap discovery, not the lifetime of the schedule.
+  const oldest=addCalendarDays(today,-400);
+  for(let cut=plan.start<oldest?oldest:plan.start;cut<=today;cut=addCalendarDays(cut,1)) result.push(slotFor(plan,cut,now));
   return result;
 }
