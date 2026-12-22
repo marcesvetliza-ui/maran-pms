@@ -80,11 +80,12 @@ export function reconcile(categories:Bucket[],hotel:Cell[],physical:number,block
 }
 
 export async function readRevenueV1(db:pg.PoolClient, cut:string, horizon:number, currency:string,
-  guard:()=>void, afterBoard?:()=>Promise<void>, onReconcileMs?:(ms:number)=>void) {
+  guard:()=>void, afterBoard?:()=>Promise<void>, onReconcileMs?:(ms:number)=>void,
+  trialBoard?:typeof import("../revenue/metrics").computeRevenueBoard) {
   const {computeRevenueBoard,resolveNightlyRate,todayArgentina} = await import("../revenue/metrics");
   if (todayArgentina()!==cut) throw Error("Revenue civil date");
   const end=addCalendarDays(cut,horizon);
-  const board=await computeRevenueBoard(cut,end);
+  const board=await (trialBoard ?? computeRevenueBoard)(cut,end);
   await afterBoard?.();
   guard();
   const rooms=(await db.query<Room>(`SELECT r.id,r.room_number AS "roomNumber",r.is_active AS "isActive",

@@ -13,6 +13,7 @@ export interface Lab {
   maxAttempts:number; totalMs:number; queryMs:number; lockMs:number;
 }
 export type Faults = {
+  trialBoard?:typeof import("../revenue/metrics").computeRevenueBoard;
   onReconcileMs?:(ms:number)=>void;
   afterBoard?:()=>Promise<void>; beforeRead?:(db:Client)=>Promise<void>;
   afterInsert?:()=>Promise<void>; afterCommit?:()=>Promise<void>;
@@ -167,7 +168,7 @@ async function capture(lab:Lab,slot:Slot,id:string,progress:Progress,faults:Faul
       progress.stage="revenue";
       await faults.beforeRead?.(c);
       guard();
-      const days=await readRevenueV1(c,slot.cut,lab.horizon,lab.currency,guard,faults.afterBoard,faults.onReconcileMs);
+      const days=await readRevenueV1(c,slot.cut,lab.horizon,lab.currency,guard,faults.afterBoard,faults.onReconcileMs,faults.trialBoard);
       const photo={label:"HISTORIA SINTÉTICA DE LABORATORIO",identity,version:1,
         classification:"provisional-v1",valuation:"revenue-v1",categoryBasis:"physical room",
         scheduled:slot.scheduled,observed:observed.toISOString(),databaseObserved:pin.observed,
