@@ -20,6 +20,7 @@ export type Faults = {
 };
 // Only fixed identifiers may leave the worker. Never emit SQL, exception text or payloads.
 const reasons = new Map([
+  ["activity detected","activity:DETECTED"], ["activity deadline","activity:DEADLINE"],
   ["Revenue civil date","calendar:REVENUE_CIVIL_DATE"], ["window","calendar:WINDOW"],
   ["start","calendar:START"], ["schedule","calendar:SCHEDULE"], ["cut","calendar:CUT"],
   ["unknown currency","valuation:MISSING_CURRENCY"], ["currency","valuation:INVALID_CURRENCY"],
@@ -99,7 +100,7 @@ async function record(c:Client,lab:Lab,slot:Slot,id:string,action:string,reason:
     [action,id,lab.context.dataset,slot.cut,slot.scheduled,reason,photo??null]);
 }
 
-async function start(pool:pg.Pool,lab:Lab,slot:Slot,id:string,progress:Progress) {
+async function start(pool:pg.Pool,lab:Lab,slot:Slot,id:string,progress:Progress,gapReason?:GapReason) {
   return journal(pool,lab,async c=>{
     await access(c,lab);
     const key=[lab.context.dataset,slot.cut];
@@ -115,7 +116,7 @@ async function start(pool:pg.Pool,lab:Lab,slot:Slot,id:string,progress:Progress)
     if(rows.some(r=>r.status==="gap")) return "gap";
     if(rows.some(r=>r.status==="running"&&!r.stale)) return "busy";
     if(slot.state==="gap") {
-      await record(c,lab,slot,id,"gap",slot.scheduled?"expired":"skipped minute");
+      await record(c,lab,slot,id,"gap",gapReason ?? (slot.scheduled?"expired":"skipped minute"));
       return "gap";
     }
     if(rows.filter(r=>r.status!=="busy").length>=lab.maxAttempts) {
@@ -193,14 +194,16 @@ export async function tick(lab:Lab,faults:Faults={},signal?:AbortSignal) {
   return execute(lab,{stage:"configuration"},faults,signal);
 }
 
-async function execute(lab:Lab,progress:Progress,faults:Faults,signal?:AbortSignal) {
+type GapReason = "activity:NO_QUIET_WINDOW" | "activity:INTERRUPTED" | "activity:EXPIRED";
+type Decision = { slot:Slot; gapReason?:GapReason; deferred:boolean };
+async function execute(lab:Lab,progress:Progress,faults:Faults,signal?:AbortSignal,decision?:Decision) {
   if(!lab.enabled) return "off";
   bounds(lab);
   const {pool}=await import("../db");
   if(pool.options.connectionString!==process.env.DATABASE_URL) throw Error("lab pool mismatch");
   let result="early";
   progress.stage="calendar";
-  const due=slots(lab.schedule,new Date());
+  const due=decision?[decision.slot]:slots(lab.schedule,new Date());
   // A restart may cross several dates. Never scan or open a transaction per
   // historical day already settled. Running attempts still require reconciliation.
   progress.stage="journal";
@@ -219,7 +222,7 @@ async function execute(lab:Lab,progress:Progress,faults:Faults,signal?:AbortSign
     signal?.throwIfAborted();
     const id=randomUUID();
     progress.stage="journal";
-    const state=await start(pool,lab,slot,id,progress);
+    const state=await start(pool,lab,slot,id,progress,decision?.gapReason);
     if(state!=="started") { result=state; continue; }
     try {
       progress.stage="capture";
@@ -240,7 +243,8 @@ async function execute(lab:Lab,progress:Progress,faults:Faults,signal?:AbortSign
     }
     if(result==="complete") await faults.afterCommit?.();
     progress.stage="journal";
-    await journal(pool,lab,c=>record(c,lab,slot,id,result));
+    await journal(pool,lab,c=>record(c,lab,slot,id,result,
+      result==="complete" && decision?.deferred ? "activity:DEFERRED" : null));
   }
   return result;
 }
@@ -265,4 +269,23 @@ export function runLab(lab:Lab,report:(status:string,reason?:string)=>void,inter
   };
   timer=setTimeout(poll,0);
   return ()=>{abort.abort();clearTimeout(timer);};
+}
+
+// Internal 2C.4 entry points. Reuse the same identity, lock, journal and retry
+// checks. A deferred call cannot roll forward into a different business day.
+export async function activityAccess(lab: Lab) {
+  bounds(lab);
+  const {pool} = await import("../db");
+  if (pool.options.connectionString !== process.env.DATABASE_URL) throw Error("lab pool mismatch");
+  return journal(pool, lab, async c => {
+    await access(c, lab);
+    return pool;
+  });
+}
+export async function activityTick(lab: Lab, cut: string, deferred: boolean, faults: Faults,
+  gapReason?: GapReason) {
+  const slot = slotFor(lab.schedule, cut, new Date());
+  if (slot.state === "early" || cut < lab.schedule.start) throw Error("window");
+  if (gapReason) slot.state = "gap";
+  return execute(lab, {stage:"configuration"}, faults, undefined, {slot, deferred, gapReason});
 }
