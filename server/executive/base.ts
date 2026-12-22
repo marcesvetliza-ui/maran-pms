@@ -40,7 +40,7 @@ const tables = {
     can_inspect boolean NOT NULL DEFAULT false`,
 };
 const digest = createHash("sha256").update(JSON.stringify(tables)).digest("hex");
-const names = Object.keys(tables) as (keyof typeof tables)[];
+const names = Object.keys(tables);
 
 async function transaction<T>(pool: pg.Pool, action: (db: Client) => Promise<T>) {
   const db = await pool.connect();
@@ -91,7 +91,9 @@ const physicalV1: Record<keyof typeof tables, string> = {
   executive_permissions: "1c68e2727688d3f116999e70b9d9b7d84d836819faa57695ed35b364049bcceb",
 };
 
-async function validateSchema(db: Client, xenia: boolean) {
+export async function validateSchema(db: Client, xenia: boolean, signatures:Readonly<Record<string,string>>=physicalV1) {
+  const names = Object.keys(signatures);
+  if (!names.every(name=>/^executive_[a-z_]+$/.test(name))) throw Error("Invalid table");
   // Hold ordinary read locks until transaction end, including during describe.
   await db.query(`LOCK TABLE ${names.map(name => "public." + name).join(", ")} IN ACCESS SHARE MODE`);
   for (const name of names) {
@@ -108,8 +110,9 @@ async function validateSchema(db: Client, xenia: boolean) {
         AND tgfoid=to_regprocedure('xenia_pms.require_writable()')) AS protected
       FROM pg_class c WHERE c.oid=$1::regclass`, ['public.' + name]);
     const [actual] = rows;
+    const signature = actual && createHash("sha256").update(JSON.stringify([actual.fields, actual.rules])).digest("hex");
     if (!actual || actual.relpersistence !== "p" || actual.relkind !== "r" ||
-        createHash("sha256").update(JSON.stringify([actual.fields, actual.rules])).digest("hex") !== physicalV1[name] ||
+        signature !== signatures[name] ||
         actual.triggers !== Number(xenia) || actual.protected !== xenia)
       throw Error("Estructura incompatible: " + name);
   }
@@ -164,4 +167,11 @@ export async function inspectExecutive(pool: pg.Pool, context: Context, principa
     if (!grant.rowCount || source.version !== 1) throw Error("Acceso denegado");
     return source.describe(Object.freeze(id));
   });
+}
+
+// Internal boundary shared by the explicit synthetic capture preparation and worker.
+export async function executiveIdentity(db: Client, context: Context) {
+  const id = await resolve(db, context);
+  await validateSchema(db, id.kind === "xenia");
+  return { id, enabled: await check(db, id) };
 }
