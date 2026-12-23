@@ -9,8 +9,10 @@ aceptación de rendimiento ni autorización del piloto.
 
 - Base exacta: `a7a635aa01f52470645fa959d5848c2976f425eb`.
 - Padre de la base: `7878c848aaf52653f7ad7dbb0dc1b1b5ad7553e2`.
-- Copia aislada, rama exclusivamente local: `executive/etapa-2d4`.
-- Sin push, PR, fusiones, publicaciones ni cambios de ramas ajenas.
+- Copia aislada, rama de trabajo: `executive/etapa-2d4`.
+- La preparación original se realizó sin push. Posteriormente el propietario
+  autorizó continuar por GitHub: se permite publicar exclusivamente esta rama
+  y su preparación con Actions, sin PR, fusiones ni cambios de ramas ajenas.
 - Gasto atribuible: **USD 0**. No se contrató plan ni se creó workspace,
   proyecto, servicio, volumen, bucket, respaldo, dominio o programación.
 - El plazo facturable de seis horas **no comenzó**.

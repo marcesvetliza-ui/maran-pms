@@ -1,0 +1,60 @@
+name: Executive 2D.4 - preparación sintética sin Railway
+
+on:
+  push:
+    branches: [executive/etapa-2d4]
+    paths:
+      - '.github/workflows/executive-2d4-preparation.yml'
+      - 'server/executive/**'
+      - 'docs/executive/etapa-2d4/**'
+      - 'tsconfig.executive-2d4-lab.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: executive-2d4-preparation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'marcesvetliza-ui/maran-pms' && github.ref == 'refs/heads/executive/etapa-2d4'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    container: postgres:18-bookworm
+    env:
+      XENIA_PG_BIN: /usr/lib/postgresql/18/bin
+      NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+    steps:
+      - name: Obtener exclusivamente la revisión de esta rama
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Preparar Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.19.0'
+      - name: Registrar inicio sin secretos
+        run: |
+          mkdir -p .evidence/executive-2d4
+          node --input-type=module -e 'import {writeFileSync} from "node:fs"; import {summary} from "./server/executive/d4-ci.mjs"; writeFileSync(".evidence/executive-2d4/summary.json", JSON.stringify(summary(process.env.GITHUB_SHA, [], {}), null, 2))'
+      - name: Instalar dependencias del lockfile sin credenciales de hoteles
+        run: npm ci --no-audit --no-fund > .evidence/executive-2d4/dependency-install.log 2>&1
+      - name: Preparar usuario sin privilegios para las bases efímeras
+        run: |
+          mkdir -p .evidence/executive-2d4
+          chown -R postgres:postgres "$GITHUB_WORKSPACE"
+          git config --system --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Compilar y verificar con clústeres locales desechables
+        run: runuser -u postgres -- node server/executive/d4-ci.mjs
+      - name: Conservar también los registros de fallos
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: executive-2d4-preparation-${{ github.sha }}-${{ github.run_attempt }}
+          path: .evidence/executive-2d4/
+          if-no-files-found: error
+          retention-days: 14
