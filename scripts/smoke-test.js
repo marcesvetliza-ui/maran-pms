@@ -169,6 +169,40 @@ async function runTests() {
     else fail("Movimientos de Mercado Pago protegidos", `HTTP ${protectedMovements.status}`);
   } catch (e) { fail("Estado de pagos online", e.message); }
 
+  // Read-only: validate the shipped catalog and real authenticated PDF routes.
+  console.log(`\n${BOLD}11. Manuales${RESET}`);
+  try {
+    const catalog = await request("GET", "/api/manuals");
+    const reception = Array.isArray(catalog.json) && catalog.json.find(topic => topic.id === "02-recepcion");
+    if (catalog.status !== 200 || !reception?.edition || reception.updatedAt < "2026-12-23" || !reception.documents.some(doc => doc.kind === "ficha"))
+      throw new Error(`Catálogo de Maran sin la edición actualizada · HTTP ${catalog.status}`);
+    ok(`Catálogo de manuales actualizado (${catalog.json.length} temas autorizados)`);
+    const documents = catalog.json.flatMap(topic => topic.documents);
+    for (const doc of documents) {
+      if (!/^\/api\/manuals\/files\/(por-area|entrega)\/[A-Za-z0-9_./-]+\.pdf$/.test(doc.url) || doc.url.includes(".."))
+        throw new Error("Ruta de PDF inesperada");
+      const pdf = await fetch(`${BASE_URL}${doc.url}`, {
+        headers: { Cookie: cookie, Range: "bytes=0-4" }, redirect: "manual", signal: AbortSignal.timeout(30000),
+      });
+      if (pdf.status !== 206 || !pdf.headers.get("content-type")?.includes("application/pdf") || await pdf.text() !== "%PDF-")
+        throw new Error(`PDF no disponible · HTTP ${pdf.status} · ${doc.url}`);
+    }
+    ok(`Lectura autenticada de ${documents.length} PDF`);
+    const sample = reception.documents.find(doc => doc.kind === "manual");
+    const download = await fetch(`${BASE_URL}${sample.url}?download=1`, {
+      headers: { Cookie: cookie }, redirect: "manual", signal: AbortSignal.timeout(30000),
+    });
+    const bytes = Buffer.from(await download.arrayBuffer());
+    if (download.status !== 200 || !download.headers.get("content-disposition")?.startsWith("attachment;") || bytes.subarray(0, 5).toString() !== "%PDF-")
+      throw new Error(`Descarga del manual no disponible · HTTP ${download.status}`);
+    ok("Descarga del manual de Recepción disponible");
+    const anonymousCatalog = await request("GET", "/api/manuals", null, false);
+    const anonymousPdf = await request("GET", sample.url, null, false);
+    if (anonymousCatalog.status !== 401 || anonymousPdf.status !== 401)
+      throw new Error("El catálogo o el PDF no exigieron sesión");
+    ok("Catálogo y PDF protegidos sin sesión");
+  } catch (e) { fail("Biblioteca de manuales", e.message); }
+
   // ── Resultado final ──────────────────────────────────────────────────────
   const total = passed + failed;
   console.log(`\n${"─".repeat(40)}`);
