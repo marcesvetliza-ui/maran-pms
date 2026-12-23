@@ -2,7 +2,7 @@
 
 La edición Maran 1.0 reemplaza en `/manuales` los borradores de octubre de Maran con los PDF entregados en [Diseños de manual Maran](https://drive.google.com/drive/folders/14LJyqM6PcD0t4KcO5NMj8AaH3H0RDF7j). No altera el catálogo anterior de Xenia.
 
-Se incluyen las 16 áreas (guía rápida y manual operativo), la ficha de traslado con pendientes, el índice por tarea y la biblioteca unificada de 201 páginas: 35 PDF originales. Las rutas y los nombres de archivo originales se conservan para resolver las referencias relativas entre documentos. El comportamiento de los enlaces de PDF depende también del visor utilizado.
+Se incluyen las 16 áreas (guía rápida y manual operativo), la ficha de traslado con pendientes, el índice por tarea y la biblioteca unificada de 185 páginas: 35 PDF originales. Las rutas y los nombres de archivo originales se conservan para resolver las referencias relativas entre documentos. El comportamiento de los enlaces de PDF depende también del visor utilizado.
 
 Los documentos son material de capacitación, fechados el 23/12/2026. Utilizan ejemplos ficticios y capturas de la demo Xenia PMS. La pantalla conserva esa aclaración: incorporar estos archivos no certifica permisos, integraciones ni procedimientos reales. No se incluyen los editables, las piezas de marca ni la guía de diseño visual en la biblioteca operativa.
 
@@ -35,3 +35,7 @@ Las pruebas cubren sesión, permisos restringidos y revocación, descarga, rango
 ## Reversión
 
 Volver a la revisión anterior recupera el catálogo y los PDF previos. No hay datos operativos que revertir. La preparación local de esta entrega no publica ni cambia la revisión de ningún servicio.
+
+## Corrección de páginas
+
+Se incorporaron las versiones corregidas subidas a Drive entre las 22:38 y las 22:40 UTC del 23/12/2026. Los 16 manuales operativos tienen una página menos. La biblioteca unificada tiene 185 páginas y coincide página por página, por contenido de texto, con el índice y los documentos individuales corregidos. También se reemplazaron las guías y la ficha por sus versiones actuales. El manifiesto conserva los identificadores y la modificación de cada original.
