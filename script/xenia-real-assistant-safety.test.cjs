@@ -38,3 +38,10 @@ test('answer checks reject empty results and affirmative execution claims',()=>{
 test('disabled and rejected executions cannot emit positive acceptance evidence',()=>{
  for(const enabled of['false','true']){const r=spawnSync(process.execPath,[file],{env:{XENIA_REAL_ASSISTANT_ACCEPTANCE_ENABLED:enabled},encoding:'utf8',timeout:10000});const events=r.stdout.trim().split('\n').map(s=>JSON.parse(s));assert.equal(events.some(e=>e.status==='xenia_real_assistant_acceptance_verified'),false);assert.equal(events.at(-1).validationPassed,false);assert.equal(events.at(-1).paidChatRequests,0);assert.equal(r.status,enabled==='false'?0:1);}
 });
+test('review diagnostics retain canonical verdicts without drafts, quotes or images',()=>{
+ const safe=h.reviewObservation({chatRuntime:{errorCode:'usage_guidance_review',usageGuidanceReview:{approved:false,captureCount:1,issues:['unsupported_step','unsupported_step','SECRET_DRAFT'],evidence:[{content:'SECRET_QUOTE'}],image:'SECRET_IMAGE'}}});
+ assert.deepEqual(safe,{errorCode:'usage_guidance_review',usageReviewed:false,approved:false,captureCount:1,issues:['unsupported_step']});
+ assert.equal(JSON.stringify(safe).includes('SECRET'),false);
+ assert.deepEqual(h.reviewObservation({}),{errorCode:null,usageReviewed:false});
+ assert.equal(h.reviewObservation({chatRuntime:{errorCode:'private arbitrary text'}}).errorCode,null);
+});
