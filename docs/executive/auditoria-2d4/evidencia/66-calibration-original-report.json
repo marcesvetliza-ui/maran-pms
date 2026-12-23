@@ -1,0 +1,738 @@
+{
+  "protocol": "2D4/1",
+  "rooms": 66,
+  "kind": "calibration",
+  "comparisons": [
+    {
+      "rooms": 66,
+      "operation": "planning",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 34.19995399998152,
+        "p95": 46.80427900000359,
+        "p99": 50.87869400000636,
+        "maximum": 58.624210999987554
+      },
+      "active": {
+        "n": 900,
+        "p50": 34.51433999999426,
+        "p95": 46.8676470000064,
+        "p99": 52.92938299998059,
+        "maximum": 66.1899310000008
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 89.92903329574075,
+      "deltaMs": 0.06336800000281073,
+      "deltaPercent": 0.13538933054135782,
+      "low": -5.0947483792280535,
+      "high": 8.728836218474136,
+      "sensitivityLow": -4.752779515079019,
+      "sensitivityHigh": 8.751500846288685,
+      "detect": false,
+      "noninferior": false,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": 0.05302489319038255,
+      "controlDriftPercent": 4.266531970689913,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -5.0947483792280535,
+          "high": 8.728836218474136,
+          "detected": false,
+          "conditionalDetectPower": 0.0327625,
+          "conditionalNoninferiorityPower": 0.0310725
+        },
+        {
+          "effect": 2,
+          "low": -3.1966433468126145,
+          "high": 10.903412942843618,
+          "detected": false,
+          "conditionalDetectPower": 0.13248,
+          "conditionalNoninferiorityPower": 0.0010775
+        },
+        {
+          "effect": 5,
+          "low": -0.34948579818945563,
+          "high": 14.165278029397843,
+          "detected": false,
+          "conditionalDetectPower": 0.53198,
+          "conditionalNoninferiorityPower": 0
+        },
+        {
+          "effect": 10,
+          "low": 4.395776782849142,
+          "high": 19.601719840321547,
+          "detected": true,
+          "conditionalDetectPower": 0.9898425,
+          "conditionalNoninferiorityPower": 0
+        },
+        {
+          "effect": 20,
+          "low": 13.886301944926336,
+          "high": 30.474603462168957,
+          "detected": true,
+          "conditionalDetectPower": 1,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "lookup",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 7.589548999996623,
+        "p95": 12.575714999999036,
+        "p99": 17.017247000010684,
+        "maximum": 45.18716599999607
+      },
+      "active": {
+        "n": 900,
+        "p50": 7.603437999991002,
+        "p95": 11.825744000001578,
+        "p99": 15.015629000001354,
+        "maximum": 35.54862899999716
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": -0.7499709999974584,
+      "deltaPercent": -5.963645009429008,
+      "low": -15.573401138362119,
+      "high": 4.780020601790013,
+      "sensitivityLow": -15.781259215447196,
+      "sensitivityHigh": 3.1132455959398615,
+      "detect": false,
+      "noninferior": true,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.07261760491083132,
+      "controlDriftPercent": -0.16126684477107966,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -15.573401138362119,
+          "high": 4.780020601790013,
+          "detected": false,
+          "conditionalDetectPower": 0.0009425,
+          "conditionalNoninferiorityPower": 0.0331425
+        },
+        {
+          "effect": 2,
+          "low": -13.884869161129362,
+          "high": 6.875621013825812,
+          "detected": false,
+          "conditionalDetectPower": 0.003395,
+          "conditionalNoninferiorityPower": 0.01173
+        },
+        {
+          "effect": 5,
+          "low": -11.352071195280224,
+          "high": 10.019021631879514,
+          "detected": false,
+          "conditionalDetectPower": 0.1206575,
+          "conditionalNoninferiorityPower": 0.00089
+        },
+        {
+          "effect": 10,
+          "low": -7.130741252198332,
+          "high": 15.258022661969015,
+          "detected": false,
+          "conditionalDetectPower": 0.424875,
+          "conditionalNoninferiorityPower": 2.5e-06
+        },
+        {
+          "effect": 20,
+          "low": 1.3119186339654556,
+          "high": 25.736024722148017,
+          "detected": true,
+          "conditionalDetectPower": 0.9850125,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "availability",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 2.0624079999979585,
+        "p95": 4.099185999999463,
+        "p99": 5.996335999981966,
+        "maximum": 19.379461999997147
+      },
+      "active": {
+        "n": 900,
+        "p50": 1.9985580000065966,
+        "p95": 3.9097579999943264,
+        "p99": 5.88389699999243,
+        "maximum": 7.485610999981873
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": -0.1894280000051367,
+      "deltaPercent": -4.621112581989728,
+      "low": -22.09779420850039,
+      "high": 10.918729340710541,
+      "sensitivityLow": -22.189746413304878,
+      "sensitivityHigh": 10.725402519220275,
+      "detect": false,
+      "noninferior": false,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.011183322287083682,
+      "controlDriftPercent": 3.3386287178235774,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -22.09779420850039,
+          "high": 10.918729340710541,
+          "detected": false,
+          "conditionalDetectPower": 2.5e-06,
+          "conditionalNoninferiorityPower": 0.0961075
+        },
+        {
+          "effect": 2,
+          "low": -20.539750092670396,
+          "high": 13.137103927524754,
+          "detected": false,
+          "conditionalDetectPower": 1.5e-05,
+          "conditionalNoninferiorityPower": 0.056945
+        },
+        {
+          "effect": 5,
+          "low": -18.202683918925405,
+          "high": 16.46466580774607,
+          "detected": false,
+          "conditionalDetectPower": 0.00076,
+          "conditionalNoninferiorityPower": 0.017675
+        },
+        {
+          "effect": 10,
+          "low": -14.307573629350426,
+          "high": 22.010602274781597,
+          "detected": false,
+          "conditionalDetectPower": 0.01347,
+          "conditionalNoninferiorityPower": 0.0014575
+        },
+        {
+          "effect": 20,
+          "low": -6.517353050200465,
+          "high": 33.10247520885265,
+          "detected": false,
+          "conditionalDetectPower": 0.2701625,
+          "conditionalNoninferiorityPower": 2.5e-06
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "create",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 14.89926099999866,
+        "p95": 21.27183100002003,
+        "p99": 26.355697999999393,
+        "maximum": 46.51152199999706
+      },
+      "active": {
+        "n": 900,
+        "p50": 14.773212000000058,
+        "p95": 22.028583999999682,
+        "p99": 27.949899999999616,
+        "maximum": 49.582188000000315
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": 0.7567529999796534,
+      "deltaPercent": 3.5575357851373557,
+      "low": -5.514360957528686,
+      "high": 14.882798342188552,
+      "sensitivityLow": -6.110490058100105,
+      "sensitivityHigh": 15.221827866034454,
+      "detect": false,
+      "noninferior": false,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.019547327896249352,
+      "controlDriftPercent": -3.034817730143291,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -5.514360957528686,
+          "high": 14.882798342188552,
+          "detected": false,
+          "conditionalDetectPower": 0.0034175,
+          "conditionalNoninferiorityPower": 0.0289325
+        },
+        {
+          "effect": 2,
+          "low": -3.6246481766792598,
+          "high": 17.18045430903232,
+          "detected": false,
+          "conditionalDetectPower": 0.02114,
+          "conditionalNoninferiorityPower": 0.0047575
+        },
+        {
+          "effect": 5,
+          "low": -0.7900790054051193,
+          "high": 20.62693825929798,
+          "detected": false,
+          "conditionalDetectPower": 0.092765,
+          "conditionalNoninferiorityPower": 0.000195
+        },
+        {
+          "effect": 10,
+          "low": 3.9342029467184467,
+          "high": 26.37107817640741,
+          "detected": true,
+          "conditionalDetectPower": 0.542655,
+          "conditionalNoninferiorityPower": 0
+        },
+        {
+          "effect": 20,
+          "low": 13.382766850965577,
+          "high": 37.85935801062626,
+          "detected": true,
+          "conditionalDetectPower": 0.9990425,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "modify",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 15.050788000000466,
+        "p95": 21.388180999987526,
+        "p99": 26.791431999998167,
+        "maximum": 46.07192599999689
+      },
+      "active": {
+        "n": 900,
+        "p50": 14.857749999995576,
+        "p95": 20.74295699999493,
+        "p99": 25.653884999992442,
+        "maximum": 36.22462100000121
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": -0.645223999992595,
+      "deltaPercent": -3.0167315303389786,
+      "low": -11.344714145962465,
+      "high": 3.6894564355163695,
+      "sensitivityLow": -11.387960124950947,
+      "sensitivityHigh": 3.9020555080500055,
+      "detect": false,
+      "noninferior": true,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.028770324243253053,
+      "controlDriftPercent": 0.6729822956592413,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -11.344714145962465,
+          "high": 3.6894564355163695,
+          "detected": false,
+          "conditionalDetectPower": 0.00016,
+          "conditionalNoninferiorityPower": 0.3492675
+        },
+        {
+          "effect": 2,
+          "low": -9.571608428881714,
+          "high": 5.763245564226696,
+          "detected": false,
+          "conditionalDetectPower": 0.000635,
+          "conditionalNoninferiorityPower": 0.1199325
+        },
+        {
+          "effect": 5,
+          "low": -6.911949853260587,
+          "high": 8.873929257292188,
+          "detected": false,
+          "conditionalDetectPower": 0.0290525,
+          "conditionalNoninferiorityPower": 0.01073
+        },
+        {
+          "effect": 10,
+          "low": -2.4791855605587108,
+          "high": 14.058402079068008,
+          "detected": false,
+          "conditionalDetectPower": 0.521615,
+          "conditionalNoninferiorityPower": 2.5e-05
+        },
+        {
+          "effect": 20,
+          "low": 6.386343024845041,
+          "high": 24.42734772261964,
+          "detected": true,
+          "conditionalDetectPower": 0.9993175,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "checkIn",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 24.255481000000145,
+        "p95": 36.65536799999245,
+        "p99": 44.00092900000163,
+        "maximum": 82.20400800000061
+      },
+      "active": {
+        "n": 900,
+        "p50": 23.863274000003003,
+        "p95": 35.31227100000251,
+        "p99": 41.586183999985224,
+        "maximum": 86.75317899999209
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": -1.343096999989939,
+      "deltaPercent": -3.664120900355483,
+      "low": -10.094457267461054,
+      "high": 4.188986983135723,
+      "sensitivityLow": -10.16147320704418,
+      "sensitivityHigh": 4.839839122034161,
+      "detect": false,
+      "noninferior": true,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.17173176388424255,
+      "controlDriftPercent": -8.47769652338285,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -10.094457267461054,
+          "high": 4.188986983135723,
+          "detected": false,
+          "conditionalDetectPower": 0.00343,
+          "conditionalNoninferiorityPower": 0.068115
+        },
+        {
+          "effect": 2,
+          "low": -8.296346412810275,
+          "high": 6.272766722798437,
+          "detected": false,
+          "conditionalDetectPower": 0.027205,
+          "conditionalNoninferiorityPower": 0.0112275
+        },
+        {
+          "effect": 5,
+          "low": -5.599180130834106,
+          "high": 9.39843633229251,
+          "detected": false,
+          "conditionalDetectPower": 0.248255,
+          "conditionalNoninferiorityPower": 0.0002575
+        },
+        {
+          "effect": 10,
+          "low": -1.103902994207159,
+          "high": 14.607885681449295,
+          "detected": false,
+          "conditionalDetectPower": 0.915765,
+          "conditionalNoninferiorityPower": 0
+        },
+        {
+          "effect": 20,
+          "low": 7.886651279046735,
+          "high": 25.026784379762866,
+          "detected": true,
+          "conditionalDetectPower": 0.999995,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "checkOut",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 15.020878999999695,
+        "p95": 22.596888000000035,
+        "p99": 28.859860999989905,
+        "maximum": 108.8310829999973
+      },
+      "active": {
+        "n": 900,
+        "p50": 14.867430999991484,
+        "p95": 22.138081999997667,
+        "p99": 26.205509999999776,
+        "maximum": 40.06931999999506
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": -0.4588060000023688,
+      "deltaPercent": -2.0303946278017015,
+      "low": -9.150849166160791,
+      "high": 7.126224110255254,
+      "sensitivityLow": -9.680618435276124,
+      "sensitivityHigh": 7.727903789264403,
+      "detect": false,
+      "noninferior": false,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.180919083585453,
+      "controlDriftPercent": 3.4066257638636355,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -9.150849166160791,
+          "high": 7.126224110255254,
+          "detected": false,
+          "conditionalDetectPower": 0.0049725,
+          "conditionalNoninferiorityPower": 0.0597325
+        },
+        {
+          "effect": 2,
+          "low": -7.333866149484007,
+          "high": 9.268748592460359,
+          "detected": false,
+          "conditionalDetectPower": 0.0353175,
+          "conditionalNoninferiorityPower": 0.0096
+        },
+        {
+          "effect": 5,
+          "low": -4.60839162446883,
+          "high": 12.482535315768018,
+          "detected": false,
+          "conditionalDetectPower": 0.1841625,
+          "conditionalNoninferiorityPower": 0.0001125
+        },
+        {
+          "effect": 10,
+          "low": -0.06593408277686896,
+          "high": 17.838846521280782,
+          "detected": false,
+          "conditionalDetectPower": 0.7697325,
+          "conditionalNoninferiorityPower": 0
+        },
+        {
+          "effect": 20,
+          "low": 9.018981000607052,
+          "high": 28.5514689323063,
+          "detected": true,
+          "conditionalDetectPower": 0.9999925,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "cashRead",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 2.410392999998294,
+        "p95": 4.775359999999637,
+        "p99": 6.955304000002798,
+        "maximum": 11.135599999979604
+      },
+      "active": {
+        "n": 900,
+        "p50": 2.416254999989178,
+        "p95": 4.493672000011429,
+        "p99": 6.136954000001424,
+        "maximum": 9.74730499999714
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 100,
+      "deltaMs": -0.2816879999882076,
+      "deltaPercent": -5.898780405838078,
+      "low": -19.582541356909957,
+      "high": 15.453994254273631,
+      "sensitivityLow": -19.01991492643399,
+      "sensitivityHigh": 14.010290455663776,
+      "detect": false,
+      "noninferior": false,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": -0.04178986630060446,
+      "controlDriftPercent": -12.599208681049667,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -19.582541356909957,
+          "high": 15.453994254273631,
+          "detected": false,
+          "conditionalDetectPower": 0.0072225,
+          "conditionalNoninferiorityPower": 0.001025
+        },
+        {
+          "effect": 2,
+          "low": -17.974192184048153,
+          "high": 17.7630741393591,
+          "detected": false,
+          "conditionalDetectPower": 0.01787,
+          "conditionalNoninferiorityPower": 0.0003275
+        },
+        {
+          "effect": 5,
+          "low": -15.561668424755453,
+          "high": 21.226693966987316,
+          "detected": false,
+          "conditionalDetectPower": 0.0488025,
+          "conditionalNoninferiorityPower": 4.25e-05
+        },
+        {
+          "effect": 10,
+          "low": -11.540795492600951,
+          "high": 26.99939367970099,
+          "detected": false,
+          "conditionalDetectPower": 0.187555,
+          "conditionalNoninferiorityPower": 2.5e-06
+        },
+        {
+          "effect": 20,
+          "low": -3.4990496282919477,
+          "high": 38.54479310512836,
+          "detected": false,
+          "conditionalDetectPower": 0.7522175,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    {
+      "rooms": 66,
+      "operation": "cashWrite",
+      "scenario": "calibration",
+      "control": {
+        "n": 900,
+        "p50": 1.4562640000076499,
+        "p95": 3.535362000002351,
+        "p99": 5.96434599999975,
+        "maximum": 11.267338999999993
+      },
+      "active": {
+        "n": 900,
+        "p50": 1.4591139999974985,
+        "p95": 3.047678000002634,
+        "p99": 4.863408000004711,
+        "maximum": 7.656798000010895
+      },
+      "pairedBlocks": 300,
+      "groupedUnits": 100,
+      "effectiveGroups": 95.1204068002445,
+      "deltaMs": -0.48768399999971734,
+      "deltaPercent": -13.794457257825165,
+      "low": -30.7619806512335,
+      "high": 12.19069059633231,
+      "sensitivityLow": -31.086600172922317,
+      "sensitivityHigh": 10.358313948718223,
+      "detect": false,
+      "noninferior": false,
+      "excess": false,
+      "calibrated": false,
+      "groupLag1": 0.025008113091682035,
+      "controlDriftPercent": -15.2012295490222,
+      "positiveControls": [
+        {
+          "effect": 0,
+          "low": -30.7619806512335,
+          "high": 12.19069059633231,
+          "detected": false,
+          "conditionalDetectPower": 0.00437,
+          "conditionalNoninferiorityPower": 0.00121
+        },
+        {
+          "effect": 2,
+          "low": -29.377220264258174,
+          "high": 14.434504408258956,
+          "detected": false,
+          "conditionalDetectPower": 0.009125,
+          "conditionalNoninferiorityPower": 0.00038
+        },
+        {
+          "effect": 5,
+          "low": -27.300079683795175,
+          "high": 17.800225126148923,
+          "detected": false,
+          "conditionalDetectPower": 0.0224475,
+          "conditionalNoninferiorityPower": 0.0001225
+        },
+        {
+          "effect": 10,
+          "low": -23.83817871635685,
+          "high": 23.409759655965544,
+          "detected": false,
+          "conditionalDetectPower": 0.08265,
+          "conditionalNoninferiorityPower": 2.5e-06
+        },
+        {
+          "effect": 20,
+          "low": -16.9143767814802,
+          "high": 34.62882871559877,
+          "detected": false,
+          "conditionalDetectPower": 0.3859875,
+          "conditionalNoninferiorityPower": 0
+        }
+      ],
+      "multiplicity": 27,
+      "confidence": 0.95,
+      "resamples": 400000,
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    }
+  ],
+  "calibrated": false,
+  "noninferior": false
+}

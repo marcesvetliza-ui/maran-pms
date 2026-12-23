@@ -1,0 +1,64 @@
+{
+  "numericFields": 451,
+  "numericRoundingDifferences": 34,
+  "maxAbsDifference": 2.842170943040401e-14,
+  "sameWithin1e12Tolerance": true,
+  "sameDecisions": [
+    [
+      "planning",
+      true,
+      true
+    ],
+    [
+      "lookup",
+      true,
+      true
+    ],
+    [
+      "availability",
+      true,
+      true
+    ],
+    [
+      "create",
+      true,
+      true
+    ],
+    [
+      "modify",
+      true,
+      true
+    ],
+    [
+      "checkIn",
+      true,
+      true
+    ],
+    [
+      "checkOut",
+      true,
+      true
+    ],
+    [
+      "cashRead",
+      true,
+      true
+    ],
+    [
+      "cashWrite",
+      true,
+      true
+    ]
+  ],
+  "failures": [],
+  "versions": {
+    "runtime": {
+      "python": "3.11.2",
+      "numpy": "1.24.2"
+    },
+    "offline": {
+      "python": "3.12.14",
+      "numpy": "2.3.5"
+    }
+  }
+}

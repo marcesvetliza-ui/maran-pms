@@ -1,0 +1,34 @@
+{
+  "checkedAt": "2026-12-23T22:07:13.332Z",
+  "sourceRun": "b86e9269-abcf-4032-a1ad-7c21e46ebc70",
+  "mainRecords": 319,
+  "allRecords": 320,
+  "continuousSequence": true,
+  "contentDigests": 2,
+  "inputs": 2,
+  "outputs": 2,
+  "matchingOutputDigests": true,
+  "datesPerOutput": 400,
+  "contract": "hotel-input/2",
+  "synthetic": true,
+  "inputBytes": [
+    535106,
+    535106
+  ],
+  "dataCounts": {
+    "plans": 1,
+    "stays": 847,
+    "units": 66,
+    "charges": 1,
+    "closures": 58,
+    "categories": 12,
+    "membership": 60,
+    "allocations": 60
+  },
+  "pairedBlocks": 300,
+  "latencies": 16200,
+  "noExecutiveJobsInCalibration": true,
+  "sourceTableFingerprintsUnchanged": true,
+  "interruptionRecoveryRemote": "NOT EXECUTED",
+  "note": "Restored JSON verifies evidence portability only; not a PostgreSQL backup or production recovery certification."
+}

@@ -1,0 +1,16 @@
+{
+  "workflow_runs": [
+    {
+      "id": 51442535451,
+      "name": "Date Pattern Lint",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 51442535409,
+      "name": "Executive 2D.4 - preparación sintética sin Railway",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ]
+}

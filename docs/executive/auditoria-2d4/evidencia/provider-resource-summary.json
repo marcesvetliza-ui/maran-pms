@@ -1,0 +1,78 @@
+{
+  "pms-synthetic": {
+    "provider-cpu": {
+      "mean": 0.23172402666666667,
+      "max": 1.2047507166666667,
+      "samples": 20,
+      "bucketSeconds": 60
+    },
+    "provider-memory": {
+      "mean": 332704270.275,
+      "max": 775542787,
+      "samples": 20,
+      "bucketSeconds": 60
+    },
+    "provider-cpu-seconds": 278.231608,
+    "provider-memory-byte-seconds": 376200593868,
+    "provider-network-private-tx": 135840436,
+    "provider-network-public-tx": 27106,
+    "billedCostSnapshotUSD": 0.00359965150720679
+  },
+  "executive-postgres-historical": {
+    "provider-cpu": {
+      "mean": 0.0024250395833333334,
+      "max": 0.0189588,
+      "samples": 16,
+      "bucketSeconds": 60
+    },
+    "provider-memory": {
+      "mean": 133585317.28125,
+      "max": 161878698,
+      "samples": 16,
+      "bucketSeconds": 60
+    },
+    "provider-cpu-seconds": 2.796159,
+    "provider-memory-byte-seconds": 140835976077,
+    "provider-network-private-tx": 9898538,
+    "provider-network-public-tx": 15840,
+    "billedCostSnapshotUSD": 0.0005658149740625001
+  },
+  "pms-postgres-synthetic": {
+    "provider-cpu": {
+      "mean": 0.07181839791666667,
+      "max": 0.27012250000000004,
+      "samples": 16,
+      "bucketSeconds": 60
+    },
+    "provider-memory": {
+      "mean": 152805802.78125,
+      "max": 176041570,
+      "samples": 16,
+      "bucketSeconds": 60
+    },
+    "provider-cpu-seconds": 68.986908,
+    "provider-memory-byte-seconds": 156875357492,
+    "provider-network-private-tx": 1496011244,
+    "provider-network-public-tx": 15840,
+    "billedCostSnapshotUSD": 0.0011384263915586422
+  },
+  "executive-worker": {
+    "provider-cpu": {
+      "mean": 0.012093715625,
+      "max": 0.11631198333333333,
+      "samples": 16,
+      "bucketSeconds": 60
+    },
+    "provider-memory": {
+      "mean": 150884975.28125,
+      "max": 189357395,
+      "samples": 16,
+      "bucketSeconds": 60
+    },
+    "provider-cpu-seconds": 11.946254999999999,
+    "provider-memory-byte-seconds": 150939120184,
+    "provider-network-private-tx": 5867123,
+    "provider-network-public-tx": 15840,
+    "billedCostSnapshotUSD": 0.0006753957460802469
+  }
+}

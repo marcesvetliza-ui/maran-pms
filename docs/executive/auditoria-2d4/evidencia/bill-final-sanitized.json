@@ -1,0 +1,63 @@
+{
+  "workspace": {
+    "id": "b71ddfa2-6e98-43fa-9cbf-92d8f75c49a3",
+    "name": "Xenia Executive Lab 2D4"
+  },
+  "plan": "hobby",
+  "enterprise": false,
+  "billingPeriod": {
+    "start": "2026-12-23T21:18:07.000Z",
+    "end": "2027-01-23T21:18:07.000Z"
+  },
+  "elapsed": 0.001108907930107527,
+  "usage": {
+    "resources": 0.01,
+    "objectStorage": 0,
+    "vms": 0,
+    "agents": 0,
+    "total": 0.01
+  },
+  "projectedUsage": 0.01,
+  "currentBill": 5,
+  "projectedBill": 5,
+  "adjustments": [
+    {
+      "label": "Included usage",
+      "dollars": -0.01
+    },
+    {
+      "label": "Plan fee",
+      "dollars": 5
+    }
+  ],
+  "credits": {
+    "balance": 0,
+    "appliedThisPeriod": 0
+  },
+  "limits": {
+    "usage": {
+      "soft": null,
+      "hard": 10
+    },
+    "agents": {
+      "soft": null,
+      "hard": 5,
+      "custom": false
+    }
+  },
+  "invoices": [
+    {
+      "status": "paid",
+      "periodStart": "2026-12-23T21:18:07.000Z",
+      "periodEnd": "2026-12-23T21:18:07.000Z",
+      "total": 5,
+      "amountDue": 5,
+      "amountPaid": 5,
+      "invoiceReferenceOmitted": true
+    }
+  ],
+  "notes": [
+    "The projection assumes containers and volumes keep running as they are; this early in the period, object storage, VMs and agent spend are counted as spent so far. Tax is not included."
+  ],
+  "retrievedAt": "2026-12-23T22:07:37.467Z"
+}

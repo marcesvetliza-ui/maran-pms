@@ -1,0 +1,9 @@
+{
+  "at": "2026-12-23T22:02:45.303Z",
+  "deletionRequested": true,
+  "inventoryVerificationPending": true,
+  "subscriptionCancellationPending": true,
+  "workspaceId": "b71ddfa2-6e98-43fa-9cbf-92d8f75c49a3",
+  "projectId": "5303931e-9fe9-4dea-a3ba-485967e1d1a8",
+  "reason": "Calibration insufficient; finite experiment finished; all 320 evidence records exported and checksummed"
+}

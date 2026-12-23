@@ -1,0 +1,50 @@
+{
+  "pairedBlocks": 300,
+  "arms": 600,
+  "latencies": 16200,
+  "PGSampleRows": 29994,
+  "lockWaitObservations": 0,
+  "waitCounts": [
+    {
+      "type": "Client",
+      "event": "ClientRead",
+      "n": 27764
+    },
+    {
+      "type": null,
+      "event": null,
+      "n": 2212
+    },
+    {
+      "type": "Timeout",
+      "event": "VacuumTruncate",
+      "n": 13
+    },
+    {
+      "type": "IO",
+      "event": "WalSync",
+      "n": 3
+    },
+    {
+      "type": "Timeout",
+      "event": "VacuumDelay",
+      "n": 1
+    },
+    {
+      "type": "IO",
+      "event": "DataFileExtend",
+      "n": 1
+    }
+  ],
+  "operations": 9,
+  "calibratedOperations": 0,
+  "AANoninferiorOperations": 3,
+  "positiveDetections": {
+    "0": 0,
+    "2": 0,
+    "5": 0,
+    "10": 2,
+    "20": 6
+  },
+  "maxConditionalPowerFor5": 0.53198
+}

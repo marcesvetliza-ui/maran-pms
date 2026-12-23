@@ -1,0 +1,111 @@
+{
+  "project": {
+    "id": "5303931e-9fe9-4dea-a3ba-485967e1d1a8",
+    "name": "executive-2d4-synthetic",
+    "workspaceName": "Xenia Executive Lab 2D4"
+  },
+  "environment": {
+    "id": "30f2cbf8-25a2-4a77-a6af-5142fd5b8625",
+    "name": "synthetic-lab",
+    "isEphemeral": false
+  },
+  "staged": null,
+  "region": null,
+  "services": [
+    {
+      "id": "b7daaba4-fc60-40d5-8b6f-e4bee572f1b8",
+      "name": "pms-postgres-synthetic",
+      "state": "live",
+      "source": {
+        "image": null,
+        "repo": "marcesvetliza-ui/maran-pms",
+        "branch": "executive/etapa-2d4"
+      },
+      "regions": [
+        "ams"
+      ],
+      "numReplicas": 1,
+      "cronSchedule": null,
+      "volumeMounts": [],
+      "latestDeployment": {
+        "id": "eff9c18b-a9c7-46eb-87a8-d7660acab84a",
+        "status": "SUCCESS",
+        "createdAt": "2026-12-23T21:43:36.309Z",
+        "url": null
+      },
+      "stagedChangeCount": 0
+    },
+    {
+      "id": "7fb9ddac-2702-4a3f-aef0-a4a153923b6e",
+      "name": "pms-synthetic",
+      "state": "live",
+      "source": {
+        "image": null,
+        "repo": "marcesvetliza-ui/maran-pms",
+        "branch": "executive/etapa-2d4"
+      },
+      "regions": [
+        "ams"
+      ],
+      "numReplicas": 1,
+      "cronSchedule": null,
+      "volumeMounts": [],
+      "latestDeployment": {
+        "id": "74834bc9-2426-4857-9863-b4254293d4d6",
+        "status": "SUCCESS",
+        "createdAt": "2026-12-23T21:49:21.983Z",
+        "url": null
+      },
+      "stagedChangeCount": 0
+    },
+    {
+      "id": "fb2dbbd2-2309-4523-9b30-392c8416c91c",
+      "name": "executive-worker",
+      "state": "live",
+      "source": {
+        "image": null,
+        "repo": "marcesvetliza-ui/maran-pms",
+        "branch": "executive/etapa-2d4"
+      },
+      "regions": [
+        "ams"
+      ],
+      "numReplicas": 1,
+      "cronSchedule": null,
+      "volumeMounts": [],
+      "latestDeployment": {
+        "id": "1f3cd909-a303-4cb5-addd-8eae029daed9",
+        "status": "SUCCESS",
+        "createdAt": "2026-12-23T21:43:46.052Z",
+        "url": null
+      },
+      "stagedChangeCount": 0
+    },
+    {
+      "id": "5861fdcd-d78e-4a8c-a884-d762482d6c1e",
+      "name": "executive-postgres-historical",
+      "state": "live",
+      "source": {
+        "image": null,
+        "repo": "marcesvetliza-ui/maran-pms",
+        "branch": "executive/etapa-2d4"
+      },
+      "regions": [
+        "ams"
+      ],
+      "numReplicas": 1,
+      "cronSchedule": null,
+      "volumeMounts": [],
+      "latestDeployment": {
+        "id": "175a57ed-3a5c-44ec-bda3-95f883d03e0a",
+        "status": "SUCCESS",
+        "createdAt": "2026-12-23T21:43:41.769Z",
+        "url": null
+      },
+      "stagedChangeCount": 0
+    }
+  ],
+  "volumes": [],
+  "buckets": [],
+  "sharedVariableNames": []
+}

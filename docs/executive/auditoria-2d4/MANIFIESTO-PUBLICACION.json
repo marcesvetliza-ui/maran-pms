@@ -1,0 +1,29 @@
+{
+  "stage": "2D.4",
+  "purpose": "Documentary audit publication after the completed Railway experiment; no new experiments",
+  "sourceBaseSHA": "a7a635aa01f52470645fa959d5848c2976f425eb",
+  "testedCodeSHA": "59a7b41b3239c37ef6ebb0684859e58198a40a66",
+  "testedCodeTree": "ce8695d33fff24782339cef6f5447b51a7e1b353",
+  "branch": "executive/etapa-2d4",
+  "labFinishedAt": "2026-12-23T21:58:00.589Z",
+  "projectDeletedAt": "2026-12-23T22:02:45.303Z",
+  "profiles": {
+    "66": "D — calibration insufficient",
+    "150": "NO ENSAYADO",
+    "300": "NO ENSAYADO"
+  },
+  "planPaidUSD": 5,
+  "resourceUsageRecordedUSD": 0.005979288618908179,
+  "cleanupTokenRevoked": true,
+  "subscriptionRenewalCancellation": "NOT VERIFIED; requires owner UI",
+  "pilotAuthorized": false,
+  "nextStageStarted": false,
+  "archive": {
+    "path": "archivo/Executive-2D4-ensayo-Railway-20261223.zip",
+    "bytes": 6623244,
+    "sha256": "a11287ecc300cde4a7e1e558fbea46f795a1e112b7db390eb72d1e7428fe4a98",
+    "files": 519
+  },
+  "publishedAt": "2026-12-23T22:33:36.009201+00:00",
+  "originalArchiveUnchanged": true
+}

@@ -1,0 +1,53 @@
+{
+  "at": "2026-12-23T22:02:44.933Z",
+  "data": {
+    "project": {
+      "id": "5303931e-9fe9-4dea-a3ba-485967e1d1a8",
+      "name": "executive-2d4-synthetic",
+      "workspaceId": "b71ddfa2-6e98-43fa-9cbf-92d8f75c49a3",
+      "services": {
+        "edges": [
+          {
+            "node": {
+              "id": "5861fdcd-d78e-4a8c-a884-d762482d6c1e",
+              "name": "executive-postgres-historical"
+            }
+          },
+          {
+            "node": {
+              "id": "7fb9ddac-2702-4a3f-aef0-a4a153923b6e",
+              "name": "pms-synthetic"
+            }
+          },
+          {
+            "node": {
+              "id": "b7daaba4-fc60-40d5-8b6f-e4bee572f1b8",
+              "name": "pms-postgres-synthetic"
+            }
+          },
+          {
+            "node": {
+              "id": "fb2dbbd2-2309-4523-9b30-392c8416c91c",
+              "name": "executive-worker"
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false
+        }
+      },
+      "volumes": {
+        "edges": [],
+        "pageInfo": {
+          "hasNextPage": false
+        }
+      },
+      "buckets": {
+        "edges": [],
+        "pageInfo": {
+          "hasNextPage": false
+        }
+      }
+    }
+  }
+}

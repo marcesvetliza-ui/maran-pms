@@ -1,0 +1,63 @@
+{
+  "range": {
+    "start": "2026-12-23T21:18:07.000Z",
+    "end": "2026-12-23T22:02:45.303Z"
+  },
+  "resultType": "series",
+  "warnings": [],
+  "series": {
+    "kind": "Counter",
+    "unit": "By.s",
+    "stepSeconds": 2678,
+    "windowSeconds": null,
+    "timestamps": [
+      1798060687
+    ],
+    "series": [
+      {
+        "labels": {
+          "service": "5861fdcd-d78e-4a8c-a884-d762482d6c1e"
+        },
+        "names": {
+          "service": "executive-postgres-historical-27bd4148-840b-43d0-8fd4-3e3f18e1947c"
+        },
+        "values": [
+          140835976077
+        ]
+      },
+      {
+        "labels": {
+          "service": "7fb9ddac-2702-4a3f-aef0-a4a153923b6e"
+        },
+        "names": {
+          "service": "pms-synthetic-b8bbe829-8e45-46cc-ac63-b5ca623d72e8"
+        },
+        "values": [
+          376200593868
+        ]
+      },
+      {
+        "labels": {
+          "service": "b7daaba4-fc60-40d5-8b6f-e4bee572f1b8"
+        },
+        "names": {
+          "service": "pms-postgres-synthetic-f9725ed4-cdd7-486d-b5d1-6db6a3b20b63"
+        },
+        "values": [
+          156875357492
+        ]
+      },
+      {
+        "labels": {
+          "service": "fb2dbbd2-2309-4523-9b30-392c8416c91c"
+        },
+        "names": {
+          "service": "executive-worker-55ed18d8-c722-4f47-8318-5205b78a04be"
+        },
+        "values": [
+          150939120184
+        ]
+      }
+    ]
+  }
+}

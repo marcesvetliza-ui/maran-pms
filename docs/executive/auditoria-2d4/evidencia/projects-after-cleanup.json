@@ -1,0 +1,19 @@
+{
+  "at": "2026-12-23T22:02:55.326Z",
+  "projects": [
+    {
+      "id": "04d6392e-514a-4a35-963e-1322c0671eb7",
+      "name": "observant-possibility",
+      "workspaceId": "7d8c5527-174e-49ab-8b80-6d007929d57f",
+      "workspaceName": "marcesvetliza-ui's Projects",
+      "createdAt": "2026-09-12T21:54:46.811Z"
+    },
+    {
+      "id": "538cff63-57db-4ec8-bee2-515a86bd9431",
+      "name": "adventurous-amazement",
+      "workspaceId": "7d8c5527-174e-49ab-8b80-6d007929d57f",
+      "workspaceName": "marcesvetliza-ui's Projects",
+      "createdAt": "2026-05-23T22:30:40.086Z"
+    }
+  ]
+}

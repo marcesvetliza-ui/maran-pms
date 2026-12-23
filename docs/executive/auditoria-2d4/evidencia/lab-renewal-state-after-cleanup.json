@@ -1,0 +1,24 @@
+{
+  "checkedAt": "2026-12-23T22:20:33.784070+00:00",
+  "response": {
+    "errors": [
+      {
+        "message": "Not Authorized",
+        "locations": [
+          {
+            "line": 1,
+            "column": 51
+          }
+        ],
+        "path": [
+          "workspace"
+        ],
+        "extensions": {
+          "code": "INTERNAL_SERVER_ERROR"
+        },
+        "traceId": "4027146739772578919"
+      }
+    ],
+    "data": null
+  }
+}
