@@ -9,211 +9,281 @@
       "file": "por-area/recepcion-reservas/Maran_PMS_Recepcion_y_Reservas_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 114758,
-      "sha256": "978adf39a11242b3d1a6ed6af7ad855563781fa832c36b72c2296a6fc2ec78f0"
+      "sha256": "ad06e4fbf2e5e66d4bb5c74eddde6f2b902646bc7da93a7e87b73ee953dbf299",
+      "driveFileId": "1tzpx-euw4dZV3jaTJJJHXzbRx1viIKay",
+      "sourceModifiedAt": "2026-12-23T22:39:22.604Z"
     },
     {
       "file": "por-area/recepcion-reservas/Maran_PMS_Recepcion_y_Reservas_Manual_Operativo.pdf",
-      "pages": 12,
-      "bytes": 431300,
-      "sha256": "899a8ffd5a360e48b3a8c21a65abecbce00364d41caeb22af53783329e4238f9"
+      "pages": 11,
+      "bytes": 428502,
+      "sha256": "4d4f0e343ac594f50200bbc709339a1c6caa406558a5d7c1be59924b2c4f722e",
+      "driveFileId": "1eL0-XeJnWpgyT-eTBu-dOm9Cz1IaPWg4",
+      "sourceModifiedAt": "2026-12-23T22:38:43.109Z"
     },
     {
       "file": "por-area/recepcion-reservas/Maran_PMS_Ficha_Traslado_con_Pendientes.pdf",
       "pages": 1,
       "bytes": 330941,
-      "sha256": "eafeb269d59d8fae25953c28e5a7e8b81979fa144ff52b4a77da68beaeac228e"
+      "sha256": "83d07c3a00a6be4e4bde745b8e36954cb7b278ec3dab88931278020a49e6e7d3",
+      "driveFileId": "1JYYCDfZIZwIgheWeuJ8BjIzq5HpeMC-X",
+      "sourceModifiedAt": "2026-12-23T22:39:13.062Z"
     },
     {
       "file": "por-area/caja/Maran_PMS_Caja_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 114162,
-      "sha256": "fb6df874c3f6887a9bc0edbe13f360f5a357414eaad6331c39b9ee1852bb6710"
+      "sha256": "7ad0f8274810662d315692ca19106eb98bf18c80cce68c30e859f60479e51357",
+      "driveFileId": "1NMPYofYC2czIaa8IbzzQAEVOTF6xiHlF",
+      "sourceModifiedAt": "2026-12-23T22:38:49.610Z"
     },
     {
       "file": "por-area/caja/Maran_PMS_Caja_Manual_Operativo.pdf",
-      "pages": 11,
-      "bytes": 354319,
-      "sha256": "4a2b166ea0e4eb4663367530d84fafb2a50ee317f44fd4396c195e3c78b499d3"
+      "pages": 10,
+      "bytes": 351574,
+      "sha256": "623421cb6df54680251123167cb7084b2b19d83c377ef418f40713bbf746c117",
+      "driveFileId": "12ppPWgj9vgwG8rDPu9cRnMY0JenCUhdY",
+      "sourceModifiedAt": "2026-12-23T22:39:01.229Z"
     },
     {
       "file": "por-area/hospitalidad/Maran_PMS_Hospitalidad_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113556,
-      "sha256": "3796caa2d392fd8d571e965aff0710a72ad18eb865b82fa683ed670f2268e925"
+      "sha256": "205dc1a91307335d116428bcd820a1a1973b89dbd00c5e21cba85ec25e650c54",
+      "driveFileId": "1yM7IdbfyAb2TZKElzo2-uWN6SX83aKFj",
+      "sourceModifiedAt": "2026-12-23T22:39:26.592Z"
     },
     {
       "file": "por-area/hospitalidad/Maran_PMS_Hospitalidad_Manual_Operativo.pdf",
-      "pages": 10,
-      "bytes": 1309238,
-      "sha256": "d5ff915ea35176bd049c6477f2724d7c13bd85573e471ddc30903070ae294929"
+      "pages": 9,
+      "bytes": 1306722,
+      "sha256": "49d91150d226c1542ed82bacaa4d84768156045f8bb1f64bb3008c3a1bdd3b75",
+      "driveFileId": "1dG1eG8tdu3Xl1OfqD0fDx-sdy7P-4iXv",
+      "sourceModifiedAt": "2026-12-23T22:39:17.416Z"
     },
     {
       "file": "por-area/gobernanta-housekeeping/Maran_PMS_Gobernanta_y_Housekeeping_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113669,
-      "sha256": "ff48c3157d4704460361e91f1a67c80d04eb780d7651b337a0687124f830665f"
+      "sha256": "c2b1773b946a8670efb4e9105801d9c5f0c1a4800c29110d36b5efe2a3893103",
+      "driveFileId": "1C5SXfyBrJPfkOeK6RH2TxJuBLqKwM5rI",
+      "sourceModifiedAt": "2026-12-23T22:38:49.491Z"
     },
     {
       "file": "por-area/gobernanta-housekeeping/Maran_PMS_Gobernanta_y_Housekeeping_Manual_Operativo.pdf",
-      "pages": 9,
-      "bytes": 380297,
-      "sha256": "eeb66c31a6adb4b751d9ee01c98a1bd05b3a16c91381e05ee18ec7feba8236d6"
+      "pages": 8,
+      "bytes": 377696,
+      "sha256": "17fb6bd9f1011e6fa62c02432d3618af3ad828bc1fac89da183d6b63374fec8f",
+      "driveFileId": "1GShOuaRc7oaM6GUcPtaEEYbZo2A3jXY9",
+      "sourceModifiedAt": "2026-12-23T22:38:54.737Z"
     },
     {
       "file": "por-area/mantenimiento/Maran_PMS_Mantenimiento_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113512,
-      "sha256": "8d5d52d2f5e837cd22f9019825a15e91951bda671f69f68fcad167b8f8d78407"
+      "sha256": "a5f3ebd32bb99fe4a156a9b97a2b1a1facb183f06bbc390cb84d0a908e598456",
+      "driveFileId": "1NnPDfTOkxc2S1Ija4Y_hykAeL65yHRvP",
+      "sourceModifiedAt": "2026-12-23T22:38:59.615Z"
     },
     {
       "file": "por-area/mantenimiento/Maran_PMS_Mantenimiento_Manual_Operativo.pdf",
-      "pages": 9,
-      "bytes": 418813,
-      "sha256": "b00eee4ff80252dcc812011ffc34eaa8be12cc3554fc07418a76d85ff177974a"
+      "pages": 8,
+      "bytes": 416294,
+      "sha256": "7c7a9af62e689ab6edfc2b47c78c094abc53f5ea8bb1a86bb260bea641f7e627",
+      "driveFileId": "1SNaFu8AGX-XSR-_1jRvkSSL9kTomSrYx",
+      "sourceModifiedAt": "2026-12-23T22:39:04.774Z"
     },
     {
       "file": "por-area/grupos-empresas-agencias/Maran_PMS_Grupos_Empresas_y_Agencias_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113622,
-      "sha256": "7f84a06e1cc2de2a9a0b9c785d40e5c7f5078f5477a14f9406b486e9061183d5"
+      "sha256": "0343df08e271e11f6fab75f2d9132024399557fc66e8507bb186d35bd889fd12",
+      "driveFileId": "1kLwLEeZ0ITDo46VFhHgV3po6gDZJEdCW",
+      "sourceModifiedAt": "2026-12-23T22:39:12.283Z"
     },
     {
       "file": "por-area/grupos-empresas-agencias/Maran_PMS_Grupos_Empresas_y_Agencias_Manual_Operativo.pdf",
-      "pages": 9,
-      "bytes": 350025,
-      "sha256": "e89a7633f91cdf65dcc6cf5f8511ce49d805e42263c2316b4858b3bc952fe4d0"
+      "pages": 8,
+      "bytes": 347461,
+      "sha256": "e39e0e3420b3eeadf2c58f4767632dc981423a84ef900decdf1ef8cdd9734dda",
+      "driveFileId": "1WbCQlePecxc1VRHpw9J1ygcUAiNrxYMY",
+      "sourceModifiedAt": "2026-12-23T22:39:12.382Z"
     },
     {
       "file": "por-area/eventos-convenciones/Maran_PMS_Eventos_y_Convenciones_Guia_Rapida.pdf",
       "pages": 2,
-      "bytes": 113470,
-      "sha256": "28b1104eb861dc7240528c166cfa01171b5b61ffda143db24594dd1355e30182"
+      "bytes": 113471,
+      "sha256": "42f60d29ae7116950b0cde365c1679122ded00d7317f727fed11c7b4e1bfb35b",
+      "driveFileId": "1_18bBEdvT-Q_V2FhkPxm7UWG1caVY156",
+      "sourceModifiedAt": "2026-12-23T22:39:07.516Z"
     },
     {
       "file": "por-area/eventos-convenciones/Maran_PMS_Eventos_y_Convenciones_Manual_Operativo.pdf",
-      "pages": 9,
-      "bytes": 422357,
-      "sha256": "4b6376304e3fa034cbb85525dfc43d86c6bf08aa103ff505d539fa4d3c7af2cd"
+      "pages": 8,
+      "bytes": 419924,
+      "sha256": "6ddd569f062b3b8b3ce0060ab83e40ebaa3d597fff1316d34cc8d93903b16469",
+      "driveFileId": "1Q2_Dn1WFBqya16E_odDoHDgNaH2LAWZm",
+      "sourceModifiedAt": "2026-12-23T22:39:16.881Z"
     },
     {
       "file": "por-area/comercial-revenue/Maran_PMS_Comercial_y_Revenue_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113497,
-      "sha256": "cd8876e5e690ba7cbda64b2cb08e908574ca37699f7effc4e42d920f04eb8fc5"
+      "sha256": "5694316314cdbe725bec419a71f32b3696184e5fbf3cf3c349832945539ded14",
+      "driveFileId": "1tlGDXEyML5FL-Axz1tZdIwycLlCooRL5",
+      "sourceModifiedAt": "2026-12-23T22:39:33.252Z"
     },
     {
       "file": "por-area/comercial-revenue/Maran_PMS_Comercial_y_Revenue_Manual_Operativo.pdf",
-      "pages": 9,
-      "bytes": 332033,
-      "sha256": "77df2b06cffa2548e563e96876bddb6b32cf62a2c51b96211219dcc48f64c96a"
+      "pages": 8,
+      "bytes": 329582,
+      "sha256": "380f08a33919c99e5d042f7f72344dfc0b93d03b3e3c54a602fc2198de140d3a",
+      "driveFileId": "19QW8d_Sv9j9I8YNKzXkEchsbxSpbDQ9D",
+      "sourceModifiedAt": "2026-12-23T22:39:27.910Z"
     },
     {
       "file": "por-area/administracion-finanzas/Maran_PMS_Administracion_y_Finanzas_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113983,
-      "sha256": "85129429a8a99477816acdc3373c215000994d5b7e698e8d045669d84df2e441"
+      "sha256": "acc58b86d51401b9f65c2c30d1a1e4479c72765ec338860ecb616cc680d62a2a",
+      "driveFileId": "1cuO0yI1phKHEgQrfl5Jo315OP8Nto1pF",
+      "sourceModifiedAt": "2026-12-23T22:39:23.527Z"
     },
     {
       "file": "por-area/administracion-finanzas/Maran_PMS_Administracion_y_Finanzas_Manual_Operativo.pdf",
-      "pages": 11,
-      "bytes": 1291666,
-      "sha256": "a5847853c65462808213b6920864abf629d7a1067b38e38c620a21683013e6ad"
+      "pages": 10,
+      "bytes": 1289081,
+      "sha256": "f6d4575b3181647c2db0116a32850bb17c908414e0869963303094860b36f03d",
+      "driveFileId": "1jM2LrMAdz34LRY2tNTXLdXh9S8z4DM2J",
+      "sourceModifiedAt": "2026-12-23T22:39:37.576Z"
     },
     {
       "file": "por-area/compras-inventario/Maran_PMS_Compras_e_Inventario_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 114139,
-      "sha256": "56708a085507495b7807fcda27f3d813b4ecf409a021bc216fe28de099982646"
+      "sha256": "ef65dab240d288effef98b27b0061d60dc261cd443cd66713c0902839ba13cce",
+      "driveFileId": "1YB1miV8hdvzpxSZ3lZp-QB2xocZuY_W8",
+      "sourceModifiedAt": "2026-12-23T22:39:17.748Z"
     },
     {
       "file": "por-area/compras-inventario/Maran_PMS_Compras_e_Inventario_Manual_Operativo.pdf",
-      "pages": 11,
-      "bytes": 1013351,
-      "sha256": "4b7e9d536f90f7097b050dedab0b7cc27e81345e81cbc05818000489618bb17a"
+      "pages": 10,
+      "bytes": 1010747,
+      "sha256": "61e7ffeb5ab1eb60ef0b2a1ffe9e1dc2c0b72b62e2d703812cc81b669d218a54",
+      "driveFileId": "16oaf8KH1HnBvoK6qjbHMQaiMcOrIdwp7",
+      "sourceModifiedAt": "2026-12-23T22:39:23.075Z"
     },
     {
       "file": "por-area/restaurant/Maran_PMS_Restaurant_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113744,
-      "sha256": "c37520a8bb9b4a2f032229808df002af951aa193015313c75cde86713c0b5cfb"
+      "sha256": "d566b6259e334a315a19b370de72f370e37711e93440ace53110c53607d7125f",
+      "driveFileId": "19vz4dmdaWprllCHVFlh3iriant-ki4t0",
+      "sourceModifiedAt": "2026-12-23T22:39:29.047Z"
     },
     {
       "file": "por-area/restaurant/Maran_PMS_Restaurant_Manual_Operativo.pdf",
-      "pages": 10,
-      "bytes": 761075,
-      "sha256": "9b36dcbafe2b300bbb53a814f2d48dc19f88ea257ddbe167f3e86582ea17ada4"
+      "pages": 9,
+      "bytes": 758475,
+      "sha256": "51ee3b2b231df42dec4c5c6441080822a9c0ea475a9150f2fefb8579c1b8e0dc",
+      "driveFileId": "1B6jP7QG9rKUJ1hcStQJGVGEo2MCuEkcp",
+      "sourceModifiedAt": "2026-12-23T22:39:33.597Z"
     },
     {
       "file": "por-area/produccion-costos/Maran_PMS_Produccion_Recetas_y_Costos_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 114105,
-      "sha256": "630f1fecbc29beae9b5d5709e548519e1a9b1e56cff1f657ef0a5ba91603306e"
+      "sha256": "561b8db2c86e0283031a9aabb96f294adff8377bde11d995dab3a284b9a0b69f",
+      "driveFileId": "1ixiOo8hSsz4ZJkDWstbi36Mt1OzvjJPu",
+      "sourceModifiedAt": "2026-12-23T22:39:38.930Z"
     },
     {
       "file": "por-area/produccion-costos/Maran_PMS_Produccion_Recetas_y_Costos_Manual_Operativo.pdf",
-      "pages": 10,
-      "bytes": 1114990,
-      "sha256": "7ad4455b20ebb29a27e5d746835f57ad661f360eae9e77210aca95c7d337356c"
+      "pages": 9,
+      "bytes": 1112392,
+      "sha256": "614ee37f1f51e81b761f76c0e6bf9984ea9ea08fbedd92cf4dcac03dcf86abdb",
+      "driveFileId": "13nt9sy5LEtpezj3nUxa9DUhkC_df0ZbW",
+      "sourceModifiedAt": "2026-12-23T22:39:43.511Z"
     },
     {
       "file": "por-area/spa-vouchers/Maran_PMS_Spa_y_Vouchers_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113858,
-      "sha256": "0185f6de01406512b39bf2724ef44e755611864a4792754e1d4cd9d2be4d4379"
+      "sha256": "26e22e42f7dc5fc6f0c9b2f7854bc6939b483e31ff0cca2d4a016302df95734a",
+      "driveFileId": "1j-r032F0PUIQB8pLaHhx4viprOVHNxHW",
+      "sourceModifiedAt": "2026-12-23T22:39:47.352Z"
     },
     {
       "file": "por-area/spa-vouchers/Maran_PMS_Spa_y_Vouchers_Manual_Operativo.pdf",
-      "pages": 10,
-      "bytes": 368090,
-      "sha256": "2735942a0a133653bb35c12162d363e4aaacbbef725d72efac54851b6719296f"
+      "pages": 9,
+      "bytes": 365599,
+      "sha256": "45f9c8fbb2f2121c1ab9722140592e6d0a77c0a5bb6101db2bfa9471f44d20bf",
+      "driveFileId": "17kZYofIaMfc_lLvfAAdgC48x1HkOUYo6",
+      "sourceModifiedAt": "2026-12-23T22:39:51.049Z"
     },
     {
       "file": "por-area/personal-asistencia/Maran_PMS_Personal_y_Asistencia_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113945,
-      "sha256": "4ba8b31adedd7cf0aee00467095a8ed8fedb7feeba87606dc297171931ebbf41"
+      "sha256": "8c7fd0da4d38cbd35b16d5db03d03783f9cfaf070e13118332d379ab34493c03",
+      "driveFileId": "1s92T3Jossxal472mJRqa_2YPVjwhopuA",
+      "sourceModifiedAt": "2026-12-23T22:39:56.255Z"
     },
     {
       "file": "por-area/personal-asistencia/Maran_PMS_Personal_y_Asistencia_Manual_Operativo.pdf",
-      "pages": 10,
-      "bytes": 544552,
-      "sha256": "9ae93e946e82540031f353b1e6fb01327d00c93bb8e742f9ca2a40a570b597df"
+      "pages": 9,
+      "bytes": 542049,
+      "sha256": "62637178e1dfc6e5fe9baf6c0a565dc864a50b18d775d24b7e11f001dcbe0a08",
+      "driveFileId": "1XzWBOtZJbZxpvK8OhXERL1vDxQC_zjq5",
+      "sourceModifiedAt": "2026-12-23T22:40:05.362Z"
     },
     {
       "file": "por-area/direccion-informes/Maran_PMS_Direccion_e_Informes_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 114047,
-      "sha256": "e89c5d34da942f66704d80391d504dc78fdb500b871a8abdbce549a0820ee089"
+      "sha256": "e4673cd20f4d3a45526f0e50fb047baebcbf1826aef0067accae03eff0cc306a",
+      "driveFileId": "1z8hNRq31PS4mGNMijKaxevrm-EANORzj",
+      "sourceModifiedAt": "2026-12-23T22:40:12.504Z"
     },
     {
       "file": "por-area/direccion-informes/Maran_PMS_Direccion_e_Informes_Manual_Operativo.pdf",
-      "pages": 10,
-      "bytes": 547118,
-      "sha256": "6b47f1d1aed0af42109fcbc59ed992d5b7ba3286379aa4e3ecda338447c91d82"
+      "pages": 9,
+      "bytes": 544719,
+      "sha256": "63c82993102688447a69b367e12633a73c1886cfce09b25209a9ba7be2f45021",
+      "driveFileId": "1Kr8JXaSToGk6_HcNIDukmMAEeYITgZcI",
+      "sourceModifiedAt": "2026-12-23T22:40:00.743Z"
     },
     {
       "file": "por-area/usuarios-permisos/Maran_PMS_Usuarios_y_Permisos_Guia_Rapida.pdf",
       "pages": 2,
       "bytes": 113468,
-      "sha256": "1747adb18a3e37b513ed426a9106bfe5457c1d66f22af9a96cf4a8c5cdc95acf"
+      "sha256": "7c05a55d3bb3f91b4a2767a553e36a8e02d0bc6e32b168495d244243d5a268af",
+      "driveFileId": "1rHDx071G-b_mEWUi15T0iMWitsmlH4BE",
+      "sourceModifiedAt": "2026-12-23T22:40:16.755Z"
     },
     {
       "file": "por-area/usuarios-permisos/Maran_PMS_Usuarios_y_Permisos_Manual_Operativo.pdf",
-      "pages": 9,
-      "bytes": 312213,
-      "sha256": "a70c84c8e19bad5e81d3b520053c0997ce9ec8af8f5d9ea0e36640d170dad7f7"
+      "pages": 8,
+      "bytes": 309816,
+      "sha256": "0ea35b8a4c2b0b2f58465d2991ccc478a4fece4150b005fec7db63e99cf63fd1",
+      "driveFileId": "1_ru6zY5nwxgcCdkwT2EnyVMgr-UnDrCF",
+      "sourceModifiedAt": "2026-12-23T22:40:11.918Z"
     },
     {
       "file": "entrega/Maran_PMS_Indice_por_Puesto.pdf",
       "pages": 9,
       "bytes": 158990,
-      "sha256": "c8982cebcc8671d7d3858e944d2bfe9f6364b5f0589e1146839b3f1f6fd7f21d"
+      "sha256": "2d2883686e1f6677537b82e16e6a8ff18ffdaf649becf136636487bce74ffb97"
     },
     {
       "file": "entrega/Maran_PMS_Biblioteca_Completa.pdf",
-      "pages": 201,
-      "bytes": 9067746,
-      "sha256": "0aef61f9cc9b889c88841da6f71c4c1e6c512bb4239ac24118640100a4638596"
+      "pages": 185,
+      "bytes": 8981398,
+      "sha256": "453a805f23cced3e77c016ab2dcc77eb668a10cda436e5813eab611f4c5b3be9",
+      "driveFileId": "1hmF1KAXNV9ZD44dMRmg30er9qqmRZtVK",
+      "sourceModifiedAt": "2026-12-23T22:39:08.388Z"
     }
-  ]
+  ],
+  "sourceRevision": "2026-12-23T22:40:16.755Z",
+  "sourceNotes": "PDF corregidos por el propietario; cada copia coincide con su versión actual de Drive."
 }
