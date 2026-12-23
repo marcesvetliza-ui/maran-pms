@@ -163,6 +163,9 @@ export type SupportTicket = {
     requestedModel?: string; reportedModels?: string[];
     finishedAt?: string; elapsedMs?: number; usageIncomplete?: boolean;
     usageGuidance?: { reviewed: true; steps: number; evidence: { path: string; start: number; end: number }[] };
+    /** Bounded server-generated audit; no image, quote, rejected draft or provider text. */
+    usageGuidanceReview?: { approved: boolean; captureCount: number; issues: string[];
+      evidence: { path: string; start: number; end: number }[] };
   };
   visualContext?: string;
   investigator?: {engine:'codex';requestedModel:string;effectiveModel:string|null;providerTurns:number;inputTokens:number;cachedInputTokens:number;outputTokens:number};
