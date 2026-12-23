@@ -23,7 +23,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 12,
+        "pages": 11,
         "asset": "por-area/recepcion-reservas/Maran_PMS_Recepcion_y_Reservas_Manual_Operativo.pdf"
       },
       {
@@ -50,7 +50,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 11,
+        "pages": 10,
         "asset": "por-area/caja/Maran_PMS_Caja_Manual_Operativo.pdf"
       }
     ]
@@ -71,7 +71,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 10,
+        "pages": 9,
         "asset": "por-area/hospitalidad/Maran_PMS_Hospitalidad_Manual_Operativo.pdf"
       }
     ]
@@ -92,7 +92,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 9,
+        "pages": 8,
         "asset": "por-area/gobernanta-housekeeping/Maran_PMS_Gobernanta_y_Housekeeping_Manual_Operativo.pdf"
       }
     ]
@@ -113,7 +113,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 9,
+        "pages": 8,
         "asset": "por-area/mantenimiento/Maran_PMS_Mantenimiento_Manual_Operativo.pdf"
       }
     ]
@@ -134,7 +134,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 9,
+        "pages": 8,
         "asset": "por-area/grupos-empresas-agencias/Maran_PMS_Grupos_Empresas_y_Agencias_Manual_Operativo.pdf"
       }
     ]
@@ -155,7 +155,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 9,
+        "pages": 8,
         "asset": "por-area/eventos-convenciones/Maran_PMS_Eventos_y_Convenciones_Manual_Operativo.pdf"
       }
     ]
@@ -176,7 +176,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 9,
+        "pages": 8,
         "asset": "por-area/comercial-revenue/Maran_PMS_Comercial_y_Revenue_Manual_Operativo.pdf"
       }
     ]
@@ -197,7 +197,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 11,
+        "pages": 10,
         "asset": "por-area/administracion-finanzas/Maran_PMS_Administracion_y_Finanzas_Manual_Operativo.pdf"
       }
     ]
@@ -218,7 +218,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 11,
+        "pages": 10,
         "asset": "por-area/compras-inventario/Maran_PMS_Compras_e_Inventario_Manual_Operativo.pdf"
       }
     ]
@@ -239,7 +239,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 10,
+        "pages": 9,
         "asset": "por-area/restaurant/Maran_PMS_Restaurant_Manual_Operativo.pdf"
       }
     ]
@@ -260,7 +260,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 10,
+        "pages": 9,
         "asset": "por-area/produccion-costos/Maran_PMS_Produccion_Recetas_y_Costos_Manual_Operativo.pdf"
       }
     ]
@@ -281,7 +281,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 10,
+        "pages": 9,
         "asset": "por-area/spa-vouchers/Maran_PMS_Spa_y_Vouchers_Manual_Operativo.pdf"
       }
     ]
@@ -302,7 +302,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 10,
+        "pages": 9,
         "asset": "por-area/personal-asistencia/Maran_PMS_Personal_y_Asistencia_Manual_Operativo.pdf"
       }
     ]
@@ -323,7 +323,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 10,
+        "pages": 9,
         "asset": "por-area/direccion-informes/Maran_PMS_Direccion_e_Informes_Manual_Operativo.pdf"
       }
     ]
@@ -344,7 +344,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 9,
+        "pages": 8,
         "asset": "por-area/usuarios-permisos/Maran_PMS_Usuarios_y_Permisos_Manual_Operativo.pdf"
       }
     ]
@@ -366,7 +366,7 @@ export const MARAN_MANUAL_TOPICS: MaranManualTopic[] = [
       },
       {
         "kind": "manual",
-        "pages": 201,
+        "pages": 185,
         "asset": "entrega/Maran_PMS_Biblioteca_Completa.pdf",
         "label": "Biblioteca completa"
       }
