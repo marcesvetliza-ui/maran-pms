@@ -4,7 +4,7 @@ import type {HotelInputsV2} from "./d1-contract";
 import {diff,meter,observe,pin,stamp} from "./d2-meter";
 import {authorize} from "./d1-history";
 
-export type Phase="extract"|"transfer"|"write"|"calc";
+export type Phase="daily"|"extract"|"transfer"|"write"|"calc";
 type Job={phase:Phase;request:Request};
 async function start(){
   pin("history");
@@ -22,10 +22,25 @@ async function start(){
     });
     if(!job) break;
     const {phase,request:r}=job;
-    if((phase==="calc")!==(role==="calc") || (phase!=="extract" && r.source)) throw Error("source");
+    if((phase==="calc")!==(role==="calc") || (phase!=="extract" && phase!=="daily" && r.source)) throw Error("source");
     const m:Record<string,unknown>={};
     const hist=observe(m,"2-3"),before=meter(),cpu=process.cpuUsage(),begin=stamp();
-    if(phase==="extract"){
+    if(process.env.EXECUTIVE_D3_TEST && (phase==="extract" || phase==="daily")){
+      const {trace}=await import("./d3-trace");
+      const source=async()=>{
+        const events:unknown[]=[];
+        const stats:Record<string,unknown>={};
+        const open=stamp();
+        const input=await read(r,stats,c=>{
+          trace(c,events);
+          return observe(stats,"0-1")(c);
+        });
+        m.source={open,close:stamp(),events,...stats};
+        return input;
+      };
+      if(phase==="extract") await source();
+      else if(await preserve(r,m,source,hist)!=="complete") throw Error("daily");
+    } else if(phase==="extract"){
       held=await read(r,m,observe(m,"0-1"));
     } else if(phase==="calc"){
       if(await calculate(r,m,hist)!=="calculated") throw Error("calc");

@@ -182,6 +182,14 @@ test("2D.1 · independent synthetic history",{skip:!process.env.EXECUTIVE_D1_TES
       assert.deepEqual(await fingerprint(s.db),before);
       emit("match",s.rooms,{dates:400,inputStored:row.stored,outputStored:result.stored});
     }
+    if(d2 && process.env.EXECUTIVE_D3_TEST){
+      const {profile}=await import("./d3-profile");
+      for(const s of [c,a,b]){
+        current=s.db;
+        await profile(s,i=>t.mock.timers.setTime(Date.parse(dateAt(i)+"T07:30Z")));
+      }
+      return;
+    }
     if(d2){
       for(const s of sites){
         current=s.db;

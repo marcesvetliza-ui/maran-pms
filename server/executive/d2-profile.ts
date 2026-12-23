@@ -14,10 +14,10 @@ type State=Phase|"control"|"repeat";
 const quota=()=>Number(readFileSync("/sys/fs/cgroup/cpu.stat","utf8").match(/throttled_usec (\d+)/)![1]);
 const emit=(value:object)=>console.log("D2 "+JSON.stringify(value));
 
-function child(s:Site,role:"store"|"calc"){
+export function child(s:Site,role:"store"|"calc"){
   const p=fork(new URL("./d2-worker.ts",import.meta.url),[],{
     execPath:"/usr/bin/taskset",execArgv:["-c","2,3",process.execPath,"--max-old-space-size=1024","--import","tsx"],stdio:["ignore","ignore","inherit","ipc"],
-    env:{PATH:process.env.PATH,NODE_ENV:"test",EXECUTIVE_D2_TEST:"1",D2_ROLE:role,DATABASE_URL:s[role]}
+    env:{PATH:process.env.PATH,NODE_ENV:"test",EXECUTIVE_D2_TEST:"1",EXECUTIVE_D3_TEST:process.env.EXECUTIVE_D3_TEST,D2_ROLE:role,DATABASE_URL:s[role]}
   });
   let resolve:(m:Reply)=>void,reject:(e:Error)=>void;
   const wait=()=>new Promise<Reply>((ok,fail)=>{resolve=ok;reject=fail;});
@@ -31,7 +31,7 @@ function child(s:Site,role:"store"|"calc"){
     async run(phase:Phase,i:number){
       const pending=wait(),timer=setTimeout(()=>p.kill("SIGKILL"),30000);
       try {
-        p.send({phase,request:{scope:s.scope,cut:dateAt(i),...phase==="extract"?{source:s.source}:{}}});
+        p.send({phase,request:{scope:s.scope,cut:dateAt(i),...phase==="extract"||phase==="daily"?{source:s.source}:{}}});
         const r=await pending;
         assert.equal(r.phase,phase);
         return r;
