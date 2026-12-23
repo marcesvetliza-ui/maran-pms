@@ -32,7 +32,7 @@ export function checkUrl(value:string,kind:"read"|"store"|"calc"){
   return u;
 }
 
-async function read(r:Request,metrics:Record<string,unknown>){
+export async function read(r:Request,metrics:Record<string,unknown>,observe?:Observer){
   const {source,scope,cut}=r;
   if(!source || source.context.environment!=="synthetic") throw Error("source");
   const u=checkUrl(source.url,"read");
@@ -43,6 +43,7 @@ async function read(r:Request,metrics:Record<string,unknown>){
   try {
     c=await p.connect();
     const start=now(),t=ticks(c);
+    const finish=observe?.(c);
     c.on("error",()=>{});
     await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout='4s'; SET LOCAL lock_timeout='500ms'; SET LOCAL transaction_timeout='15s'");
     const pin=(await c.query("SELECT clock_timestamp() observed,pg_backend_pid() pid,current_setting('transaction_read_only') ro,current_setting('transaction_isolation') iso")).rows[0];
@@ -65,6 +66,7 @@ async function read(r:Request,metrics:Record<string,unknown>){
     metrics.extractMs=now()-b;
     await c.query("COMMIT");
     Object.assign(metrics,{wireSource:wire(c),sourcePgTicks:ticks(c)-t,connectedMs:now()-start});
+    finish?.();
     return input;
   } finally {
     const ended=c && new Promise<void>(resolve=>c!.once("end",()=>resolve()));
@@ -75,7 +77,8 @@ async function read(r:Request,metrics:Record<string,unknown>){
   }
 }
 
-async function preserve(r:Request,m:Record<string,unknown>){
+type Observer=(client:pg.PoolClient)=>()=>void;
+export async function preserve(r:Request,m:Record<string,unknown>,supply=read,observe?:Observer){
   const {scope,cut}=r,attempt=randomUUID();
   const begin=now();
   const p=new pg.Pool({connectionString:process.env.DATABASE_URL,max:1,connectionTimeoutMillis:1000});
@@ -85,6 +88,7 @@ async function preserve(r:Request,m:Record<string,unknown>){
   let started=false,reason="authority";
   try {
     await c.query("SET statement_timeout='4s'; SET lock_timeout='500ms'; SET transaction_timeout='15s'");
+    const finish=observe?.(c);
     const policy=await authorize(c,scope);
     if(!(await c.query("SELECT pg_try_advisory_lock(201,1) AS ok")).rows[0].ok) return "busy";
     if((await c.query("SELECT 1 FROM executive_inputs WHERE scope=$1 AND cut=$2",key)).rowCount) return "duplicate";
@@ -96,7 +100,7 @@ async function preserve(r:Request,m:Record<string,unknown>){
     const log=(event:string,detail?:string)=>c.query("INSERT INTO executive_journal(scope,cut,attempt,event,reason) VALUES($1,$2,$3,$4,$5)",[...key,attempt,event,detail]);
     await log("start"); started=true;
     reason="source";
-    const input=await read(r,m);
+    const input=await supply(r,m);
     const start=now(),base=process.cpuUsage(),t=ticks(c);
     reason="preservation";
     const body=JSON.stringify(input);
@@ -112,6 +116,7 @@ async function preserve(r:Request,m:Record<string,unknown>){
     if(r.fault==="afterCommit") process.exit(86);
     Object.assign(m,{preserveMs:now()-start,preserveCpuMs:cpu(base),historyPgTicks:ticks(c)-t,bytes,counts,
       wireHistory:wire(c),attempt:prior+1});
+    finish?.();
     return "complete";
   } catch {
     await c.query("ROLLBACK");
@@ -130,7 +135,7 @@ export async function compute(c:pg.PoolClient,cut:string){
   const days=await readRevenueV1(c,cut,400,"ARS",()=>{},undefined,undefined,async(a,b)=>board=await computeRevenueBoard(a,b));
   return {days,board};
 }
-async function calculate(r:Request,m:Record<string,unknown>){
+export async function calculate(r:Request,m:Record<string,unknown>,reuse?:Observer){
   if(r.source || process.env.PGHOST) throw Error("unexpected source");
   const {pool,withRepeatableReadDatabaseTransaction}=await import("../db");
   const {scope,cut,revision=1}=r;
@@ -140,6 +145,7 @@ async function calculate(r:Request,m:Record<string,unknown>){
   try {
     return await withRepeatableReadDatabaseTransaction(async()=>{
       const c=pinned,t=ticks(c);
+      const finish=reuse?.(c);
       await c.query("SET LOCAL statement_timeout='4s'; SET LOCAL lock_timeout='500ms'; SET LOCAL transaction_timeout='15s'");
       await authorize(c,scope,true);
       const key=[scope,cut,algorithm,revision];
@@ -157,9 +163,10 @@ async function calculate(r:Request,m:Record<string,unknown>){
       await c.query(`INSERT INTO public.executive_outputs(scope,cut,algorithm,revision,reason,result)
         VALUES ($1,$2,$3,$4,$5,$6)`,[...key,revision===1?"original calculation":"explicit replay",result]);
       Object.assign(m,{historyPgTicks:ticks(c)-t,wireHistory:wire(c)});
+      finish?.();
       return "calculated";
     });
-  } finally {mock.timers.reset();await pool.end();}
+  } finally {mock.timers.reset();if(!reuse) await pool.end();}
 }
 
 async function main(){

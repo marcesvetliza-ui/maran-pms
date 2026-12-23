@@ -19,7 +19,7 @@ import {compute,type Request,type Source} from "./d1-worker";
 import type {Scope,HotelInputsV2} from "./d1-contract";
 
 const emit=(event:string,rooms:number,value:object)=>console.log("D1",JSON.stringify({event,rooms,...value}));
-type Site={rooms:number;scope:Scope;source:Source;store:string;calc:string;db:pg.Pool;history:pg.Pool};
+export type Site={rooms:number;scope:Scope;source:Source;store:string;calc:string;db:pg.Pool;history:pg.Pool};
 const roleUrl=(base:string,kind:string,suffix:string,password:string)=>{
   const u=new URL(base);u.username="lab_"+kind+"_"+suffix;u.password=password;return u.href;
 };
@@ -120,9 +120,14 @@ async function denied(url:string){
   finally {await c.end();}
 }
 
-test("2D.1 · independent synthetic history",{skip:!process.env.EXECUTIVE_D1_TEST,timeout:900000},async t=>{
+test("2D.1 · independent synthetic history",{skip:!process.env.EXECUTIVE_D1_TEST && !process.env.EXECUTIVE_D2_TEST,timeout:process.env.EXECUTIVE_D2_TEST?1800000:900000},async t=>{
   assert.ok(process.env.NODE_ENV==="test" && !process.env.DATABASE_URL && !process.env.EXECUTIVE_D1);
-  const left=await isolated(),right=await isolated(),sites:Site[]=[];
+  const d2=process.env.EXECUTIVE_D2_TEST ? await import("./d2-profile") : undefined;
+  d2?.pin("pms");
+  const left=await isolated();
+  d2?.pin("history");
+  const right=await isolated(),sites:Site[]=[];
+  d2?.pin("pms");
   assert.notEqual(left.cluster.base,right.cluster.base);
   process.env.DATABASE_URL=left.urls[0];
   const {pool,withReadOnlyDatabaseTransaction}=await import("../db");
@@ -176,6 +181,17 @@ test("2D.1 · independent synthetic history",{skip:!process.env.EXECUTIVE_D1_TES
       assert.equal(result.result.days.length,400);
       assert.deepEqual(await fingerprint(s.db),before);
       emit("match",s.rooms,{dates:400,inputStored:row.stored,outputStored:result.stored});
+    }
+    if(d2){
+      for(const s of sites){
+        current=s.db;
+        await d2.profile(s,i=>t.mock.timers.setTime(Date.parse(dateAt(i)+"T07:30Z")),async i=>{
+          let c!:pg.PoolClient;
+          current.once("acquire",client=>{c=client;});
+          return withReadOnlyDatabaseTransaction(()=>compute(c,dateAt(i)));
+        });
+      }
+      return;
     }
     if(process.env.D1_QUICK) return;
     await additional(sites,right.cluster,db=>{current=db;},i=>t.mock.timers.setTime(Date.parse(dateAt(i)+"T07:30Z")));
