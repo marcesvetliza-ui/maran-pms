@@ -18,7 +18,7 @@ CREATE UNIQUE INDEX one_terminal ON executive_journal(scope,cut,attempt) WHERE e
 CREATE TABLE executive_inputs(
  scope jsonb NOT NULL REFERENCES executive_site(scope), cut date NOT NULL, attempt uuid UNIQUE NOT NULL,
  payload jsonb NOT NULL, stored timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(scope,cut),
- CHECK((payload->'scope'=scope AND payload->>'cut'=cut::text AND payload->>'contract'='hotel-input/1'
+ CHECK((payload->'scope'=scope AND payload->>'cut'=cut::text AND payload->>'contract' IN ('hotel-input/1','hotel-input/2')
  AND payload->>'origin'='observed' AND payload->>'synthetic'='true') IS TRUE));
 CREATE TABLE executive_outputs(
  scope jsonb NOT NULL,cut date NOT NULL,algorithm text NOT NULL,revision int NOT NULL CHECK(revision>0),

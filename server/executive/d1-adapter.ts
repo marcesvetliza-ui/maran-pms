@@ -1,11 +1,11 @@
 import type pg from "pg";
 import { addCalendarDays } from "@shared/nightAuditDate";
 import { slotFor } from "./capture-clock";
-import type { HotelInputsV1, Scope } from "./d1-contract";
+import type { HotelInputs, HotelInputsV2, Scope } from "./d1-contract";
 
 // Only this bridge knows physical Xenia names. Projection is allowlisted in both directions.
 type Field=[column:string,logical:string,type?:string];
-type SetName=keyof HotelInputsV1["data"];
+type SetName=keyof HotelInputsV2["data"];
 type SetSpec={table:string;fields:Field[];where?:string;extra?:string};
 const definitions:Record<SetName,SetSpec>={
   units:{table:"rooms",fields:[["id","id"],["room_number","number"],["room_type_id","category"],
@@ -35,34 +35,58 @@ export const projections=keys.map(key=>{
   return {table,columns:fields.map(([c])=>c).join(",")};
 });
 
-export async function extract(c:pg.PoolClient,scope:Scope,cut:string,observed:string,afterUnits:()=>Promise<void>):Promise<HotelInputsV1>{
+// ECMAScript WhiteSpace + LineTerminator, checked against trim() in the lab.
+// Pass as a parameter so the original reason never leaves PostgreSQL.
+const trimChars="\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+const civil=(value:unknown)=>typeof value==="string" && /^\d{4}-\d\d-\d\d$/.test(value);
+
+// Never filter individual bad lines. That could turn an invalid contract into a valid one.
+// Calendar, totals and discount semantics remain the engine's responsibility.
+export function projectDetails(prices:unknown,assignments:unknown){
+  const invalidPriceShape=prices!=null && (!Array.isArray(prices) || !prices.every(n=>
+    civil(n?.date) && Number.isSafeInteger(n.rateCents) && Number.isSafeInteger(n.discountCents)));
+  const invalidAssignmentShape=assignments!=null && (!Array.isArray(assignments) || !assignments.every(a=>
+    typeof a?.roomId==="string" && typeof a.roomTypeId==="string" && civil(a.from) && civil(a.to)));
+  return {
+    invalidPriceShape, invalidAssignmentShape,
+    prices:!invalidPriceShape && Array.isArray(prices)
+      ? prices.map(({date,rateCents,discountCents})=>({date,rateCents,discountCents})) : null,
+    assignments:!invalidAssignmentShape && Array.isArray(assignments)
+      ? assignments.map(({roomId,roomTypeId,from,to})=>({roomId,roomTypeId,from,to})) : null
+  };
+}
+
+export async function extract(c:pg.PoolClient,scope:Scope,cut:string,observed:string,afterUnits:()=>Promise<void>):Promise<HotelInputsV2>{
   const endExclusive=addCalendarDays(cut,400);
   const zone="America/Argentina/Buenos_Aires";
   const scheduled=slotFor({zone,start:cut,time:"04:30",windowMinutes:90},cut,new Date(observed)).scheduled!;
-  const data={} as HotelInputsV1["data"];
+  const data={} as HotelInputsV2["data"];
   for(const key of keys){
     const {table,fields,where}=definitions[key];
     const cols=fields.map(([col,name,type])=>{
       let expr=type==="date"?col+"::text":col;
-      if(name==="hasSpecialReason") expr="coalesce(length(btrim(special_rate_reason,E' \\t\\r\\n'))>0,false)";
+      if(name==="hasSpecialReason") expr="coalesce(length(btrim(special_rate_reason,$3))>0,false)";
       return expr+' AS "'+name+'"';
     });
-    const rows=(await c.query("SELECT "+cols.join(",")+" FROM public."+table+(where?" WHERE "+where:""),where?[cut,endExclusive]:[])).rows;
-    if(key==="stays") for(const r of rows) {
-      if(r.prices!=null) r.prices=r.prices.map(({date,rateCents,discountCents}:any)=>({date,rateCents,discountCents}));
-      if(r.assignments!=null) r.assignments=r.assignments.map(({roomId,roomTypeId,from,to}:any)=>({roomId,roomTypeId,from,to}));
-    }
+    const params=where?[cut,endExclusive]:[];
+    if(key==="stays") params.push(trimChars);
+    const rows=(await c.query("SELECT "+cols.join(",")+" FROM public."+table+(where?" WHERE "+where:""),params)).rows;
+    if(key==="stays") for(const r of rows) Object.assign(r,projectDetails(r.prices,r.assignments));
     Object.assign(data,{[key]:rows});
     if(key==="units") await afterUnits();
   }
   return {scope,cut,endExclusive,zone,observed,scheduled,currencyFallback:"ARS",synthetic:true,
-    contract:"hotel-input/1",origin:"observed",data};
+    contract:"hotel-input/2",origin:"observed",data};
 }
 
 // Transaction-local compatibility projection for the unchanged engine. No source access.
-export async function hydrate(c:pg.PoolClient,input:HotelInputsV1){
-  if(input.contract!=="hotel-input/1" || !input.synthetic || input.endExclusive!==addCalendarDays(input.cut,400))
+export async function hydrate(c:pg.PoolClient,input:HotelInputs){
+  if(!["hotel-input/1","hotel-input/2"].includes(input.contract) || !input.synthetic || input.endExclusive!==addCalendarDays(input.cut,400))
     throw Error("contract");
+  if(input.contract==="hotel-input/2") for(const stay of input.data.stays){
+    if(stay.invalidAssignmentShape!==false) throw Error("invalid assignments");
+    if(typeof stay.invalidPriceShape!=="boolean" || (stay.invalidPriceShape && stay.prices!==null)) throw Error("invalid price marker");
+  }
   await c.query("SET LOCAL search_path=pg_temp,pg_catalog");
   for(const key of keys){
     const {table,fields,extra}=definitions[key];

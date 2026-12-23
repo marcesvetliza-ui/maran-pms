@@ -14,9 +14,9 @@ import {exportXeniaPmsSchema} from "../../script/xenia-pms-schema.mjs";
 import {setup,load,fingerprint} from "./performance-pms.fixture";
 import {dateAt} from "./performance.fixture";
 import {ddl} from "./d1-history";
-import {projections} from "./d1-adapter";
+import {projections,projectDetails,hydrate} from "./d1-adapter";
 import {compute,type Request,type Source} from "./d1-worker";
-import type {Scope} from "./d1-contract";
+import type {Scope,HotelInputsV2} from "./d1-contract";
 
 const emit=(event:string,rooms:number,value:object)=>console.log("D1",JSON.stringify({event,rooms,...value}));
 type Site={rooms:number;scope:Scope;source:Source;store:string;calc:string;db:pg.Pool;history:pg.Pool};
@@ -179,6 +179,16 @@ test("2D.1 · independent synthetic history",{skip:!process.env.EXECUTIVE_D1_TES
     }
     if(process.env.D1_QUICK) return;
     await additional(sites,right.cluster,db=>{current=db;},i=>t.mock.timers.setTime(Date.parse(dateAt(i)+"T07:30Z")));
+    if(process.env.D1_FUNCTIONAL){
+      current=a.db;
+      t.mock.timers.setTime(Date.parse(dateAt(300)+"T07:30Z"));
+      await compatibility(a,async()=>{
+        let conn!:pg.PoolClient;
+        current.once("acquire",c=>{conn=c;});
+        return withReadOnlyDatabaseTransaction(()=>compute(conn,dateAt(300)));
+      });
+      t.mock.timers.setTime(Date.parse(dateAt(0)+"T07:30Z"));
+    }
   } finally {
     pool.connect=original;
     await Promise.all([pool.end(),...sites.flatMap(s=>[s.db.end(),s.history.end()])]);
@@ -328,4 +338,107 @@ async function additional(sites:Site[],cluster:any,set:(p:pg.Pool)=>void,clock:(
       (SELECT avg(pg_column_size(result))::int FROM executive_outputs) avgOutput`)).rows[0];
     emit("verified",s.rooms,{sizes,pairs:4});
   }
+}
+
+// Independent synthetic cases after the standard functional suite. One stay per date.
+async function compatibility(site:Site,oracle:()=>ReturnType<typeof compute>){
+  const {db,history}=site;
+  const start=300;
+  const secret="private-synthetic-marker";
+  const blanks=[...Array.from({length:65536},(_,i)=>String.fromCharCode(i)).filter(c=>!c.trim()),"",null];
+  const reasons=[...blanks,"\u200b","\u0085","\u180e","\u00a0"+secret+"\ufeff"];
+  const cases:{scheme:string;total:number;reason:string|null;prices:unknown;source:string;invalid:boolean}[]=[];
+  for(const reason of reasons) cases.push({reason,total:0,scheme:"legacy",prices:null,
+    source:reason?.trim()?"zero_with_reason":"missing_rate",invalid:false});
+  const night=()=>({date:dateAt(start+cases.length),rateCents:1100,discountCents:100,note:secret});
+  function add(prices:unknown,invalid:boolean,source="missing_rate",total=10,scheme="nightly_v1"){
+    cases.push({prices,invalid,source,total,scheme,reason:secret});
+  }
+  for(const value of [{},[null],false,42,secret,[{}]]) add(value,true,"missing_rate",0);
+  add([{...night(),date:{secret}}],true);
+  add([{...night(),rateCents:secret}],true);
+  add([{...night(),discountCents:null}],true);
+  add([{...night(),rateCents:1.5}],true);
+  add([night(),null],true);
+  add(null,false);
+  add([],false);
+  add([{...night(),date:"2025-01-01"}],false);
+  add([{...night(),rateCents:-1}],false);
+  add([{...night(),discountCents:1200}],false);
+  add([{...night(),rateCents:1200}],false);
+  add([night(),night()],false);
+  add([night()],false,"nightly_pricing");
+  add([{...night(),discountCents:1100}],false,"nightly_pricing",0);
+  add({},true,"total_room_amount_prorated",10,"legacy");
+  await db.query("UPDATE reservations SET status='cancelled' WHERE check_out_date>$1",[dateAt(start)]);
+  for(const [i,x] of cases.entries()){
+    await db.query(`INSERT INTO reservations(created_at,id,reservation_code,guest_id,room_type_id,room_id,
+      check_in_date,check_out_date,nights,status,total_room_amount,pricing_scheme,nightly_pricing,special_rate_reason)
+      VALUES(date '2027-03-01',$1::text,$1::text,'qa','t2','lab2',$2,$3,1,'confirmed',$4,$5,$6,$7)`,
+      ["edge"+i,dateAt(start+i),dateAt(start+i+1),x.total,x.scheme,
+        x.prices===null && i!==0?null:JSON.stringify(x.prices),x.reason]);
+  }
+  // One shared date makes a lost ADR denominator visible even if income stays unchanged.
+  const mixed=start+cases.length;
+  await db.query(`INSERT INTO reservations(created_at,id,reservation_code,guest_id,room_type_id,room_id,
+    check_in_date,check_out_date,nights,status,total_room_amount,pricing_scheme,nightly_pricing,special_rate_reason)
+    SELECT date '2027-03-01','mix'||i,'mix'||i,'qa','t'||i,'lab'||i,$1,$2,1,'confirmed',total,scheme,prices,reason
+    FROM (VALUES (1,120,'legacy',null::jsonb,null::text),(2,0,'legacy',null,$3),
+      (3,0,'legacy',null,$4),(4,0,'nightly_v1','[null]'::jsonb,$4)) AS v(i,total,scheme,prices,reason)`,
+    [dateAt(mixed),dateAt(mixed+1),"\u00a0",secret]);
+  const expected=await oracle();
+  assert.equal((await run(site,start)).status,"complete");
+  const input:HotelInputsV2=(await history.query("SELECT payload FROM executive_inputs WHERE cut=$1",[dateAt(start)])).rows[0].payload;
+  assert.equal(input.contract,"hotel-input/2");
+  assert.ok(!JSON.stringify(input).includes(secret));
+  assert.equal((await run(site,start,"calc")).status,"calculated");
+  const actual:typeof expected=(await history.query("SELECT result FROM executive_outputs WHERE cut=$1",[dateAt(start)])).rows[0].result;
+  assert.deepEqual(actual,expected);
+  const mix=actual.board[cases.length];
+  assert.deepEqual([mix.roomsSold,mix.ratedRoomNights,mix.roomsWithMissingRate,mix.estimatedRoomNights,
+    mix.totalRevenue,mix.adr,actual.days[cases.length].hotel.reduce((n,c)=>n+c.complimentary,0)],
+    [4,2,2,2,120,60,1]);
+  for(const [i,x] of cases.entries()){
+    const row=input.data.stays.find(s=>s.id==="edge"+i)!;
+    assert.equal(row.hasSpecialReason,Boolean(x.reason?.trim()));
+    assert.equal(row.invalidPriceShape,x.invalid);
+    if(x.invalid) assert.equal(row.prices,null);
+    const b:typeof expected.board[number]=actual.board[i];
+    const cells:typeof expected.days[number]["hotel"]=actual.days[i].hotel;
+    assert.equal(cells.length,1);
+    assert.equal(cells[0].source,x.source,"case "+i);
+    const rated=Number(x.source!=="missing_rate"),revenue=rated*x.total;
+    assert.deepEqual([b.roomsSold,b.ratedRoomNights,b.roomsWithMissingRate,b.estimatedRoomNights,
+      cells[0].complimentary,b.totalRevenue,b.adr,b.revpar,b.occupancyPct],
+      [1,rated,1-rated,Number(rated && x.scheme==="legacy"),Number(rated && !x.total),revenue,
+       revenue,Math.round(revenue/b.roomsAvailable*100)/100,Math.round(1/b.roomsAvailable*10000)/100]);
+  }
+  // A synthetic v1 payload must still hydrate with its original presence bit.
+  const c=await history.connect();
+  try {
+    await c.query("BEGIN");
+    const stays=input.data.stays.map(({invalidPriceShape,invalidAssignmentShape,...s})=>s);
+    await hydrate(c,{...input,contract:"hotel-input/1",data:{...input.data,stays}});
+    assert.equal((await c.query("SELECT count(*)::int n FROM reservations WHERE special_rate_reason IS NOT NULL")).rows[0].n,
+      stays.filter(s=>s.hasSpecialReason).length);
+  } finally {await c.query("ROLLBACK");c.release();}
+  emit("compatibility",site.rooms,{cases:cases.length,reasons:reasons.length,dates:400,legacy:true,mixed:mix});
+
+  for(const value of [{},[null],42,false,secret,[{}],[{roomId:{secret}}]]){
+    const p=projectDetails(null,value);
+    assert.equal(p.invalidAssignmentShape,true);
+    assert.equal(p.assignments,null);
+  }
+  assert.deepEqual(projectDetails(null,[]).assignments,[]);
+  assert.equal(projectDetails(null,null).invalidAssignmentShape,false);
+  const a={roomId:"lab2",roomTypeId:"t2",from:dateAt(start),to:dateAt(start+1)};
+  assert.deepEqual(projectDetails(null,[{...a,note:secret}]).assignments,[a]);
+  await db.query("UPDATE reservations SET room_history=$1 WHERE id='edge2'",[JSON.stringify([null,{secret}])]);
+  assert.equal((await run(site,start+1)).status,"complete");
+  const bad=(await history.query("SELECT payload FROM executive_inputs WHERE cut=$1",[dateAt(start+1)])).rows[0].payload;
+  assert.ok(!JSON.stringify(bad).includes(secret));
+  assert.equal(bad.data.stays.find((s:any)=>s.id==="edge2").invalidAssignmentShape,true);
+  assert.equal((await run(site,start+1,"calc")).status,"error");
+  assert.equal((await history.query("SELECT FROM executive_outputs WHERE cut=$1",[dateAt(start+1)])).rowCount,0);
+  emit("invalidAssignmentShape",site.rooms,{preserved:true,outputs:0});
 }

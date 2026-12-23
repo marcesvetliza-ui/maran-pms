@@ -7,7 +7,7 @@ import { executiveIdentity, type Context } from "./base";
 import { requireFixture } from "./capture-schema";
 import { extract, hydrate } from "./d1-adapter";
 import { authorize } from "./d1-history";
-import { algorithm, type Scope, type HotelInputsV1 } from "./d1-contract";
+import { algorithm, type Scope, type HotelInputs } from "./d1-contract";
 
 export type Source={url:string; context:Omit<Context,"authorizeInstance">;oid:string;runtime:string|null};
 export type Request={cut:string;scope:Scope;source?:Source;revision?:number;fault?:"pause"|"disconnect"|"beforeCommit"|"afterCommit"};
@@ -144,7 +144,7 @@ async function calculate(r:Request,m:Record<string,unknown>){
       await authorize(c,scope,true);
       const key=[scope,cut,algorithm,revision];
       if((await c.query("SELECT 1 FROM executive_outputs WHERE scope=$1 AND cut=$2 AND algorithm=$3 AND revision=$4",key)).rowCount) return "duplicate";
-      const input:HotelInputsV1=(await c.query("SELECT payload FROM executive_inputs WHERE scope=$1 AND cut=$2",[scope,cut])).rows[0]?.payload;
+      const input:HotelInputs=(await c.query("SELECT payload FROM executive_inputs WHERE scope=$1 AND cut=$2",[scope,cut])).rows[0]?.payload;
       if(!input || !isDeepStrictEqual(input.scope,scope) || input.cut!==cut || input.currencyFallback!=="ARS") throw Error("identity");
       const h=now();
       await hydrate(c,input);
