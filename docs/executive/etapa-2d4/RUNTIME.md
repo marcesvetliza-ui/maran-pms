@@ -68,6 +68,26 @@ externa del inventario deben acompañarla. No se afirma una garantía absoluta.
 
 ## Pruebas locales
 
+La segunda entrega de preparación incorpora un inicializador de bases vacías,
+un servicio HTTP privado, procesos separados para cada trabajo y las sondas del
+PMS. El inicializador exige dos clústeres distintos y rechaza reutilizar una
+base con tablas. Genera credenciales nuevas, con permisos independientes de
+lectura, preservación y cálculo. Ninguna respuesta HTTP expone entradas o claves.
+
+Las nueve sondas utilizan almacenamiento y serialización. Check-in y check-out
+comprueban cambios de estado, sin acreditar el circuito HTTP completo de
+Recepción. Las escrituras artificiales se revierten por transacción. Las pruebas
+comprueban que la base mantiene el mismo contenido después de ejecutarlas.
+
+Se corrigió una falla real del transporte IPC: al terminar el proceso demasiado
+pronto, una entrada grande podía no llegar completa al coordinador. Ahora se
+confirma la entrega y se espera el cierre del canal. Se conservaron los registros
+fallidos y la repetición corregida. No se relajaron controles económicos.
+
+`d4-protocol.json` y `d4-report.py` fijan el tamaño máximo, agrupación, bootstrap,
+comparaciones múltiples, controles positivos y regla de finalización. Las pruebas
+aritméticas del evaluador no constituyen una calibración del entorno Railway.
+
 El conjunto comprueba rechazo de conexiones ajenas, lectura consistente ante
 cambios concurrentes, confirmación atómica, concurrencia, idempotencia y
 equivalencia de 400 fechas con el motor original. Termina realmente un proceso
@@ -81,10 +101,11 @@ conjunto además de las regresiones y TypeScript anteriores.
 
 ## Pendiente antes de activar Hobby
 
-Faltan coordinador y entradas desplegables de los cuatro servicios, límites
-efectivos de recursos, protocolo estadístico definitivo congelado y ensayo local
-del ciclo completo. También faltan comprobación de contratación, límite duro
-aplicado, cancelación y permisos reales de cierre del futuro laboratorio.
+El coordinador, protocolo y entradas Docker están incorporados en la preparación.
+Se debe verificar su revisión exacta en Actions, incluida la prueba de cuatro
+contenedores privados. Faltan los límites efectivos de recursos, comprobación de
+contratación, límite duro aplicado, cancelación y permisos reales de cierre del
+futuro laboratorio. Ver `PROTOCOLO.md` y `OPERACION.md`.
 
 No desplegar estos módulos aisladamente. No activar Hobby todavía. Los perfiles
 66, 150 y 300 siguen NO ENSAYADOS en Railway, y el piloto permanece bloqueado.

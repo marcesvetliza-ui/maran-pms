@@ -30,7 +30,7 @@ jobs:
       - name: Instalar Git antes de obtener el historial
         run: |
           apt-get update -qq
-          apt-get install -y --no-install-recommends git ca-certificates
+          apt-get install -y --no-install-recommends git ca-certificates python3-numpy
       - name: Obtener exclusivamente la revisión de esta rama
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -60,5 +60,28 @@ jobs:
         with:
           name: executive-2d4-preparation-${{ github.sha }}-${{ github.run_attempt }}
           path: .evidence/executive-2d4/
+          if-no-files-found: error
+          retention-days: 14
+
+  docker-smoke:
+    needs: prepare
+    if: github.repository == 'marcesvetliza-ui/maran-pms' && github.ref == 'refs/heads/executive/etapa-2d4'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.19.0'
+      - name: Construir imágenes y comprobar cuatro contenedores privados sin Railway
+        run: node server/executive/d4-docker-smoke.mjs
+      - name: Conservar registros Docker sin los archivos privados de entorno
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: executive-2d4-docker-${{ github.sha }}-${{ github.run_attempt }}
+          path: .evidence/executive-2d4-docker/
           if-no-files-found: error
           retention-days: 14

@@ -73,11 +73,12 @@ export async function supervise(receipt: Receipt, dependencies: {
 
 /** Only a new lab project token belongs here. No account/operational token is
  * read from process.env. Callers must keep the returned client out of logs. */
-export function projectClient(token: string, send: typeof fetch=fetch): Query {
-  if (!token || token.length<20) throw Error('lab_project_token_required');
+export function projectClient(token: string, send: typeof fetch=fetch,kind:'project'|'workspace'='project'): Query {
+  if (!token || token.length<20 || !['project','workspace'].includes(kind)) throw Error('lab_project_token_required');
   return async(query,variables)=>{
     const response=await send('https://backboard.railway.com/graphql/v2',{
-      method:'POST',headers:{'Content-Type':'application/json','Project-Access-Token':token},
+      method:'POST',headers:{'Content-Type':'application/json',...(kind==='project'
+        ? {'Project-Access-Token':token}:{Authorization:'Bearer '+token})},
       body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(10000)
     });
     if(!response.ok) throw Error('lab_control_unavailable');

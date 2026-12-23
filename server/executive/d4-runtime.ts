@@ -15,6 +15,7 @@ export type Metrics = { [key: string]: number | boolean | string };
 export type Phase = 'reading' | 'sourceClosed' | 'beforeCommit' | 'afterCommit';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const clock = () => performance.now();
+const actualNow = Date.now.bind(Date);
 
 // Explicit laboratory schema. Benchmark observations carry their own immutable
 // capture identity; they are never disguised as a daily commercial time series.
@@ -105,9 +106,10 @@ export async function readOriginal(source: RemoteSource, scope: Scope, cut: stri
   const p = new pg.Pool({ connectionString: source.url, max: 1, connectionTimeoutMillis: 3000,
     application_name: 'executive-d4-synthetic-reader' });
   const begin = clock(), cpu = process.cpuUsage();
+  m.sourceOpenAt=actualNow();
   let c: pg.PoolClient | undefined;
   try {
-    c = await p.connect(); m.openMs = clock() - begin;
+    c = await p.connect(); m.openMs = clock() - begin;m.sourceConnectedAt=actualNow();
     c.on('error', () => {});
     c.query = new Proxy(c.query, { apply(target,self,args) {
       const start = clock();
@@ -132,9 +134,9 @@ export async function readOriginal(source: RemoteSource, scope: Scope, cut: stri
     const writes = await c.query(`SELECT bool_or(has_table_privilege(session_user,t,'INSERT,UPDATE,DELETE,TRUNCATE')) allowed
       FROM unnest($1::text[]) t`, [projections.map(x => 'public.' + x.table)]);
     if (writes.rows[0].allowed) throw Error('source_write_privilege');
-    const extractStart = clock();
+    const extractStart = clock();m.extractBeginAt=actualNow();
     const input = await extract(c, scope, cut, pin.observed.toISOString(), afterUnits);
-    m.extractMs = clock() - extractStart;
+    m.extractMs = clock() - extractStart;m.extractEndAt=actualNow();
     await c.query('COMMIT');
     m.sourcePid = pin.pid;
     const socket = (c as pg.PoolClient & { connection: { stream: { bytesRead: number; bytesWritten: number } } }).connection.stream;
@@ -153,11 +155,12 @@ export async function readOriginal(source: RemoteSource, scope: Scope, cut: stri
     c?.release(true); await p.end(); await closed;
     const used = process.cpuUsage(cpu);
     Object.assign(m, { closeMs: clock() - start, sourceWindowMs: clock() - begin,
-      sourceClosed: true, sourceCpuMs: (used.user + used.system) / 1000 });
+      sourceClosed: true, sourceCloseAt:actualNow(),sourceCpuMs: (used.user + used.system) / 1000 });
   }
 }
 
-export async function capture(h: Historical, source: RemoteSource, key: CaptureKey, m: Metrics,
+async function captureUsing(h: Historical, key: CaptureKey, m: Metrics,
+  supply:()=>Promise<HotelInputsV2>,
   fault?: 'extraction' | 'beforeCommit' | 'afterCommit',
   observe: (phase: Phase, metrics: Metrics) => Promise<void> = async () => {}) {
   checkKey(key); checkConnection(h.url, 'store', h.transport);
@@ -183,10 +186,7 @@ export async function capture(h: Historical, source: RemoteSource, key: CaptureK
     const count = Number((await c.query("SELECT count(*) FROM executive_d4_journal WHERE scope=$1 AND capture=$2 AND event='start'", [h.scope,key.id])).rows[0].count);
     if (count >= 3) return 'exhausted';
     await log('start'); started = true;
-    const input = await readOriginal(source, h.scope, key.cut, m, async () => {
-      await observe('reading',m);
-      if (fault === 'extraction') throw Error('synthetic_interruption');
-    });
+    const input = await supply();
     if (m.sourceClosed !== true || !isDeepStrictEqual(input.scope, h.scope)) throw Error('source_not_closed');
     await observe('sourceClosed',m);
     const serialization = clock();
@@ -214,6 +214,24 @@ export async function capture(h: Historical, source: RemoteSource, key: CaptureK
     }
     throw error;
   } finally { c.release(true); await p.end(); }
+}
+
+export function capture(h:Historical,source:RemoteSource,key:CaptureKey,m:Metrics,
+  fault?:'extraction'|'beforeCommit'|'afterCommit',
+  observe:(phase:Phase,metrics:Metrics)=>Promise<void>=async()=>{}) {
+  return captureUsing(h,key,m,()=>readOriginal(source,h.scope,key.cut,m,async()=>{
+    await observe('reading',m);
+    if(fault==='extraction')throw Error('synthetic_interruption');
+  }),fault,observe);
+}
+
+/** Separate preservation benchmark: the observation time stays unchanged and
+ * the record is explicitly labelled as a benchmark, never a new daily photo. */
+export function preserveObserved(h:Historical,input:HotelInputsV2,key:CaptureKey,m:Metrics) {
+  if(key.purpose!=='synthetic-benchmark' || input.cut!==key.cut || input.origin!=='observed' ||
+    input.synthetic!==true || input.contract!=='hotel-input/2')throw Error('detached_input_required');
+  m.sourceClosed=true;m.sourceAlreadyDetached=true;
+  return captureUsing(h,key,m,async()=>input);
 }
 
 // A fresh calculator process receives only this historical URL, never source credentials.

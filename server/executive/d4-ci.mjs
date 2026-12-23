@@ -26,7 +26,7 @@ export function redact(text) {
 }
 export function summary(sha, checks, versions) {
   return { stage: '2D.4', purpose: 'preparation-only', base, sha,
-    preparationPassed: checks.length === 8 && checks.every(c => c.exit === 0),
+    preparationPassed: checks.length === 9 && checks.every(c => c.exit === 0),
     railwayExecuted: false, railwaySpendUSD: 0, firstBillableResource: null,
     pilotAuthorized: false, profiles: [66, 150, 300].map(rooms => ({ rooms, status: 'NO ENSAYADO' })),
     versions, checks };
@@ -75,13 +75,17 @@ async function main() {
     if (result.status !== 0) throw Error('Preparation check failed: ' + name + '; see sanitized artifact.');
   };
   try {
-    run('ci-guards', 'node', ['--test', 'server/executive/d4-ci.test.mjs']);
+    run('ci-guards', 'node', ['--test', 'server/executive/d4-ci.test.mjs','server/executive/d4-export.test.mjs']);
+    run('statistics-unit','python3',['server/executive/d4-report.test.py'],{PYTHONDONTWRITEBYTECODE:'1'});
     run('schema-only', 'node', ['script/build-xenia-pms.mjs', '--schema-only']);
     run('types', 'node', ['node_modules/typescript/bin/tsc', '--noEmit', '--incremental', 'false']);
     run('types-expanded', 'node', ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.executive-2d4-lab.json']);
     run('authorization-guards', 'node', ['--import', 'tsx', '--test', 'server/executive/d4-authority.test.ts']);
     run('remote-core', 'node', ['--import', 'tsx', '--test', '--test-concurrency=1',
-      'server/executive/d4-runtime.test.ts', 'server/executive/d4-watchdog.test.ts'],
+      'server/executive/d4-runtime.test.ts', 'server/executive/d4-watchdog.test.ts',
+      'server/executive/d4-bootstrap.test.ts','server/executive/d4-worker.test.ts',
+      'server/executive/d4-probes.test.ts','server/executive/d4-experiment.test.ts',
+      'server/executive/d4-service.test.ts','server/executive/d4-evidence.test.ts'],
       { NODE_ENV: 'test', EXECUTIVE_D4_RUNTIME_TEST: '1' });
     run('regressions', 'node', ['--import', 'tsx', '--test', '--test-concurrency=1',
       'server/executive/base.test.ts', 'server/executive/capture.test.ts',

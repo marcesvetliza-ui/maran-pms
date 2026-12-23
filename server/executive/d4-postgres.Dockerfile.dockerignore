@@ -1,0 +1,4 @@
+*
+!server/
+!server/executive/
+!server/executive/d4-postgres.entry.sh

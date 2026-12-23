@@ -25,12 +25,12 @@ test('failure output removes connection credentials, SQL passwords and sign-in c
   assert.ok(out.includes('CREATE ROLE lab'));
 });
 test('successful GitHub checks cannot mark any Railway profile as executed or accepted', () => {
-  const good = summary('a'.repeat(40), Array.from({ length: 8 }, () => ({ exit: 0 })), {});
+  const good = summary('a'.repeat(40), Array.from({ length: 9 }, () => ({ exit: 0 })), {});
   assert.equal(good.preparationPassed, true);
   assert.equal(good.railwayExecuted, false);
   assert.equal(good.railwaySpendUSD, 0);
   assert.equal(good.pilotAuthorized, false);
   assert.ok(good.profiles.every(p => p.status === 'NO ENSAYADO'));
   assert.equal(summary('a'.repeat(40), [{ exit: 0 }], {}).preparationPassed, false);
-  assert.equal(summary('a'.repeat(40), Array.from({ length: 8 }, () => ({ exit: null })), {}).preparationPassed, false);
+  assert.equal(summary('a'.repeat(40), Array.from({ length: 9 }, () => ({ exit: null })), {}).preparationPassed, false);
 });

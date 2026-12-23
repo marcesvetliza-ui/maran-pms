@@ -13,7 +13,7 @@ import { setup, fingerprint } from './performance-pms.fixture';
 import { compute } from './d1-worker';
 import { projections } from './d1-adapter';
 import type { Scope } from './d1-contract';
-import { capture, readOriginal, checkConnection, historicalDdl,
+import { capture, readOriginal, checkConnection, historicalDdl,preserveObserved,
   type RemoteSource, type Historical, type Metrics, type CaptureKey, type Phase } from './d4-runtime';
 
 const scope = (): Scope => ({ customer: randomUUID(), property: randomUUID(), installation: randomUUID(),
@@ -176,6 +176,10 @@ test('portable capture preserves raw inputs, disconnects, and replays with sourc
     });
     await t.test('calculation remains equivalent when operational login is revoked',async () => {
       await sourceDb.query('ALTER ROLE lab_read_a NOLOGIN');
+      const input=(await historyDb.query('SELECT payload FROM executive_d4_inputs WHERE capture=$1',[original.id])).rows[0].payload;
+      const detached:Metrics={};
+      assert.equal(await preserveObserved(history,input,key(),detached),'complete');
+      assert.equal(detached.sourceAlreadyDetached,true);assert.equal(detached.sourcePid,undefined);
       assert.equal((await calculator(calc,original.id)).status,'calculated');
       const result = (await historyDb.query('SELECT result FROM executive_d4_outputs WHERE capture=$1',[original.id])).rows[0].result;
       assert.deepEqual(result,oracle);
