@@ -21,6 +21,8 @@ import { recoverOccupiedFiscalNumber } from "./fiscalSeriesRecovery";
 type BillingDatabase = Omit<typeof db, "$client">;
 
 export interface InvoiceItem {
+  /** Server-validated commercial VAT waiver; retained for folio/NC reconciliation. */
+  tourismVat?: import('@shared/tourismVat').TourismVatSnapshot;
   descripcion: string;
   cantidad: number;
   precioUnitario: number;

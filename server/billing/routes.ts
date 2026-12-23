@@ -81,6 +81,8 @@ import { assertFinancialSchemaReady } from "../migrate";
 import { withInvoiceAdvisoryLock } from "./invoiceAdvisoryLock";
 import { withReservationFinancialLock, withFinancialScopeLock } from "../nightlyPricingGuard";
 import { exposeInvoiceReconciliation } from "./reconciliationPresentation";
+import { loadReservationTourismVat, applyTourismVatWaiver } from './tourismVat';
+import { tourismVatSnapshot, tourismVatPortion, tourismVatFromInvoice, tourismCreditSnapshot, tourismCoveredAmount } from '@shared/tourismVat';
 import {
   equalCreditSnapshots,
   findUniqueWholeAdvanceAllocation,
@@ -323,7 +325,10 @@ async function reconcileReservationCreditNote(
     // 1043/2016 benefit.
     if (String(invoiceValue(original, "tipo_comprobante", "tipoComprobante")) === "FT") {
       for (const [sourceId, amount] of Object.entries(sourceChargeAmounts)) {
-        const reintegroReversal = Number((amount * 0.21).toFixed(2));
+        const savedVat = tourismVatFromInvoice(nc);
+        const reintegroReversal = savedVat
+          ? (savedVat.sources[sourceId]?.waivedCents || 0) / 100
+          : Number((amount * 0.21).toFixed(2));
         if (reintegroReversal <= 0.009) continue;
         const reintegroMarker = `[ft-nc:${ncId}:${sourceId}]`;
         await tx.execute(sql`
@@ -1222,6 +1227,9 @@ export function registerBillingRoutes(app: Express) {
       if(req.body.correctionOriginalInvoiceId!==undefined && res.locals.closedCorrectionId!==Number(req.body.correctionOriginalInvoiceId))return res.status(400).json({error:"La corrección fiscal debe iniciarse desde la reserva cerrada."});
       if(typeof req.body?.tipoComprobante==='string'&&req.body.tipoComprobante.startsWith('NC'))return res.status(400).json({error:'La Nota de Crédito debe emitirse desde su factura fiscal original, no desde la emisión genérica de comprobantes.'});
       let { tipoComprobante, cliente, items, recipientMode, recipientConsumerFinal, recipientEntity, reservaId, paymentId: rawPaymentId, groupId: rawGroupId, groupPaymentId: rawGroupPaymentId, groupPaymentIntent, spaAccountId: rawSpaAccountId, folioId, puntoVenta: pvBody, puntoVentaOverride, cashArea, cashFormaPago, cashFormaPagoDetalle, cashLabel: cashLabelBody, ccEntityType, ccEntityId, sourceChargeIds, sourceChargeAmounts, observaciones, folioContext, creditReapplications, ordinaryAdvanceApplications, creditOperationId, reservationSettlementMethod } = req.body;
+      // Waiver evidence is generated under the financial lock, never accepted
+      // from the browser as an authority to reduce a source or reverse a credit.
+      if (Array.isArray(items)) items = items.map(({ tourismVat: _ignored, ...item }: any) => item);
       const giftExpiryError = giftVoucherItemsExpiryError(items);
       if (giftExpiryError) return res.status(400).json({ error: giftExpiryError });
       await assertRoomBatchInvoice(req.body);
@@ -1994,7 +2002,7 @@ export function registerBillingRoutes(app: Express) {
           const coverage = parseInvoiceSourceAmounts(invoice);
           if ((requestsNights || requestsUnits) && !Object.keys(coverage).length && Number((invoice as any).monto_total||0)>Number((invoice as any).monto_acreditado||0)) throw new FolioInvoiceValidationError('Hay comprobantes anteriores sin detalle de cargos. Revisá la cobertura antes de facturar por noche o unidad.',409);
           for (const [id, amount] of Object.entries(coverage)) {
-            alreadyInvoiced[id] = (alreadyInvoiced[id] || 0) + amount;
+            alreadyInvoiced[id] = (alreadyInvoiced[id] || 0) + tourismCoveredAmount(invoice, id, amount);
           }
         }
 
@@ -2020,13 +2028,41 @@ export function registerBillingRoutes(app: Express) {
           const operationalTotal = accommodationTotal + getOperationalReservationCharges(charges).reduce((sum: number, charge: any) => sum + Number(charge.amount || 0), 0);
           if (checkoutDiscount.amount > operationalTotal - collected + 0.02) throw new FolioInvoiceValidationError("El descuento supera el saldo pendiente después de los cobros registrados", 409);
         }
+        let vatSnapshot: ReturnType<typeof tourismVatSnapshot> | undefined;
+        if (tipoComprobante === 'FT' && !paymentId) {
+          try {
+            vatSnapshot = tourismVatSnapshot(Object.fromEntries(normalizedSourceChargeIds.map(id =>
+              [id, Math.max(0, (originalAmounts[id] || 0) - (alreadyInvoiced[id] || 0))])),
+              await loadReservationTourismVat(reservation), req.body.tourismVatConfirmation,
+              String(req.user?.id || req.user?.username || ''));
+            const declaredGross = req.body.tourismVatGrossAmounts;
+            if (declaredGross !== undefined && (!declaredGross || typeof declaredGross !== 'object' || Array.isArray(declaredGross) ||
+                Object.keys(declaredGross).length !== normalizedSourceChargeIds.length ||
+                normalizedSourceChargeIds.some(id => !Object.hasOwn(declaredGross, id))))
+              throw Error('El detalle del importe original de Factura T no coincide con los conceptos seleccionados.');
+            vatSnapshot.sources = Object.fromEntries(normalizedSourceChargeIds.map(id => {
+              const full = vatSnapshot!.sources[id], net = Number(sanitizedSourceChargeAmounts[id]);
+              // Old tabs must refresh before a partial FT. Without this exact
+              // gross/net pair a second discount is indistinguishable from a partial receipt.
+              if (declaredGross === undefined && Math.round(net * 100) !== full.netCents)
+                throw Error('El importe de Factura T no coincide con el IVA verificado. Actualizá la prefactura; no se descontará IVA dos veces.');
+              const portion = tourismVatPortion(full, net);
+              if (declaredGross !== undefined && Math.round(Number(declaredGross[id]) * 100) !== portion.grossCents)
+                throw Error('El importe original y el IVA de Factura T no coinciden. Actualizá la prefactura.');
+              return [id, portion];
+            }));
+          } catch (error) { throw new FolioInvoiceValidationError((error as Error).message, 409); }
+        }
         for (const [id, amount] of Object.entries(sanitizedSourceChargeAmounts)) {
           const original = originalAmounts[id];
           const pending = original - (alreadyInvoiced[id] || 0);
           if (!Number.isFinite(original) || original <= 0) {
               throw new FolioInvoiceValidationError(`El cargo seleccionado (${id}) no existe o no es facturable`);
           }
-          const requestedSourceAmount = Number(amount) + (checkoutDiscount?.sourceAmounts[id] || 0);
+          if (vatSnapshot && Math.round(Number(amount) * 100) !== vatSnapshot.sources[id]?.netCents) {
+            throw new FolioInvoiceValidationError('El importe de Factura T no coincide con el IVA verificado y los conceptos pendientes. Actualizá la prefactura; no se descontará IVA dos veces.', 409);
+          }
+          const requestedSourceAmount = vatSnapshot ? vatSnapshot.sources[id].grossCents / 100 : Number(amount) + (checkoutDiscount?.sourceAmounts[id] || 0);
           const exceedsCapacity = unitParent(id)
             ? Math.round(requestedSourceAmount * 100) > Math.round(pending * 100)
             : requestedSourceAmount > pending + 0.02;
@@ -2036,6 +2072,11 @@ export function registerBillingRoutes(app: Express) {
                 409
               );
           }
+        }
+        if (vatSnapshot) {
+          // A new array preserves the client's immutable recovery request while
+          // the fiscal document retains server-validated waiver evidence.
+          items = items.map((item: any, index: number) => index === 0 ? { ...item, tourismVat: vatSnapshot } : item);
         }
         }
 
@@ -2321,38 +2362,8 @@ export function registerBillingRoutes(app: Express) {
             }
           }
         }
-        // Factura T (turismo, Decreto 1043/2016) ya cobra el neto de IVA — no la
-        // misma tarifa con el 21% incluido que paga un huésped local (ver el
-        // ÷1.21 aplicado en PrefacturaDialog). El cargo original del Folio
-        // (reservation.totalRoomAmount, otros cargos) sigue en el bruto, así
-        // que sin este ajuste el Folio arrastra para siempre un "saldo
-        // pendiente" fantasma igual al 21% reintegrado — que ya no se debe,
-        // fue condonado por ley, no es algo que falte cobrar o facturar.
-        if (reservationId && tipoComprobante === "FT") {
-          for (const [sourceId, amount] of Object.entries(sanitizedSourceChargeAmounts)) {
-            const reintegro = Number((Number(amount) * 0.21).toFixed(2));
-            if (reintegro <= 0.009) continue;
-            const marker = `[ft:${emitted.id}:${sourceId}]`;
-            await db.execute(sql`
-              INSERT INTO charges (
-                reservation_id, description, amount, date, category, created_by, status
-              )
-              SELECT
-                ${reservationId},
-                ${`Reintegro turismo — Factura T ${String(emitted.puntoVenta).padStart(4, "0")}-${String(emitted.numero).padStart(8, "0")} (Decreto 1043/2016) ${marker}`},
-                ${String(-reintegro)},
-                ${getArgentinaToday()},
-                'adjustment',
-                ${user?.fullName || user?.username || null},
-                'active'
-              WHERE NOT EXISTS (
-                SELECT 1 FROM charges
-                WHERE reservation_id = ${reservationId}
-                  AND description LIKE ${`%${marker}%`}
-              )
-            `);
-          }
-        }
+        // Apply the exact persisted waiver, not another percentage of a net OTA amount.
+        await applyTourismVatWaiver(emitted, user?.fullName || user?.username);
         if (reservationId && creditIntent) {
           try {
             await reconcileReservationCreditInvoice(Number(emitted.id));
@@ -3663,6 +3674,11 @@ export function registerBillingRoutes(app: Express) {
       }
       if (monto !== undefined && Math.abs((parseFloat(String(monto)) || 0) - montoNC) > 0.01) {
         return res.status(400).json({ error: "El total de la NC no coincide con los conceptos seleccionados" });
+      }
+      const savedTourismVat = tourismVatFromInvoice(original);
+      if (original.tipo_comprobante === 'FT' && savedTourismVat) {
+        const creditVat = tourismCreditSnapshot(savedTourismVat, creditedBySource, sourceChargeAmounts);
+        ncItems[0] = { ...ncItems[0], tourismVat: creditVat };
       }
       if (montoNC > saldoPendiente + 0.009) {
         return res.status(400).json({ error: `El monto a acreditar ($${montoNC.toFixed(2)}) supera el saldo pendiente de la factura ($${saldoPendiente.toFixed(2)})` });

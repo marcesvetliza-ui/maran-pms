@@ -1063,6 +1063,8 @@ export function registerReservationsRoutes(app: Express) {
       // fiscal allocation must never turn collected cash into a second debt.
       financialSummary.newCollectionNeeded = financialSummary.operationalFolioBalance;
 
+      const { loadReservationTourismVat } = await import('../billing/tourismVat');
+      const tourismVat = await loadReservationTourismVat(reservation);
       res.json({
         groupId: (reservation as any).groupId || null,
         groupName: (reservation as any).groupName || null,
@@ -1086,6 +1088,7 @@ export function registerReservationsRoutes(app: Express) {
         grandTotal,
         balance,
         financialSummary,
+        tourismVat,
       });
     } catch (error) {
       res.status(500).json({ error: "Error fetching folio" });

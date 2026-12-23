@@ -64,7 +64,8 @@ export function channelSourcePricing(
     const rawTaxes = r?.taxes,
       validTaxArray = Array.isArray(rawTaxes) && rawTaxes.length <= 50;
     const taxes: OtaSourceRoomPricing["taxes"] = [];
-    let validTaxes = validTaxArray;
+    // An empty list does not establish an exemption or a tax-free net price.
+    let validTaxes = validTaxArray && rawTaxes.length > 0;
     if (validTaxArray)
       for (const tax of rawTaxes) {
         const cents = money(tax?.total_price);
@@ -107,7 +108,7 @@ export function channelSourcePricing(
       return {
         ...base,
         status:
-          !key || (validTaxArray && !validTaxes) ? "review" : "incomplete",
+          !key || (validTaxArray && rawTaxes.length > 0 && !validTaxes) ? "review" : "incomplete",
       };
     const daySum = nights.reduce((s, n) => s + n.amountCents, 0),
       taxSum = taxes.reduce((s, t) => s + t.amountCents, 0);
