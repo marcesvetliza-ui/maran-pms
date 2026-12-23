@@ -64,7 +64,6 @@ jobs:
           retention-days: 14
 
   docker-smoke:
-    needs: prepare
     if: github.repository == 'marcesvetliza-ui/maran-pms' && github.ref == 'refs/heads/executive/etapa-2d4'
     runs-on: ubuntu-22.04
     timeout-minutes: 25

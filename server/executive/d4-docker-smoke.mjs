@@ -24,7 +24,10 @@ const sourcePw=randomBytes(32).toString('hex'),historyPw=randomBytes(32).toStrin
 let n=0;
 const command=(args,timeout=120000,allowFailure=false)=>{
   const r=spawnSync('docker',args,{encoding:'utf8',timeout,maxBuffer:16*1024*1024});
-  writeFileSync(join(out,String(++n).padStart(3,'0')+'.log'),redact((r.stdout??'')+(r.stderr??'')));
+  const safe=redact((r.stdout??'')+(r.stderr??''));
+  writeFileSync(join(out,String(++n).padStart(3,'0')+'.log'),safe);
+  if(r.status!==0 && !allowFailure)console.error(safe.slice(-10000));
+  if(allowFailure && args[0]==='logs')console.log('D4 container diagnostic '+args[1]+'\n'+safe.slice(-16000));
   if(!allowFailure && r.status!==0)throw Error('docker_preparation_command_'+n+'_failed');return r;
 };
 const file=(name,data)=>{

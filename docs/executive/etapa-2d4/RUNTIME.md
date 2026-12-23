@@ -57,8 +57,9 @@ de emergencia. No autoriza nuevas cargas ni una extensión del ensayo. La
 solicitud de borrado no se etiqueta como inventario vacío ni como cancelación
 de facturación; ambas verificaciones siguen siendo pasos independientes.
 
-Esta lógica sólo se ha comprobado con clientes simulados. Falta su entrada de
-servicio, despliegue y comprobación con un token nuevo restringido al laboratorio.
+Esta lógica sólo se ha comprobado con clientes simulados. Su entrada separada
+está incorporada; faltan despliegue y comprobación con un token nuevo restringido
+al laboratorio.
 No se creó ni copió ningún token administrativo o de instalaciones existentes.
 No hay un supervisor armado ni una programación externa instalada.
 
