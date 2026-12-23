@@ -1,6 +1,14 @@
+export interface ManualDocument {
+  kind: "manual" | "guia-rapida" | "ficha";
+  pages: number;
+  label?: string;
+  url?: string;
+}
+
 export interface ManualTopic {
   id: string; title: string; keywords: string; restricted: boolean; updatedAt: string; status: string;
-  documents: { kind: "manual" | "guia-rapida"; pages: number }[];
+  edition?: string;
+  documents: ManualDocument[];
 }
 
 export const MANUAL_TOPICS: ManualTopic[] = [
