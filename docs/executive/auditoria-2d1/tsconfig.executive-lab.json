@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "tsBuildInfoFile": null,
+    "types": ["node","passport"]
+  },
+  "include": [
+    "server/executive/*.ts",
+    "server/xenia-pms/request-context.ts",
+    "server/auth.ts",
+    "server/node-forge.d.ts"
+  ],
+  "exclude": []
+}

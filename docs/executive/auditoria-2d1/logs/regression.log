@@ -1,0 +1,82 @@
+▶ 1A · preparación, PMS, recuperación y revocaciones
+  ✔ Ausente y denegado por defecto (7.017054ms)
+  ✔ Preparación concurrente, identidad y PMS apagado (93.612325ms)
+  ✔ Permiso propio, revocación y apagado sin pérdida (203.902872ms)
+  ✔ Reversión lógica al PMS sin integración (24.066837ms)
+  ▶ Congelamiento y restauración completa en base vacía
+    ✔ Consulta válida en la misma transacción de sólo lectura (7.704226ms)
+    ✔ NOT NULL ausente impide consultar sin reparar (11.041679ms)
+    ✔ Trigger ausente impide consultar sin reparar (8.951566ms)
+  ✔ Congelamiento y restauración completa en base vacía (621.597244ms)
+  ✔ SQL de Maran reconstruido con DDL versionado en otro destino vacío (903.778708ms)
+✔ 1A · preparación, PMS, recuperación y revocaciones (7505.318858ms)
+✔ Reloj local, medianoche, hora omitida y repetida (18.739611ms)
+✔ Inicio fijo no vence y sólo se revisan 400 días anteriores (207.212098ms)
+✔ Conciliación exige claves únicas y correspondencia en ambos sentidos (1.171841ms)
+▶ 2A · captura sintética y recuperación
+  ✔ Apagado, identidad y separación efectiva de roles (77.027875ms)
+  ✔ Conexión de Revenue, corte consistente y clasificación (450.178718ms)
+  ✔ Automática sin usuario y cambio de categoría (291.722872ms)
+  ✔ Dos ejecuciones concurrentes, bloqueo sin espera y reintento (285.016113ms)
+  ✔ Fallo tras INSERT y caída tras COMMIT (749.024622ms)
+  ✔ Revocación y apagado concurrentes antes del guardado (907.783069ms)
+  ✔ Cancelación, límite de consulta, duración total y tope de reintentos (243.198007ms)
+  ✔ Huecos tras parada, sin reconstruir fechas y zona incompatible (86.208093ms)
+  ✔ Supervisión conserva causa y etapa incluso al agotar los intentos (435.151045ms)
+  ✔ Timeout del diario durante autorización y reutilización del pool (833.970926ms)
+  ✔ Códigos de valoración y conciliación sin mensajes ni códigos arbitrarios (284.559046ms)
+  ✔ Estado congelado, instalación no autorizada y estructura alterada (43.986381ms)
+  ✔ Intento abandonado sin fotografía y reinicio (300.698677ms)
+  ✔ Límite total durante una pausa y nueva captura sin bloqueo residual (896.873772ms)
+LAB_SIZE {"count":0,"db":15447731,"total":393216,"indexes":81920,"snapshots":8,"temp":0,"archive":491118,"dumpMs":246}
+LAB_SIZE {"count":1,"db":15472307,"total":417792,"indexes":81920,"snapshots":9,"temp":0,"archive":496625,"dumpMs":241}
+LAB_SIZE {"count":14,"db":15783603,"total":729088,"indexes":81920,"snapshots":22,"temp":0,"archive":566363,"dumpMs":284}
+LAB_SIZE {"count":30,"db":16168627,"total":1114112,"indexes":81920,"snapshots":38,"temp":0,"archive":647104,"dumpMs":456}
+LAB_ISOLATED {"baseline":1.0324039999995875,"n":490,"during":1.0890179999987595}
+LAB_CAPTURE {"initial":460460032,"peak":517242880,"meanMs":176.07393023333327,"maxMs":222.9167269999998,"cpuMs":149.01373333333333,"queries":76,"pool":1,"baselineN":100,"baselineP95":1.5821319999995467,"simultaneousN":179,"simultaneousP95":2.5074269999968237}
+  ✔ Cortes sintéticos consecutivos, recursos y sondas concurrentes (7970.632944ms)
+  ✔ Tablas operativas y pace intactos (489.620302ms)
+LAB_SIZE {"count":-1,"db":16168627,"total":1114112,"indexes":81920,"snapshots":38,"temp":0,"archive":647105,"dumpMs":447}
+LAB_RESTORE_MS 1498
+  ✔ Recuperación Xenia desde volcado en destino vacío, protecciones y continuidad (3070.923746ms)
+  ✔ Maran SQL de datos, preparación independiente y restricciones (2594.063364ms)
+✔ 2A · captura sintética y recuperación (26850.932471ms)
+▶ 2C.1 · recuperación custom con autorización explícita
+  ✔ ACL cruda de 2B y aislamiento antes de conceder acceso (100.721117ms)
+  ✔ Origen congelado y destino restaurado siguen cerrados (22.497063ms)
+  ✔ Sin autorización, sin continuidad o con permisos inesperados se deniega (128.929904ms)
+  ✔ Sin coincidencia del punto de recuperación no se invoca al aprobador (17.207697ms)
+  ✔ Revocación antes y durante la decisión (38.050727ms)
+  ✔ Una autorización exacta, sin escritura directa ni ampliación de revocaciones (159.832559ms)
+✔ 2C.1 · recuperación custom con autorización explícita (5404.450494ms)
+✔ disabled creates no follow-up tables, and flag alone cannot turn Maran into Xenia (957.246684ms)
+✔ additive activation preserves archived opportunities and opt-outs; repeat preparation never restores revoked grants (882.881201ms)
+✔ wrong binding, frozen property and corrupted physical schema never receive a partial activation (739.484981ms)
+✔ enabled tables share the recovery fence and reject invalid indexes (523.612759ms)
+✔ native permissions, property scope, method allowlist and profiles all gate the experiment (424.42198ms)
+✔ preview writes nothing; explicit upgrade preserves every original field, property configuration and permission (1769.437078ms)
+✔ wrong property and unknown compiled model are rejected without a journal (506.097698ms)
+✔ a conflicting physical column rolls back the whole migration and leaves original rows intact (543.076284ms)
+✔ a recorded upgrade never conceals a missing column or a tampered migration digest (496.799438ms)
+✔ concurrent operators apply once under the setup lock (548.085835ms)
+✔ a recovery in progress blocks migration and newly added tables receive the recovery write fence (405.192422ms)
+✔ new references follow imported short codes and an existing counter is never reset (426.317617ms)
+✔ the compiled CLI previews without running setup, then applies only with explicit property confirmation (2069.07498ms)
+✔ a controlled backup drains in-flight SQL writers, encrypts all data and leaves the source fenced (4229.888521ms)
+✔ a transaction with an old repeatable-read snapshot cannot cross the SQL fence (1.177002ms)
+✔ wrong keys, tampering, identity/revision changes and reused destinations fail before overwriting data (52.273147ms)
+✔ archive paths and incompatible PostgreSQL versions are rejected before loading the destination (42.623136ms)
+✔ source registration is idempotent and restoration retains business records, cash/audit/idempotency/sequences while removing sessions (905.147581ms)
+✔ activation requires a new owner-issued credential and verified files; the source and its old sessions cannot return (135.880126ms)
+✔ recovered cash closures and payment retry keys do not create duplicate financial records (90.18207ms)
+✔ cancelling maintenance resumes only the active source and permanently invalidates that recovery point (240.882456ms)
+✔ tool and unsafe-file failures keep data fenced; cancellation is available even when no archive was created (535.656183ms)
+✔ online PMS backups leave operations available and can only activate through a new frozen handoff (1204.659764ms)
+ℹ tests 62
+ℹ suites 0
+ℹ pass 62
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 78572.69967
