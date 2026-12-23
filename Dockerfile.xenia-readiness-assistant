@@ -1,0 +1,10 @@
+FROM node:22-bookworm-slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY script/xenia-ensayo-runner/package.json script/xenia-ensayo-runner/package-lock.json ./
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY script/xenia-real-assistant-acceptance.cjs ./circuit.cjs
+COPY script/xenia-real-assistant-safety.test.cjs ./safety.test.cjs
+RUN node --check circuit.cjs && node --test safety.test.cjs
+USER node
+CMD ["timeout", "-k", "5s", "900s", "node", "circuit.cjs"]
