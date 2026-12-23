@@ -3,6 +3,7 @@ import { checkoutDiscountFromInvoice } from "@shared/checkoutDiscount";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { getAvailableReservationAdvancePayments, parseReservationInvoiceRef } from "@shared/reservationFolio";
+import { applyTourismVatWaiver } from './tourismVat';
 
 export type ReservationCreditAllocation = {
   paymentId: string;
@@ -230,6 +231,7 @@ export async function reconcileReservationCreditInvoice(invoiceId: number): Prom
         throw new Error("La factura no tiene un intento de crédito recuperable");
       }
       assertReservationInvoiceRecoverable(invoice);
+      await applyTourismVatWaiver(invoice, invoice.operador, tx);
       if (intent.status === "completed" && invoice.reconciliation_status === "conciliada") return invoice;
       if (money(intent.invoiceTotal) !== money(invoice.monto_total)) {
         throw new Error("El total emitido no coincide con el intento de crédito");

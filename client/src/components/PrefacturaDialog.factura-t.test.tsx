@@ -53,11 +53,11 @@ const FAKE_FOLIO = {
   balance: 50000,
 };
 
-function buildFetchMock() {
+function buildFetchMock(folioOverrides: Record<string, any> = {}) {
   return vi.fn(async (url: string | URL | Request, options?: RequestInit) => {
     const strUrl = url.toString();
     if (strUrl.includes(`/api/reservations/${RESERVATION_ID}/folio`)) {
-      return new Response(JSON.stringify(FAKE_FOLIO), { status: 200, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ ...FAKE_FOLIO, ...folioOverrides }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (strUrl.includes("/api/billing/config")) {
       return new Response(JSON.stringify({ puntoVenta: 1, arcaAmbiente: "ficticio" }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -130,6 +130,80 @@ describe("PrefacturaDialog — Factura T", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", buildFetchMock());
     vi.stubGlobal("open", vi.fn());
+  });
+
+  it.each([
+    { total: 85.18, vat: 14.78, expected: '$70,40' },
+    { total: 187.76, vat: 0, expected: '$187,76' },
+  ])('respeta el IVA informado en una OTA de $total y conserva el total con IVA cero', async ({ total, vat, expected }) => {
+    vi.stubGlobal('fetch', buildFetchMock({ roomTotal: total, grandTotal: total, balance: total,
+      tourismVat: { origin: 'ota', status: 'reported', sources: { accommodation: { grossCents: Math.round(total * 100), vatCents: Math.round(vat * 100) } } } }));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByTestId('select-receipt-type'));
+    await user.click(await screen.findByRole('option', { name: /Factura T/i }));
+    expect(screen.getByTestId('text-importe-a-facturar')).toHaveTextContent(expected);
+    expect(screen.queryByLabelText('Tratamiento del importe OTA')).not.toBeInTheDocument();
+  });
+
+  it('sin desglose no descuenta IVA y exige una decisión explícita con motivo', async () => {
+    vi.stubGlobal('fetch', buildFetchMock({ roomTotal: 187.76, grandTotal: 187.76, balance: 187.76,
+      tourismVat: { origin: 'ota', status: 'unconfirmed' } }));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByTestId('select-receipt-type'));
+    await user.click(await screen.findByRole('option', { name: /Factura T/i }));
+    expect(screen.getByTestId('text-importe-a-facturar')).toHaveTextContent('$187,76');
+    expect(screen.getByRole('alert')).toHaveTextContent('Confirmá');
+    await user.selectOptions(screen.getByLabelText('Tratamiento del importe OTA'), 'already_net');
+    await user.type(screen.getByLabelText('Motivo y referencia de la verificación'), 'Verificado en la reserva original');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByTestId('text-importe-a-facturar')).toHaveTextContent('$187,76');
+    await user.selectOptions(screen.getByLabelText('Tratamiento del importe OTA'), 'included');
+    expect(screen.getByTestId('text-importe-a-facturar')).toHaveTextContent('$155,17');
+  });
+
+  it('envía el importe ya neto y la confirmación para su validación y auditoría en el servidor', async () => {
+    const fetchMock = buildFetchMock({ roomTotal: 187.76, grandTotal: 187.76, balance: 187.76,
+      tourismVat: { origin: 'ota', status: 'unconfirmed' } });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByTestId('select-receipt-type'));
+    await user.click(await screen.findByRole('option', { name: /Factura T/i }));
+    expect(screen.getByTestId('button-registrar-emitir')).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('Tratamiento del importe OTA'), 'already_net');
+    await user.type(screen.getByLabelText('Motivo y referencia de la verificación'), 'Importe verificado con el canal');
+    await user.click(screen.getByTestId('button-registrar-emitir'));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, options]) => String(url).includes('/api/billing/invoices') && options?.method === 'POST')).toBe(true));
+    const [, options] = fetchMock.mock.calls.find(([url, options]) => String(url).includes('/api/billing/invoices') && options?.method === 'POST')!;
+    const body = JSON.parse(String(options?.body));
+    expect(body.sourceChargeAmounts.accommodation).toBe(187.76);
+    expect(body.tourismVatGrossAmounts.accommodation).toBe(187.76);
+    expect(body.items[0].subtotal).toBe(187.76);
+    expect(body.items[0].tourismVat).toBeUndefined();
+    expect(body.tourismVatConfirmation).toEqual({ treatment: 'already_net', reason: 'Importe verificado con el canal' });
+  });
+
+  it('un cobro parcial envía solamente su precio original e IVA proporcionales', async () => {
+    const fetchMock = buildFetchMock({ roomTotal: 85.18, grandTotal: 85.18, balance: 85.18,
+      tourismVat: { origin: 'ota', status: 'reported', sources: { accommodation: { grossCents: 8518, vatCents: 1478 } } } });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderDialog({ mode: 'billing' });
+    await user.click(await screen.findByTestId('select-receipt-type'));
+    await user.click(await screen.findByRole('option', { name: /Factura T/i }));
+    await waitFor(() => expect(screen.getByTestId('input-payment-amount-0')).toHaveValue(70.4));
+    await user.clear(screen.getByTestId('input-payment-amount-0'));
+    await user.type(screen.getByTestId('input-payment-amount-0'), '35.20');
+    await user.click(screen.getByTestId('button-registrar-emitir'));
+    await user.click(await screen.findByRole('button', { name: 'Sí, continuar con saldo pendiente' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, options]) => String(url).includes('/api/billing/invoices') && options?.method === 'POST')).toBe(true));
+    const [, options] = fetchMock.mock.calls.find(([url, options]) => String(url).includes('/api/billing/invoices') && options?.method === 'POST')!;
+    const body = JSON.parse(String(options?.body));
+    expect(body.sourceChargeAmounts.accommodation).toBe(35.2);
+    expect(body.tourismVatGrossAmounts.accommodation).toBe(42.59);
+    expect(body.items[0].subtotal).toBe(35.2);
   });
 
   it('ofrece "Factura T" cuando el huésped es extranjero y hay alojamiento seleccionado', async () => {

@@ -19,6 +19,7 @@ import { CompanySelector } from "@/components/entity-selector";
 import { ReservationChargeEdit } from "@/components/reservation-charge-edit";
 import { isDebitAnnulmentCredit } from "@shared/debitNoteActions";
 import { calculateCheckoutDiscount, checkoutDiscountFromInvoice } from "@shared/checkoutDiscount";
+import { tourismVatQuote, tourismVatPortion, tourismCoveredAmount, type TourismVatBasis, type TourismVatConfirmation } from '@shared/tourismVat';
 import { useState, useMemo, useEffect, useRef } from "react";
 import { createPrefacturaSubmission, type PrefacturaAttempt } from "@/lib/prefactura-submission";
 import { automaticPrefacturaAction } from "@/lib/prefactura-auto-recovery";
@@ -63,6 +64,7 @@ import { Card, CardContent } from "@/components/ui/card";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PrefacturaFolioData {
+  tourismVat?: TourismVatBasis;
   groupId?: string | null;
   groupName?: string | null;
   reservationCode: string;
@@ -195,7 +197,7 @@ export function getInvoicedAmountsByCharge(invoices: InvoiceSource[], fiscalOnly
           ? debitMaps.reduce((sum, map) => sum + (parseFloat(String((map as Record<string, unknown>)?.[id])) || 0), 0)
           : 0;
         const netCredit = Math.max(0, grossCredit - debitReversal);
-        if (amount > 0) amounts[id] = (amounts[id] || 0) + Math.max(0, amount - netCredit);
+        if (amount > 0) amounts[id] = (amounts[id] || 0) + tourismCoveredAmount(invoice, id, Math.max(0, amount - netCredit));
       }
       continue;
     }
@@ -682,6 +684,9 @@ export function PrefacturaDialog({
   // user already had multiple payment rows — we leave the rows untouched but surface
   // a visible notice so staff know they need to re-balance their split.
   const [splitBalanceChanged, setSplitBalanceChanged] = useState(false);
+  const [otaVatTreatment, setOtaVatTreatment] = useState<'' | TourismVatConfirmation['treatment']>('');
+  const [otaVatReason, setOtaVatReason] = useState('');
+  useEffect(() => { setOtaVatTreatment(''); setOtaVatReason(''); }, [open, reservationId]);
 
   // Reversal confirmation
   const [revertCharge, setRevertCharge] = useState<{ id: string; description: string; amount: number; category: string } | null>(null);
@@ -1300,18 +1305,21 @@ export function PrefacturaDialog({
     originalBillableItems,
     invoicedAmountsByCharge,
   );
-  // Factura T (turismo, Decreto 1043/2016): a un huésped extranjero se le
-  // cobra el neto de IVA — no la misma tarifa con el 21% incluido que paga un
-  // huésped local — y así lo tiene que reflejar el comprobante ("alcanzada
-  // por el beneficio de reintegro del IVA"). Es la única excepción sancionada
-  // al principio de arriba ("changing the fiscal recipient cannot change the
-  // amount"): acá lo que cambia el monto es el tipo de comprobante exigido
-  // por ley, no a quién se le factura.
-  const applyFacturaTNetAmount = (items: SelectedFolioItem[]): SelectedFolioItem[] =>
-    tipo === "FT" ? items.map(item => ({ ...item, amount: Number((item.amount / 1.21).toFixed(2)) })) : items;
-  const selectedItemsBeforeDiscount = applyFacturaTNetAmount(folio
+  const vatBasis: TourismVatBasis | undefined = folio?.tourismVat ?? (String(reservation?.source || '').toLowerCase() === 'ota' || reservation?.externalReservationId
+    ? { origin: 'ota', status: 'unconfirmed' } : undefined);
+  const retainedVatConfirmation = submission.current!.pending(reservationId)?.invoiceRequest?.tourismVatConfirmation as TourismVatConfirmation | undefined;
+  const vatConfirmation = otaVatTreatment ? { treatment: otaVatTreatment, reason: otaVatReason } : retainedVatConfirmation;
+  let tourismVatError = '';
+  const applyFacturaTNetAmount = (items: SelectedFolioItem[]): SelectedFolioItem[] => {
+    if (tipo !== 'FT') return items;
+    try {
+      return items.map(item => ({ ...item, amount: tourismVatQuote(item.id, item.amount, vatBasis, vatConfirmation).netCents / 100 }));
+    } catch (error) { tourismVatError = (error as Error).message; return items; }
+  };
+  const selectedGrossItems = folio
     ? getSelectedFolioItems(selectedIds, folio, itemDescriptions, remainingAmountsByCharge)
-    : []);
+    : [];
+  const selectedItemsBeforeDiscount = applyFacturaTNetAmount(selectedGrossItems);
   const allBillableItems = applyFacturaTNetAmount(folio
     ? getAllBillableFolioItems(folio, itemDescriptions, remainingAmountsByCharge)
     : []);
@@ -1367,6 +1375,11 @@ export function PrefacturaDialog({
   const invoiceItemsToEmit = projectItemsToInvoiceAmount(selectedItems, invoiceAmount);
   const invoiceSourceAmounts = Object.fromEntries(invoiceItemsToEmit.map(item => [item.id, item.amount]));
   const invoiceSourceIds = invoiceItemsToEmit.map(item => item.id);
+  const tourismVatGrossAmounts = tipo === 'FT' && !tourismVatError
+    ? Object.fromEntries(invoiceItemsToEmit.map(item => {
+      const gross = selectedGrossItems.find(source => source.id === item.id)!.amount;
+      return [item.id, tourismVatPortion(tourismVatQuote(item.id, gross, vatBasis, vatConfirmation), item.amount).grossCents / 100];
+    })) : undefined;
   const isFiscalTipo = !NON_FISCAL.has(tipo);
   useEffect(() => {
     if (tipo === "FT" || NON_FISCAL.has(tipo)) setShowDiscount(false);
@@ -1817,6 +1830,7 @@ export function PrefacturaDialog({
       void doSubmit();
       return;
     }
+    if (tipo === 'FT' && tourismVatError) { setSubmitError(tourismVatError); return; }
     if (accountCheckoutOnly) { void requestBalanceCheckout(); return; }
     if (totalSelected <= 0.01 && saleCondition !== "cuenta_corriente") {
       setSubmitError("Seleccioná al menos un cargo para facturar.");
@@ -1874,6 +1888,7 @@ export function PrefacturaDialog({
     if (accountCheckoutAttempt) { await doAccountCheckout(); return; }
     if (accountCheckoutOnly) { await requestBalanceCheckout(); return; }
     const retrying = !!submission.current!.pending(reservationId);
+    if (!retrying && tipo === 'FT' && tourismVatError) { setSubmitError(tourismVatError); return; }
     if (!acknowledgeCollection && collectionDifference.excess > 0.02) {
       setShowCollectionWarning(true); return;
     }
@@ -2137,6 +2152,8 @@ export function PrefacturaDialog({
             nationalityCode,
             hasAccommodation: hasSelectedAccommodation,
           },
+          ...(tipo === 'FT' && vatConfirmation ? { tourismVatConfirmation: vatConfirmation } : {}),
+          ...(tourismVatGrossAmounts ? { tourismVatGrossAmounts } : {}),
           ...invoicePaymentMethods,
           ...(canChooseGroupBillingAction ? { reservationBillingAction: invoiceOnly ? 'invoice_only' : 'collect_and_invoice', ...(!invoiceOnly && groupNewMoneyConfirmed ? {acknowledgeUnassignedAdvance:true} : {}) } : {}),
           ...(invoiceOnly?{...(canChooseGroupBillingAction?{groupDocumentationOnly:true}:{}),...(closedStayOnly?{closedStayDocumentationOnly:true}:{}),cashFormaPago:undefined,cashFormaPagoDetalle:undefined,reservationSettlementMethod:undefined}:{}),
@@ -2630,6 +2647,28 @@ export function PrefacturaDialog({
                 </>}
               </div>
             )}
+            {vatBasis?.origin === 'ota' && vatBasis.sources?.accommodation && <div className="rounded-lg border p-3 text-sm" aria-label="IVA de alojamiento informado por la OTA">
+              <p>Importes de alojamiento aplicados al folio, en pesos:</p>
+              <p>Tarifa sin IVA: ${fmtMoney((vatBasis.sources.accommodation.grossCents - vatBasis.sources.accommodation.vatCents) / 100)} · IVA informado: ${fmtMoney(vatBasis.sources.accommodation.vatCents / 100)} · Total: ${fmtMoney(vatBasis.sources.accommodation.grossCents / 100)}</p>
+            </div>}
+            {vatBasis?.origin === 'ota' && vatBasis.status === 'unconfirmed' && tipo !== 'FT' &&
+              <p className="text-sm text-muted-foreground">La OTA no informó un desglose de IVA verificable. Se conserva el total recibido; la ausencia del desglose no acredita una exención.</p>}
+            {tipo === 'FT' && vatBasis?.origin === 'ota' && <div className="rounded-lg border p-3 space-y-3 text-sm">
+              {vatBasis.status === 'reported' ? <p>Se utiliza el IVA informado por el canal. Si informó IVA cero, el importe se conserva sin otro descuento. Verificá los requisitos fiscales de Factura T.</p> : <>
+                <p>La OTA no informó un desglose de IVA verificable. Revisá la reserva original antes de confirmar el importe de Factura T.</p>
+                <div><Label htmlFor="ota-vat-treatment">Tratamiento del importe OTA</Label>
+                  <select id="ota-vat-treatment" className="flex h-9 w-full rounded-md border bg-background px-3" value={otaVatTreatment} onChange={event => setOtaVatTreatment(event.target.value as typeof otaVatTreatment)}>
+                    <option value="">Seleccioná luego de verificar</option>
+                    <option value="included">Incluye IVA 21%: corresponde retirarlo</option>
+                    <option value="already_net">Ya está sin IVA: conservar el importe</option>
+                  </select>
+                </div>
+                <div><Label htmlFor="ota-vat-reason">Motivo y referencia de la verificación</Label>
+                  <Input id="ota-vat-reason" maxLength={500} value={otaVatReason} onChange={event => setOtaVatReason(event.target.value)} placeholder="Por ejemplo: desglose confirmado en la reserva del canal" />
+                </div>
+                {tourismVatError && <p role="alert" className="text-destructive">{tourismVatError}</p>}
+              </>}
+            </div>}
             {/* Live financial summary; the charge table below can remain collapsed. */}
             {folio && (
               <section className="overflow-hidden rounded-lg border bg-card" aria-label="Resumen de cuenta">
@@ -2641,7 +2680,7 @@ export function PrefacturaDialog({
                   <div className="px-3 py-2.5 sm:px-4">
                     <div className="text-[10px] text-muted-foreground">Importe a facturar</div>
                     <div className="font-semibold text-primary" data-testid="text-importe-a-facturar">${fmtMoney(canChooseGroupBillingAction ? invoiceAmount : totalSelected)}</div>
-                    {tipo === "FT" && <div className="text-[10px]" data-testid="text-factura-t-reintegro-note">Reintegro turismo — importe sin IVA</div>}
+                    {tipo === "FT" && <div className="text-[10px]" data-testid="text-factura-t-reintegro-note">{tourismVatError ? 'IVA pendiente de verificación' : 'Reintegro turismo — importe sin IVA'}</div>}
                   </div>
                   <div className="px-3 py-2.5 sm:px-4">
                     <div className="text-[10px] text-muted-foreground">Crédito liberado</div>
@@ -3197,7 +3236,7 @@ export function PrefacturaDialog({
               {!alreadyPaidAndInvoiced && !canCheckoutWithoutCollection && !accountCheckoutOnly && (
                 <Button
                   onClick={handleSubmit}
-                  disabled={(!!folio?.groupId&&(groupAccount.isPending||groupAccount.isError||groupAccount.data?.fiscalRequiresReview))||discoveringOperation || operationDiscoveryError || (!!pointError && saleCondition !== "cuenta_corriente" && !alreadyPaidAndInvoiced) || hasPendingSubmission || hasPendingAccountCheckout || !!serverAttempt || rejectionLoading || rejectionError || correctExemptRejection.isPending || isSubmitting || (totalSelected <= 0.01 && !accountCheckoutOnly)}
+                  disabled={(tipo === 'FT' && !!tourismVatError) || (!!folio?.groupId&&(groupAccount.isPending||groupAccount.isError||groupAccount.data?.fiscalRequiresReview))||discoveringOperation || operationDiscoveryError || (!!pointError && saleCondition !== "cuenta_corriente" && !alreadyPaidAndInvoiced) || hasPendingSubmission || hasPendingAccountCheckout || !!serverAttempt || rejectionLoading || rejectionError || correctExemptRejection.isPending || isSubmitting || (totalSelected <= 0.01 && !accountCheckoutOnly)}
                   data-testid="button-registrar-emitir"
                 >
                   {isSubmitting ? (

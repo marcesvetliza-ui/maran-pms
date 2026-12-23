@@ -81,7 +81,7 @@ it.each([
 });
 it("distingue cero informado de ausencia y conserva moneda y suma por habitación", () => {
   const raw = fixture();
-  raw.attributes.rooms[0].taxes = [];
+  raw.attributes.rooms[0].taxes = [{ name: 'IVA', total_price: '0.00', is_inclusive: true }];
   raw.attributes.rooms[0].amount = "68.10";
   raw.attributes.amount = "136.20";
   raw.attributes.rooms.push({
@@ -96,6 +96,13 @@ it("distingue cero informado de ausencia y conserva moneda y suma por habitació
   expect(
     channelSourcePricing({ attributes: { currency: "USD", amount: "82.40" } }),
   ).toMatchObject({ netCents: null, taxCents: null, status: "incomplete" });
+});
+it('no interpreta una lista vacía de impuestos como IVA cero ni como una exención', () => {
+  const raw = fixture();
+  raw.attributes.rooms[0].taxes = [];
+  raw.attributes.rooms[0].amount = '68.10';
+  raw.attributes.amount = '68.10';
+  expect(channelSourcePricing(raw)).toMatchObject({ totalCents: 6810, netCents: null, taxCents: null, status: 'incomplete' });
 });
 it("separa modalidad, instrumento, cobrador y pago al hotel sin inferir Prepago de quién cobra", () => {
   const information = channelInfo({
