@@ -33,9 +33,13 @@ test('a manual override cannot bypass a missing release declaration',()=>{
 test('the real CLI writes the declared revision, independent of GITHUB_SHA',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'published-target-'));
   try{
+    // The real CLI reads the tracked declaration, not the unit fixture above.
+    const declared=JSON.parse(await readFile(new URL('../deployments/maran-production.json',import.meta.url),'utf8'));
+    const unrelatedRevision=declared.revision===xenia?maran:xenia;
+    assert.notEqual(declared.revision,unrelatedRevision);
     const output=join(dir,'outputs');
-    const r=spawnSync(process.execPath,[fileURLToPath(new URL('./published-target.mjs',import.meta.url))],{env:{...process.env,GITHUB_SHA:xenia,REQUESTED_REVISION:'',GITHUB_OUTPUT:output},encoding:'utf8'});
-    assert.equal(r.status,0,r.stderr);assert.equal((await readFile(output,'utf8')).split('\n')[0],'revision='+maran);
+    const r=spawnSync(process.execPath,[fileURLToPath(new URL('./published-target.mjs',import.meta.url))],{env:{...process.env,GITHUB_SHA:unrelatedRevision,REQUESTED_REVISION:'',GITHUB_OUTPUT:output},encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr);assert.equal((await readFile(output,'utf8')).split('\n')[0],'revision='+declared.revision);
     const invalid=spawnSync(process.execPath,[fileURLToPath(new URL('./published-target.mjs',import.meta.url))],{env:{...process.env,REQUESTED_REVISION:'main',GITHUB_OUTPUT:output},encoding:'utf8'});
     assert.equal(invalid.status,1);assert.equal((await readFile(output,'utf8')).split('\n').filter(x=>x.startsWith('revision=')).length,1);
   }finally{await rm(dir,{recursive:true,force:true});}
