@@ -110,3 +110,10 @@ futuro laboratorio. Ver `PROTOCOLO.md` y `OPERACION.md`.
 
 No desplegar estos módulos aisladamente. No activar Hobby todavía. Los perfiles
 66, 150 y 300 siguen NO ENSAYADOS en Railway, y el piloto permanece bloqueado.
+
+La primera comprobación Docker de la revisión 966346f1 aprobó las nueve puertas
+de preparación, pero falló al arrancar PostgreSQL: la etapa final sin VOLUME no
+contenía el directorio vacío `/docker-entrypoint-initdb.d`. La revisión de
+diagnóstico 48492bfe conservó y expuso los registros sanitizados. Se incorporó
+ese directorio al sistema efímero; debe aprobar de nuevo el ciclo de contenedores
+antes de activar el plan. No hubo contratación durante ninguna comprobación.
