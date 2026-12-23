@@ -1,0 +1,4 @@
+rooms,blks_hit,blks_read,deadlocks,temp_bytes,checkpoints,maintenance,monitorSamples,locks,gcCount,gcMs,throttle,observations
+300,1014870,2,0,0,0,10,12820,0,554,6221.514466002234,0,3030
+66,401845,2,0,0,0,3,8506,0,163,1372.8799669995205,0,3030
+150,619494,2,0,0,1,2,9675,0,309,3075.992892001057,0,3032

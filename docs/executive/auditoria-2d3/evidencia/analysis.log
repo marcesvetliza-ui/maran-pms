@@ -1,0 +1,11 @@
+aa {'miss': 6, 'detect': 0, 'noninferior': 0, 'excess': 0, 'dependent': 0} abs5 15
+stress {'miss': 9, 'detect': 1, 'noninferior': 0, 'excess': 1, 'dependent': 1} abs5 19
+calibrated 0
+0 observed detections 0 conditional median power 0.0047 0.0004 0.0019
+2 observed detections 0 conditional median power 0.0056 0.0004 0.0022
+5 observed detections 0 conditional median power 0.0056 0.0003 0.0047
+10 observed detections 0 conditional median power 0.0084 0.0003 0.0056
+20 observed detections 1 conditional median power 0.0086 0.0003 0.0085
+66 first Planning slower 33
+150 first Planning slower 35
+300 first Planning slower 32

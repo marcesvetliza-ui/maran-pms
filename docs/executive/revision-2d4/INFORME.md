@@ -1,0 +1,37 @@
+# Executive 2D.4 · Verificación previa y protocolo no ejecutado
+
+**Detener antes del primer recurso facturable.** No se creó proyecto ni se inició el reloj. Consumo incremental atribuible USD 0, sin recursos que eliminar ni cargos del ensayo pendientes. No se consultó la factura privada. Consultas exclusivas de documentación pública y cálculos locales. Repositorio intacto en 7878c848aaf52653f7ad7dbb0dc1b1b5ad7553e2. Sin ejecución remota, resultados de rendimiento, prueba económica ni validación de aislamiento físico.
+
+## Impedimentos
+
+1. El límite duro documentado para cómputo se aplica al espacio de trabajo en el ciclo de facturación, con mínimo positivo de USD 10 y corte de todas sus cargas. El detalle de gastos por proyecto no aporta un límite de USD 4 para una sola prueba. No se modificaron topes globales. Los límites por réplica sólo acotan CPU y memoria. No acreditan un máximo integral de egreso, almacenamiento, retención y cargos adicionales.
+2. No se encontró una caducidad absoluta del proyecto con eliminación automática de los cuatro servicios, volúmenes y recursos asociados dentro de seis horas. El temporizador de inactividad de sandboxes se puede reiniciar o diferir. El límite de un comando tampoco borra un proyecto. La API de borrado permite solicitar eliminación, sin plazo máximo comprobado ante caída de red, credencial inválida o indisponibilidad. Un temporizador de esta sesión no sobrevive de manera fiable a su interrupción.
+3. Los mecanismos alternativos considerados (alarma, réplicas limitadas, proceso con salida programada, comandos de limpieza y sandbox inactivo) no satisfacen ambos límites en conjunto con las garantías verificadas. No se autorizó otro plan ni afectar cargas ajenas.
+
+## Viabilidad estimada
+
+Cuatro contenedores privados en una región, una instancia por servicio (PMS y generador sintéticos, PostgreSQL sintético, trabajador y PostgreSQL histórico), 2 vCPU y 2 GiB como tope individual supuesto. Dos volúmenes de 5 GB y supuesto de 2 GB de egreso. Tarifas estándar publicadas por minuto. Se toma 8,60 GB para la RAM total y un 50 % de contingencia. USD 2,16 para seis horas al tope indicado y USD 3,24 con contingencia. Son supuestos de planificación, sin garantías sobre límites facturables, impuestos o demora de baja. Un gasto probable inferior a USD 4 no satisface la autorización.
+
+Sólo como diagnóstico se extrapoló la semiamplitud logarítmica del intervalo A/A de 2D.3 con 1/raíz(n), aproximación normal y potencia objetivo 80 %. Se obtienen aproximadamente 2574 pares para Planning 300 y 5742 para 150, por régimen, si persiste el ruido local. La aproximación es frágil para p95 y no predice la variabilidad de Railway. A 900 pares y el mismo ruido, la semiamplitud logarítmica sería 0,065 y 0,096, superiores a log(1,05) ≈ 0,049. La utilidad potencial de la prueba corta sería descartar temprano un entorno que siga siendo impreciso o detectar una mejora suficiente de estabilidad. No se puede prometer una resolución del margen en seis horas.
+
+## Protocolo previo condicional
+
+No autoriza crear recursos. T0 se fijaría conservadoramente antes de solicitar el primer recurso. Sin reiniciar el reloj por errores. Sólo datos generados in situ, proyecto de un único uso sin conexión a repositorios, dominios o cuentas operativas. Credenciales nuevas de lectura de origen, escritura histórica y cálculo sin permiso sobre origen. Roles, atestación de entorno, identidad y continuidad sintéticas verificados por servidor. Rechazar datos externos, rutas públicas y copias. No reutilizar directamente el iniciador local, que exige sockets Unix y mediciones de PID locales.
+
+* T+0 a 45 min. Aprovisionar, comprobar permisos, preparar datos y verificar medición. Una sola ejecución. En dos máquinas, correlacionar trazas por identificadores y cotas medidas de sincronización. No comparar directamente relojes monotónicos de hosts distintos. La independencia de servicios no certifica aislamiento físico.
+* Hasta T+135. Controles pareados A/A sin trabajo activo de Executive. Primero 300 y después 150. Cuatro ciclos de calentamiento separados, hasta 900 pares por perfil, tres ciclos por brazo. El máximo elegido exige ≤3 s por par en promedio para ambos perfiles. Orden aleatorio reproducible con la semilla de 2D.3, mismos siete procedimientos, fechas y orden dentro de cada par. Al agotar plazo sin muestra completa, detener y declarar insuficiencia. Sin aumentar muestra ni eliminar atípicos. Lectura del resultado sólo al cierre de la muestra.
+* Hasta T+150. Misma metodología que 2D.3, percentil de rango próximo, 40000 remuestreos de grupos consecutivos de tres pares, contrastar agrupación de longitud uno, intervalos bilaterales de 95 % conservando la corrección 0,025/21 por cola aun con sólo 14 celdas. Aplicar factores 1,02, 1,05, 1,10 y 1,20 al brazo B fuera del PMS. Exigir por operación la sensibilidad condicional de 80 % para detectar +5 % y demostrar no inferioridad a efecto cero, deriva absoluta A/A menor de 5 % y ausencia de dependencia residual según 2D.3. Si no se consigue, cerrar sin fase activa.
+* Hasta T+240. Sólo si la calibración pasa, máximo otros 900 pares por perfil, mismo orden y carga, Planning primero con extracción deliberada y comparación posterior de 250 ms. Registrar p50, p95, p99, máximo, deltas absolutos y relativos, cliente SQL, buffers, esperas, CPU, RAM, errores, GC, bloqueos y coincidencias. Separar operaciones expuestas, posteriores y no expuestas. El límite de p95 sigue siendo estrictamente inferior a +5 % por operación. Inferior del intervalo mayor que cero señala aumento, inferior ≥5 % acredita exceso y superior <5 % permite no inferioridad si se cumplen las garantías. Intervalo que cruza el margen o sensibilidad insuficiente queda inconcluso. No habilita piloto.
+* Hasta T+255. Máximo un corte íntegro por perfil de 400 fechas y una repetición de la misma clave. Comparar el objeto completo con Revenue, importes, denominadores, cobertura, moneda, clasificación, cortesías, estimaciones, identidad y huellas operativas. Exigir una sola entrada y salida por clave y revisión. Abortar por error, timeout, pérdida de control o incumplimiento de integridad.
+* Desde T+255 como máximo. Detener procesos y eliminar de inmediato, también tras cualquier salida temprana. Harían falta un límite independiente e integral por proyecto y una caducidad absoluta garantizada antes de T+330, ambos establecidos antes del alta, más un supervisor fuera del laboratorio que ejecute el borrado aunque se pierda la sesión. Exportación progresiva de evidencia sin secretos por bloques, con descarte de cola pendiente antes que demorar la baja. Inventario por identificadores, revocación, eliminación de servicios, volúmenes, copias y proyecto, verificación independiente de inventario vacío y consumo, con 30 minutos finales de margen. No se acreditaron esas garantías. No hay automatizaciones instaladas.
+
+## Reproducción de esta revisión
+
+El script verificar.py no contiene llamadas de red ni capacidad de despliegue. Lee controles-2d3.csv, copia de las mediciones anteriores, y reproduce las cifras y la decisión con los controles marcados manualmente según fuentes.md. No verifica una cuenta en vivo. En la carpeta extraída ejecutar:
+
+```bash
+sha256sum -c SHA256SUMS
+python3 verificar.py | cmp verificacion.json -
+```
+
+Recomendación única: mantener 2D.4 detenida y reconsiderar el ensayo únicamente si existe una forma verificable de imponer ambos topes de forma aislada. No aumentar el presupuesto por sí solo.

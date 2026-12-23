@@ -1,0 +1,50 @@
+D1 {"event":"environment","rooms":0,"pg":"17.12 (Debian 17.12-0+deb13u1)","node":"v24.22.3","hz":100,"clusters":2}
+D1 {"event":"store","rooms":66,"i":0,"wallMs":296.8385950000011,"status":"authority","processCpuMs":355.27,"ms":27.403414999999995,"cpuMs":34.84,"peakKiB":68652}
+D1 {"event":"store","rooms":66,"i":0,"wallMs":308.9627980000005,"status":"authority","processCpuMs":335.234,"ms":20.222481000000016,"cpuMs":16.418,"peakKiB":68484}
+D1 {"event":"access","rooms":66,"denied":true}
+D1 {"event":"store","rooms":150,"i":0,"wallMs":338.088776999999,"status":"authority","processCpuMs":376.5,"ms":21.229716999999994,"cpuMs":23.209,"peakKiB":68788}
+D1 {"event":"store","rooms":150,"i":0,"wallMs":306.43662699999913,"status":"authority","processCpuMs":342.898,"ms":20.501674999999977,"cpuMs":17.253,"peakKiB":68352}
+D1 {"event":"access","rooms":150,"denied":true}
+D1 {"event":"store","rooms":300,"i":0,"wallMs":294.25259800000094,"status":"authority","processCpuMs":328.556,"ms":22.27983999999998,"cpuMs":16.001,"peakKiB":68284}
+D1 {"event":"store","rooms":300,"i":0,"wallMs":293.31441599999926,"status":"authority","processCpuMs":342.967,"ms":18.877895000000024,"cpuMs":15.274,"peakKiB":68700}
+D1 {"event":"access","rooms":300,"denied":true}
+D1 {"event":"store","rooms":66,"i":0,"wallMs":396.9015640000016,"status":"complete","extractMs":42.01639899999998,"wireSource":{"rx":376948,"tx":7266},"sourcePgTicks":1,"connectedMs":54.77336300000002,"sourceWindowMs":64.94141200000001,"sourceWorkerCpuMs":62.031,"preserveMs":41.192736999999966,"preserveCpuMs":5.076,"historyPgTicks":3,"bytes":535106,"counts":{"units":66,"categories":12,"closures":58,"stays":847,"plans":1,"membership":60,"allocations":60,"charges":1},"wireHistory":{"rx":1145,"tx":538965},"attempt":1,"processCpuMs":402.654,"ms":132.55741300000003,"cpuMs":93.409,"peakKiB":78116}
+D1 {"event":"calc","rooms":66,"i":0,"wallMs":1866.3229070000016,"status":"calculated","hydrateMs":37.862382000000025,"engineMs":551.7984130000002,"resultBytes":1626806,"historyPgTicks":13,"wireHistory":{"rx":1301621,"tx":2169453},"processCpuMs":1919.85,"ms":1580.352093,"cpuMs":1609.115,"peakKiB":235896}
+D1 {"event":"match","rooms":66,"dates":400,"inputStored":88013,"outputStored":175965}
+D1 {"event":"store","rooms":150,"i":0,"wallMs":601.4617370000014,"status":"complete","extractMs":56.862712000000045,"wireSource":{"rx":858085,"tx":7266},"sourcePgTicks":2,"connectedMs":68.48332999999997,"sourceWindowMs":78.25088099999999,"sourceWorkerCpuMs":76.542,"preserveMs":86.48071200000004,"preserveCpuMs":10.243,"historyPgTicks":6,"bytes":1223210,"counts":{"units":150,"categories":12,"closures":58,"stays":1943,"plans":1,"membership":101,"allocations":101,"charges":1},"wireHistory":{"rx":1146,"tx":1227069},"attempt":1,"processCpuMs":549.356,"ms":202.74965100000003,"cpuMs":104.271,"peakKiB":87216}
+D1 {"event":"calc","rooms":150,"i":0,"wallMs":2155.4547949999996,"status":"calculated","hydrateMs":59.65948000000003,"engineMs":719.932777,"resultBytes":2323710,"historyPgTicks":20,"wireHistory":{"rx":2977182,"tx":3554461},"processCpuMs":2375.401,"ms":1829.448351,"cpuMs":2027.097,"peakKiB":291704}
+D1 {"event":"match","rooms":150,"dates":400,"inputStored":198814,"outputStored":270177}
+D1 {"event":"store","rooms":300,"i":0,"wallMs":505.53686099999686,"status":"complete","extractMs":91.20846,"wireSource":{"rx":1706031,"tx":7266},"sourcePgTicks":3,"connectedMs":103.25919400000004,"sourceWindowMs":111.42918700000001,"sourceWorkerCpuMs":121.986,"preserveMs":94.07092800000004,"preserveCpuMs":15.16,"historyPgTicks":8,"bytes":2438526,"counts":{"units":300,"categories":12,"closures":58,"stays":3886,"plans":1,"membership":167,"allocations":167,"charges":1},"wireHistory":{"rx":1146,"tx":2442385},"attempt":1,"processCpuMs":483.156,"ms":227.953979,"cpuMs":154.415,"peakKiB":88472}
+D1 {"event":"calc","rooms":300,"i":0,"wallMs":3173.6228039999987,"status":"calculated","hydrateMs":108.39070100000004,"engineMs":1465.8342860000002,"resultBytes":3133340,"historyPgTicks":31,"wireHistory":{"rx":5932432,"tx":5579407},"processCpuMs":3542.969,"ms":2761.422807,"cpuMs":3110.741,"peakKiB":293840}
+D1 {"event":"match","rooms":300,"dates":400,"inputStored":395166,"outputStored":380884}
+D3 {"event":"start","rooms":300,"initial":{"rows":[{"relname":"executive_inputs","heap":8192,"indexes":32768,"total":491520,"toast":450560},{"relname":"executive_journal","heap":8192,"indexes":32768,"total":49152,"toast":8192},{"relname":"executive_outputs","heap":8192,"indexes":16384,"total":458752,"toast":434176},{"relname":"executive_site","heap":8192,"indexes":32768,"total":49152,"toast":8192}],"dump":359567,"counts":{"inputs":1,"outputs":1,"journal":2,"payload":395166,"results":380884}},"seed":203003,"small":true}
+D3 {"event":"warm","rooms":300,"j":0,"events":[{"op":"planning","begin":794120.952538,"storageEnd":794488.840257,"end":794492.134073,"ms":371.18153500009794,"cpuMs":414.853}]}
+D3 {"event":"warm","rooms":300,"j":1,"events":[{"op":"availability","begin":794495.643496,"storageEnd":794499.149686,"end":794499.154595,"ms":3.5110989999957383,"cpuMs":2.309},{"op":"cashWrite","begin":794500.482642,"storageEnd":794505.945365,"end":794506.013008,"ms":5.5303660000208765,"cpuMs":4.816},{"op":"cashRead","begin":794506.032941,"storageEnd":794510.48301,"end":794510.694625,"ms":4.661684000049718,"cpuMs":2.411},{"op":"lookup","begin":794510.715494,"storageEnd":794521.447431,"end":794521.48564,"ms":10.77014599996619,"cpuMs":7.783},{"op":"planning","begin":794521.525091,"storageEnd":794682.675134,"end":794684.727432,"ms":163.20234099996742,"cpuMs":193.635},{"op":"create","begin":794684.766887,"storageEnd":794710.694243,"end":794710.720015,"ms":25.953128000022843,"cpuMs":12.79},{"op":"modify","begin":794710.740164,"storageEnd":794721.855742,"end":794721.880244,"ms":11.140080000041053,"cpuMs":7.996}]}
+✖ 2D.1 · independent synthetic history (28035.002176ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 29563.839498
+
+✖ failing tests:
+
+test at server/executive/d1.test.ts:17:1791
+✖ 2D.1 · independent synthetic history (28035.002176ms)
+  Error: La habitación ya tiene una reserva en esas fechas.
+      at <anonymous> (/workspace/executive-local/server/db-storage.ts:1191:31)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async withInvoiceAdvisoryLock (/workspace/executive-local/server/billing/invoiceAdvisoryLock.ts:17:12)
+      at async <anonymous> (/workspace/executive-local/server/executive/d3-profile.ts:109:33)
+      at async NodePgSession.transaction (/workspace/executive-local/node_modules/src/node-postgres/session.ts:193:19)
+      at async cycle (/workspace/executive-local/server/executive/d3-profile.ts:99:7)
+      at async profile (/workspace/executive-local/server/executive/d3-profile.ts:136:47)
+      at async TestContext.<anonymous> (/workspace/executive-local/server/executive/d1.test.ts:189:9)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    statusCode: 409,
+    response: { error: 'La habitación ya tiene una reserva en esas fechas.', code: 'PHYSICAL_ROOM_OVERLAP', canOverride: false }
+  }

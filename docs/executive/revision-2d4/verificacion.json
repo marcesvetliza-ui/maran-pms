@@ -1,0 +1,50 @@
+{
+  "decision": "DETENER",
+  "controles": {
+    "limite_total_proyecto_acreditado": false,
+    "borrado_absoluto_acreditado": false
+  },
+  "minimo_workspace_USD": 10,
+  "autorizado_USD": 4,
+  "minutos_maximos": 360,
+  "modelo_USD": {
+    "240": {
+      "CPU": 0.88896,
+      "RAM": 0.476784,
+      "volumen": 0.0083333333328,
+      "egreso": 0.1,
+      "total": 1.4740773333327999,
+      "con_contingencia": 2.2111159999992
+    },
+    "300": {
+      "CPU": 1.1112,
+      "RAM": 0.59598,
+      "volumen": 0.010416666666,
+      "egreso": 0.1,
+      "total": 1.817596666666,
+      "con_contingencia": 2.726394999999
+    },
+    "360": {
+      "CPU": 1.33344,
+      "RAM": 0.7151759999999999,
+      "volumen": 0.0124999999992,
+      "egreso": 0.1,
+      "total": 2.1611159999992,
+      "con_contingencia": 3.2416739999988
+    }
+  },
+  "escala_solo_referencia": [
+    {
+      "habitaciones": 300,
+      "semiancho_log": 0.32287698157138844,
+      "pares_orientativos": 2574,
+      "semiancho_log_a_900": 0.0645753963142777
+    },
+    {
+      "habitaciones": 150,
+      "semiancho_log": 0.48239682773591114,
+      "pares_orientativos": 5742,
+      "semiancho_log_a_900": 0.09647936554718223
+    }
+  ]
+}
