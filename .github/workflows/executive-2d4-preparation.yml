@@ -27,6 +27,10 @@ jobs:
       XENIA_PG_BIN: /usr/lib/postgresql/18/bin
       NPM_CONFIG_UPDATE_NOTIFIER: 'false'
     steps:
+      - name: Instalar Git antes de obtener el historial
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git ca-certificates
       - name: Obtener exclusivamente la revisión de esta rama
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

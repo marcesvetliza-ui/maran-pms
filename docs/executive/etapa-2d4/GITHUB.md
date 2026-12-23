@@ -33,6 +33,12 @@ Esta preparación **no ejecuta el ensayo Railway**. Aunque aprueben todos los
 checks, su resumen mantiene 66, 150 y 300 habitaciones como NO ENSAYADOS,
 gasto Railway USD 0 y piloto sin autorización.
 
+La primera ejecución, `51412661082`, falló antes de las pruebas por ausencia de
+Git en la imagen PostgreSQL (salida 127). Se conservaron sus logs y artefacto;
+se agregó la instalación de Git **antes** del checkout para comprobar el
+historial real y evitar el fallback de descarga sin repositorio. No se
+modificaron los tests ni sus criterios.
+
 Se revisaron los disparadores de los workflows existentes de la base. Los
 checks de fechas y de workflows pueden ejecutarse al publicar esta rama; los
 smoke tests operativos no tienen disparador push para esta rama. No se cambió
