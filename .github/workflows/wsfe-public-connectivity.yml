@@ -1,0 +1,60 @@
+name: Public WSFE homologation connectivity
+
+on:
+  push:
+    branches: [diagnostics/wsfe-public-20261224-r1]
+    paths: [.github/workflows/wsfe-public-connectivity.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  public-connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare public homologation endpoints without authentication
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import https from "node:https";
+          const envelope='<?xml version="1.0" encoding="utf-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ar="http://ar.gov.afip.dif.FEV1/"><soapenv:Body><ar:FEDummy/></soapenv:Body></soapenv:Envelope>';
+          const cases=[
+           {name:"wsfe-homolog-wsdl",url:"https://wswhomo.afip.gov.ar/wsfev1/service.asmx?WSDL",method:"GET"},
+           {name:"wsfe-homolog-dummy",url:"https://wswhomo.afip.gov.ar/wsfev1/service.asmx",method:"POST"},
+           {name:"wsaa-homolog-wsdl",url:"https://wsaahomo.afip.gov.ar/ws/services/LoginCms?wsdl",method:"GET"}
+          ];
+          function tag(xml,name){const p="(?:[A-Za-z_][\\w.-]*:)?";const match=xml.match(new RegExp("<"+p+name+"(?:\\s[^>]*)?>([\\s\\S]*?)<\\/"+p+name+"\\s*>","i"));return match?.[1]?.trim()??null;}
+          async function probe(test){
+           const started=Date.now();let phase="start",tls=null;return await new Promise(resolve=>{
+           let done=false;const finish=x=>{if(!done){done=true;resolve({name:test.name,ms:Date.now()-started,phase,tls,...x});}};
+           const options={method:test.method,minVersion:"TLSv1.2",headers:{"User-Agent":"Public-WSFE-Connectivity-Diagnostic/1.0","Connection":"close"}};
+           if(test.method==="POST")Object.assign(options.headers,{"Content-Type":"text/xml; charset=utf-8",SOAPAction:'"http://ar.gov.afip.dif.FEV1/FEDummy"',"Content-Length":Buffer.byteLength(envelope)});
+           const req=https.request(test.url,options,res=>{
+           phase="response";let bytes=0;const parts=[];
+           res.on("data",chunk=>{bytes+=chunk.length;if(bytes<=262144)parts.push(chunk);else req.destroy(Object.assign(new Error("Response too large"),{code:"RESPONSE_TOO_LARGE"}));});
+           res.on("end",()=>{
+           const xml=Buffer.concat(parts).toString("utf8");
+           const states=test.method==="POST"?Object.fromEntries(["AppServer","DbServer","AuthServer"].map(k=>[k,tag(xml,k)])):null;
+           const validWsdl=/<(?:[\w.-]+:)?definitions\b/i.test(xml);
+           const fault=(tag(xml,"faultstring")||tag(xml,"title")||"").replace(/<[^>]*>/g," ").replace(/\s+/g," ").replace(/\b\d{7,}\b/g,"[number]").slice(0,180);
+           const ok=res.statusCode===200&&(test.method==="POST"?Object.values(states).every(x=>x?.toUpperCase()==="OK"):validWsdl);
+           finish({status:res.statusCode,contentType:res.headers["content-type"]??null,bytes,states,validWsdl,fault:fault||null,ok});
+           });
+           res.on("error",e=>finish({error:e.code||e.name,ok:false}));
+           });
+           req.on("socket",socket=>{
+           socket.once("lookup",err=>{phase=err?"dns-error":"dns";});
+           socket.once("connect",()=>{phase="tcp";});
+           socket.once("secureConnect",()=>{phase="tls";tls={version:socket.getProtocol(),authorized:socket.authorized};});
+           });
+           req.setTimeout(13000,()=>req.destroy(Object.assign(new Error("Timed out"),{code:"TIMEOUT"})));
+           req.on("error",e=>finish({error:e.code||e.name,ok:false}));
+           if(test.method==="POST")req.write(envelope);req.end();
+           });
+          }
+          console.log("PUBLIC_WSFE_DIAGNOSTIC_START "+JSON.stringify({utc:new Date().toISOString(),node:process.version,provider:"github-actions",authentication:false}));
+          const results=await Promise.all(cases.map(probe));
+          console.log("PUBLIC_WSFE_DIAGNOSTIC_RESULTS "+JSON.stringify(results));
+          if(!results.every(x=>x.ok))process.exitCode=1;
+          NODE
