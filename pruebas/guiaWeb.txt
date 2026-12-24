@@ -1,0 +1,20 @@
+DATOS SIMULADOS
+Dos hechos en la misma reserva
+
+Caso enriquecido aparte · R · 24 al 31 de diciembre. Ambas revisiones del 29 llegaron en orden inverso.
+
+Comercial acreditado
++$ 30.000
+Información y correcciones
++$ 20.000
+Pendiente de explicar
+$ 0
+R/1 · Estimadas reemplazadas por conocidas
+$ 100.000 → $ 120.000
+R/2 · Cambio de tarifa
+$ 100.000 → $ 130.000
+Cambio registrado
+$ 50.000
+Noches netas
+0
+Ver $100.000 sin venta [] []

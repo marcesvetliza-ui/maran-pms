@@ -1,0 +1,245 @@
+bordes
+1440 Base · hipótesis
+Metas pendientes
+Indicador
+Observado
+Escenario
+Objetivo
+Ocupación firme ⓘ
+68,13%
+80,03%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 159.999.999,80
+Faltan $ 0,20
+ADR ⓘ
+$ 105.926,08
+$ 116.363,64
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 92.861,29
+Sin meta
+
+1379 firmes / 1723 vendibles · 231 libres · 85 provisionales · 28 pendientes
+
+Par
+OK 1440
+1024 Base · hipótesis
+Metas pendientes
+Indicador
+Observado
+Escenario
+Objetivo
+Ocupación firme ⓘ
+68,13%
+80,03%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 159.999.999,80
+Faltan $ 0,20
+ADR ⓘ
+$ 105.926,08
+$ 116.363,64
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 92.861,29
+Sin meta
+
+1379 firmes / 1723 vendibles · 231 libres · 85 provisionales · 28 pendientes
+
+Par
+OK 1024
+768 Base · hipótesis
+Metas pendientes
+Indicador
+Observado
+Escenario
+Objetivo
+Ocupación firme ⓘ
+68,13%
+80,03%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 159.999.999,80
+Faltan $ 0,20
+ADR ⓘ
+$ 105.926,08
+$ 116.363,64
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 92.861,29
+Sin meta
+
+1379 firmes / 1723 vendibles · 231 libres · 85 provisionales · 28 pendientes
+
+Par
+OK 768
+390 Base · hipótesis
+Metas pendientes
+Ocupación firme ⓘ
+68,13%
+80,03%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 159.999.999,80
+Faltan $ 0,20
+ADR ⓘ
+$ 105.926,08
+$ 116.363,64
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 92.861,29
+Sin meta
+
+1379 firmes / 1723 vendibles · 231 libres · 85 provisionales · 28 pendientes
+
+Parcial · 1263 conocidas · 112 estimadas ·
+OK 390
+ver
+1440 hoy 1440 []
+1440 sim 1440 []
+Base · hipótesis
+Cumple en papel
+Indicador
+Observado
+Escenario
+Objetivo
+Ocupación firme ⓘ
+68,13%
+80,54%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 160.095.000
+✓ Alcanza
+ADR ⓘ
+$ 105.926,08
+$ 112.426,26
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 90.296,11
+Sin meta
+
+1428 firmes / 1773 vendibles · 232 libres · 85 pr
+1440 evolucion 1440 []
+1440 ventas 1440 []
+1440 ritmo 1440 []
+1440 senales 1440 []
+1440 resumen 1440 []
+1024 hoy 1024 []
+1024 sim 1024 []
+Base · hipótesis
+Cumple en papel
+Indicador
+Observado
+Escenario
+Objetivo
+Ocupación firme ⓘ
+68,13%
+80,54%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 160.095.000
+✓ Alcanza
+ADR ⓘ
+$ 105.926,08
+$ 112.426,26
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 90.296,11
+Sin meta
+
+1428 firmes / 1773 vendibles · 232 libres · 85 pr
+1024 evolucion 1024 []
+1024 ventas 1024 []
+1024 ritmo 1024 []
+1024 senales 1024 []
+1024 resumen 1024 []
+768 hoy 768 []
+768 sim 768 []
+Base · hipótesis
+Cumple en papel
+Indicador
+Observado
+Escenario
+Objetivo
+Ocupación firme ⓘ
+68,13%
+80,54%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 160.095.000
+✓ Alcanza
+ADR ⓘ
+$ 105.926,08
+$ 112.426,26
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 90.296,11
+Sin meta
+
+1428 firmes / 1773 vendibles · 232 libres · 85 pr
+768 evolucion 768 []
+768 ventas 768 []
+768 ritmo 768 []
+768 senales 768 []
+768 resumen 768 []
+390 hoy 390 []
+390 sim 390 []
+Base · hipótesis
+Cumple en papel
+Ocupación firme ⓘ
+68,13%
+80,54%
+✓ Alcanza
+Alojamiento ⓘ
+$ 127.535.000
+$ 160.095.000
+✓ Alcanza
+ADR ⓘ
+$ 105.926,08
+$ 112.426,26
+✓ Alcanza
+RevPAR ⓘ
+$ 71.931,75
+$ 90.296,11
+Sin meta
+
+1428 firmes / 1773 vendibles · 232 libres · 85 provisionales · 28 pendientes
+
+Parcial · 
+390 evolucion 390 []
+390 ventas 390 []
+390 ritmo 390 []
+390 senales 390 []
+390 resumen 390 []
+recorrer
+1440 grupo 1440 []
+1440 comparar 1440 []
+1440 regularizacion 1440 []
+1440 dos 1440 []
+1024 grupo 1024 []
+1024 comparar 1024 []
+1024 regularizacion 1024 []
+1024 dos 1024 []
+768 grupo 768 []
+768 comparar 768 []
+768 regularizacion 768 []
+768 dos 768 []
+390 grupo 390 []
+390 comparar 390 []
+390 regularizacion 390 []
+390 dos 390 []
