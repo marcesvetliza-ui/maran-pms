@@ -1,5 +1,6 @@
 # Xenia Executive · Auditoría 2F.1, 2G.0, A1, 2G.1 y 2G.2
 
+[**Ver los cuatro informes como imágenes, sin abrir PDF**](lectura/)
 **DATOS SIMULADOS.** Rama independiente de auditoría. Esta publicación conserva la entrega original de laboratorio. No se repitió el ensayo al publicar y no hay autorización para un piloto.
 
 [Descargar el paquete original](Executive_Entrega.zip) · [Manifiesto](SHA256SUMS) · [Reproducción y límites](CONTINUAR.md)
