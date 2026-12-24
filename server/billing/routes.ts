@@ -2644,6 +2644,7 @@ export function registerBillingRoutes(app: Express) {
       const dup = await db.execute(sql`
         SELECT id FROM sales_invoices
         WHERE tipo_comprobante = ${tipoComprobante} AND punto_venta = ${puntoVentaInt} AND numero = ${numeroInt}
+          AND modo_ficticio IS NOT TRUE
         LIMIT 1
       `);
       if (dup.rows.length > 0) {
