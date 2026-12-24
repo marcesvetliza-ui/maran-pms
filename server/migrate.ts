@@ -975,8 +975,8 @@ function incrementalIndexSql(key: IncrementalIndexKey): string {
 
 /**
  * Synthetic vouchers retain their original identity and financial links.
- * Only explicit modo_ficticio=true belongs to that separate namespace;
- * legacy NULL stays fiscal so an unknown document can never be skipped.
+ * Only historical modo_ficticio=true without fiscal identity is separate;
+ * fiscal identities and legacy NULL flags always retain fiscal protection.
  */
 const SALES_INVOICES_NUMBER_ORIGIN_INDEX_VALID = `
   namespace_index.indrelid = 'sales_invoices'::regclass
@@ -986,7 +986,7 @@ const SALES_INVOICES_NUMBER_ORIGIN_INDEX_VALID = `
   AND pg_get_indexdef(namespace_index.indexrelid, 2, true) = 'punto_venta'
   AND pg_get_indexdef(namespace_index.indexrelid, 3, true) = 'numero'
   AND regexp_replace(lower(pg_get_indexdef(namespace_index.indexrelid, 4, true)), '[[:space:]()]', '', 'g')
-    = 'coalescemodo_ficticio,false'
+    = 'modo_ficticioistrueandfiscal_identityisnull'
 `;
 
 export const SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL = serializeIncrementalDdl(`
@@ -998,7 +998,7 @@ export const SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL = serializeIncre
         AND namespace_relation.relname='sales_invoices_tipo_pv_numero_origin_unique'
     ) THEN
       CREATE UNIQUE INDEX sales_invoices_tipo_pv_numero_origin_unique
-        ON sales_invoices (tipo_comprobante, punto_venta, numero, (COALESCE(modo_ficticio, false)));
+        ON sales_invoices (tipo_comprobante, punto_venta, numero, (modo_ficticio IS TRUE AND fiscal_identity IS NULL));
     END IF;
     -- Never remove the prior protection unless the replacement is valid.
     IF NOT EXISTS (

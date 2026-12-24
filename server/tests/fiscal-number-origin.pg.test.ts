@@ -26,7 +26,7 @@ async function isolated(run: (client: pg.PoolClient) => Promise<void>) {
   try {
     await client.query('CREATE SCHEMA "' + schema + '"');
     await client.query('SET search_path TO "' + schema + '",public');
-    await client.query("CREATE TABLE sales_invoices(id serial PRIMARY KEY,tipo_comprobante text NOT NULL,punto_venta int NOT NULL,numero int NOT NULL,modo_ficticio boolean,historic jsonb,CONSTRAINT " + oldConstraint + " UNIQUE(tipo_comprobante,punto_venta,numero))");
+    await client.query("CREATE TABLE sales_invoices(id serial PRIMARY KEY,tipo_comprobante text NOT NULL,punto_venta int NOT NULL,numero int NOT NULL,modo_ficticio boolean,fiscal_identity jsonb,historic jsonb,CONSTRAINT " + oldConstraint + " UNIQUE(tipo_comprobante,punto_venta,numero))");
     await run(client);
   } finally {
     await client.query("SET search_path TO public");
@@ -46,6 +46,7 @@ suite("Synthetic/fiscal number migration", () => {
     expect((await client.query("SELECT row_to_json(s) AS value FROM sales_invoices s ORDER BY id")).rows).toEqual(before);
     await client.query(minimal, [977, false, { source: "arca" }]);
     expect((await client.query("SELECT count(*)::int AS n FROM sales_invoices WHERE numero=977")).rows[0].n).toBe(2);
+    await client.query("UPDATE sales_invoices SET modo_ficticio=true,fiscal_identity=$1 WHERE numero=977 AND modo_ficticio IS FALSE", [JSON.stringify({ environment: "homologacion" })]);
     await expect(client.query(minimal, [977, false, {}])).rejects.toMatchObject({ code: "23505" });
     await expect(client.query(minimal, [977, true, {}])).rejects.toMatchObject({ code: "23505" });
     await expect(client.query(minimal, [977, null, {}])).rejects.toMatchObject({ code: "23505" });
@@ -139,9 +140,10 @@ suite("Fiscal numbering with historical synthetic vouchers", () => {
     }
   });
 
-  it.each([false, null])("never skips a non-synthetic or unknown historical voucher: %s", async simulated => {
+  it.each([false, null, "flag-with-fiscal-identity"] as const)("never skips a non-synthetic or unknown historical voucher: %s", async simulated => {
     const point = mocks.point;
-    const old = await oldInvoice(point, simulated);
+    const old = await oldInvoice(point, simulated === "flag-with-fiscal-identity" ? true : simulated);
+    if (simulated === "flag-with-fiscal-identity") await pool!.query("UPDATE sales_invoices SET fiscal_identity=$2 WHERE id=$1", [old.id, JSON.stringify({ environment: "homologacion" })]);
     const before = (await pool!.query("SELECT row_to_json(s) AS value FROM sales_invoices s WHERE id=$1", [old.id])).rows[0].value;
     try {
       await expect(emit(request(point))).rejects.toMatchObject({ code: "BILLING_NUMBER_CONFLICT", authorizationRequested: false });

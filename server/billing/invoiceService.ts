@@ -314,7 +314,7 @@ async function getNextInvoiceNumberFromAfip(
   // of guessing/skipping the occupied number or trusting the local counter.
   let proximo = (await lastNumber()) + 1;
   if (operationId) await billingOperationNumber(database, operationId, proximo);
-  let occupied = await database.execute(sql`SELECT id,estado,modo_ficticio FROM sales_invoices WHERE tipo_comprobante=${tipo} AND punto_venta=${puntoVenta} AND numero=${proximo} AND modo_ficticio IS NOT TRUE LIMIT 1`);
+  let occupied = await database.execute(sql`SELECT id,estado,modo_ficticio FROM sales_invoices WHERE tipo_comprobante=${tipo} AND punto_venta=${puntoVenta} AND numero=${proximo} AND (modo_ficticio IS NOT TRUE OR fiscal_identity IS NOT NULL) LIMIT 1`);
   let reason: string | undefined;
   if (occupied.rows[0]?.id && identity) {
     const { feCompConsultar } = await import("./wsfevClient");
@@ -324,7 +324,7 @@ async function getNextInvoiceNumberFromAfip(
     if (recovered.outcome !== "review") {
       proximo = (await lastNumber()) + 1;
       if (operationId) await billingOperationNumber(database, operationId, proximo);
-      occupied = await database.execute(sql`SELECT id,estado,modo_ficticio FROM sales_invoices WHERE tipo_comprobante=${tipo} AND punto_venta=${puntoVenta} AND numero=${proximo} AND modo_ficticio IS NOT TRUE LIMIT 1`);
+      occupied = await database.execute(sql`SELECT id,estado,modo_ficticio FROM sales_invoices WHERE tipo_comprobante=${tipo} AND punto_venta=${puntoVenta} AND numero=${proximo} AND (modo_ficticio IS NOT TRUE OR fiscal_identity IS NOT NULL) LIMIT 1`);
     }
   }
   if (occupied.rows[0]?.id) throw Object.assign(new Error(`La numeración ${tipo} PV ${puntoVenta}, número ${proximo}, está ocupada por el comprobante interno #${occupied.rows[0].id}. ${reason || "El registro original requiere revisión."} No se solicitó autorización para esta operación. Reintentá la misma operación para verificar su recuperación; no adelantes el contador.`), {
