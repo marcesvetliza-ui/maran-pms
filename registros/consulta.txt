@@ -1,0 +1,7 @@
+Alteración rechazada por verificador externo B4 None
+Alteración rechazada por verificador externo B4 -2
+Alteración rechazada por verificador externo B4 2.5
+Alteración rechazada por verificador externo E8 None
+Alteración rechazada por verificador externo F9 453
+Alteración rechazada por verificador externo J4 =1
+14 escenarios, 6 alteraciones detectadas. Sin recálculo de Excel.

@@ -1,0 +1,7 @@
+F1 1227200000 13400000
+F3 true
+F4 {
+  kind: 1,
+  msg: 'Cupo insuficiente para esas fechas y categoría · 2 libres en la selección · 2 cuartos comunes.'
+} [ true, true, true ]
+F2 Para 11 nuevas, piso uniforme $ 14.195.909,10 por noche. Ingreso · resultado condicionado.

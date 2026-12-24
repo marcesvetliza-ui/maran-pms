@@ -1,0 +1,259 @@
+OK Causas y calendario febrero
+OK Tarifa completada
+OK Tarifa perdida
+OK Alta y tarifa completada
+OK Modificación combinada
+OK Sin valoración inicial
+OK Sin valoración al cierre
+OK Conversión a firme
+OK Estimación reemplazada
+OK Cambian los faltantes
+OK Extensión de estadía
+OK Reducción de estadía
+OK Alta de dos noches
+OK ADR por mezcla
+OK Corrección administrativa
+OK Cambio sin respaldo
+OK Ceros documentados
+OK Cero ventas
+OK Cierre total
+OK Secuencia de cambios
+OK Reclasificación
+OK Cambio con calidad incierta
+OK R por journal 1,2
+OK R por journal 2,1
+OK R por journal 2,1,1
+OK Colisión
+OK Sin movimiento
+OK Sin identidad
+OK Sin cobertura de diario
+OK Dos revisiones misma unidad
+OK Operación de dos noches
+OK Extender y reducir
+OK Oposición
+OK Saldo cero no explica
+OK Fecha
+OK Formato ARS
+OK Precio límite 211 -1
+OK Precio límite 211 0
+OK Precio límite 211 1
+OK Precio límite 220 -1
+OK Precio límite 220 0
+OK Precio límite 220 1
+OK Precio límite 290 -1
+OK Precio límite 290 0
+OK Precio límite 290 1
+OK Precio límite 300 -1
+OK Precio límite 300 0
+OK Precio límite 300 1
+OK Precio límite 171 -1
+OK Precio límite 171 0
+OK Precio límite 171 1
+OK Precio límite 126 -1
+OK Precio límite 126 0
+OK Precio límite 126 1
+OK Fronteras y restricciones
+OK Combinación -1000
+OK Combinación 1000
+OK Cierre y falta de precios
+OK Fecha, categoría y continuidad
+OK Inversa independiente 1
+OK Inversa independiente 2
+OK Inversa independiente 3
+OK Inversa independiente 4
+OK Inversa independiente 5
+OK Inversa independiente 6
+OK Inversa independiente 7
+OK Inversa independiente 8
+OK Inversa independiente 9
+OK Inversa independiente 10
+OK Inversa independiente 11
+OK Inversa independiente 12
+OK Inversa independiente 13
+OK Inversa independiente 14
+OK Inversa independiente 15
+OK Inversa independiente 16
+OK Inversa independiente 17
+OK Inversa independiente 18
+OK Inversa independiente 19
+OK Inversa independiente 20
+OK Inversa independiente 21
+OK Inversa independiente 22
+OK Inversa independiente 23
+OK Inversa independiente 24
+OK Inversa independiente 25
+OK Inversa independiente 26
+OK Inversa independiente 27
+OK Inversa independiente 28
+OK Inversa independiente 29
+OK Inversa independiente 30
+OK Inversa independiente 31
+OK Inversa independiente 32
+OK Inversa independiente 33
+OK Inversa independiente 34
+OK Inversa independiente 35
+OK Inversa independiente 36
+OK Inversa independiente 37
+OK Inversa independiente 38
+OK Inversa independiente 39
+OK Inversa independiente 40
+OK Inversa independiente 41
+OK Inversa independiente 42
+OK Inversa independiente 43
+OK Inversa independiente 44
+OK Inversa independiente 45
+OK Inversa independiente 46
+OK Inversa independiente 47
+OK Inversa independiente 48
+OK Inversa independiente 49
+OK Inversa independiente 50
+OK Inversa independiente 51
+OK Inversa independiente 52
+OK Inversa independiente 53
+OK Inversa independiente 54
+OK Inversa independiente 55
+OK Inversa independiente 56
+OK Inversa independiente 57
+OK Inversa independiente 58
+OK Inversa independiente 59
+OK Inversa independiente 60
+OK Inversa independiente 61
+OK Inversa independiente 62
+OK Inversa independiente 63
+OK Inversa independiente 64
+OK Inversa independiente 65
+OK Inversa independiente 66
+OK Inversa independiente 67
+OK Inversa independiente 68
+OK Inversa independiente 69
+OK Inversa independiente 70
+OK Inversa independiente 71
+OK Inversa independiente 72
+OK Inversa independiente 73
+OK Inversa independiente 74
+OK Inversa independiente 75
+OK Inversa independiente 76
+OK Inversa independiente 77
+OK Inversa independiente 78
+OK Inversa independiente 79
+OK Inversa independiente 80
+OK Inversa independiente 81
+OK Inversa independiente 82
+OK Inversa independiente 83
+OK Inversa independiente 84
+OK Inversa independiente 85
+OK Inversa independiente 86
+OK Inversa independiente 87
+OK Inversa independiente 88
+OK Inversa independiente 89
+OK Inversa independiente 90
+OK Inversa independiente 91
+OK Inversa independiente 92
+OK Inversa independiente 93
+OK Inversa independiente 94
+OK Inversa independiente 95
+OK Inversa independiente 96
+OK Inversa independiente 97
+OK Inversa independiente 98
+OK Inversa independiente 99
+OK Inversa independiente 100
+OK Inversa independiente 101
+OK Inversa independiente 102
+OK Inversa independiente 103
+OK Inversa independiente 104
+OK Inversa independiente 105
+OK Inversa independiente 106
+OK Inversa independiente 107
+OK Inversa independiente 108
+OK Inversa independiente 109
+OK Inversa independiente 110
+OK Inversa independiente 111
+OK Inversa independiente 112
+OK Inversa independiente 113
+OK Inversa independiente 114
+OK Inversa independiente 115
+OK Inversa independiente 116
+OK Inversa independiente 117
+OK Inversa independiente 118
+OK Inversa independiente 119
+OK Inversa independiente 120
+OK Inversa independiente 121
+OK Inversa independiente 122
+OK Inversa independiente 123
+OK Inversa independiente 124
+OK Inversa independiente 125
+OK Inversa independiente 126
+OK Inversa independiente 127
+OK Inversa independiente 128
+OK Inversa independiente 129
+OK Inversa independiente 130
+OK Inversa independiente 131
+OK Inversa independiente 132
+OK Inversa independiente 133
+OK Inversa independiente 134
+OK Inversa independiente 135
+OK Inversa independiente 136
+OK Inversa independiente 137
+OK Inversa independiente 138
+OK Inversa independiente 139
+OK Inversa independiente 140
+OK Inversa independiente 141
+OK Inversa independiente 142
+OK Inversa independiente 143
+OK Inversa independiente 144
+OK Inversa independiente 145
+OK Inversa independiente 146
+OK Inversa independiente 147
+OK Inversa independiente 148
+OK Inversa independiente 149
+OK Inversa independiente 150
+OK Inversa independiente 151
+OK Inversa independiente 152
+OK Inversa independiente 153
+OK Inversa independiente 154
+OK Inversa independiente 155
+OK Inversa independiente 156
+OK Inversa independiente 157
+OK Inversa independiente 158
+OK Inversa independiente 159
+OK Inversa independiente 160
+OK Inversa independiente 161
+OK Inversa independiente 162
+OK Inversa independiente 163
+OK Inversa independiente 164
+OK Inversa independiente 165
+OK Inversa independiente 166
+OK Inversa independiente 167
+OK Inversa independiente 168
+OK Inversa independiente 169
+OK Inversa independiente 170
+OK Inversa independiente 171
+OK Inversa independiente 172
+OK Inversa independiente 173
+OK Inversa independiente 174
+OK Inversa independiente 175
+OK Inversa independiente 176
+OK Inversa independiente 177
+OK Inversa independiente 178
+OK Inversa independiente 179
+OK Inversa independiente 180
+OK tranquila
+OK activa
+OK información
+OK reapertura
+OK sin valoración
+OK sin corte
+OK Desplazamiento
+OK Máximo precio bajo
+OK Tres lados de cantidad
+OK Agotado
+OK Objetivos ya alcanzados
+{ passed: 250, fail: 0 }
+SHA256 9a63635ba6ad697158106bb9d8f1fad440dca62f893728765242a10a47ff2ab9
+14400 fechas conciliadas 4042 movimientos
+Rechazo esperado 1 ('2026-12-31', '2027-02-01', 'amount', 384500000, 484500000)
+Rechazo esperado 2 evento duplicado
+Rechazo esperado 3 ('2026-12-31', '2027-02-01', 'prov', 4, 3)
+Rechazo esperado 4 falta movimiento final
+Rechazo esperado 5 prestación duplicada
+14 coincidencias Python / motor · 154 fórmulas con valores precalculados · lectura doble. Sin ejecución en Excel.

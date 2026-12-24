@@ -1,0 +1,18 @@
+
+const fs=require('fs'),assert=require('assert/strict')
+const run=new Function('document',['motor','economia'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return {econ,summarizePair,clean,economicDefault}')
+const {econ,summarizePair,clean,economicDefault}=run({addEventListener(){}})
+const make=(n,p,c={})=>econ({...clean(''),n,price:p*100},{...economicDefault(),...c})
+const A=c=>make(220,148000,c),B=make(290,112000)
+assert.equal(A().margin,2596000000);assert.equal(B.margin,2378000000)
+const q=summarizePair(A(),B)
+assert.equal(q.delta,218000000);assert.equal(q.saving,210000000)
+assert.equal(q.delta*3256,A().agency*218);assert.equal(q.edge.toFixed(6),"6.695332")
+assert(A({rate:669}).margin>B.margin);assert(A({rate:670}).margin<B.margin)
+assert.equal(A({rate:700}).margin-B.margin,-9920000)
+assert.equal(A({rate:700,mix:5000}).commission,113960000)
+assert.equal(A({known:false}).margin,null)
+assert.equal(A({step:10000000,threshold:219}).step,10000000)
+assert.equal(A({split:true,persons:3}).margin,A().margin)
+console.log('A B y cruce verificados',q)
+

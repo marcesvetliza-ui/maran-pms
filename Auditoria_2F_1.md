@@ -1,0 +1,34 @@
+# Auditoría 2F.1 · Datos simulados
+
+## Punto de partida
+
+Lectura de la copia local del commit c738b9d611fb939a11bb05dd388e774f6f83e18f por objeto Git, sin cambiar ramas. SHA256SUMS comprobado. El HTML reconstruido de 2F dio 3fbcff9851155864a20508ac7b7902aeb6a0d6f93ae34b3cf888022b67e27130, idéntico al original. Datos sin cambios, semilla 66027. Se reprodujeron armar.py, logica.cjs, datos.py, referencia.cjs y planilla.py antes de editar la copia. 250/250, 14.400 fechas, 4.042 movimientos, cinco alteraciones rechazadas y 14 contrastes con Python. La lectura de 154 fórmulas con valores almacenados no acredita recálculo.
+
+## Hallazgos y regresiones
+
+|ID|Antes y riesgo|Regla y resultado en la copia|Prueba|
+|---|---|---|---|
+|F1|Una noche podía retirar $115.263.000 dejando solo $12.272.000 registrados. Riesgo de simular una pérdida imposible.|B1/src/control.js eligible y auditLoss. Selección por unidad vigente y categoría, suma exacta, unicidad, límite por k menores/mayores. Máximo observado $134.000. Una sola debe coincidir con precio existente. Agregados de varias noches dentro del rango siguen sin acreditar combinación. Una hipótesis de 20 por $2 M no prueba 20 individuales a $100.000. No hay una conocida exactamente a ese precio en este corte.|verificar.cjs y web.py. Elegibles 1.092. Pruebas de extremos hasta 1.092, sin estimadas ni faltantes, duplicado, cortesía, ceros, importe sin cantidad y reventa.|
+|F2|Un único 1/2 recibía meta de $160 M, 11 ventas a $14.195.909,10.|plan, inPlan, fresh y session. Faro, ARS, IVA incluido, F27/v1, vigencia ilustrativa 25/11/26 a 28/02/27, solo estadía mensual completa. En otros períodos sin presupuesto automático. Revisión simulada al editar la alternativa, original inmutable. Sin calendario diario aprobado ni historial persistente de revisiones.|verificar.cjs y web.py, 1/2, enero, otro año, 400 fechas, vuelta y cambio de corte.|
+|F3|Con las tres desactivadas every(Boolean) devolvía verdadero y report imprimía cumplimiento. Riesgo de declarar un éxito vacío.|assessment separa estados, cobertura y metas. Curva oculta sin objetivos, impresión y texto con valores efectivos. Ocupación 65% sola cumple con las restantes inactivas. Incumplimiento visible aunque otro dato falte.|registros/repro.txt, pruebas/logica.cjs, verificar.cjs, web.py.|
+|F4|La advertencia de cupo ya existía. El 6/2 las tres condiciones numéricas dan verdadero para 220 nuevas pero quedan dos libres.|constraint y cupo separados de assessment. Sin reparto solo volumen. Ajustes agregados no permiten certificar identidad diaria. Se suprime curva ante restricción y no se propone vender cero como opción parcial. Grupos analizan la foto, no capacidad hipotética ajustada.|verificar.cjs, logica.cjs, web.py y G2/prueba.cjs.|
+|F5|No se reprodujo la imputación errónea original de R con evidencia completa. Sí existe riesgo de dar causa por buena cuando el diario declara cobertura incompleta.|bridge.js conserva clasificación solo con secuencia compatible. En cadenas contradictorias con extremos inequívocos computa diferencia pendiente entre extremos. grossPending suma magnitudes sin compensar unidades. No infiere actividad ausente. Un diario declarado incompleto no acredita el cierre.|250 controles incluyen R, duplicados, falta de identidad, estancia y orden. puente.cjs agrega 80 órdenes sobre 40 magnitudes, conflicto en ambos sentidos, incompletitud y pendientes opuestos.|
+|F6|Texto de edición permitía navegar sin aplicar. Informe y libro podían perder condiciones. La hoja original aceptaba entradas sin las garantías de la aplicación.|control.js bloquea navegación interna, Escape de simulación y compartir durante edición hasta aplicar o descartar. extras.js detalla cobertura, escenario, período y cupo. Consulta.xlsx tiene valores fijos protegidos. Verificación externa de alteraciones en B1/consulta.py. El libro no evalúa decisiones.|web.py, mesa.py, registros/consulta.txt. Recargar o cerrar pierde la sesión.|
+
+## Controles cuantitativos
+
+1.848 − 75 = 1.773 = 1.208 + 85 + 28 + 452. Ceros conocidos de siete cortesías y tres descuentos completos. 1.092 conocidas por $115.263.000 más 112 estimadas por $12.272.000. Faltan cuatro. ADR $127.535.000 / 1.204 = $105.926,08. Comparación de 24 y 31/12 sobre febrero completo. +89 altas por $9.665.500 menos seis bajas por $717.000 más $20.500 de fecha y $8.000 de tarifa y traslado $0 dan +$8.977.000 y +83 noches. En R, +$20.000 de información y +$30.000 de tarifa en ambos órdenes. Si solo hay fotos, no se conocen cancelaciones intradía. Revisiones sin identidad ni extremos suficientes no permiten determinar la magnitud de actividad oculta.
+
+En centavos, mínimo por ocupación techo(0,8 × 1.773) − 1.208 = 211. Piso = techo del máximo entre brecha de ingreso, brecha de ADR y cero dividido por cantidad. $32.465.000 / 211 exige $153.862,56. Una centésima menos deja $1,95 por cubrir. Ingreso domina hasta 224, ADR desde 225. Para 300 son $40.913.000 o $136.376,67. Con 50 cierres quedan 1.723 vendibles y 402 libres. 171 × $189.853,80 deja $0,20 pendientes. $189.853,81 alcanza. Confirmar 85 por $9.116.500 mantiene libres y reduce la brecha a 126. Ver registros de lógica para lados de los umbrales.
+
+|Revisión estimadas|A · 220 a $148.000|B · 290 a $112.000|
+|---|---|---|
+|−10%|$158.867.800 · solo ocupación|$158.787.800 · solo ocupación|
+|0|$160.095.000 · las tres|$160.015.000 · falta ADR|
+|+10%|$161.322.200 · las tres|$161.242.200 · falta ADR|
+
+La variación de $1.227.200 no agrega ventas. No sumamos cobertura desconocida a cero. Se muestran límites condicionales. 500 casos con semilla 66027 confrontan los resultados con aritmética independiente, además de los 180 del conjunto original. Recálculo de datos por fecha con clasificación, importes, canal y grupo. El cálculo independiente de las 14 filas no utiliza simulate. En la copia se comprobó que queda excluido un desconocido, una estimada o una prestación de otra categoría de las bajas concretas. Las rebajas existentes y las regularizaciones son totales de una alternativa sobre el saldo restante y el número de faltantes, no un historial de asignaciones. En el modo sin registros de pruebas puras solo se verifica el agregado, sin acreditación de identidades.
+
+## Límites de producto
+
+No se garantiza factibilidad por habitación para pedidos sin reparto o conversiones agregadas. Grupos específicos usan habitaciones físicas del conjunto sintético y categorías por índice, sin suponer cupos posteriores a una reapertura. Costos sin contratos ni base fiscal homologada. A/B analiza ventas adicionales, no el resultado completo de cambios previos. El comparador y el informe comercial toman las alternativas comerciales aplicadas. El informe A/B de 2G.2 se genera por separado. Caja, impuestos efectivos, desempeño, continuidad y restauración reales están fuera de alcance. Nada se envía.
