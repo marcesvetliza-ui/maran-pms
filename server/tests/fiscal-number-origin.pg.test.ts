@@ -43,7 +43,8 @@ suite("Synthetic/fiscal number migration", () => {
     await client.query(minimal, [977, true, { source: "historical", linkedPayment: "synthetic-payment" }]);
     const before = (await client.query("SELECT row_to_json(s) AS value FROM sales_invoices s ORDER BY id")).rows;
     await client.query(migration);
-    expect((await client.query("SELECT row_to_json(s) AS value FROM sales_invoices s ORDER BY id")).rows).toEqual(before);
+    expect((await client.query("SELECT to_jsonb(s) - 'fiscal_identity' AS value FROM sales_invoices s ORDER BY id")).rows).toEqual(before);
+    expect((await client.query("SELECT fiscal_identity FROM sales_invoices")).rows).toEqual([{ fiscal_identity: null }]);
     await client.query(minimal, [977, false, { source: "arca" }]);
     expect((await client.query("SELECT count(*)::int AS n FROM sales_invoices WHERE numero=977")).rows[0].n).toBe(2);
     await client.query("UPDATE sales_invoices SET modo_ficticio=true,fiscal_identity=$1 WHERE numero=977 AND modo_ficticio IS FALSE", [JSON.stringify({ environment: "homologacion" })]);
