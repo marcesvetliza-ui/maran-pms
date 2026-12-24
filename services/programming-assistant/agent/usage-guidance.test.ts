@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {isProceduralQuestion,isProceduralReply,usageSteps,usageEvidence,validUsageReview} from './usage-guidance';
+import {isProceduralQuestion,isProceduralReply,usageSteps,usageEvidence,validUsageReview,usageReviewInput,usageReviewIssues} from './usage-guidance';
 import type {SupportTicket} from '../../../shared/programming-support';
 const question=(text:string,other:Partial<SupportTicket>={}):Pick<SupportTicket,'actual'|'messages'|'report'|'humanReviewReason'>=>({actual:text,report:other.report??null,humanReviewReason:other.humanReviewReason,messages:[{id:'fictitious',author:'user',kind:'observation',text,createdAt:'2026-12-20T00:00:00Z'}]});
 const text='1. En Reservas, abrí Nueva reserva.\n2. Revisá huésped y fechas antes de guardar.';
@@ -40,4 +40,44 @@ test('evidence collection is limited to small ranges and a bounded payload',asyn
  const source={readRanges:new Map<string,[number,number][]>(Array.from({length:8},(_,i)=>[`docs/screen-${i}.md`,[[1,160]]])),validates:()=>true,
   read:async(path:string,start:number,end:number)=>({path,start,end,content:'x'.repeat(1800)})};
  const result=await usageEvidence(source);assert.equal(result.length,2);assert.ok(result.reduce((n,r)=>n+r.content.length,0)<=5000);assert.ok(result.every(r=>r.end-r.start<40));
+});
+
+test('the reviewer receives the cited UI lines even when they occur after the first excerpt',async()=>{
+ const calls:{path:string;start:number;end:number}[]=[];
+ const source={readRanges:new Map<string,[number,number][]>([['docs/intro.md',[[1,160]]],['client/src/pages/reservations.tsx',[[1,160]]]]),
+  validates:(r:{path:string;start:number;end:number})=>r.start>=1&&r.end<=160,
+  read:async(path:string,start:number,end:number)=>{calls.push({path,start,end});return{path,start,end,
+   content:start===120?'120: <button>Nueva reserva</button>':'1: Una introducción que no contiene los controles citados.'};}};
+ const result=await usageEvidence(source,[{path:'client/src/pages/reservations.tsx',start:120,end:125}]);
+ assert.equal(result[0].start,120);assert.match(result[0].content,/Nueva reserva/);
+ assert.ok(calls.every(c=>c.end-c.start<40));
+});
+
+test('preferred references never grant unread, backend or test evidence',async()=>{
+ const calls:string[]=[];
+ const source={readRanges:new Map<string,[number,number][]>([['docs/visible.md',[[1,20],[40,50]]]]),
+  validates:(r:{path:string;start:number;end:number})=>r.path==='docs/visible.md'&&r.start>=1&&r.end<=20,
+  read:async(path:string,start:number,end:number)=>{calls.push(path);return{path,start,end,content:'1: Controles visibles de prueba.'};}};
+ const result=await usageEvidence(source,[{path:'server/routes.ts',start:1,end:2},
+  {path:'client/src/page.test.tsx',start:1,end:2},{path:'docs/visible.md',start:18,end:42}]);
+ assert.deepEqual(calls,['docs/visible.md']);assert.equal(result.length,1);assert.equal(result[0].start,1);
+});
+
+test('the review includes exactly the current authorized screenshots and preserves its text evidence',()=>{
+ const image='data:image/png;base64,ZmFrZS1zeW50aGV0aWM=';
+ const input=usageReviewInput('¿Dónde consulto las reservas?','1. Abrí Reservas.',1,evidence,[image]);
+ assert.equal(input.length,1);assert.equal(input[0].role,'user');
+ const text=input[0].content.find(c=>c.type==='input_text');assert.ok(text);
+ assert.deepEqual(JSON.parse(text.text).evidence,evidence);
+ assert.deepEqual(input[0].content.filter(c=>c.type==='input_image').map(c=>c.image),[image]);
+ const noImages=usageReviewInput('Pregunta','1. Paso.',1,evidence,[]);
+ assert.equal(noImages[0].content.length,1);
+});
+
+test('review failures expose bounded reason codes without the rejected text or evidence contents',()=>{
+ assert.deepEqual(usageReviewIssues(review,usageSteps(text)!,evidence),[]);
+ const result=usageReviewIssues({...review,approved:false,checks:review.checks.map(c=>({...c,codeQuote:'Texto privado inventado que nunca fue leído.'}))},usageSteps(text)!,evidence);
+ assert.ok(result.includes('rejected'));assert.ok(result.includes('invalid_quote'));
+ assert.doesNotMatch(JSON.stringify(result),/privado|Nueva reserva/);
+ assert.deepEqual(usageReviewIssues({anything:'private'},usageSteps(text)!,evidence),['invalid_format']);
 });

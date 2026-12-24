@@ -506,3 +506,63 @@ test('a code-change proposal cannot be presented as an ordinary usage reply',asy
   const saved=(await f.request('/cases')).data[0];assert.equal(saved.status,'failed');assert.equal(saved.chatRuntime.errorCode,'evidence');assert.equal(saved.changeCandidate,undefined);assert.equal(f.provider.generations.length,2);
  }finally{await f.close();}
 });
+
+test('the independent usage reviewer sees the same authorized capture without resetting its budget',async()=>{
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8m0AAAAASUVORK5CYII=';
+ let imageReview=false;
+ const f=await usageFixture((answer,request)=>{
+  if(request.text?.format?.schema?.properties?.procedureOnly){
+   const images=request.input.flatMap((m:any)=>Array.isArray(m.content)?m.content:[]).filter((c:any)=>c.type==='input_image');
+   assert.deepEqual(images.map((c:any)=>c.image_url),[png]);imageReview=true;
+  }
+  return answer;
+ });
+ try {
+  const body={requestId:randomUUID(),text:'LEER_CODIGO GUIA_USO: ¿Dónde consulto reservas y cómo preparo una desde esta captura ficticia?',images:[{name:'ficticia.png',dataUrl:png}]};
+  await f.request('/chat',body);await f.service.tick();
+  const saved=(await f.request('/cases')).data[0];
+  assert.equal(imageReview,true);assert.equal(saved.chatRuntime.usageGuidance.reviewed,true);
+  assert.equal(saved.chatRuntime.usageGuidanceReview.approved,true);
+  assert.equal(saved.chatRuntime.usageGuidanceReview.captureCount,1);
+  assert.deepEqual(saved.chatRuntime.usageGuidanceReview.issues,[]);
+  assert.ok(saved.messages.some((m:any)=>m.author==='assistant'));
+  assert.equal(f.provider.generations.length,3);
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM support_sdk_attempts')).rows[0].n,1);
+  const used=(await f.request('/usage')).data;assert.equal(used.dailyUsd,.25);assert.equal(used.reservedUsd,0);
+  assert.ok(used.spentUsd>0&&used.spentUsd<=.25);
+  await f.request('/chat',body);await f.service.tick();
+  assert.equal(f.provider.generations.length,3);assert.equal((await f.request('/usage')).data.spentUsd,used.spentUsd);
+ }finally{await f.close();}
+});
+
+test('a capture cannot override a rejected review or replace a literal code quote',async()=>{
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8m0AAAAASUVORK5CYII=';
+ for(const rejection of ['rejected','invalid_quote']){
+  const f=await usageFixture((answer,request)=>{
+   if(!request.text?.format?.schema?.properties?.procedureOnly)return answer;
+   return rejection==='rejected'?{...answer,approved:false}:{...answer,checks:answer.checks.map((c:any)=>({...c,codeQuote:'Contenido privado inventado sin lectura verificable.'}))};
+  });
+  try {
+   await f.request('/chat',{requestId:randomUUID(),text:'LEER_CODIGO GUIA_USO: ¿Cómo registro una reserva con esta captura ficticia?',images:[{name:'ficticia.png',dataUrl:png}]});await f.service.tick();
+   const saved=(await f.request('/cases')).data[0];
+   assert.equal(saved.status,'failed');assert.equal(saved.chatRuntime.errorCode,'usage_guidance_review');
+   assert.equal(saved.chatRuntime.usageGuidance,undefined);assert.equal(saved.chatRuntime.usageGuidanceReview.approved,false);
+   assert.equal(saved.chatRuntime.usageGuidanceReview.captureCount,1);assert.ok(saved.chatRuntime.usageGuidanceReview.issues.includes(rejection));
+   assert.equal(saved.messages.filter((m:any)=>m.author==='assistant').length,0);
+   assert.doesNotMatch(JSON.stringify(saved.chatRuntime.usageGuidanceReview),/privado|data:image|Nueva reserva/);
+   assert.equal(f.provider.generations.length,3);
+  }finally{await f.close();}
+ }
+});
+
+test('procedural screenshot advice without source readings cannot bypass the evidence review',async()=>{
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8m0AAAAASUVORK5CYII=';
+ const f=await usageFixture();
+ try {
+  await f.request('/chat',{requestId:randomUUID(),text:'¿Cómo preparo una reserva desde esta captura ficticia?',images:[{name:'ficticia.png',dataUrl:png}]});await f.service.tick();
+  const saved=(await f.request('/cases')).data[0];
+  assert.equal(saved.status,'failed');assert.equal(saved.chatRuntime.errorCode,'evidence');
+  assert.equal(saved.messages.filter((m:any)=>m.author==='assistant').length,0);
+  assert.equal(f.provider.generations.length,1);
+ }finally{await f.close();}
+});
