@@ -1,0 +1,28 @@
+alta 89 966550000 89
+anulación 6 -71700000 -6
+fecha 1 2050000 0
+tarifa 1 800000 0
+traslado 1 0 0
+35 pares de cortes adyacentes conciliados sobre la intersección; 2 cruces de límite OK
+OK Tarifa completada [10000000,0,10000000,0,0] cierre exacto
+OK Tarifa perdida [-10000000,0,-10000000,0,0] cierre exacto
+OK Alta y tarifa completada [17000000,7000000,10000000,0,1] cierre exacto
+OK Modificación combinada [2000000,2000000,0,0,0] cierre exacto
+OK Sin valoración inicial [null,0,10000000,null,0] no comparable
+OK Sin valoración al cierre [null,0,-10000000,null,0] no comparable
+OK Conversión a firme [10000000,10000000,0,0,1] cierre exacto
+OK Estimación reemplazada [2000000,0,2000000,0,0] cierre exacto
+OK Cambian los faltantes [0,0,0,0,0] cierre exacto
+OK Extensión de estadía [15000000,15000000,0,0,1] cierre exacto
+OK Reducción de estadía [-15000000,-15000000,0,0,-1] cierre exacto
+OK Alta de dos noches [25000000,25000000,0,0,2] cierre exacto
+OK ADR por mezcla [7000000,7000000,0,0,1] cierre exacto
+OK Corrección administrativa [200000,0,200000,0,0] cierre exacto
+OK Cambio sin respaldo [200000,0,0,200000,0] pendiente
+OK Ceros documentados [-10000000,-10000000,0,0,1] cierre exacto
+OK Cero ventas [0,0,0,0,0] cierre exacto
+OK Cierre total [0,0,0,0,0] cierre exacto
+OK Secuencia de cambios [500000,500000,0,0,0] cierre exacto
+OK Reclasificación [-10000000,-10000000,0,0,-1] cierre exacto
+OK Cambio con calidad incierta [10000000,0,0,10000000,0] pendiente
+OK período mixto, grupo independiente de canal, ADR por mezcla y ceros

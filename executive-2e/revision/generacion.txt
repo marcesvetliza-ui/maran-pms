@@ -1,0 +1,18 @@
+{
+  versions: 16323,
+  seed: 66027,
+  count: 14400,
+  cuts: 36,
+  events: 4042,
+  fields: [
+    'cap',             'firm',
+    'prov',            'pending',
+    'free',            'amount',
+    'rated',           'estimate',
+    'estimatedAmount', 'missing',
+    'gift',            'zero',
+    'direct',          'ota',
+    'agency',          'group',
+    'physical'
+  ]
+}

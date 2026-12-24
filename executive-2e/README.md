@@ -1,18 +1,11 @@
-# Xenia Executive 2E
-**DATOS SIMULADOS** · Hotel del Faro · 66 habitaciones · Febrero de 2027
+# Xenia Executive 2E.1
+**DATOS SIMULADOS · Entrega local privada** | Hotel del Faro, referencia de 66 habitaciones
 
-[Guía visual en PDF](Guia.pdf) · [Guía en texto](GUIA.md) · [Informe técnico](TECNICO.md) · [Todas las capturas](evidencia/)
+Abrí [Executive.html](Executive.html) desde tu navegador. Los filtros iniciales muestran febrero de 2027 al 31 de diciembre de 2026 contra el 24. Tocá la variación debajo de Ingresos y elegí una causa para ver reservas y noches. En Evolución, el botón Casos de prueba abre simulaciones separadas.
 
-Para interactuar, abrí [Executive.html](Executive.html), elegí **Download raw file** y abrí el archivo descargado con tu navegador de escritorio. GitHub muestra el archivo sin ejecutar el tablero. No requiere credenciales ni conexión al PMS.
+- [Guía de uso](GUIA.md) · [Guía con capturas](Guia.pdf)
+- [Resumen del propietario](Propietario.pdf) · [Cuadro de hallazgos](HALLAZGOS.md)
+- [Informe técnico](TECNICO.md) · [Resultados](revision/)
+- [Explicación](revision/768-explicacion.png) · [Cambio de fecha](revision/768-fecha.png) · [Tarifa completada](revision/768-tarifa.png)
 
-## Ventas
-![Ventas de febrero](evidencia/1440-ventas.png)
-
-## Evolución
-![Comparación del 24 y el 31 de diciembre](evidencia/1440-evolucion.png)
-
-## Señales
-![Señales comerciales ilustrativas](evidencia/1440-senales.png)
-
-## Detalle del 20 de febrero
-![Detalle diario de anulaciones](evidencia/1440-detalle.png)
+La carpeta evidencia/ conserva las imágenes de 2E. El documento de decisión y el generador de informes original pertenecen a esa etapa. Usá guia21.py para los PDF vigentes. Nada en esta copia autoriza acceso operativo.

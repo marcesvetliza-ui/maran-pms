@@ -1,21 +1,19 @@
-# Xenia Executive 2E · Recorrido de cinco minutos
-## Para el propietario
-Abrí Executive.html en el navegador. El tablero ya contiene los datos. No necesita cuenta, instalación ni conexión. Una vista previa que bloquea JavaScript puede dejar la página vacía. Descargá el archivo y abrilo con el navegador de escritorio. En iPad, si Archivos no ejecuta el HTML, usá el PDF de lectura o la demostración en escritorio. El paquete incluye alternativa local con Python 3. En la carpeta de Executive.html ejecutá python3 local.py y abrí la URL 127.0.0.1 impresa en la terminal del mismo equipo. Ctrl+C para cerrar.
+# Xenia Executive 2E.1 · Guía
+Descargá Executive.html. Abrilo desde el navegador de escritorio con JavaScript habilitado. No requiere conexión. Un visor de documentos puede bloquear scripts. Si tu navegador restringe archivos locales, extraé el paquete, entrá en la carpeta executive-2e y ejecutá python3 local.py. Abrí en ese mismo equipo la dirección http://127.0.0.1 con el puerto que imprime el comando. Ctrl+C lo cierra. En celular usá Guia.pdf como alternativa de lectura.
 
-## 1 minuto   /   Ventas
-Hotel del Faro es ficticio. La fecha de observación indica qué se conocía a las 06:00 de ese día en Argentina. La estadía fija las noches analizadas. Abrí febrero de 2027 desde el 31/12/2026. De 1.848 habitaciones-noche físicas restá 75 bloqueadas. Quedan 1.773 vendibles. Las 1.208 firmes representan 68,13%. Al quitar además 85 provisionales y 28 pendientes quedan 452 libres.
+## 1. De Ventas a la explicación
+Mantené febrero de 2027 y los cortes del 31 y 24 de diciembre de 2026. En Ingresos tocá +$8.977.000. Se abre Evolución con las mismas noches. El importe parcial pasó de $118.558.000 a $127.535.000. Altas menos anulaciones aportaron $8.948.500 y otras dos modificaciones $28.500. Las cuatro noches sin tarifa son las mismas. Nada del aumento registrado se atribuye a completar tarifas en este ejemplo.
 
-## 2 minutos   /   Evolución
-Compará el 31 con el 24 de diciembre. Se pasa de 1.125 a 1.208 firmes y de ARS 118.558.000 a 127.535.000 parciales. Son +83 noches, +ARS 8.977.000 y +4,68 puntos de ocupación. Abrí el registro. Las 89 altas menos seis anulaciones explican el neto. F-101 se movió del 10 al 12 dentro del mismo mes. El traslado del 8 no altera ventas. El 14 hay una variación individual documentada de ARS 84.000 a 92.000. El ADR global puede variar también por mezcla.
+## 2. Seguir una prestación
+Tocá Cambio de fecha. F-101/1 se movió del 10 al 12 de febrero. $133.500 menos $113.000 explica $20.500, sin aumentar las noches del mes. Probá después solo el 10 o el 12 desde Período de estadía para ver una salida o entrada, respectivamente. Volvé a la explicación y luego a Ventas. Si cambiaste de período restablecé Ejemplo febrero.
 
-## 3 minutos   /   Señales
-Entrá en Anulaciones del 20. Hubo seis anulaciones y dos altas, con una caída neta de cuatro. Antes de reabrir cupos revisaría las bajas y la lista de espera. El 6 sube de 38 a 56 firmes. El 16 tiene 14 de 62 vendibles. Abrí cada fila y comprobá el umbral ilustrativo y los datos antes de decidir.
+## 3. El caso de los $100.000
+En Evolución elegí Casos de prueba. La segunda reserva conservó su condición firme y pasó de desconocida a $100.000. Tocá Tarifas completadas para ver B/1. El importe registrado subió, pero el efecto comercial y el cambio de noches son cero. Probá Tarifa perdida y Alta y tarifa completada. En Sin valoración inicial se puede explicar B/1, pero la variación monetaria total no está disponible.
 
-## 4 minutos   /   Calidad
-Abrí el 11 desde la curva. Solo 42 de 46 firmes tienen importe. En el mes hay 1.204 valoradas, incluidas 112 estimaciones, siete cortesías y tres ceros por descuento completo. ADR = 127.535.000 / 1.204 = ARS 105.926,08. RevPAR parcial = 127.535.000 / 1.773 = ARS 71.931,75. No hay cobranzas en el conjunto.
+## 4. Una sola modificación
+En el mismo selector elegí Modificación combinada. Abrí la causa. A/2 cambia de fecha, habitación, categoría y precio en una sola operación. Suma $20.000 una única vez. En Secuencia de cambios se distinguen categoría y descuento. En Cambio con calidad incierta falta la secuencia y la diferencia queda pendiente.
 
-## 5 minutos   /   Cambiar la perspectiva
-Probá 1, 7, 15 y 30 días o cambiá la observación al 24. Febrero queda fijo. En Comparar con, elegí el 18 dic, que falta, y después el 17 dic con el 31 seleccionado. Son 14 días reales. Para volver usá Ejemplo febrero o abrí Período de estadía y restablecé el ejemplo. El 24/03/2027 tiene las 66 bloqueadas y permite comprobar los denominadores nulos.
+## 5. Ver los límites
+Elegí Ejemplo febrero. Compará con el 18/12 ausente y seleccioná el 17/12 explícitamente. Volvé al ejemplo. Con observación 31/12 y comparación a siete días, elegí el rango 01/01/2027 a 04/02/2028 inclusive. El inicio cubre 393 de las 400 fechas. La comparación global se bloquea. En el selector Ir a la noche podés abrir una fecha directamente. El 24/03/2027 hay cierre total.
 
-## Alcance
-La interfaz permite revisar decisiones y cálculos sobre datos simulados. No cambia precios, inventario ni reservas. Faltan evidencia de impacto, identidad y permisos reales, historia segura, recuperación, aprobación de clasificación y conciliación de las fuentes de cada hotel. Piloto y comercialización bloqueados.
+En Señales podés filtrar, abrir la evidencia y cerrar para volver. Los umbrales son ilustrativos. No se modifican tarifas ni reservas.

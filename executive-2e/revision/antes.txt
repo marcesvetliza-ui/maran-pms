@@ -1,0 +1,6 @@
+importe 0 sin rechazo
+traslado 0 sin rechazo
+clase 0 sin rechazo
+movimiento 0 sin rechazo
+grupo 1 AssertionError [ERR_ASSERTION]: 2027-02-01 @ 2026-12-31
+Sin ventas null null variación que se presentaba como pickup 100000

@@ -8,3 +8,40 @@
 @media(max-width:1100px) and (min-width:981px){.ring{width:19%}.hero .sub{font-size:12px}}
 @media(max-width:480px){.kpi .delta{position:static;flex-direction:row}.kpi .value{margin-top:6px}}
 button,select,[data-a]{-webkit-tap-highlight-color:transparent}
+.qualities,.why,.lab{margin-top:14px}
+.qualities{padding:14px 19px}
+.coverage{display:flex;gap:7px 20px;flex-wrap:wrap;align-items:center;font-size:13px;margin:5px 0}
+.coverage>b{color:#006b62}
+.qualities small{display:block;margin-top:8px}
+.whyLink{margin-top:12px;color:#006b62;flex-wrap:wrap;text-align:left}
+.why{scroll-margin-top:88px;border-left:4px solid #008979}
+summary{cursor:pointer;font-weight:650;font-size:17px;padding:7px 0}
+summary span{float:right;color:var(--teal)}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:13px 0}
+.summary div,.state{padding:13px;background:#edf6f6;border-radius:10px}
+.summary strong{display:block;font-size:21px;color:#123b50}
+.summary div:nth-child(2){background:#edf1fb}
+.summary div:last-child{background:#f6f5f1}
+.reasons .lead{font-size:16px;font-weight:600;color:#163954}
+.reasons .pair{font-size:15px}
+.reasons h3{margin:18px 0 4px;color:var(--teal)}
+.reasons>small{display:block;margin-top:10px}
+.cause{width:100%;padding:12px 0;border-bottom:1px solid #dce5ed;text-align:left;justify-content:flex-start;gap:8px}
+.cause strong{margin-left:auto;white-space:nowrap}
+.cause small{display:block;font-weight:400;margin-top:3px}
+.inside .summary{grid-template-columns:1fr}
+.inside .summary div{display:flex;align-items:center;justify-content:space-between}
+.inside .summary strong{font-size:16px;white-space:nowrap}
+.inside select#sample{width:100%;font-size:14px}
+.inside .coverage{display:grid;margin-top:20px}
+.state{margin:10px 0;font-size:14px}
+.unevaluated{font-size:14px;color:#754512;margin:8px 0}
+.pick{display:flex;align-items:center;gap:14px;margin-top:12px}
+.pick select{width:auto;min-height:44px;background:#f2f7fa;padding:6px}
+.actions button,dialog button,.table button,nav button{min-height:42px}
+.lab{flex-wrap:wrap}
+@media(max-width:760px){.summary{grid-template-columns:1fr}.why summary span{display:block;float:none}.cause{flex-wrap:wrap}.coverage{display:grid}.why{scroll-margin-top:105px}}
+#sample{text-transform:none}
+.inside .pair{flex-wrap:wrap}
+#why[open] summary{margin-bottom:9px}
+.lab button,.whyLink{min-height:44px}
