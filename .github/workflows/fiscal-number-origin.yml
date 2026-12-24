@@ -1,0 +1,65 @@
+name: Fiscal number origin regression
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fiscal-origin:
+    name: Fiscal origin and recovery - PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fiscal_origin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/fiscal_origin_test
+      NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install existing assistant SDK dependency
+        run: npm ci --prefix services/programming-assistant/agent --ignore-scripts --no-audit --no-fund
+      - name: Check TypeScript
+        run: npm run check
+      - name: Prepare disposable database
+        run: npm run db:migrate:ci
+      - name: Verify numbering, immutable history and fiscal recovery
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/fiscal-number-origin.pg.test.ts server/tests/fiscal-series-recovery.pg.test.ts server/tests/invoice-recovery-draft.pg.test.ts server/tests/migration-rerun-notices.pg.test.ts
+      - name: Verify server guards
+        run: npx vitest run --config vitest.server.config.ts server/tests/last-authorized-number.test.ts server/tests/invoice-recovery-draft.test.ts server/tests/migration-index-registry.test.ts server/tests/financial-schema-readiness-routes.test.ts
+      - name: Verify original prefactura retries
+        run: npx vitest run client/src/lib/gateway-error.test.ts client/src/lib/prefactura-submission.test.ts client/src/lib/prefactura-auto-recovery.test.ts client/src/components/PrefacturaDialog.automatic-recovery.test.tsx
+      - name: Build Maran, Xenia PMS and Central
+        if: matrix.postgres == '16'
+        run: |
+          npm run build
+          npm run xenia:pms:build
+          npm run xenia:build
