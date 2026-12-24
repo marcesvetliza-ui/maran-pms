@@ -1,6 +1,0 @@
-A B y cruce verificados {
-  delta: 218000000,
-  edge: 6.695331695331696,
-  income: 8000000,
-  saving: 210000000
-}

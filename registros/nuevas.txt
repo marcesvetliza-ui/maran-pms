@@ -1,7 +1,0 @@
-220 -1000 15886780000 [ true, false, false ]
-220 0 16009500000 [ true, true, true ]
-220 1000 16132220000 [ true, true, true ]
-290 -1000 15878780000 [ true, false, false ]
-290 0 16001500000 [ true, true, false ]
-290 1000 16124220000 [ true, true, false ]
-OK bajas, alcance, estados, restricciones y 500 escenarios semilla 66027

@@ -1,7 +1,0 @@
-SHA256 9a63635ba6ad697158106bb9d8f1fad440dca62f893728765242a10a47ff2ab9
-14400 fechas conciliadas 4042 movimientos
-Rechazo esperado 1 ('2026-12-31', '2027-02-01', 'amount', 384500000, 484500000)
-Rechazo esperado 2 evento duplicado
-Rechazo esperado 3 ('2026-12-31', '2027-02-01', 'prov', 4, 3)
-Rechazo esperado 4 falta movimiento final
-Rechazo esperado 5 prestación duplicada
