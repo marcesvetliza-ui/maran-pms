@@ -993,6 +993,12 @@ export const SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL = serializeIncre
   DO $number_origin$
   BEGIN
     IF NOT EXISTS (
+      SELECT 1 FROM pg_attribute
+      WHERE attrelid='sales_invoices'::regclass AND attname='fiscal_identity' AND attnum>0 AND NOT attisdropped
+    ) THEN
+      ALTER TABLE sales_invoices ADD COLUMN fiscal_identity jsonb;
+    END IF;
+    IF NOT EXISTS (
       SELECT 1 FROM pg_index namespace_index JOIN pg_class namespace_relation ON namespace_relation.oid=namespace_index.indexrelid
       WHERE namespace_index.indrelid='sales_invoices'::regclass
         AND namespace_relation.relname='sales_invoices_tipo_pv_numero_origin_unique'

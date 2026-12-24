@@ -26,7 +26,7 @@ async function isolated(run: (client: pg.PoolClient) => Promise<void>) {
   try {
     await client.query('CREATE SCHEMA "' + schema + '"');
     await client.query('SET search_path TO "' + schema + '",public');
-    await client.query("CREATE TABLE sales_invoices(id serial PRIMARY KEY,tipo_comprobante text NOT NULL,punto_venta int NOT NULL,numero int NOT NULL,modo_ficticio boolean,fiscal_identity jsonb,historic jsonb,CONSTRAINT " + oldConstraint + " UNIQUE(tipo_comprobante,punto_venta,numero))");
+    await client.query("CREATE TABLE sales_invoices(id serial PRIMARY KEY,tipo_comprobante text NOT NULL,punto_venta int NOT NULL,numero int NOT NULL,modo_ficticio boolean,historic jsonb,CONSTRAINT " + oldConstraint + " UNIQUE(tipo_comprobante,punto_venta,numero))");
     await run(client);
   } finally {
     await client.query("SET search_path TO public");
