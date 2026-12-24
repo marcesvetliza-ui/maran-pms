@@ -1,0 +1,7 @@
+{
+  validated: 14400,
+  compared: 13964,
+  validCuts: 36,
+  gap: '2026-12-18',
+  events: 4042
+}

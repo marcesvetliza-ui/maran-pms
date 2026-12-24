@@ -1,0 +1,5 @@
+Chromium 156.0.8078.79
+HTML íntegro en memoria sin conexión OK
+1440 1000 OK · 14.400 filas, totales, canales, cortes, eventos, 4 señales, 5 accesos, mes, rango, huecos, ceros, 1 solicitud local, sin errores
+1024 768 OK · 14.400 filas, totales, canales, cortes, eventos, 4 señales, 5 accesos, mes, rango, huecos, ceros, 1 solicitud local, sin errores
+768 1024 OK · 14.400 filas, totales, canales, cortes, eventos, 4 señales, 5 accesos, mes, rango, huecos, ceros, 1 solicitud local, sin errores
