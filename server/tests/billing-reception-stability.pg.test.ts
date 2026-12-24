@@ -60,7 +60,8 @@ suite("Estabilidad de facturación de Recepción con PostgreSQL y ARCA simulado"
   beforeAll(async () => {
     await pool!.query(BILLING_OPERATION_SCHEMA_SQL);
     await pool!.query("CREATE UNIQUE INDEX IF NOT EXISTS invoice_counters_tipo_comprobante_punto_venta_unique ON invoice_counters(tipo_comprobante,punto_venta)");
-    await pool!.query("CREATE UNIQUE INDEX IF NOT EXISTS sales_invoices_tipo_comprobante_punto_venta_numero_key ON sales_invoices(tipo_comprobante,punto_venta,numero)");
+    const { SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL } = await import("../migrate");
+    await pool!.query(SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL);
     ({ emitirFactura } = await import("../billing/invoiceService"));
     const { registerReceptionOperationRoutes } = await import("../billing/receptionOperations");
     const { registerAdvanceInvoiceReviewRoute } = await import("../billing/registeredAdvanceInvoiceReview");
@@ -148,12 +149,29 @@ suite("Estabilidad de facturación de Recepción con PostgreSQL y ARCA simulado"
     expect(mocks.token).not.toHaveBeenCalled();expect(mocks.authorize).not.toHaveBeenCalled();expect(mocks.consult).not.toHaveBeenCalled();
   }));
 
-  it("una numeración ocupada por datos ficticios se explica sin borrar ni autorizar", async () => fixture(async f => {
-    await pool!.query("INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,modo_ficticio) VALUES('FB',$1,1,'2026-11-03','Prueba','Consumidor Final',0,100,true)", [f.point]);
+  it("conserva y bloquea una numeración histórica cuyo origen no está acreditado", async () => fixture(async f => {
+    await pool!.query("INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,modo_ficticio) VALUES('FB',$1,1,'2026-11-03','Prueba','Consumidor Final',0,100,NULL)", [f.point]);
+    const before=(await pool!.query("SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE punto_venta=$1", [f.point])).rows;
     await expect(emitirFactura(f.data)).rejects.toMatchObject({ code: "BILLING_NUMBER_CONFLICT", authorizationRequested: false });
     expect(mocks.authorize).not.toHaveBeenCalled(); expect(mocks.consult).not.toHaveBeenCalled();
-    expect((await pool!.query("SELECT id FROM sales_invoices WHERE punto_venta=$1", [f.point])).rows).toHaveLength(1);
+    expect((await pool!.query("SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE punto_venta=$1", [f.point])).rows).toEqual(before);
     expect((await pool!.query("SELECT id FROM invoice_counters WHERE punto_venta=$1", [f.point])).rows).toHaveLength(0);
+  }));
+
+  it("autoriza el número fiscal sin reemplazar el comprobante histórico ficticio ni el intento original", async () => fixture(async f => {
+    const old=(await pool!.query("INSERT INTO sales_invoices(tipo_comprobante,punto_venta,numero,fecha_emision,cliente_razon_social,cliente_condicion_iva,monto_neto,monto_total,modo_ficticio) VALUES('FB',$1,1,'2026-11-03','Prueba','Consumidor Final',0,100,true) RETURNING id", [f.point])).rows[0];
+    const before=(await pool!.query("SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE id=$1", [old.id])).rows;
+    const funds=(await pool!.query("SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM account_movements) AS accounts,(SELECT count(*) FROM folio_movements) AS folios")).rows;
+    const issued=await emitirFactura(f.data);
+    expect(issued).toMatchObject({tipoComprobante:"FB",puntoVenta:f.point,numero:1,modoFicticio:false,estado:"emitida"});
+    expect(issued.id).not.toBe(old.id);
+    expect((await emitirFactura(f.data)).id).toBe(issued.id);
+    expect(mocks.authorize).toHaveBeenCalledTimes(1); expect(mocks.consult).not.toHaveBeenCalled();
+    expect((await pool!.query("SELECT to_jsonb(si) AS value FROM sales_invoices si WHERE id=$1", [old.id])).rows).toEqual(before);
+    expect((await pool!.query("SELECT id FROM sales_invoices WHERE punto_venta=$1", [f.point])).rows).toHaveLength(2);
+    expect((await pool!.query("SELECT (SELECT count(*) FROM payments) AS payments,(SELECT count(*) FROM cash_movements) AS cash,(SELECT count(*) FROM account_movements) AS accounts,(SELECT count(*) FROM folio_movements) AS folios")).rows).toEqual(funds);
+    const status=await request(`/api/billing/reservations/${f.reservation}/operations/${f.op}/reception-status`);
+    expect(status).toMatchObject({status:200,body:{operationId:f.op,stage:"authorized",attempt:{invoiceRequest:{creditOperationId:f.op},payments:f.request.prefacturaRecovery.payments}}});
   }));
 
   it("conserva el borrador antes de ARCA y recupera una respuesta perdida sin segunda autorización", async () => fixture(async f => {

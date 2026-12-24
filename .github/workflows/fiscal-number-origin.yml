@@ -52,7 +52,8 @@ jobs:
       - name: Prepare disposable database
         run: npm run db:migrate:ci
       - name: Verify numbering, immutable history and fiscal recovery
-        run: npx vitest run --config vitest.server.pg.config.ts server/tests/fiscal-number-origin.pg.test.ts server/tests/fiscal-series-recovery.pg.test.ts server/tests/invoice-recovery-draft.pg.test.ts server/tests/migration-rerun-notices.pg.test.ts
+        run: npx vitest run --config vitest.server.pg.config.ts server/tests/fiscal-number-origin.pg.test.ts \
+            server/tests/billing-reception-stability.pg.test.ts server/tests/fiscal-series-recovery.pg.test.ts server/tests/invoice-recovery-draft.pg.test.ts server/tests/migration-rerun-notices.pg.test.ts
       - name: Verify server guards
         run: npx vitest run --config vitest.server.config.ts server/tests/last-authorized-number.test.ts server/tests/invoice-recovery-draft.test.ts server/tests/migration-index-registry.test.ts server/tests/financial-schema-readiness-routes.test.ts
       - name: Verify original prefactura retries
