@@ -974,29 +974,54 @@ function incrementalIndexSql(key: IncrementalIndexKey): string {
 }
 
 /**
- * Already enforced in production (a comprobante must never share tipo +
- * punto_venta + numero with another), but missing from the migration chain —
- * a fresh database built purely from migrate.ts never got it. Audited and
- * guarded the same way as the other constraints added after the table had
- * real data: skip instead of failing startup if duplicates somehow exist.
+ * Synthetic vouchers retain their original identity and financial links.
+ * Only historical modo_ficticio=true without fiscal identity is separate;
+ * fiscal identities and legacy NULL flags always retain fiscal protection.
  */
+const SALES_INVOICES_NUMBER_ORIGIN_INDEX_VALID = `
+  namespace_index.indrelid = 'sales_invoices'::regclass
+  AND namespace_index.indisunique AND namespace_index.indisvalid AND namespace_index.indisready
+  AND namespace_index.indnkeyatts = 4 AND namespace_index.indpred IS NULL
+  AND pg_get_indexdef(namespace_index.indexrelid, 1, true) = 'tipo_comprobante'
+  AND pg_get_indexdef(namespace_index.indexrelid, 2, true) = 'punto_venta'
+  AND pg_get_indexdef(namespace_index.indexrelid, 3, true) = 'numero'
+  AND regexp_replace(lower(pg_get_indexdef(namespace_index.indexrelid, 4, true)), '[[:space:]()]', '', 'g')
+    = 'modo_ficticioistrueandfiscal_identityisnull'
+`;
+
 export const SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL = serializeIncrementalDdl(`
-  DO $$
+  DO $number_origin$
   BEGIN
     IF NOT EXISTS (
-      SELECT 1 FROM pg_constraint
-      WHERE conname = 'sales_invoices_tipo_comprobante_punto_venta_numero_key'
-        AND conrelid = 'sales_invoices'::regclass
-    ) AND NOT EXISTS (
-      SELECT 1 FROM sales_invoices
-      GROUP BY tipo_comprobante, punto_venta, numero
-      HAVING COUNT(*) > 1
+      SELECT 1 FROM pg_attribute
+      WHERE attrelid='sales_invoices'::regclass AND attname='fiscal_identity' AND attnum>0 AND NOT attisdropped
     ) THEN
-      ALTER TABLE sales_invoices
-        ADD CONSTRAINT sales_invoices_tipo_comprobante_punto_venta_numero_key
-        UNIQUE (tipo_comprobante, punto_venta, numero);
+      ALTER TABLE sales_invoices ADD COLUMN fiscal_identity jsonb;
     END IF;
-  END $$
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_index namespace_index JOIN pg_class namespace_relation ON namespace_relation.oid=namespace_index.indexrelid
+      WHERE namespace_index.indrelid='sales_invoices'::regclass
+        AND namespace_relation.relname='sales_invoices_tipo_pv_numero_origin_unique'
+    ) THEN
+      CREATE UNIQUE INDEX sales_invoices_tipo_pv_numero_origin_unique
+        ON sales_invoices (tipo_comprobante, punto_venta, numero, (modo_ficticio IS TRUE AND fiscal_identity IS NULL));
+    END IF;
+    -- Never remove the prior protection unless the replacement is valid.
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_index namespace_index JOIN pg_class namespace_relation ON namespace_relation.oid=namespace_index.indexrelid
+      WHERE namespace_relation.relname='sales_invoices_tipo_pv_numero_origin_unique'
+        AND ${SALES_INVOICES_NUMBER_ORIGIN_INDEX_VALID}
+    ) THEN
+      RAISE EXCEPTION 'La protección de numeración fiscal no tiene la definición esperada';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM pg_constraint
+      WHERE conname='sales_invoices_tipo_comprobante_punto_venta_numero_key'
+        AND conrelid='sales_invoices'::regclass
+    ) THEN
+      ALTER TABLE sales_invoices DROP CONSTRAINT sales_invoices_tipo_comprobante_punto_venta_numero_key;
+    END IF;
+  END $number_origin$
 `);
 
 export const CASH_REGISTER_CONFIGS_AREA_UNIQUE_MIGRATION_SQL = serializeIncrementalDdl(`
@@ -1295,6 +1320,7 @@ export const FINANCIAL_SCHEMA_REQUIREMENTS = {
   },
   indexes: {
     sales_invoices: [
+      "sales_invoices_tipo_pv_numero_origin_unique",
       "sales_invoices_group_id_idx",
       "sales_invoices_group_payment_id_idx",
       "sales_invoices_payment_id_idx",
@@ -1513,9 +1539,17 @@ export async function verifyFinancialSchema(): Promise<FinancialSchemaStatus> {
   `);
   const indexRows = await db.execute(sql`
     SELECT tablename, indexname
-    FROM pg_indexes
+    FROM pg_indexes AS index_catalog
     WHERE schemaname = 'public'
       AND tablename IN (${sql.join(tableNames.map((tableName) => sql`${tableName}`), sql`, `)})
+      AND (
+        indexname <> 'sales_invoices_tipo_pv_numero_origin_unique'
+        OR EXISTS (
+          SELECT 1 FROM pg_index namespace_index
+          WHERE namespace_index.indexrelid=to_regclass(format('%I.%I',index_catalog.schemaname,index_catalog.indexname))
+            AND ${sql.raw(SALES_INVOICES_NUMBER_ORIGIN_INDEX_VALID)}
+        )
+      )
   `);
 
   const availableColumns = new Set(
@@ -3537,9 +3571,8 @@ La entrega de la habitación queda condicionada al pago total del alojamiento al
     db.execute(sql.raw(CASH_REGISTER_CONFIGS_AREA_UNIQUE_MIGRATION_SQL))
   );
 
-  // sales_invoices: unique constraint on (tipo_comprobante, punto_venta, numero) —
-  // already present in production, missing from a database built only from
-  // migrate.ts. See SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL above.
+  // Preserve both histories while enforcing uniqueness within fiscal/synthetic origin.
+  // Verify the replacement before removing the former global constraint.
   await withTimeout("sales_invoices.tipo_pv_numero_unique", T, () =>
     db.execute(sql.raw(SALES_INVOICES_TIPO_PV_NUMERO_UNIQUE_MIGRATION_SQL))
   );

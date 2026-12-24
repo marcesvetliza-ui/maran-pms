@@ -54,7 +54,7 @@ export async function receptionOperationStatus(operation: BillingOperation) {
   const preflightCorrection = safeToCorrect && operation.stage === 'prepared'
     ? await groupCollectionPreflightIssue(operation.request_snapshot) : null;
   const conflict = canRetryNumberConflict && Number.isSafeInteger(operation.request_snapshot?._numberAttempt)
-    ? (await db.execute(sql`SELECT id FROM sales_invoices WHERE tipo_comprobante=${operation.fiscal_identity.type} AND punto_venta=${operation.fiscal_identity.pointOfSale} AND numero=${operation.request_snapshot._numberAttempt} LIMIT 1`)).rows[0] as any
+    ? (await db.execute(sql`SELECT id FROM sales_invoices WHERE tipo_comprobante=${operation.fiscal_identity.type} AND punto_venta=${operation.fiscal_identity.pointOfSale} AND numero=${operation.request_snapshot._numberAttempt} AND (modo_ficticio IS NOT TRUE OR fiscal_identity IS NOT NULL) LIMIT 1`)).rows[0] as any
     : null;
   const canVerifyRejection = operation.stage === "rejected" && invoice?.estado === "autorizacion_pendiente" && !invoice.cae;
   const intent = invoice?.credit_reapplication_intent;
