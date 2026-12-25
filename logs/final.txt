@@ -296,6 +296,42 @@ Centavos 10633213 -72
 Centavos 10633214 12
 Centavos 10633215 95
 OK 200 presupuestos · dos tramos · continuidad · umbral de grupo
-Idéntico Xenia_Executive_2F_1.html
-Idéntico Xenia_Executive_2G_1.html
-Idéntico Xenia_Executive_2G_Demo.html
+0 [
+  'A aporta $ 2.180.000 más en volumen',
+  'Solo A es elegible',
+  'A · Elegible bajo supuestos · Solo volumen · Parcial · ADR $ 112.426,26 · aporte $ 25.960.000',
+  'B · Excluida por ADR · faltan $ 4.894,91 por valorada · Solo volumen · Parcial · ADR $ 107.105,09 · aporte $ 23.780.000',
+  'Falta acreditar disponibilidad por noche',
+  'Igualdad teórica con comisión de A al 6,695332% de su parte comisionable, manteniendo B.',
+  'Ocupación 80,00% · Obligatorio   /   Ingreso $ 160.000.000 · Obligatorio   /   ADR $ 112.000 · Obligatorio'
+]
+6.69 [
+  'A aporta $ 1.736 más en volumen',
+  'Solo A es elegible',
+  'A · Elegible bajo supuestos · Solo volumen · Parcial · ADR $ 112.426,26 · aporte $ 23.781.736',
+  'B · Excluida por ADR · faltan $ 4.894,91 por valorada · Solo volumen · Parcial · ADR $ 107.105,09 · aporte $ 23.780.000',
+  'Falta acreditar disponibilidad por noche',
+  'Igualdad teórica con comisión de A al 6,695332% de su parte comisionable, manteniendo B.',
+  'Ocupación 80,00% · Obligatorio   /   Ingreso $ 160.000.000 · Obligatorio   /   ADR $ 112.000 · Obligatorio'
+]
+6.7 [
+  'B aporta $ 1.520 más en volumen',
+  'Solo A es elegible',
+  'A · Elegible bajo supuestos · Solo volumen · Parcial · ADR $ 112.426,26 · aporte $ 23.778.480',
+  'B · Excluida por ADR · faltan $ 4.894,91 por valorada · Solo volumen · Parcial · ADR $ 107.105,09 · aporte $ 23.780.000',
+  'Falta acreditar disponibilidad por noche',
+  'Igualdad teórica con comisión de A al 6,695332% de su parte comisionable, manteniendo B.',
+  'Ocupación 80,00% · Obligatorio   /   Ingreso $ 160.000.000 · Obligatorio   /   ADR $ 112.000 · Obligatorio'
+]
+7 [
+  'B aporta $ 99.200 más en volumen',
+  'Solo A es elegible',
+  'A · Elegible bajo supuestos · Solo volumen · Parcial · ADR $ 112.426,26 · aporte $ 23.680.800',
+  'B · Excluida por ADR · faltan $ 4.894,91 por valorada · Solo volumen · Parcial · ADR $ 107.105,09 · aporte $ 23.780.000',
+  'Falta acreditar disponibilidad por noche',
+  'Igualdad teórica con comisión de A al 6,695332% de su parte comisionable, manteniendo B.',
+  'Ocupación 80,00% · Obligatorio   /   Ingreso $ 160.000.000 · Obligatorio   /   ADR $ 112.000 · Obligatorio'
+]
+Tramos 540 casos 241515 puntos con suma directa
+OK política, comisión, costos, copias, grupo, contexto, tramos, centavos
+OK reconstrucción HTML, grupos, A2.1 normal y -O

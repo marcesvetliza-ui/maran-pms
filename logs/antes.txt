@@ -1,0 +1,5 @@
+Duplicado ['2027-02-01', 66, 65, 2, 20000000]
+fallo 30 ['27.json', '28.json', '29.json']
+Lectura parcial 2026-12-28T06:00:02-03:00
+Reintento 7
+cambio silencioso ['27.json', '28.json', '29.json', '30.json', '31.json']

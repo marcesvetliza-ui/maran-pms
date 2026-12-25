@@ -72,31 +72,89 @@ function operating(h){
  return {m,segments,amount:fn(h.sold),fn}
 }
 const baseMesa={
- lotForm:{original:"2027-02-06",flex:0,accept:false,byDay:{},offer:12000000,fee:700,unit:3000000,alt:25,contr:9000000,limit:80,extra:35000000,cat:'',keep:true},
+ lotForm:{partial:false,minK:1,maxK:30,mult:1,original:"2027-02-06",flex:0,accept:false,byDay:{},offer:12000000,fee:700,unit:3000000,alt:25,contr:9000000,limit:80,extra:35000000,cat:'',keep:true},
  budgetForm:{count:1419,sum:16000000000,sat:14000,tue:7000,event:18000},
  periodForm:{v:1773,sold:1428,rate:11200000,cost:3000000,fixed:11000000000,bound:1400,add:600000000}}
 function deskForm(id,fields,extra=''){
  return `<form id="${id}"><div class="entry">${moneyFields(session()[id]||baseMesa[id],fields,id).slice(19,-6)}${extra}</div><p role="alert" class="deskErr"></p><button class="solid">Aplicar supuestos</button></form>`
 }
+function ofertas(stock,h){
+ const i=stock.findIndex(r=>r.date===h.original),rad=h.accept?h.flex:0
+ if(i<0||i+3>stock.length||rad>397||h.partial&&(!h.minK||h.minK>h.maxK||h.maxK>30||!h.mult))throw Error('Revisá fechas y límites de 1 a 30 habitaciones.')
+ const ks=Array.from({length:30},(_,n)=>n+1).filter(k=>h.partial?k>=h.minK&&k<=h.maxK&&k%h.mult===0:k===30)
+ if(!ks.length)throw Error('No hay múltiplos dentro del rango.')
+ const wins=[]
+ for(let j=Math.max(0,i-rad);j<=Math.min(stock.length-3,i+rad);j++){
+  const rows=stock.slice(j,j+3),dates=rows.map(x=>x.date),a=capacityCheck(rows,30,h.cat,h.keep)
+  const price=k=>a.limit!=null&&k<=a.limit?{k,dates,a,...groupMargin(a.quantities,k,h,dates)}:null
+  const options=ks.map(price).filter(Boolean).sort((x,y)=>y.net-x.net||x.k-y.k)
+  wins.push({dist:Math.abs(j-i),dates,a,price,options})
+ }
+ wins.sort((x,y)=>x.dist-y.dist||x.dates[0].localeCompare(y.dates[0]))
+ const viable=wins.filter(w=>w.options.length),near=viable.find(w=>w.dist)
+ const optimal=viable.slice().sort((x,y)=>y.options[0].net-x.options[0].net)[0]
+ const orig=wins[0],request=orig.price(30)
+ const best=optimal?.options[0],win=best?.net>0?best:null
+ const fmt=x=>x?`${x.k} × 3 · ${x.dates.join(' / ')} · ${sign(x.net,peso)}`:'Sin cupo compatible'
+ const fee=x=>applyPct(x.nights*h.offer,h.fee)
+ const reason=x=>`${x.nights} noches · bruto ${peso(x.nights*h.offer)} − comisión ${peso(fee(x))} − variable ${peso(x.nights*h.unit)} − ${x.displaced} desplazadas por ${peso(x.loss)} − turno ${peso(x.shift)}. Piso ${peso(x.floor)}. Libres ${x.a.quantities.join('/')} · comunes ${x.a.common}. ${x.k>x.a.common?'Requiere mudanza':'Sin mudanza necesaria'}.`
+ const marginal=x=>{
+  if(x.k===30||x.k>=x.a.limit)return 'Otra habitación excede el pedido o el cupo.'
+  const y=optimal.price(x.k+1)
+  return `Una habitación más (${ks.includes(y.k)?'admitida':'fuera de condiciones'}) cambia el aporte en ${sign(y.net-x.net,peso)}. Costo adicional ${peso(y.cost-x.cost+fee(y)-fee(x))}, incluido refuerzo ${peso(y.shift-x.shift)} y desplazamiento ${peso(y.loss-x.loss)}.`
+ }
+ const decision=win?`Negociaría ${win.k} habitaciones por noche · ${sign(win.net,peso)}`:best?.net===0?'Empate con rechazo · renegociar':best?'Rechazar o renegociar · todas pierden':'Rechazar o pedir otras condiciones'
+ const stepK=Math.floor(h.limit/3),step=optimal&&h.extra&&stepK>0&&stepK<30&&ks.includes(stepK)&&ks.includes(stepK+1)&&optimal.price(stepK+1)
+ const jump=step?['Refuerzo en la ventana de mayor aporte · '+stepK+' → '+(stepK+1)+' habitaciones. Aporte '+peso(optimal.price(stepK).net)+' → '+peso(step.net)+' ('+sign(step.net-optimal.price(stepK).net,peso)+').']: []
+ const lines=[decision,'Rechazo · $ 0 de aporte incremental. Márgenes estimados, sin reserva ni disponibilidad real.',
+ 'Pedido original · '+(request?fmt(request)+(ks.includes(30)?'':' · fuera del rango aceptado'):h.original+' · '+orig.a.msg)+' · libres '+(orig.a.quantities?.join('/')??'sin evidencia')+' · comunes '+(orig.a.common??'—'),
+ 'Mayor aporte con cupo entre ofertas admitidas · '+fmt(best),
+ best?reason(best):'Sin combinación acreditada de fecha y tamaño.',
+ ...(best?[marginal(best)]:[]),...jump,
+ ...(request?[`Referencia de 30 · ${reason(request)} Diferencia de la decisión frente a 30 · ${sign((win?.net||0)-request.net,peso)}.`]:[]),
+ 'Otra ventana más cercana con cupo · '+(rad?fmt(near?.options[0]):'sin cambio de fechas autorizado'),
+ `Pedido ${h.original} por 3 noches · ${h.partial?h.minK+'–'+h.maxK+' en múltiplos de '+h.mult:'solo 30'} · rango admitido ±${rad} días dentro del horizonte · ${h.keep?'continuidad obligatoria':'admite mudanzas'} · categoría ${h.cat===''?'todas':+h.cat+1}.`,
+ `ARS · oferta uniforme ${peso(h.offer)} · comisión ${pct(h.fee/100)} · costo/noche ${peso(h.unit)} · extra ${peso(h.extra)} al superar ${h.limit} noches. Otra demanda diaria ${h.alt} a ${peso(h.contr)} de aporte.`,...Object.entries(h.byDay).map(([d,v])=>d+' · '+v.alt+' a '+peso(v.contr))]
+ return {ks,wins,orig,optimal,win,near,request,lines}
+}
+function lotPlan(h){
+ return ofertas(availability(data,cut,series(cut,add(cut,1),add(cut,400))),h)
+}
+function exportLot(){
+ return ['Xenia Executive · 2G.4 · DATOS SIMULADOS · Grupo · corte '+cut,...lotPlan(session().lotForm||baseMesa.lotForm).lines]
+}
+document.addEventListener('click',ev=>{
+ const a=ev.target.closest('[data-a]')?.dataset.a
+ if(a==='julio'){
+  session().lotForm={...baseMesa.lotForm,original:'2027-07-13',partial:true}
+  render();$('.negocia').scrollIntoView()
+ }
+ if(a==='saveLot'){boardNotes.push({when:'Grupo · '+cut,text:exportLot()});showNotes()}
+ if(a==='reportLot'){
+  const lines=exportLot()
+  $('#paper').innerHTML=lines.map(x=>'<p>'+esc(x)+'</p>').join('')
+  show('Informe del grupo',$('#paper').innerHTML+act('print','Imprimir')+'<textarea readonly id="shortText">'+esc(lines.join('\n'))+'</textarea>'+act('copy','Seleccionar texto'))
+ }
+})
 function deskGroup(){
  const h=session().lotForm||baseMesa.lotForm
- const days=availability(data,cut,series(cut,add(cut,1),add(cut,400)))
- const at=d=>days.findIndex(r=>r.date===d)
- const test=i=>capacityCheck(days.slice(i,i+3),30,h.cat,h.keep)
-
- const i=at(h.original),j=h.accept&&h.flex?days.map((_,n)=>n).filter(n=>n!==i&&n<=397&&Math.abs(n-i)<=h.flex).sort((a,b)=>Math.abs(a-i)-Math.abs(b-i)||a-b).find(n=>test(n).limit>=30):-1
+ const {ks,wins,orig,optimal,win,lines:summary}=lotPlan(h)
  const lines=Object.entries(h.byDay).map(([day,d])=>[day,d.alt,numAR(d.contr,'amt')].join(' | ')).join('\n')
- function offer(title,index,partial=false){
- if(!(index>=0))return '<article class="card pad"><h3>'+title+'</h3>Sin reprogramación. Se requiere flexibilidad aceptada y cupo dentro del rango.</article>'
- const a=test(index),k=partial?Math.min(29,a.limit):30
- const dates=days.slice(index,index+3).map(d=>d.date);const head=`<h3>${title} · ${dates.join(" · ")}</h3><p>Cupos ${a.quantities?.join(' / ')??'—'} · comunes ${a.common??'—'}</p>`
- if(!k||a.limit==null||k>a.limit)return '<article class="card pad">'+head+(partial?'Sin opción parcial viable.':a.msg)+'</article>'
- const z=groupMargin(a.quantities,k,h,dates)
- return `<article class="card pad">${head}<p>${k>a.common?'Requiere mudanza':'Sin mudanza necesaria'} · ${z.nights} noches. Aceptación final pendiente.</p><h2>${sign(z.net,peso)}</h2>${pair('Cuartos × 3',k)}${pair('Negocio bruto',peso(z.nights*h.offer))}${pair('Comisión',peso(applyPct(z.nights*h.offer,h.fee)))}${pair('Costo / turno',peso(h.unit*z.nights)+' / '+peso(z.shift))}${pair('Desplazo '+z.displaced,peso(z.loss))}${pair('Piso por noche',peso(z.floor))}</article>`
+ function table(w){
+ return `<details><summary>${w.dates[0]} · ${ks.length} tamaños y rechazo</summary><p>Libres ${w.a.quantities?.join(' / ')} · comunes ${w.a.common??'—'}. Aporte tras desplazamiento y refuerzo.</p>${pair('Rechazar','$ 0')}${ks.map(k=>{
+ const z=w.price(k)
+ return pair(k+' hab. · '+(z?z.displaced+' despl.'+(z.shift?' · turno':''):''),z?sign(z.net,peso):'Sin cupo acreditado')
+ }).join('')}</details>`
  }
- return `<h2>Grupo · 30 habitaciones por tres noches</h2><p>Ejercicio aparte del período seleccionado. Foto del ${label(cut)}, horizonte de 400 días. Rango consentido ±${h.accept?h.flex:0} días. Se muestra el inicio viable más cercano, priorizando el anterior en empate. No acredita aceptación del precio. Sin ingresos complementarios. Al desmarcar continuidad se permiten mudanzas.</p>
- <div class="compareCards"><article class="card pad"><h3>Rechazar</h3><h2>$ 0</h2>Referencia incremental. Se conservan las otras oportunidades hipotéticas.</article>${offer('Completo',i)}${offer('Parcial',i,true)}${offer('Otra ventana',j)}</div>
- <article class="card pad"><h3>Supuestos del grupo · ARS</h3>${deskForm('lotForm',[['flex','Flexibilidad ± días','count'],['accept','Cliente admite este rango','bool'],['offer','Oferta por noche'],['fee','Comisión %','pct'],['unit','Costo unitario'],['alt','Otra demanda diaria','count'],['contr','Aporte alternativo por noche'],['limit','Turno al superar','count'],['extra','Costo extra una vez'],['keep','Mismo cuarto','bool']],`<label>Primera noche<input type="date" id="lotDate" value="${h.original}"></label><label>Por fecha · una línea por excepción (día | demanda | aporte ARS)<textarea id="byDay" placeholder="2027-02-06 | 12 | 90.000">${esc(lines)}</textarea></label><label>Categoría<select id="lotCat">`+['','0','1','2'].map(t=>option(t,t===''?'Todas':+t+1,h.cat)).join('')+'</select></label>')}<p>Piso = primer centavo que cubre costo, turno, comisión y contribución desplazada. Demanda hipotética limitada por cupo cada día.</p></article>`
+ return `<article class="card pad negocia"><div class="eyebrow">GRUPO · 30 × 3 NOCHES · DATOS SIMULADOS</div>
+ <h2>${summary[0]}</h2><p>${summary[1]}</p><div class="duo"><section><h3>Pedido</h3>${summary[2]}</section><section><h3>Mejor oferta admitida</h3>${summary[3]}</section></div>
+ <p>${summary[4]}</p><div class="flag">${summary.slice(5,-2-Object.keys(h.byDay).length).join('<br>')}</div>
+ <p>${summary.slice(-2-Object.keys(h.byDay).length).join('<br>')}</p>
+ <div class="actions">${act('reportLot','Informe y texto del grupo')}${act('saveLot','Guardar grupo')}${act('notes','Memoria')}${act('julio','Reemplazar por ejemplo de julio · 1 a 30')}</div>
+ ${table(orig)}${optimal&&orig!==optimal?table(optimal):''}
+ <details><summary>Mejor aporte por ventana · ${wins.length} evaluadas</summary>${wins.map(w=>pair(w.dates[0],w.options.length?w.options[0].k+' hab. · '+sign(w.options[0].net,peso):'Sin cupo')).join('')}</details>
+ <p>Rango continuo de inicios aceptados en la simulación. En empate se prefiere la fecha más cercana, luego la anterior y el tamaño menor. El precio sigue pendiente de aceptación.</p></article>`+
+ `<article class="card pad"><h3>Supuestos del grupo · ARS</h3>${deskForm('lotForm',[['partial','Cliente admite parciales','bool'],['minK','Mínimo si admite','count'],['maxK','Máximo si admite','count'],['mult','Múltiplo si admite','count'],['flex','Flexibilidad ± días','count'],['accept','Cliente admite este rango','bool'],['offer','Oferta por noche'],['fee','Comisión %','pct'],['unit','Costo unitario'],['alt','Otra demanda diaria','count'],['contr','Aporte alternativo por noche'],['limit','Turno al superar','count'],['extra','Costo extra una vez'],['keep','Mismo cuarto','bool']],`<label>Primera noche<input type="date" id="lotDate" value="${h.original}"></label><label>Por fecha · una línea por excepción (día | demanda | aporte ARS)<textarea id="byDay" placeholder="2027-02-06 | 12 | 90.000">${esc(lines)}</textarea></label><label>Categoría<select id="lotCat">`+['','0','1','2'].map(t=>option(t,t===''?'Todas':+t+1,h.cat)).join('')+'</select></label>')}<p>Piso = primer centavo que cubre costo, turno, comisión y contribución desplazada. Demanda hipotética limitada por cupo cada día.</p></article>`
 }
 function budgetPanel(){
  const h=session().budgetForm||baseMesa.budgetForm,{days,qty,cap,cents}=allocate(h)
@@ -135,10 +193,10 @@ document.addEventListener('submit',ev=>{
  h.byDay[day]={alt:parseAR(n,'count'),contr:parseAR(v)}
  if(h.byDay[day].contr>1000000000)throw Error('Máximo $10 M por alternativa.')
  }
- if(h.fee>=10000||Math.max(h.offer,h.unit,h.contr)>1000000000)throw Error('Comisión menor a 100% y valores por noche hasta $10 M.')}
+ if(h.fee>=10000||Math.max(h.offer,h.unit,h.contr)>1000000000)throw Error('Comisión menor a 100% y valores por noche hasta $10 M.');lotPlan(h)}
  if(id==='budgetForm')allocate(h)
  if(id==='periodForm'&&(h.sold>h.v||h.v>2046||Math.max(h.rate,h.cost)>1000000000))throw Error('Revisá ventas y cupo (hasta 66 × 31) y precios hasta $10 M.')
- session()[id]=h;render();$('#'+id).closest('article').scrollIntoView({block:'center'})
+ session()[id]=h;render();(id==='lotForm'?$('.negocia'):$('#'+id).closest('article')).scrollIntoView({block:'start'})
  }catch(e){form.querySelector('.deskErr').textContent=e.message}
 },true)
 const boardNotes=[]

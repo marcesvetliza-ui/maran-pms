@@ -1,45 +1,44 @@
-# Auditoría local · Xenia Executive 2G.3
-DATOS SIMULADOS. Referencia inmutable 0fe75361db2ce127c7525ddac66cb9eb2cd2bc58 de marcesvetliza-ui/maran-pms. Verificación original de 130 entradas SHA256SUMS y SHA del ZIP 68c62ae4dcb7913ea8b129054d9bb07691cc33db932ab4344074bf99584d5876. Revisión de README, CONTINUAR, Auditoria_2F_1, propuesta A1, modelo y mapa B2 y estáticos G2. No se validó el PMS ni un despliegue. Versión final local identificada por SHA256SUMS, sin commit.
+# 2G.4 · Auditoría de negociación · DATOS SIMULADOS
 
-## Matriz antes y después
+## Referencia y reproducción
 
-|Caso reproducido en la referencia|Riesgo|Cambio en copia y prueba posterior|
-|---|---|---|
-|D1 · G2/src/economia.js, abView. Al 7% el titular mostraba B +$99.200 con ambas rigideces.|Confundir aporte con permiso para vender.|G3/src/decision.js, evaluatePair y decide. Tres metas comunes, cada una obligatoria, preferida o inactiva. Separación de aporte, elegibilidad y cupo. Se conserva la diferencia y se excluye B por ADR si es obligatorio. Ver final.py, control.cjs y capturas.|
-|D2 · adopt. Con diez salidas y 220 noches, al importar cero quedaba n=0 y fallaba el renderizado.|Perder el estado y la posibilidad de imprimir.|adoptSafe evalúa un borrador antes de asignar. Cero o cinco nuevas con desglose activo y diez salidas rechazan la copia. Sin desglose o sin costos se ignoran salidas para calcular. Se conservan las entradas al volver. El formulario sigue exigiendo números sintácticamente válidos.|
-|D3 · G2/src/mesa.js, operating. Con $90.000 menos $100.000 y fijos y extra en cero indicaba cobertura desde 0.|Interpretar equilibrio aislado como negocio sostenible.|operating y periodPanel exponen intervalos completos de pérdida, equilibrio y ganancia por tramo. Cero es equilibrio y desde una se pierde $10.000 por noche. Enumeración en control.cjs.|
-|D4 · deskGroup sugería julio para febrero sin consentimiento.|Prometer fechas no admitidas.|Fecha de inicio y radio entero simétrico en días. Sin permiso o con radio cero no hay otra fecha. También se restringió el selector heredado de grupos pequeños en extras.js.|
-|D5 · Tres bases bajo los mismos filtros superiores.|Usar disponibilidad ficticia como compromiso o mezclar metas.|sim.js separa encabezados. F27/v1 observado, P1 de práctica y M1 de estructura con paneles, cupos y supuestos propios. No hay transferencia entre ellos. Se conservan por corte e intervalo en memoria.|
+Repositorio marcesvetliza-ui/maran-pms, referencia 868212e0fa7334f8f0308ef9348c739f9ce8b7a2 de executive/etapa-2g3. Consulta de lectura del manifiesto de ese SHA. Coincidió el identificador del archivo SHA256SUMS local con el de GitHub, bf3f30f832c80a8707480f2f86990fbc7f8fda50. Se usó el ZIP local de 71 archivos, SHA-256 c891fed7df7ab71bdf6dc36e42967adc8f627d5dfd224ee70cc2c9a75e5d3c21. Se comprobaron las 70 huellas antes y después. No se cotejaron todos los objetos Git. G4 conserva los mismos datos sintéticos, SHA-256 9a63635ba6ad697158106bb9d8f1fad440dca62f893728765242a10a47ff2ab9.
 
-Los tres defectos principales y julio se reprodujeron. Evidencia previa en evidencias/antes.txt y antes.py. La base original no se distribuye de nuevo. Durante la preparación el entorno restringido no permitió iniciar Chromium. Se utilizó el navegador local con perfil temporal aislado. Un intento de probar el nuevo botón antes de reconstruir el HTML venció esperando rateCase. Se reconstruyó el artefacto y se repitieron ambos recorridos completos. No se relajaron las expectativas económicas.
+Se inspeccionó y ejecutó repetir.sh en copia de la entrega original. La salida coincide en los controles de referencia, incluida la reconstrucción A2. Ver logs/original.txt. Los dos fallos A2 se reprodujeron con antes.py y están en logs/antes.txt. La primera ejecución del auxiliar asumía creado el directorio de destino. Se corrigió la preparación antes de inyectar el fallo específico del 30. A21/Informe.md describe el nuevo recorrido.
 
-## Cómo interpretar A/B
-Ejercicio en ARS con IVA y descuentos aplicados. Se usan las prestaciones sintéticas valoradas. En febrero hay 1.773 vendibles, 1.208 firmes, 113 retenidas y 452 libres. Ingreso $127.535.000 sobre 1.204 valoradas. Las 112 estimadas y cuatro faltantes condicionan la lectura. Cada prueba de objetivo compara totales y denominadores antes de redondear. El precio mínimo de $112.000 es ADR del período. B vende a ese precio, pero no recupera la brecha previa.
+## Decisión y límites
 
-A y B emplean costos variables ficticios de $30.000 por nueva noche. El modo agregado sustituye al desglose. El ingreso incremental neto de descuentos menos comisión contractual, cobranza, costo variable y escalón da la contribución. No afirma utilidad. La comisión se redondea al centavo sobre el porcentaje comisionable. El cruce teórico continuo se calcula como diferencia sin comisión de A dividida por su base comisionable. El redondeo comercial puede generar empates discretos.
+|2G.3|2G.4|
+|---|---|
+|G3/src/mesa.js mostraba 30 y el mayor parcial hasta 29. La comparación era válida para esas cantidades.|G4/src/mesa.js, ofertas, compara el rechazo y cada entero elegible con capacidad. Pedido completo como valor inicial. Mínimo, máximo y múltiplo absoluto si el cliente admite parciales.|
+|Otra fecha por cercanía.|Ventana admisible de mayor aporte y otra fecha viable más cercana. Radio continuo ± días aceptado expresamente, por defecto cero. Dentro de las 400 fechas se usan solo ventanas completas de tres noches.|
+|No se comparaba el costo de avanzar una unidad en el óptimo.|Se informa la variación de una habitación las tres noches, con comisión, costo variable, refuerzo y desplazamiento. El escalón se expone si ambas cantidades limítrofes están admitidas y caben.|
+|A/B tenía informe de reunión.|exportLot alimenta informe específico, texto, memoria y el informe general tras aplicar el grupo. El grupo es un ejercicio independiente. El encabezado de estadías del informe general corresponde a la base observada. El grupo conserva sus propias fechas.|
+|Comisión de A al 7% con ADR obligatorio o preferido.|Se retuvo el evaluador de 2G.3. B aporta $99.200 más. Solo A es elegible si ADR es obligatorio. Con ADR preferido ambas pasan, B resigna $4.894,91 de ADR y el cupo sigue pendiente.|
 
-|Comisión A|A menos B|
-|---|---:|
-|0%|+$2.180.000|
-|6,69%|+$1.736|
-|6,70%|−$1.520|
-|7%|−$99.200|
-|7% sobre la mitad|+$1.040.400|
+El ejercicio de 30 × 3 está en Mesa de decisión. La pestaña Grupos conserva el ejercicio comercial anterior, que usa ingresos. Los supuestos del ejemplo de julio se cargan desde un botón que reemplaza la práctica de grupo actual. No se transfieren a A/B ni al inventario. Oferta uniforme y demanda alternativa independiente por día, con sustituciones por fecha en el formulario. La ventana aceptada es un rango continuo de inicios. No se modelan fechas sueltas excluidas, probabilidades de aceptación, negociación de tarifas por tamaño o mudanzas con costo específico. Los cupos provienen del inventario sintético con categorías de la demo. La continuidad usa la intersección de identificadores de cuarto. Si la evidencia diaria falta, no se incluye ese pedido. Sin opción positiva se prioriza el rechazo. Entre aportes positivos iguales se prefiere cercanía, luego fecha anterior y cantidad menor.
 
-A suma $32.560.000 y B $32.480.000 antes de comisión. A al 7% descuenta $2.279.200 y $6.600.000. B descuenta $8.700.000. Se probaron empate, base comisionable cero, costos y precios faltantes, ausencia de metas, ninguna elegible, ADR preferido y cupo imposible. La elegibilidad se refiere al filtro de metas. La última línea separa restricciones y disponibilidad. Un pedido mensual no distribuido queda solo en volumen. No hay recomendación automática. Un diferencial de contribución de nuevas ventas no compara globalmente bases con ajustes distintos.
+## Control independiente, en centavos
 
-Resumen de reunión, tarjeta, memoria, texto y papel usan decide. Las otras metas del simulador comercial permanecen identificadas como propias del escenario. La edición sin aplicar bloquea las acciones de la demo y limpia el papel. Los informes guardan supuestos de sesión y se pierden al recargar. El navegador o sistema puede imprimir por fuera del flujo previsto.
+Para cada fecha con q libres y demanda alternativa d, sin grupo caben min(q,d) ventas. Con k habitaciones del grupo caben min(q−k,d). El verificador G4/grupos.cjs calcula ambos importes por separado, incorpora el ingreso del grupo menos su costo y resta una vez la comisión sobre el lote y el refuerzo. El motor groupMargin resta la contribución desplazada directamente. Ambos métodos coinciden.
 
-## Mesa
-Se evalúa un pedido fijo de 30 × 3. Febrero 6–8 da 2/17/20 libres y cero habitaciones comunes. En la prueba de ±160 días consentidos, 13–15 julio ofrece 31/34/35 y 31 comunes. Se elige la ventana completa más próxima, con preferencia anterior en empate. No se optimiza por rentabilidad ni se comprueba aceptación final. El parcial máximo es 29. La fecha ingresada debe permitir tres noches dentro de D+1 a D+400. Las excepciones se ingresan una por línea, por ejemplo 2027-07-13 | 30 | 90.000. Cada día se limita la demanda a su cupo antes y después del pedido. La diferencia multiplicada por su aporte se descuenta una vez.
+Referencia de julio con 31/34/35 libres, 31 comunes y $90.000 por alternativa. Cada habitación-noche aporta $81.600 tras la comisión del 7% y costo de $30.000. Para diez por noche, 30 × $81.600 menos 5 × $90.000 da $1.998.000. Para 30 por noche, 90 × $81.600 menos 65 × $90.000 menos $350.000 da $1.144.000. El primer centavo que cubre el pedido completo es $106.332,14. Un centavo por debajo deja −$0,72, al piso +$0,12 y uno por encima +$0,95.
 
-Con 25 alternativas por día se desplazan 24 + 21 + 20 = 65. Aporte en pesos = 10.800.000 − 756.000 − 2.700.000 − 350.000 − 5.850.000 = 1.144.000. Con 30 se desplazan 80 y quedan −206.000. Cambiar solo el 13 a 30 deja $694.000. Búsqueda entera del primer centavo no negativo con comisión redondeada sobre el lote. A $106.332,13 faltan $0,72, a $106.332,14 sobran $0,12 y al centavo siguiente sobran $0,95.
+|Habitaciones por noche|Aporte con demanda 25|Aporte con demanda 30|
+|---:|---:|---:|
+|0|$0|$0|
+|5|$1.224.000|$774.000|
+|10|$1.998.000|$648.000|
+|26|$1.594.800|$244.800|
+|27|$1.219.600|−$130.400|
+|29|$1.169.200|−$180.800|
+|30|$1.144.000|−$206.000|
 
-M1 compara margen por noches menos fijos y un cargo único si se excede el umbral. Base con 1.773 vendibles, margen $82.000 y fijos $110 millones. Ganancia 1.342–1.400, pérdida 1.401–1.414 y ganancia 1.415–1.773. P1 tiene 1.761 vendibles, día 8 cerrado y 9 parcial. Reparto por pesos y restos enteros con topes, ingreso entre noches distribuidas. Los pesos son relativos y no constituyen montos. No se reparten ingresos sin noches.
+logs/grupos.csv incluye las 62 filas de referencia, con punto y coma y moneda en centavos. Se contrastaron además 6 precios × 3 refuerzos × 3 comisiones × 4 demandas × 31 cantidades. En conjunto, 6.758 contrastes del nuevo cálculo. El primer oráculo perdió un centavo en una frontera extrema con comisión de 99,99% y 21 noches. Se conserva logs/fallo-ref.txt. El producto entero intermedio del oráculo superaba la precisión de Number. El verificador separa ahora cociente y resto antes de multiplicar. Decimal con redondeo de mitad hacia arriba confirmó que 119999999762 centavos × 21 menos comisión y 252000000 centavos de costo da exactamente cero. El motor utiliza BigInt para esa operación. No se cambió el resultado esperado ni se flexibilizó el piso.
 
-## Alcance de las verificaciones
-- Originales copiados B1, G1 y G2 reconstruidos y comparados byte a byte antes de intervenir. Resultados en heredados.txt. La última demo contiene las funciones heredadas y se volvió a probar sobre ella. Para datos.py se crea un alias temporal con el nombre 2F_1, idéntico al HTML final.
-- evidencias/final.txt incluye 250 controles, 500 escenarios con semilla 66027, 80 órdenes, 14.400 fechas y 4.042 movimientos. Rechazadas cinco alteraciones. Se reprodujeron 14 escenarios de consulta y seis alteraciones de planilla sin recálculo en Excel. G1 y G2 conservan sus propios controles, incluidos 200 presupuestos. Estas poblaciones se superponen y no deben sumarse.
-- G3/control.cjs comprueba políticas, fechas, restricciones, cambios de base, copias, presupuestos y grupo. Para M1 se acumula directamente el resultado noche a noche, sin llamar al algoritmo de umbrales para generar el esperado. 540 configuraciones, 241.515 cantidades. Cero capacidad, tres signos de margen y saltos incluidos.
-- Chromium 156.0.8078.79 con Playwright, modo sin conexión, contenido íntegro inyectado desde el HTML local, sin servidor. Dos recorridos por tamaño, 390×844, 768×1024, 1024×768 y 1440×1000. Toques emulados salvo escritorio. Se probaron copia, regreso, corte, edición pendiente, políticas, memoria, textos, grupo, presupuesto, equilibrio e impresión a PDF. Cero errores de página, solicitudes o desbordes horizontales globales registrados. No cubre todas las combinaciones táctiles ni Safari, la apertura desde Archivos de iPad o impresora física.
-- No se corrieron ensayos de carga, no se leyó información hotelera y no se evaluaron completitud de fuentes reales ni cumplimiento operativo. Los resultados son de laboratorio.
+## Pruebas y limitaciones
+
+- logs/final.txt contiene el control heredado del HTML reconstruido, 250 comprobaciones, 500 escenarios, 80 órdenes, 14.400 fechas, 4.042 movimientos, cinco alteraciones rechazadas, 14 casos de consulta y seis mutaciones de planilla sin recálculo Excel, 200 presupuestos y 540 configuraciones con 241.515 cantidades. No sumar poblaciones superpuestas.
+- Chromium local sin conexión por Playwright. El entorno restringido impidió el primer arranque. Se ejecutó en perfil efímero autorizado para navegación local usando set_content sobre el HTML íntegro. No se requirió servidor. Se probaron 390×844, 768×1024, 1024×768 y 1440×1000. Interacción táctil emulada en los tres primeros. Cero solicitudes, errores de página o desbordes globales en los recorridos registrados.
+- comercial.py y final.py cubren navegación, cambio de fechas, descarte, edición pendiente, memoria, texto, regreso, comisión, copia e impresión. Se verificaron los PDF de A/B y grupo de una página en cada ancho. Incluyen las cifras de control. No se acreditan Safari en iPad físico, apertura desde el gestor de archivos ni impresora física. El prototipo no guarda memoria después de recargar.
+- Trabajo local exclusivamente sintético. No se ejecutaron PMS, bases ni cargas. Sigue pendiente degradación p95 inferior al 5% por operación. 66 habitaciones inconcluso en 2D.4 y 150/300 sin ensayar. Sin autorización de piloto.

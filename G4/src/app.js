@@ -61,7 +61,7 @@ function render(){
  ui.innerHTML=`<header><div class="wrap top"><div class="brand"><svg viewBox="0 0 36 36" width="34" height="34" fill="none"><path d="M2 3H12L34 33H24Z" fill="#59dcc0"/><path d="M23 3H34L23 17L18 10ZM2 33L13 19L18 26L12 33Z" fill="white"/></svg>Xenia <span>Executive</span></div>
  <nav>${[3,0,1,2,4].map(i=>button('tab',i,icon(['ChartColumn','ChartSpline','BellDot','BookOpen','Layers3'][i])+['Ventas','Evolución','Señales','Hoy','Simular'][i]+(i===2?'<b>'+(t?signals.length:'—')+'</b>':''),tab===i?'selected':'')).join('')}</nav>
  <div class="hotel">${icon('Building2')} Hotel del Faro</div><strong class="badge">DATOS SIMULADOS</strong></div></header>
- <main class="wrap"><div class="flex title"><div><div class="eyebrow">2G.3 &nbsp; / &nbsp; HOTEL DEL FARO &nbsp; / &nbsp; ${data.inventory[from]?.physical??'—'} HABITACIONES &nbsp; / &nbsp; ARS</div>
+ <main class="wrap"><div class="flex title"><div><div class="eyebrow">2G.4 &nbsp; / &nbsp; HOTEL DEL FARO &nbsp; / &nbsp; ${data.inventory[from]?.physical??'—'} HABITACIONES &nbsp; / &nbsp; ARS</div>
  <h1>${['¿Cómo estamos vendiendo?','¿Cómo evolucionaron las ventas?','¿Dónde tengo que intervenir?','¿Cómo viene el hotel?','Objetivos y decisiones'][tab]}</h1></div>
  ${button('help','',tiny('CircleHelp','Cómo se calcula'),'text')}</div>
  <section class="filters"><label>${icon('Camera')}<span>Fecha de observación<select id="cut" aria-label="Fecha de observación">${span(data.start,days(data.start,data.end)+1).reverse().map(d=>option(d,label(d)+gap(d),cut)).join('')}</select></span></label>

@@ -9,7 +9,7 @@ with sync_playwright() as pw:
   p.set_default_timeout(6000)
   errs=[];req=[]
   p.on('pageerror',lambda e:errs.append(str(e)));p.on('request',lambda r:req.append(r.url))
-  p.set_content((root/'Xenia_Executive_2G_3.html').read_text())
+  p.set_content((root/'Xenia_Executive_2G_4.html').read_text())
   def shot(name):
    p.evaluate('window.scrollTo(0,0)');p.wait_for_timeout(120)
    print(w,name,p.evaluate('document.documentElement.scrollWidth'),errs,flush=True)

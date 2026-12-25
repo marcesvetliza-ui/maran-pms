@@ -1,0 +1,42 @@
+Rechazo esperado identidad contradictoria
+Doble bloqueo {'fecha': '2027-02-01', 'fisicas': 66, 'vendibles': 65, 'conflictos': {'Q2': ['bloqueo/B1', 'bloqueo/B2']}, 'firmes': 1, 'valoradas': 1, 'conocidas': 0, 'neto': 10000000}
+Rechazo esperado operación no soportada
+Rechazo esperado operación no soportada
+Rechazo esperado reintento contradictorio
+Rechazo esperado cadena incoherente
+Rechazo esperado ámbito
+Rechazo esperado fin ambiguo
+32 permutaciones con reintentos · 1600 filas controladas · idéntico cierre con y sin X
+Rechazo esperado lote incompleto
+Rechazo esperado sin declaración
+Rechazo esperado sin autorización
+Rechazo esperado interrupción
+Rechazo esperado restauración incompleta
+Rechazo esperado interrupción
+Rechazo esperado restauración incompleta
+Rechazo esperado interrupción
+Rechazo esperado restauración incompleta
+Rechazo esperado historia recortada
+Rechazo esperado sin autorización
+Rechazo esperado sin fotografía
+Rechazo esperado interrupción
+Rechazo esperado interrupción
+Rechazo esperado interrupción
+Rechazo esperado fallo replace
+Rechazo esperado indice.json
+Rechazo esperado restauración incompleta
+Rechazo esperado sin autorización
+Rechazo esperado interrupción
+Rechazo esperado decisión desconocida
+Revisión 1 (10000000, 'estimado', 'plan')
+Revisión 2 (12000000, 'conocido', 'contrato')
+Rechazo esperado retroceso
+Rechazo esperado índice alterado
+Rechazo esperado 29.json
+Rechazo esperado sin autorización
+Rechazo esperado sin autorización
+Rechazo esperado sin autorización
+Rechazo esperado archivo alterado
+Rechazo esperado conciliación fallida
+Rechazo esperado lote incompleto
+OK · lector fijado, doble intento, generación previa, calendario ajeno, decisión ('4da5fa19b426e724f6f64a18c8e6ef8b320217d7cea963c68fa6e3655ea929ca', '28.json', '03f79113f4fb1180c2d671fd9ad131c9dcac0f6bdeebf2a8d065c3465f6afcc0')

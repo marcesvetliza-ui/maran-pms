@@ -74,6 +74,7 @@ function report(){
  const c=context(),{t,prior}=c,{line,top,b}=summarize(c),z=simulate(t,fresh(''))
  const meetingLines=session().ab?decide(pairPlan(c),policy()).lines:[]
  const all=session().list.map(x=>{const q=simulate(t,x,c.rows),v=metrics(q.forecast);return detailsOf(x,q)+' · '+pct(v.occ)+' · '+peso(v.amount)+' · ADR '+cash(v.adr,2)}).join('\n')
+ if(session().lotForm)meetingLines.push(...exportLot())
  const short='DATOS SIMULADOS · Xenia Executive · Hotel del Faro\n'+label(cut)+' frente a '+label(prior)+' · Estadías '+label(from)+' a '+label(to)+'\n'+line+'\n'+t.firm+' firmes · '+pct(t.occ)+' · '+peso(t.amount)+' ARS · '+mark(t)+'\n'+top.map(s=>label(s.date)+' · '+insight(s,c)).join('\n')+'\n'+requirement(z)+' Alojamiento, no caja. '+planTitle()+' · '+(c.p?'Comparación disponible':'Sin comparación')+' · 06:00 ART\n'+all+'\n'+meetingLines.join('\n')
  const print=`<div class="eyebrow">XENIA EXECUTIVE · HOTEL DEL FARO · DATOS SIMULADOS</div><h1>Informe de dirección</h1><p>Al ${label(cut)} · 06:00 ART · Comparación ${label(prior)}<br>Estadías del ${label(from)} al ${label(to)} inclusive</p><h2>${line}</h2>
  <p>${t.firm} firmes / ${t.cap} vendibles · ${t.free} libres · ${pct(t.occ)} · ${peso(t.amount)}<br>ADR ${cash(t.adr,2)} · RevPAR ${cash(t.rev,2)} · ${mark(t)}</p>
@@ -81,7 +82,7 @@ function report(){
  <h2>Prioridades</h2>${top.map(s=>'<p>'+label(s.date)+' · '+insight(s,c)+'</p>').join('')||'Sin señal en las reglas evaluables.'}
  <h2>${planTitle()}</h2><p>${requirement(z)}</p>
  <h2>Hipótesis de sesión</h2>${session().list.map(x=>{const q=simulate(t,x,c.rows),v=metrics(q.forecast);return '<p>'+esc(x.name)+' · '+x.n+' nuevas a '+peso(q.price)+' · '+pct(v.occ)+' · '+peso(v.amount)+' · ADR '+cash(v.adr,2)+' · '+mark(v)+' · '+esc(detailsOf(x,q))+'</p>'}).join('')}
- ${meetingLines.length?'<h2>Reunión A/B</h2>'+meetingLines.map(l=>'<p>'+esc(l)+'</p>').join(''):''}<hr><p>${t.rated-t.estimate} conocidas · ${t.estimate} estimadas · ${t.missing} sin precio. Verificar fechas y restricciones antes de decidir. ARS con IVA y descuentos, antes de comisiones, sin extras. Sin evidencia de cobranza o margen.</p>`
+ ${meetingLines.length?'<h2>Reunión comercial</h2>'+meetingLines.map(l=>'<p>'+esc(l)+'</p>').join(''):''}<hr><p>${t.rated-t.estimate} conocidas · ${t.estimate} estimadas · ${t.missing} sin precio. Verificar fechas y restricciones antes de decidir. ARS con IVA y descuentos, antes de comisiones, sin extras. Sin evidencia de cobranza o margen.</p>`
  $('#paper').innerHTML=print
  show('Informe · datos simulados',print+'<div class="actions">'+act('print','Imprimir informe')+'</div><h3>Texto para copiar manualmente</h3><textarea readonly id="shortText">'+esc(short)+'</textarea>'+act('copy','Seleccionar texto'))
 }

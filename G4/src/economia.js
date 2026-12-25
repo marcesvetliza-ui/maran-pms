@@ -32,7 +32,7 @@ function decode(root){
 const costs=[['known','Costos suficientes','bool'],['cost','Agregado ARS / noche'],['rate','Comisión %','pct'],['mix','Ingreso comisionable %','pct'],['collection','Cobranza %','pct'],['persons','Pax por habitación','count'],['threshold','Turno si supera noches','count'],['step','Turno extra ARS'],['split','Usar solo desglose','bool'],['breakfast','Desayuno / pax-noche'],['room','Otros / noche'],['exits','Salidas','count'],['exitFee','Limpieza / salida']]
 function abView(c){
  const both=pairPlan(c),[a,b]=both,d=decide(both,policy()),{q,title}=d
- return `<div class="brief"><div class="capline">2G.3 &nbsp; · &nbsp; 01 / APORTE NUEVO · SUPUESTOS FICTICIOS EN ARS</div><h2>${title}</h2>
+ return `<div class="brief"><div class="capline">2G.4 &nbsp; · &nbsp; 01 / APORTE NUEVO · SUPUESTOS FICTICIOS EN ARS</div><h2>${title}</h2>
  ${q?`<p>A − B · ingreso ${sign(q.income,peso)} y ahorro de costos ${sign(q.saving,peso)}. Diferencia de libres ${sign(a.v.free-b.v.free)}. No implica otra venta.</p><p>${d.edge}</p>`:'Faltan costos o precios comparables.'}
  <div class="veredicto"><b>02 / ${d.rule}</b><p>${d.lines[2]}<br>${d.lines[3]}</p><b>03 / ${d.decision}</b></div><p>Solo ventas nuevas. No incluye el efecto monetario de otros cambios de la reserva base. Sin utilidad neta ni validación fiscal. Exigí cupo antes de comprometerte.</p></div>
  <div class="actions">${act('rateCase','Probar 7% en A · B directa')}${act('adrCase',policy().p[2]===0?'Probar ADR preferido':'Exigir ADR')}</div><div role="alert" tabindex="-1" id="copyStatus"></div><div class="duo">${both.map(({x,z,u,v,e,a,check},i)=>`<article class="card pad"><div class="eyebrow">${i?'B':'A'} · ${esc(x.name)} · ${check.code}</div>
