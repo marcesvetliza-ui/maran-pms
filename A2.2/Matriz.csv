@@ -1,0 +1,7 @@
+ID;Entrada sintética;Esperado;Antes;Después;Prueba y evidencia;Estado de desarrollo
+H1;Venta 20270201 y bloqueo 20270201–20270204, también mezcla;Conservar o rechazar;Venta omitida y 66 vendibles con bloqueo;Rechazo explícito por fecha no canónica, ISO válida conserva 1 y 65 en control;regresion.py H1 y A22/limites.py, logs/A22-OB.txt;Pasa en ambos modos
+H2;Serie 1 luego 2, puntero perdido o viejo y serie 3 sin X;Bloquear continuidad incierta;Se permitía recorte o retroceso, puntero corrupto ya rechazado con otro motivo;Sello externo, bloqueo incluso en lectura y rescate exacto si sello estable;regresion.py H2 y A22/limites.py, logs/A22-B.txt;Pasa con autoridad local confiable
+H3;28 de diciembre 06 ART y 09 UTC revisión 1;Colisión;Dos originales;Rechazo del duplicado y admisión de otro instante;regresion.py H3 y A22/limites.py;Pasa en ambos modos
+H4;Anular como alta, origen blanco, USD anidado, faltante observado;Rechazar cada incoherencia;Cuatro admisiones;Transición, procedencia, campos y exclusión de estados validados;regresion.py H4 y A22/pruebas.py;Pasa en ambos modos
+H5;Revisión 3 conocida antes de 2;Bloquear regresión y fijar decisiones;Volvía a estimada;Rechazo, consulta por tiempo o versión conserva estimación y revisión conocida;regresion.py H5 y A22/limites.py;Pasa en ambos modos
+H6;Faro de otra instalación en destino nuevo;Exigir origen y destino vinculados;Se admitía por hotel;Denegación por defecto y migración vinculada permitida;regresion.py H6 y A22/limites.py;Pasa bajo supuesto de configuración confiable

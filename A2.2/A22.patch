@@ -1,0 +1,395 @@
+--- a/A21/historia.py
++++ b/A21/historia.py
+@@ -1,4 +1,4 @@
+-"""A2.1. Formato local de ensayo. El lector no depende de los ejemplos."""
++"""A2.2. Formato local de ensayo. El lector no depende de los ejemplos."""
+ from datetime import date,datetime,timedelta
+ import hashlib,json,re,os,fcntl,tempfile
+ from pathlib import Path
+@@ -14,15 +14,52 @@
+  return s
+ def ts(x):
+  t=datetime.fromisoformat(x);ok(t.tzinfo is not None,'falta zona');return t
++def canonical(s):
++ ok(isinstance(s,str) and date.fromisoformat(s).isoformat()==s,'fecha no canónica')
++ return s
++
++def fields(obj,keys):
++ ok(set(obj)==set(keys.split()),'campos no admitidos')
++def transition(e,old,v):
++ op=e['operacion']
++ if 'activo' in v:
++  fields(v,'revision cuarto activo desde finExclusivo')
++  valid=(op=='bloquear' and not old and v['activo']) or (
++    old and old['activo'] and ((op=='editar' and v['activo']) or
++    (op=='liberar' and not v['activo'] and v==dict(old,activo=False,revision=v['revision']))))
++ else:
++  fields(v,'revision cuarto reserva unidad fecha canalInicial canalActual categoriaInicial categoriaVendida asignada estado clase neto calidad origen')
++  ok(all(isinstance(v[k],str) and v[k].strip() for k in ('origen','canalInicial','canalActual','categoriaVendida','categoriaInicial','asignada')),'procedencia vacía')
++  valid=op=='alta' and old is None and v['clase']=='firme'
++  if old and old['clase']=='firme':
++   changed={k for k in v if k!='revision' and old[k]!=v[k]}
++   if op=='anular':valid=v['clase']=='baja' and changed=={'clase','estado'}
++   if op=='traslado':valid='cuarto' in changed and changed<={'cuarto','asignada'}
++   if op=='regularizar':valid=old['calidad']!='conocido' and v['calidad']=='conocido' and changed<={'calidad','neto','origen'}
++   if op=='renegociar':valid=bool(changed) and changed<={'neto','origen','categoriaVendida','canalActual'}
++   if op=='ajuste':valid=bool(changed) and changed<={'neto','origen'}
++ ok(valid,'transición incompatible')
++def by_time(records,scheduled,at=None,revision=None):
++ ok((at is None)!=(revision is None),'elegir revisión o instante')
++ match=[r for r in records.values() if ts(r['programada'])==ts(scheduled) and r['observada'] is not None and
++        (r['revision']==revision if at is None else ts(r['conocimiento'])<=ts(at))]
++ ok(match,'sin revisión disponible')
++ return max(match,key=lambda r:r['revision'])
++
++
+ def key(e):
+  v=e['despues']
+- if 'activo' in v:return 'bloqueo/'+ident(e['linea'])
+- return '/'.join([ident(v['reserva']),ident(v['unidad']),date.fromisoformat(v['fecha']).isoformat()])
++ if 'activo' in v:
++  canonical(v['desde']);canonical(v['finExclusivo']);return 'bloqueo/'+ident(e['linea'])
++ return '/'.join([ident(v['reserva']),ident(v['unidad']),canonical(v['fecha'])])
+ def journal(meta,events,expected):
+  # La lista de efectos de origen es externa a las filas recibidas.
++ fields(meta,'ambito contrato regla zona moneda unidad simulado')
++ ok(meta['moneda']=='ARS' and all(isinstance(meta[f],str) and meta[f].strip() for f in ('contrato','regla','zona')),'metadatos')
+  unique={};batches=defaultdict(dict);times={}
+  for e in events:
+   ok(all(e.get(k)==v for k,v in meta.items()),'ámbito o versión')
++  ok(set(e)-set(meta)-{'lote'}==set('id linea operacion efectivo conocido antes despues'.split()),'campos de evento')
+   uid=ident(e['id'])
+   if uid in unique:
+    ok(enc(unique[uid])==enc(e),'reintento contradictorio');continue
+@@ -47,10 +84,13 @@
+    ok(v['calidad'] in ('estimado','conocido','desconocido') and v['origen'] and (v['neto'] is None if v['calidad']=='desconocido' else type(v['neto']) is int and v['neto']>=0),'valor o procedencia')
+    ok(all(v.get(f) for f in ['categoriaInicial','categoriaVendida','asignada','canalInicial','canalActual']),'atributos incompletos')
+    if old:ok(all(old[f]==v[f] for f in ['categoriaInicial','canalInicial']),'origen cambiado')
++  transition(e,old,v)
+   st[k]=v
+  return order
+ 
+ def photo(meta,ordered,cut,cap):
++ ok("estado" not in cut,"hueco con observación")
++ for event in ordered:key(event)
+  obs=ts(cut['observada']);known=ts(cut['conocimiento'])
+  ok(known>=obs and ts(cut['desconectada'])>=obs and (cut['revision']!=1 or obs==known),'reloj inconsistente')
+  st={}
+@@ -86,27 +126,102 @@
+  records={};versions={}
+  for n,c in m['cortes'].items():
+   v=get(n);obs=c['observada'];ts(c['programada'])
+-  k=(c['programada'],c['revision'])
++  k=(ts(c['programada']),c['revision'])
+   ok(k not in versions and type(c['revision']) is int and c['revision']>0,'revisión duplicada')
+-  versions[k]=obs
++  versions[k]=c
+   if obs is None:
+-   ok(c['estado']=='faltante' and c['revision']==1,'hueco ambiguo');ref=dict(**meta,**c)
+-  else:ref=photo(meta,order,c,m['capacidad'])
++   ok(set(c)=={'programada','revision','observada','estado'} and c['estado']=='faltante' and c['revision']==1,'hueco ambiguo');ref=dict(**meta,**c)
++  else:
++   ok('estado' not in c,'hueco con observación')
++   fields(c,'programada revision observada conocimiento desconectada')
++   ref=photo(meta,order,c,m['capacidad'])
+   ok(enc(v)==enc(ref),'conciliación fallida');records[n]=v
+- for (t,r),obs in versions.items():
+-  if r>1:ok(obs is not None and versions.get((t,r-1))==obs,'revisión sin observación original')
++ for (t,r),c in versions.items():
++  if r>1:
++   old=versions.get((t,r-1))
++   ok(old and old['observada'] and c['observada'] and ts(old['observada'])==ts(c['observada']),'revisión sin observación original')
++   ok(ts(old['conocimiento'])<=ts(c['conocimiento']),'conocimiento retrocede')
+  return m,records
+ 
+ def write(p,b):
+  with p.open('xb') as f:
+   f.write(b);f.flush();os.fsync(f.fileno())
++# Autoridad de laboratorio fuera del destino y del lote. Solo el administrador la registra.
++_bindings={}
++def bind(dst,destination,scope,authority):
++ fields(scope,'cliente hotel instalacion dataset epoca')
++ for k in ('cliente','hotel','instalacion','dataset'):ident(scope[k])
++ ok(type(scope['epoca']) is int and scope['epoca']>0,'época')
++ home=(dst/scope['hotel']).resolve()
++ ok(not authority.resolve().is_relative_to(dst.resolve()),'registro en destino')
++ path=authority.resolve()/digest(str(home).encode())
++ config=dict(destino=ident(destination),origen=dict(scope),raiz=str(home))
++ return home,path,config
++def enroll(dst,destination,scope,authority):
++ home,path,config=bind(dst,destination,scope,authority)
++ ok(not home.exists() or not any(home.iterdir()),'continuidad desconocida')
++ path.parent.mkdir(parents=True,exist_ok=True)
++ write(path,enc(dict(config=config,estado='estable',activa=None)))
++ _bindings[home]=path,config
++def reconnect(dst,destination,scope,authority):
++ home,path,config=bind(dst,destination,scope,authority)
++ ok(path.is_file() and json.loads(path.read_bytes())['config']==config,'sin autorización externa')
++ _bindings[home]=path,config
++def trusted(home):
++ ok(home.resolve() in _bindings,'sin autorización de origen')
++ path,config=_bindings[home.resolve()]
++ ok(path.is_file(),'continuidad sin registro')
++ r=json.loads(path.read_bytes())
++ ok(r.get('config')==config and r.get('estado')=='estable' and 'activa' in r,'continuidad incierta')
++ return path,r
++def authorize(home,meta,destination=None):
++ _,r=trusted(home)
++ ok(r['config']['origen']==meta['ambito'],'origen no habilitado')
++ if destination is not None:ok(destination==r['config']['destino'],'destino no habilitado')
++def stamp(path,rec):
++ with tempfile.TemporaryDirectory(dir=path.parent) as td:
++  f=Path(td)/'sello';write(f,enc(rec));os.rename(f,path)
+ def pointer(home):
+- p=home/'activa'
+- if not p.exists():return None
+- return ident(p.read_text())
++ _,r=trusted(home)
++ path=home/'activa'
++ val=path.read_bytes() if path.exists() else None
++ pin=r['activa']
++ ok(val==(pin.encode() if pin else None),'continuidad incierta')
++ return pin
++def activate(home,pin,tmp,hook):
++ path,r=trusted(home)
++ stamp(path,dict(r,estado='en cambio'))
++ try:os.replace(tmp/'siguiente',home/'activa')
++ except OSError:
++  stamp(path,r);raise
++ hook('entre referencias')
++ stamp(path,dict(r,activa=pin))
++def restore_verified(src,dst,h):
++ # Rescate explícito con referencia acreditada. No intenta adivinar una generación.
++ home=dst/ident(h)
++ with (home/'.lock').open('a') as lock:
++  fcntl.flock(lock,fcntl.LOCK_EX)
++  _,record=trusted(home);pin=record['activa'];ok(pin,'sin activación acreditada')
++  m,_=check(src/h,pin,h);authorize(home,m['meta'])
++  final=home/pin
++  with tempfile.TemporaryDirectory(dir=home) as td:
++   tmp=Path(td);stage=tmp/'copia';stage.mkdir()
++   for n in [*m['archivos'],'indice.json']:write(stage/n,(src/h/n).read_bytes())
++   check(stage,pin,h)
++   if final.exists():
++    try:check(final,pin,h)
++    except (OSError,ValueError):
++     quarantine=Path(tempfile.mkdtemp(dir=home,prefix='aislado-'))
++     final.rename(quarantine/pin)
++   if not final.exists():stage.rename(final)
++   write(tmp/'siguiente',pin.encode());os.replace(tmp/'siguiente',home/'activa')
++ return pin
++
++
+ def recover(src,dst,h,pin,hook=lambda name:None):
+- home=dst/ident(h);home.mkdir(parents=True,exist_ok=True)
++ home=dst/ident(h)
+  src=src/h;m,_=check(src,pin,h)
++ authorize(home,m['meta']);home.mkdir(parents=True,exist_ok=True)
+  with (home/'.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX)
+   prior=pointer(home)
+@@ -131,7 +246,7 @@
+    hook('preparada')
+    write(tmp/'siguiente',pin.encode())
+    hook('activar')
+-   os.replace(tmp/'siguiente',home/'activa')
++   activate(home,pin,tmp,hook)
+    hook('activada')
+  return pin
+ 
+@@ -158,7 +273,7 @@
+   # Solo se resuelven revisiones guardadas en generaciones ya activadas.
+   if decision is not None:
+    ok((k,pin,decision[1],decision[2]) in self.saved,'decisión desconocida')
+-  _,records=check(home/pin,pin,h)
++  m,records=check(home/pin,pin,h);authorize(home,m['meta'],k[1])
+   ok(k in self.allowed,'sin autorización')
+   if decision is not None:
+    v=records[decision[1]];ok(digest(enc(v))==decision[2],'decisión alterada');return v
+--- /dev/null
++++ b/A21/limites.py
+@@ -0,0 +1,98 @@
++import tempfile,json,copy
++from pathlib import Path
++import historia as a
++import ejemplo as e
++def deny(fn,fragment):
++ try:fn()
++ except (ValueError,OSError) as err:
++  a.ok(fragment in str(err),str(err));print('Rechazo',fragment);return
++ raise RuntimeError(fragment)
++H='Faro';key=(H,'S2','directorF');scope=e.meta(H)['ambito']
++def verify(rec,amount):
++ line=next(d for d in rec['dias'] if d['fecha']=='2027-02-01')
++ a.ok(line['neto']==amount,'importe incorrecto')
++def interrupt(n):
++ def fail(at):
++  if n==at:raise OSError('interrumpido')
++ return fail
++with tempfile.TemporaryDirectory() as d:
++ root=Path(d);src=root/'fuente';dst=root/'destino';auth=root/'autoridad';ev=e.events(H)
++ one=e.issue(src,H,ev);two=e.issue(root/'dos',H,ev,2)
++ a.enroll(dst,'S2',scope,auth)
++ r=a.Reader();r.allow(key,True)
++ a.recover(src,dst,H,one)
++ token=r.remember(dst,key,'28.json')
++ deny(lambda:a.recover(root/'dos',dst,H,two,interrupt('activar')),'interrumpido')
++ active=dst/H/'activa'
++ active.write_text(two)
++ deny(lambda:r.read(dst,key),'continuidad')
++ deny(lambda:a.recover(root/'dos',dst,H,two),'continuidad')
++ a.restore_verified(src,dst,H)
++ a.ok(r.read(dst,key)[0]==one,'no promover preparada')
++ a.recover(root/'dos',dst,H,two)
++ active.unlink()
++ deny(lambda:a.enroll(dst,'S2',scope,auth),'continuidad')
++ deny(lambda:a.restore_verified(src,dst,H),'índice alterado')
++ a.restore_verified(root/'dos',dst,H)
++ (dst/H/two/'indice.json').unlink()
++ deny(lambda:r.read(dst,key),'indice.json')
++ a.restore_verified(root/'dos',dst,H)
++ a._bindings.clear();deny(lambda:r.read(dst,key),'autorización')
++ a.reconnect(dst,'S2',scope,auth)
++ verify(r.read(dst,key,token),10000000)
++ records=r.read(dst,key)[1]
++ t='2026-12-28T09:00:00Z'
++ verify(a.by_time(records,t,revision=1),10000000)
++ verify(a.by_time(records,t,revision=2),12000000)
++ verify(a.by_time(records,t,at=e.clock(28,7)),10000000)
++ verify(a.by_time(records,t,at=e.clock(31)),12000000)
++ deny(lambda:a.by_time(records,t,at=e.clock(27)),'sin revisión')
++ deny(lambda:a.by_time(records,e.clock(29),revision=1),'sin revisión')
++ print('Rescate desde copia verificada, decisiones y consultas por reloj y revisión OK')
++ c=e.cuts(True);c['r3.json']=dict(c['revision.json'],revision=3)
++ c['otro.json']=dict(c['28.json'],programada=e.clock(28,13),observada=e.clock(28,13),desconectada=e.clock(28,13,2),conocimiento=e.clock(28,13))
++ c3=e.issue(root/'tres',H,ev,3,c)
++ a.recover(root/'tres',dst,H,c3)
++ rr=r.read(dst,key)[1]
++ verify(rr['otro.json'],22000000);verify(a.by_time(rr,t,revision=3),12000000)
++ verify(r.read(dst,key,token),10000000)
++ print('Dos instantes distintos y revisión con conocimiento igual OK')
++ for name,mut,err in [
++ ('fechaMixta',lambda v:v[2]['despues'].update(finExclusivo='20270203'),'no canónica'),
++ ('bloqueoMixto',lambda v:v[1]['despues'].update(desde='20270201'),'no canónica'),
++ ('antesCompacto',lambda v:v[3]['antes'].update(fecha='20270201'),'cadena'),
++ ('trasladoFalso',lambda v:v[3].update(operacion='traslado'),'transición'),
++ ('hueco',lambda v:v[0]['despues'].update(origen='\u00a0'),'procedencia'),
++ ('campo',lambda v:v[0]['despues'].update(currency='USD'),'campos')]:
++  v=json.loads(a.enc(ev));mut(v)
++  deny(lambda:e.issue(root/name,H,v),err)
++ # Entre dos reemplazos no hay decisión automática.
++ z=root/'interrumpido';a.enroll(z,'S2',scope,auth)
++ deny(lambda:a.recover(src,z,H,one,interrupt('entre referencias')),'interrumpido')
++ deny(lambda:r.read(z,key),'continuidad')
++ deny(lambda:a.recover(src,z,H,one),'continuidad')
++ deny(lambda:a.restore_verified(src,z,H),'continuidad')
++ # Alcance pendiente: sin calendario o autoridad compartida, no inferir.
++ ca=e.cuts();del ca['27.json']
++ truncated=e.issue(root/'sinCalendario',H,ev,cal=ca)
++ a.check(root/'sinCalendario'/H,truncated,H)
++ print('Límite observado: sin calendario confiable, falta inicial de 27 no detectada')
++ r2=a.Reader();r2.allow(key,True);r.revoke(key)
++ deny(lambda:r.read(dst,key),'autorización')
++ a.ok(r2.read(dst,key)[0]==c3,'autoridad de ensayo')
++ print('Límite observado: segunda instancia independiente conserva permiso local')
++ print('OK límites y recuperación')
++ # Ningún lector puede usar otro origen colocado bajo un permiso legítimo.
++ import shutil
++ from unittest.mock import patch
++ wrong=e.meta(H);wrong['ambito']['instalacion']='AJENA'
++ other=root/'externo'
++ with patch.object(e,'meta',lambda _:wrong):
++  foreign=e.issue(other,H,e.events(H))
++ confirm=root/'control';a.enroll(confirm,'S2',scope,auth)
++ deny(lambda:a.recover(other,confirm,H,foreign),'origen')
++ # Se prueba también la última barrera aun forzando el selector en memoria.
++ shutil.copytree(other/H,confirm/H/foreign)
++ with patch.object(a,'pointer',return_value=foreign):
++  deny(lambda:r2.read(confirm,key),'origen')
++ print('OK control de origen en restaurador y lector')
+--- a/A21/pruebas.py
++++ b/A21/pruebas.py
+@@ -60,6 +60,8 @@
+  rejected('sin declaración',lambda:journal(meta(H),pair,None))
+  issue(root/'falta',H,pair)
+  p=issue(a,H,ev);s=issue(a,'Sur',events('Sur'));q=issue(b,H,ev,2)
++ for destination,hotel in [(z,H),(z,'Sur'),(root/'race',H),(root/'bad',H),(z,'Costa')]:
++  enroll(destination,'S2',meta(hotel)['ambito'],root/'autoridad')
+  read=Reader();rejected('sin autorización',lambda:read.read(z,K));read.allow(K,True)
+  def get():return read.read(z,K)
+  for point in ['30.json','preparada','activar']:
+--- /dev/null
++++ b/regresion.py
+@@ -0,0 +1,72 @@
++import sys,tempfile,copy
++from pathlib import Path
++sys.path.insert(0,sys.argv[1])
++import historia as a,ejemplo as e
++from unittest.mock import patch
++errors=[]
++def expect(id,run,reason):
++ try:
++  result=run()
++ except ValueError as ex:
++  if reason in str(ex):print(id,'OK',ex);return
++  result='rechazo inesperado '+str(ex)
++ print(id,'FALLA',result);errors.append(id)
++H='Faro';K=(H,'S2','directorF')
++with tempfile.TemporaryDirectory() as d:
++ root=Path(d);r=a.Reader();r.allow(K,True)
++ def setup(z):
++  if hasattr(a,'enroll'):a.enroll(z,'S2',e.meta(H)['ambito'],root/'confianza')
++ def probe(name,edit,reason):
++  def run():
++   src=root/name;dst=root/(name+'dst');setup(dst)
++   ev=e.events(H);cal=e.cuts();edit(ev,cal)
++   pin=e.issue(src,H,ev,2,cal);a.recover(src,dst,H,pin)
++   _,records=r.read(dst,K)
++   return [(n,rec['dias'][0]['fisicas'],next(v for v in rec['dias'] if v['fecha']=='2027-02-01')['neto'],next(v for v in rec['dias'] if v['fecha']=='2027-02-01')['vendibles']) for n,rec in records.items() if rec['observada']]
++  expect(name,run,reason)
++ def first(fn):
++  def edit(ev,c):
++   del ev[1:];fn(ev[0])
++  return edit
++ probe('H1-venta',first(lambda x:x['despues'].update(fecha='20270201')),'fecha no canónica')
++ def block(ev,c):
++  ev[:]=ev[1:2];ev[0]['despues'].update(desde='20270201',finExclusivo='20270204')
++ probe('H1-bloqueo',block,'fecha no canónica')
++ def mixed(ev,c):
++  ev[3]['despues']['fecha']='20270201';ev[:]=ev[:4]
++ probe('H1-mixta',mixed,'fecha no canónica')
++ def offset(ev,c):
++  c['otro.json']=dict(c['28.json'],programada='2026-12-28T09:00:00+00:00',observada=e.clock(28,13),conocimiento=e.clock(28,13),desconectada=e.clock(28,13,2))
++ probe('H3',offset,'revisión duplicada')
++ probe('H4-baja',first(lambda x:x.update(operacion='anular')),'transición')
++ probe('H4-origen',first(lambda x:x['despues'].update(origen=' \u2003')),'procedencia')
++ probe('H4-moneda',first(lambda x:x['despues'].update(moneda='USD')),'campos')
++ probe('H4-hueco',lambda ev,c:c['28.json'].update(estado='faltante'),'hueco')
++ probe('H5',lambda ev,c:c.update({'r3.json':dict(c['revision.json'],revision=3,conocimiento=e.clock(28,7))}),'retrocede')
++ one=root/'one';two=root/'two';short=root/'short'
++ ev=e.events(H);p=e.issue(one,H,ev);q=e.issue(two,H,ev,2)
++ t=e.issue(short,H,[x for x in ev if x['linea']!='X'],3)
++ for label,value,src,pin in [('perdida',None,short,t),('retroceso',None,one,p),('vieja',p,one,p),('corrupta','!',two,q)]:
++  z=root/label;setup(z);a.recover(one,z,H,p);a.recover(two,z,H,q)
++  path=z/H/'activa'
++  if value is None:path.unlink()
++  else:path.write_text(value)
++  expect('H2-'+label,lambda:a.recover(src,z,H,pin),'continuidad')
++  expect('H2-lectura-'+label,lambda:r.read(z,K)[0],'continuidad')
++ src=root/'otro';dst=root/'nuevo';setup(dst)
++ other=e.meta(H);other['ambito']['instalacion']='OTRA'
++ with patch.object(e,'meta',lambda h:other):
++  alt=e.issue(src,H,e.events(H))
++ def wrong():
++  a.recover(src,dst,H,alt)
++  return r.read(dst,K)[0]
++ expect('H6',wrong,'origen')
++ if errors:raise SystemExit('Fallaron '+str(len(errors)))
++ if hasattr(a,'enroll'):
++  mig=root/'migracion';a.enroll(mig,'S2',other['ambito'],root/'confianza')
++  a.recover(src,mig,H,alt);a.ok(r.read(mig,K)[0]==alt,'migración')
++  expect('H6-default',lambda:a.recover(one,root/'sin',H,p),'autorización')
++  wrongkey=(H,'S3','directorF');r.allow(wrongkey,True)
++  expect('H6-destino',lambda:r.read(mig,wrongkey),'destino')
++  print('OK migración explícita')
++

@@ -1,0 +1,19 @@
+H1-venta FALLA [('27.json', 66, 0, 66), ('28.json', 66, 0, 66), ('30.json', 66, 0, 66), ('31.json', 66, 0, 66), ('revision.json', 66, 0, 66)]
+H1-bloqueo FALLA [('27.json', 66, 0, 66), ('28.json', 66, 0, 66), ('30.json', 66, 0, 66), ('31.json', 66, 0, 66), ('revision.json', 66, 0, 66)]
+H1-mixta FALLA [('27.json', 66, 10000000, 65), ('28.json', 66, 10000000, 65), ('30.json', 66, 0, 65), ('31.json', 66, 0, 65), ('revision.json', 66, 0, 65)]
+H3 FALLA [('27.json', 66, 10000000, 65), ('28.json', 66, 10000000, 65), ('30.json', 66, 12000000, 66), ('31.json', 66, 12000000, 66), ('otro.json', 66, 22000000, 65), ('revision.json', 66, 12000000, 65)]
+H4-baja FALLA [('27.json', 66, 10000000, 66), ('28.json', 66, 10000000, 66), ('30.json', 66, 10000000, 66), ('31.json', 66, 10000000, 66), ('revision.json', 66, 10000000, 66)]
+H4-origen FALLA [('27.json', 66, 10000000, 66), ('28.json', 66, 10000000, 66), ('30.json', 66, 10000000, 66), ('31.json', 66, 10000000, 66), ('revision.json', 66, 10000000, 66)]
+H4-moneda FALLA [('27.json', 66, 10000000, 66), ('28.json', 66, 10000000, 66), ('30.json', 66, 10000000, 66), ('31.json', 66, 10000000, 66), ('revision.json', 66, 10000000, 66)]
+H4-hueco FALLA [('27.json', 66, 10000000, 65), ('28.json', 66, 10000000, 65), ('30.json', 66, 12000000, 66), ('31.json', 66, 12000000, 66), ('revision.json', 66, 12000000, 65)]
+H5 FALLA [('27.json', 66, 10000000, 65), ('28.json', 66, 10000000, 65), ('30.json', 66, 12000000, 66), ('31.json', 66, 12000000, 66), ('r3.json', 66, 10000000, 65), ('revision.json', 66, 12000000, 65)]
+H2-perdida FALLA 199cf18857601a2b3e619516e03ec9ee599666bd38e2117c7fad9c1f1507b927
+H2-lectura-perdida FALLA 199cf18857601a2b3e619516e03ec9ee599666bd38e2117c7fad9c1f1507b927
+H2-retroceso FALLA 4da5fa19b426e724f6f64a18c8e6ef8b320217d7cea963c68fa6e3655ea929ca
+H2-lectura-retroceso FALLA 4da5fa19b426e724f6f64a18c8e6ef8b320217d7cea963c68fa6e3655ea929ca
+H2-vieja FALLA 4da5fa19b426e724f6f64a18c8e6ef8b320217d7cea963c68fa6e3655ea929ca
+H2-lectura-vieja FALLA 4da5fa19b426e724f6f64a18c8e6ef8b320217d7cea963c68fa6e3655ea929ca
+H2-corrupta FALLA rechazo inesperado identificador inválido
+H2-lectura-corrupta FALLA rechazo inesperado identificador inválido
+H6 FALLA a0861c003d5da6bc7ca3c4352d2884ec226a60c9cb46b67c86198e10d3d22dcc
+Fallaron 18
