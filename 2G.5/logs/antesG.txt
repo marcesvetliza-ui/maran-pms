@@ -1,0 +1,6 @@
+E1 FALLA Rechazar o pedir otras condiciones
+E1-mixto FALLA Negociaría 10 habitaciones por noche · +$ 1.458.000
+E2 FALLA [
+  'Una habitación más (fuera de condiciones) cambia el aporte en −$ 25.200. Costo adicional $ 385.200, incluido refuerzo $ 0 y desplazamiento $ 270.000.'
+]
+E3 FALLA 98888888834

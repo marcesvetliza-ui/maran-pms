@@ -1,0 +1,4 @@
+ID;Entrada sintética;Esperado;Antes;Después;Prueba y evidencia;Estado de desarrollo
+E1;Una noche sin lista, sola o con otras ventanas;Pedir evidencia y limitar óptimo;Rechazo o ventaja sin advertencia;Verificar disponibilidad, mejor conocida sin óptimo global;regresion.cjs y final.py E1 y Mixta, capturas;Pasa
+E2;Múltiplos de cinco, demanda 25;Mostrar siguiente admisible y escalón;Solo marginal de 11;10 a 15 resta 126000 y 25 a 30 resta 476000 con refuerzo;regresion.cjs, limites.cjs y final.py E2;Pasa
+E3;Comisión 99,99% y fronteras del máximo;Separar piso de precio ejecutable;Piso correcto sin aviso;988888888,34 fuera de rango, máximo 10000000 incluido;regresion.cjs, limites.cjs y final.py E3;Pasa

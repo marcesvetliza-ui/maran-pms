@@ -1,0 +1,1 @@
+python3 -B abrir.py · Chromium · primer intento 390×844 · Page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR al navegar file://. No ejecutó la aplicación por esa vía. Interacción separada con set_content, sin red, en logs/web.txt y comercial.txt.

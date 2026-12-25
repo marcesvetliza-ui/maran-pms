@@ -1,0 +1,16 @@
+patching file A21/historia.py
+patching file A21/limites.py
+patching file A21/pruebas.py
+patching file regresion.py
+patching file G4/src/app.js
+patching file G4/src/armar.py
+patching file G4/src/control.js
+patching file G4/src/economia.js
+patching file G4/src/extras.js
+patching file G4/src/mesa.js
+patching file G4/src/sim.js
+patching file regresion.cjs
+patching file limites.cjs
+patching file final.py
+patching file comercial.py
+OK ambos parches independientes contra base.zip

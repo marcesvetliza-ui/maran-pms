@@ -1,0 +1,22 @@
+const fs=require('fs'),src=process.argv[2]+'/src/',d=JSON.parse(fs.readFileSync(src+'datos.json')),assert=require('node:assert/strict')
+const code=['bridge','motor','app','direccion','sim','extras','control','economia','mesa','decision'].map(n=>fs.readFileSync(src+n+'.js','utf8')).join('\n')
+const {ofertas,stock,def,pisoDemo,groupMargin}=new Function('data','document',code+`;return {ofertas,stock:availability(data,cut,series(cut,add(cut,1),add(cut,400))),def:baseMesa.lotForm,pisoDemo,groupMargin}`)(d,{addEventListener(){},querySelector(){return this}})
+const a=stock.findIndex(x=>x.date==='2027-07-13'),s=stock.slice(a,a+5)
+function calc(h={},rows=s){return ofertas(rows,{...def,original:s[0].date,partial:true,...h})}
+let z=calc({},s.map(v=>({...v,rooms:[]})))
+assert(!z.partial&&!z.win&&z.lines[0].includes('Rechazar'))
+let one=calc({minK:10,maxK:10});assert.equal(one.win.k,10);assert(one.lines.join(' ').includes('Sin tamaño mayor'))
+let limited=calc({mult:5},s.map(x=>({...x,rooms:x.rooms.slice(0,11)})))
+assert(limited.lines.join(' ').includes('excede el cupo'))
+let mult=calc({mult:5})
+assert.equal(mult.orig.price(15).net,187200000)
+assert.equal(mult.orig.price(30).net-mult.orig.price(25).net,-47600000)
+assert(mult.lines.join(' ').includes('476.000'))
+assert(!calc({flex:1,accept:false}).partial)
+for(const t of [999999999,1000000000,1000000001]){
+ const k=groupMargin([30,30,30],30,{...def,fee:0,alt:0,unit:999999999,limit:0,extra:90*(t-999999999)})
+ assert.equal(k.floor,t)
+ assert.equal(pisoDemo(k.floor).includes('sin solución'),t>1000000000)
+ console.log('Piso en centavos',k.floor,pisoDemo(k.floor))
+}
+console.log('OK cero, fijo, capacidad, múltiplos y fronteras')
