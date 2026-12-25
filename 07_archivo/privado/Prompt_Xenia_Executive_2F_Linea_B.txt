@@ -1,0 +1,177 @@
+XENIA EXECUTIVE | LÍNEA B · ETAPA 2F
+Simulador comercial, resumen ejecutivo diario y decisiones de dirección
+Encargo de implementación y pruebas en laboratorio privado con datos ficticios
+
+Quiero avanzar en el producto mientras revisamos la documentación de 2E.3. No esperes esa devolución. Esta vez quiero recibir una demostración navegable, calculando y funcionando. Quiero poder abrirla en mi iPad, cambiar una hipótesis, entender la consecuencia y comprobar las cifras.
+
+Soy director de un hotel independiente de 66 habitaciones. Pensá en dos momentos de mi día. A la mañana tengo un minuto para saber qué cambió y dónde intervenir. Después, durante una reunión con Ventas, necesito responder preguntas como cuánto falta vender, qué precio promedio necesitamos y qué pasa si aceptamos un grupo o cerramos habitaciones por mantenimiento.
+
+1. AUTORIZACIÓN Y AUTONOMÍA
+
+Podés implementar, corregir, probar, iterar y pulir la demostración de la línea B. Hacelo de principio a fin, sin esperar confirmaciones rutinarias. Si terminás las funciones principales y pasan sus controles, avanzá con los adicionales del apartado 9 en el orden indicado. No te limites al primer prototipo que funcione. Revisalo como propietario, buscá contraejemplos y corregí los defectos reproducibles dentro del alcance.
+
+Límite absoluto: CERO MODIFICACIONES DEL PMS, DE LOS ORIGINALES Y DE LA INFRAESTRUCTURA.
+
+• Creá un directorio privado nuevo y aislado, fuera de todos los repositorios, instalaciones, carpetas compartidas y sincronizadas. Trabajá solo ahí. Usá como base una copia de los archivos necesarios del prototipo autónomo executive-2e de 2E.1. Conservá intacta la copia de referencia. No copies el repositorio del PMS, archivos de entorno, credenciales, datos reales ni dependencias que inicialicen servicios.
+• Referencia de 2E.1 en marcesvetliza-ui/maran-pms: 6c3c0b7886376657770acb95ef22e9ecf5f3cd15. Preferí el material local disponible. Si hace falta, obtené únicamente los archivos estáticos de la demo mediante lectura del commit indicado. No cambies de rama. Registrá exactamente qué base utilizaste. Si falta el paquete, continuá con los datos sintéticos autocontenidos de este encargo y declaralo como demostración alternativa sin afirmar equivalencia con 2E.1.
+• La etapa documental previa permanece intacta. Si sus documentos ya están disponibles podés consultarlos en lectura. La línea A, la captura histórica y la instalación de Maran quedan fuera de esta autorización.
+• No escribas dentro del PMS ni de sus copias de trabajo. No cambies main, ramas, commits, permisos, visibilidad, configuración ni documentación publicada. Sin push, PR, fusiones, despliegues, enlaces públicos, Drive, Railway, ARCA, Grandí, bases, respaldos reales, servicios del hotel, APIs, correo ni mensajería. No contactes a otras personas, ramas o agentes.
+• No ejecutes el servidor, generadores, scripts, pruebas, migraciones ni herramientas operativas del PMS. No importes módulos del servidor para simular precios. Usá los importes ficticios ya valorados de la demo. Podés escribir y ejecutar pruebas autónomas propias dentro del nuevo directorio, con las herramientas locales disponibles. No instales paquetes globales, no descargues dependencias ni generes gastos. Si necesitás servir la demo para pruebas, solo loopback, puerto temporal, carpeta de archivos públicos sintéticos expresamente permitidos y cierre al finalizar.
+• Sin inteligencia artificial externa, telemetría, CDN, fuentes remotas, credenciales, tareas programadas ni tráfico de la demo hacia Internet. No implementes ninguna acción que cambie precios, inventario, bloqueos, reservas o cobros reales. El piloto sigue bloqueado. No reabras la investigación estadística ni los ensayos de carga.
+• Si algo excede estos límites, omití esa acción, indicá la razón y seguí con lo independiente. Si no podés garantizar un espacio aislado, no escribas en el sistema. Entregá en el chat lo que puedas diseñar y verificar sin hacerlo.
+
+2. RESULTADO PRINCIPAL
+
+Entregá una aplicación autónoma, en español argentino, moneda ARS, calendario hotelero de Argentina y marca Xenia Executive. Mantené DATOS SIMULADOS visible incluso dentro de paneles y exportaciones. Conservá las tres vistas de 2E.1 cuando la base esté disponible y sumá dos accesos centrales:
+
+• Hoy — Resumen de dirección.
+• Simular — Objetivos y decisiones.
+
+Quiero abrir en Hoy, poder ir a la evidencia en uno o dos toques, explorar una decisión y volver exactamente al corte, período y filtro originales. Que siempre se distingan el negocio observado, el presupuesto y el escenario hipotético. Una simulación jamás debe contaminar el resumen observado, los datos originales ni la historia.
+
+Orden de prioridad: confiabilidad de las atribuciones, simulador funcionando, resumen diario conectado a evidencia, navegación y pruebas, adicionales. Si se complica una función, entregá las demás completas. Una atribución dudosa se presenta como pendiente. No bloquees todo el producto por un dato faltante.
+
+3. PRIMER CONTROL — CORREGIR EN LA COPIA LA ATRIBUCIÓN DE MOVIMIENTOS
+
+Revisá journal y bridge de 2E.1. Se detectó que agrupar por identificador de reserva y día y seleccionar el primer movimiento puede hacer que el importe cierre con una causa equivocada. No cambies el original.
+
+Caso obligatorio. R tiene dos noches firmes del 1 y 2 de febrero. Ambas valían $100.000. La primera era estimada y pasa a conocida por $120.000. La segunda ya era conocida y su tarifa se renegocia a $130.000. Ambos hechos ocurren el 29/12/2026, entre los cortes del 24 y 31. Con vínculos inequívocos espero +$20.000 de regularización, +$30.000 comerciales, $0 pendiente, cero noches adicionales y +$50.000 registrados.
+
+Vinculá los hechos por identidad sintética estable de prestación, movimiento y revisión cuando existan. Distinguí orden efectivo y orden de llegada. Invertí la entrada y verificá que la explicación no cambie. Si faltan identificadores y no hay un vínculo inequívoco, evitá elegir por posición y dejá la causa pendiente. No inventes evidencia para los registros originales. Separá los ejemplos enriquecidos.
+
+Probá pasando por journal y bridge, además de los ejemplos prearmados. Incluí dos operaciones sobre una misma noche, cambios simultáneos independientes, movimiento de varias noches, duplicado idéntico, duplicado contradictorio, cambio de fecha, extensión y reducción intradiarias y dos causas opuestas con saldo neto cero. Mostrá número y magnitud de cambios sin atribución aunque el saldo pendiente neto sea cero. Si solo hay fotografías, no afirmes hechos intradiarios.
+
+Conservá el caso de completar $100.000 sin venta. Si falta toda valoración de un corte, no presentes una diferencia monetaria comparable. Si la base no permite corregir journal, aislá la limitación y evitá en la demo cualquier afirmación comercial que dependa de esa asociación.
+
+4. BASE ECONÓMICA Y CONTROLES DE FEBRERO
+
+Estadías de febrero de 2027, observadas el 31/12/2026 frente al 24/12/2026. Los siguientes son resultados de control. Calculá desde datos disponibles, sin pintar respuestas fijas en la interfaz.
+
+66 habitaciones, 1.848 habitaciones-noche físicas, 75 bloqueadas, 1.773 vendibles, 1.208 firmes, 85 provisionales, 28 pendientes, 452 libres. Las provisionales y pendientes retienen inventario. Mantené reserved pendiente de clasificación en la demo. Que admita un enlace de seña no define su firmeza.
+
+Hay 1.204 noches valoradas, 1.092 conocidas por $115.263.000, incluidas siete cortesías y tres descuentos completos, 112 estimadas por $12.272.000 y cuatro desconocidas. Total registrado parcial de $127.535.000. Ocupación firme 68,13%, ADR sobre valoradas $105.926,08 y RevPAR parcial $71.931,75.
+
+Corte anterior de 1.125 firmes y $118.558.000 registrados. El crecimiento de 83 noches y $8.977.000 debe explicarse mediante 89 altas por $9.665.500, seis anulaciones por −$717.000, cambio de fecha por +$20.500, modificación tarifaria por +$8.000 y traslado sin efecto económico. No extrapoles la igualdad entre reservas y noches de este ejemplo a otras estadías.
+
+Conservá la cobertura conocida y estimada por separado. Mostrá la ausencia de la fotografía del 18/12/2026. Nunca la reemplaces en silencio. Si elegís el 17 frente al 31, informá 14 días. Si solo hay 393 de 400 fechas comunes, bloqueá la comparación global incompatible. No confundas importe comprometido con facturación, caja, margen o flujo de fondos. Indicá brevemente IVA, descuentos, comisiones y alcance de alojamiento.
+
+5. SIMULADOR DE OBJETIVOS — PRIORIDAD DE PRODUCTO
+
+Quiero dos formas de usarlo.
+
+A. “¿Qué necesito vender?” Ingreso mis objetivos y Executive me devuelve las combinaciones posibles de cantidad y precio medio, qué objetivo manda y dónde falta inventario.
+
+B. “¿Qué pasaría si…?” Ingreso una decisión concreta y veo cómo cambian el resultado, la posición frente a cada objetivo y las alternativas.
+
+Construí una vista práctica para una reunión comercial. Arriba, período, corte, base, objetivo y escenario. Al centro, ocupación, ingreso comprometido, ADR y RevPAR con valor inicial, resultado y brecha. Debajo, explicación breve, controles editables, curva de combinaciones factibles y tabla equivalente accesible. Usá el espacio para destacar decisiones, sin llenar la pantalla de tarjetas repetidas.
+
+Permitime editar por teclado y controles táctiles, según corresponda:
+
+• Objetivos mínimos de ocupación, ingresos y ADR, individualmente activables. RevPAR como resultado adicional. Permitir cambiar ARS y porcentajes con formato argentino sin alterar el valor al escribir.
+• Nuevas habitaciones-noche firmes, precio medio y distribución por días o categorías cuando haya evidencia.
+• Confirmación de provisionales, liberación de retenciones y valor pactado. Distinguir liberación de venta.
+• Cancelaciones previstas, importe que dejan de aportar y posibilidad de reventa. Evitar contabilizar dos veces una noche revendida.
+• Bloqueos y reaperturas de capacidad libre, con fechas y motivo simulado.
+• Tarifas que pasan de desconocidas a conocidas, revisión de estimaciones y descuentos aplicados a negocio nuevo o ya comprometido por separado.
+• Cantidad de noches valoradas. No asumas que una noche sin tarifa vale cero. No apliques una rebaja a contratos existentes por cambiar el supuesto de precio futuro.
+
+Incluí controles para crear, duplicar, renombrar, comparar, descartar y restablecer escenarios. Compará la base y hasta tres alternativas en paralelo. Conservá el presupuesto original como referencia y separá las revisiones simuladas. Guardá en memoria durante la sesión. No dependas de almacenamiento persistente para que funcione.
+
+Agregá una explicación de cada resultado que responda “¿Cómo se calculó?” con numerador, denominador, supuestos, redondeo y limitaciones. Si una meta es inviable, indicá cuál es la restricción, cuánto falta y qué supuesto debería cambiar. Evitá una recomendación automática de precio.
+
+6. MATEMÁTICA OBLIGATORIA
+
+Usá centavos enteros y comparaciones sin redondeo intermedio. Separá precisión de cálculo y presentación. Tratá los objetivos como mínimos simultáneos por defecto. No sustituyas un objetivo por otro.
+
+Definí después de ajustar los supuestos y antes de nuevas ventas:
+V = vendibles, F = firmes, L = libres, R = noches firmes valoradas, I = ingreso registrado.
+o = ocupación objetivo expresada como fracción, G = meta de ingresos, A = ADR mínimo.
+n = nuevas noches firmes, todas valoradas en el modo básico.
+
+• Noches mínimas por ocupación = máximo entre 0 y techo(o × V) − F.
+• Para n positivo, ingreso adicional requerido = máximo entre 0, G − I y A × (R + n) − I, considerando solo objetivos activos.
+• Precio uniforme mínimo = ingreso requerido dividido por n, redondeado hacia arriba al centavo o al peso entero elegido. Separá el promedio teórico del piso aplicable.
+• Exigí capacidad y cumplimiento simultáneo. Para precio fijo, recorré las cantidades enteras factibles y devolvé el intervalo o conjunto que cumple todas las metas. Puede existir un máximo si vender por debajo del ADR objetivo diluye el promedio. No supongas que vender más siempre mejora todos los objetivos.
+• Para n igual a cero, evaluá la situación actual sin dividir. Si V es cero, diferenciá cierre de dato ausente. Si R es cero, ADR no aplicable. Sin ventas y con capacidad, ingreso y RevPAR son cero. Con ventas totalmente desconocidas, no acredites cumplimiento monetario.
+• Con información parcial mostrá un resultado condicionado. Permití comparar un escenario manteniendo faltantes y otro con una hipótesis explícita de completitud. No presentes una regularización como venta.
+• Una provisional convertida a firme ya ocupaba inventario. Una cancelación libera capacidad solo si queda realmente vendible. Un bloqueo no genera ingreso. No permitas vender dos veces ni bloquear habitaciones ocupadas.
+• Verificá por fecha y categoría si los datos lo permiten. Si falta evidencia, distinguí “posible por volumen mensual” de “disponibilidad comprobada”. Para varias noches consecutivas distinguí cupo diario de continuidad de habitación cuando el pedido la exige. No inventes asignaciones ni demanda.
+
+Pruebas mínimas con objetivos de 80%, $160.000.000 y $112.000:
+1. Base. Se necesitan al menos 1.419 firmes, 211 nuevas por ocupación y $32.465.000 por ingreso.
+2. Exactamente 211 noches nuevas. Piso uniforme $153.862,56 por noche.
+3. Con 220 a $148.000, se alcanzan los tres mínimos bajo los supuestos de base. Con 290 a $112.000, se superan ocupación e ingresos y falla el ADR. Mostrá por qué.
+4. Con 224 y 225 nuevas cambia el objetivo monetario que domina. Con 300 nuevas, el ADR exige $40.913.000 y un piso de $136.376,67.
+5. Confirmar las 85 provisionales por $9.116.500 como supuesto explícito. Mantener 452 libres. Faltan 126 para ocupación. Piso por ingreso de $185.305,56. Verificá también el ADR.
+6. Bloquear 50 noches libres. Quedan 1.723 vendibles y 402 libres. Faltan 171 para ocupación. $189.853,80 por noche queda $0,20 por debajo de la meta. El piso en centavos es $189.853,81 y en pesos enteros $189.854.
+7. Cancelar 20 noches conocidas de $100.000, completar cuatro tarifas a $100.000 sin venta, revisar estimaciones en ±10% y combinar esos tres hechos. Conciliá cada componente y evitá doble conteo.
+8. Probá precio fijo por debajo, igual y por encima del ADR objetivo, metas ya cumplidas, cero libres, cero vendibles, objetivos incompatibles, datos parciales, entradas vacías, negativas y separadores argentinos.
+9. Armá un caso con suficiente inventario mensual y una fecha agotada, otro con categoría insuficiente y otro con habitaciones libres distintas cada noche. El resultado debe advertir la restricción específica.
+
+7. RESUMEN EJECUTIVO DIARIO — PRIORIDAD DE PRODUCTO
+
+Construí una pantalla de apertura que pueda entender en menos de un minuto. El resumen se genera al abrir la demo o cambiar la fecha simulada, con reglas deterministas y trazables. No programes envíos ni procesos en segundo plano.
+
+Encabezado. “¿Cómo viene el hotel?” con corte efectivo, período, antigüedad, comparación elegida y estado de la información. “Hoy” significa el día simulado seleccionado. Mostrá la fecha completa y evitá saludos que hagan pensar que los datos están en vivo.
+
+Primera lectura. Una frase concreta sobre el cambio principal y hasta cuatro indicadores de contexto. Separá variación comercial, regularizaciones y saldo pendiente. Informá la cantidad de noches netas y qué pasó con la capacidad. Distinguí últimas 24 horas, siete días y mes de estadía. Si mostrás un promedio de incorporación por día, dividí por los días efectivos entre cortes.
+
+Segunda lectura. Hasta tres prioridades ordenadas por evidencia, urgencia, impacto económico e inventario. Cada una debe responder qué pasó, por qué importa, qué conviene revisar y dónde está la evidencia. Una o ninguna es aceptable si no hay señales relevantes. Mostrá los criterios de orden, permití ver las restantes y evitá duplicar la misma causa. Diferenciá un problema de calidad de una oportunidad comercial. No ocultes una advertencia que invalida el indicador principal aunque haya tres prioridades.
+
+Tercera lectura. Seguimiento de objetivos. Mostrá noches e ingreso pendientes, promedio necesario condicionado y si hay inventario. Incorporá un acceso a “Simular esta decisión” que herede los filtros y valores reales de la base ficticia. Al volver, restablecé el resumen observado.
+
+Cuarta lectura. Calidad. Informá brevemente cuánto es conocido, estimado y desconocido, si hubo cambios de cobertura y si existen huecos. Un resumen sin comparación válida debe decir qué no se evaluó. No conviertas ausencia de información en “todo está bien”.
+
+Usá el ejemplo de febrero para probar el contenido, sin fijar sus conclusiones en el código. Al comparar siete días, deberían poder investigarse el 6 de febrero con +18 noches firmes y dos libres, el 20 con seis anulaciones y dos altas, el 16 con baja ocupación y el 11 con cuatro tarifas desconocidas. Explicá por qué elegiste las tres prioridades visibles. El resto debe quedar accesible.
+
+Probá también una jornada tranquila, otra con mucha actividad y cambio neto cero, otra con aumento exclusivo por regularización, una con caída de ocupación por reapertura de habitaciones, una con poca cobertura y otra sin corte previo. “Pickup elevado” describe un ritmo alto. Usá “aceleración” solamente con dos ritmos comparables. No recomiendes bajar tarifas por baja ocupación aislada ni declames que estamos por encima del mercado sin una referencia.
+
+8. DISEÑO Y EXPERIENCIA
+
+Conservá la identidad visual de Xenia, tonos petróleo y azul oscuro, buena tipografía, jerarquía y espacio. Priorizá importes legibles, lenguaje de hotelería argentina y acciones concretas. Explicá ADR, RevPAR y pickup al tocarlos. Evitá que el color sea la única señal. En iPad, buscá controles cómodos de cerca de 44 puntos y alternativas táctiles a cualquier interacción de mouse.
+
+Revisá escritorio 1440 × 1000, iPad horizontal 1024 × 768, vertical 768 × 1024 y celular de 390 px. En celular priorizá el resumen y una comparación legible. No achiques una tabla de escritorio hasta que sea ilegible. Verificá foco, teclado, navegación atrás, filtros persistentes en sesión, mensajes de error, estados sin datos y enunciados largos. Si hay 400 fechas, agrupá para lectura y mantené el acceso al día individual.
+
+9. AUTORIZACIÓN ADICIONAL PARA AVANZAR A FONDO CON BAJO RIESGO
+
+Si lo principal está funcional y comprobado, seguí hasta donde permitan las herramientas disponibles, sin pedirme aprobación entre puntos. Estos adicionales quedan expresamente autorizados dentro de la misma demo privada y ficticia. Prioridad en el orden indicado.
+
+A. “¿Nos conviene aceptar este grupo?” Pedido ficticio de 8 habitaciones durante 3 noches. Compará aceptar todo, aceptar parcialmente, ofrecer otras fechas y mantener la situación actual. Mostrá capacidad por noche, ingreso incremental, efecto en ADR y RevPAR, posibles ventas desplazadas y precio de equilibrio bajo supuestos editables. Incluí un día con solo dos libres. No presupongas que las habitaciones se venderían igual sin el grupo. Mostrá un escenario sin desplazamiento y otro con demanda hipotética. Si faltan costos, no hables de rentabilidad comprobada.
+
+B. Comparador de decisiones. Seleccioná Conservador, Base y Ambicioso o creá alternativas propias. Mostrá qué cambia al confirmar provisionales, abrir o cerrar inventario o modificar precios futuros. Incluí una tabla de sensibilidad de volumen por precio con cumplimiento de cada meta y explicación al tocar una celda. No supongas que una rebaja genera automáticamente más demanda.
+
+C. “¿Cómo veníamos a igual anticipación?” Prepará una vista funcional separada con una segunda temporada enteramente inventada y claramente identificada. Compará noches a la misma distancia de su estadía. Permití fecha calendario o día equivalente de semana, explicando diferencias. No rellenes huecos. Si usás importes nominales, advertí que no prueban crecimiento real. No descargues índices externos ni mezcles la serie ficticia con evidencia original.
+
+D. Memoria de decisiones durante la sesión. Permití guardar una alternativa con objetivo, supuestos, motivo y resultado esperado. Vista de revisión posterior exclusivamente simulada. Sin información personal, servidor, cuentas ni persistencia obligatoria. No confundas correlación con resultado atribuible a la decisión.
+
+E. Informe de dirección listo para compartir. Vista de impresión de una página y, si es viable localmente, PDF de ejemplo. Incluir fecha, hotel ficticio, datos simulados, alcance, tres prioridades, objetivos, escenarios y advertencias. Generá también un texto breve para copiar manualmente por WhatsApp. No envíes ni publiques nada.
+
+F. Herramienta complementaria de bajo riesgo. Si hay capacidad, armá una planilla editable independiente con entradas diferenciadas, fórmulas auditables y escenarios del simulador, sin macros ni conexiones externas. Contrastá sus resultados con la app. Si no se puede validar, entregá una tabla de referencia y no declares verificada la planilla.
+
+No sumes otras líneas del producto, autenticación, infraestructura, integraciones o automatizaciones. No sacrifiques estabilidad ni legibilidad por completar extras. Si un adicional requiere salir del laboratorio, omitilo y pasá al siguiente.
+
+10. VERIFICACIÓN INDEPENDIENTE Y CONDICIONES DE ENTREGA
+
+• Registrá una línea de base de los insumos sintéticos. Conservá los casos de 2E.1 cuando estén disponibles, con sus cinco alteraciones negativas en copias descartables. Verificá el cambio de unidad pesos/centavos y las fechas. No mezcles los escenarios añadidos con las cifras originales.
+• Contrastá el simulador con cálculos independientes que no invoquen las mismas funciones de la interfaz. Verificá las fronteras un centavo por encima y por debajo de los mínimos y una noche antes y después. Compará el resultado inverso con el directo. Incluí casos deterministas variados de inventario, cancelación, cobertura y objetivos. Informá cuántos casos se ejecutaron realmente y cuáles fallaron inicialmente.
+• Comprobá que los números del resumen, tarjetas, detalle, gráfico, simulador y exportaciones coincidan para el mismo escenario. Al restablecer, verificá que vuelven exactamente los datos base. Verificá que cambiar el orden de eventos no altere causas y que evidencia insuficiente impida declarar una conciliación completa.
+• Si hay navegador local, verificá apertura del HTML autónomo, navegación por los recorridos principales, cambios numéricos, conservación de filtros, ausencia de errores y de solicitudes externas. Revisá las capturas y corregí recortes y desbordes. Diferenciá pruebas de lógica, navegador, emulación y dispositivo físico. No presentes un PDF o una imagen como prueba de que la aplicación funciona.
+• Si falta una dependencia, seguí con alternativas locales. Si no podés ejecutar el navegador, verificá lo posible en memoria, entregá igualmente el HTML y dejá marcada la prueba pendiente. Si un valor crítico es dudoso, deshabilitá esa conclusión o advertí su limitación antes de entregar. Conservá los resultados desfavorables.
+• Hacé una última revisión desde mi perspectiva. ¿Entiendo qué cambió hoy? ¿Puedo ver cuánto necesito vender y si tengo lugar? ¿Puedo probar una alternativa sin alterar la base? ¿Puedo descubrir cuándo falta evidencia? Corregí los problemas de bajo riesgo que encuentres dentro de la copia y repetí los controles afectados.
+
+11. ENTREGA PRIVADA Y CIERRE
+
+Primero dame enlaces directos privados a la demo y a una guía visual apta para el celular. Si la apertura de HTML local depende del dispositivo, explicá la limitación y proporcioná una alternativa visual. No me pidas publicar el proyecto para verlo.
+
+Entregables previstos según disponibilidad:
+
+01. Xenia_Executive_2F.html autónomo, con datos e íconos incorporados y sin instalación.
+02. Resumen del propietario de una página con lo realmente implementado, aprendizajes y límites.
+03. Guía visual con capturas reales cuando sea posible y cinco recorridos de menos de dos minutos: resumen diario, meta de febrero, comparación de escenarios, propuesta de grupo y explicación de una regularización. Sustituí un recorrido si el adicional correspondiente no quedó terminado.
+04. Informe de dirección de ejemplo y planilla del simulador si se pudieron validar.
+05. Informe técnico con referencias, archivos creados en la copia, fórmulas, supuestos, pruebas reproducibles, hallazgos pendientes e inventario de funcionalidades terminadas, parciales y omitidas.
+06. Paquete ZIP privado con fuentes autónomas de la demo, datos ficticios, pruebas propias, documentos y huellas de integridad. Excluí repositorios, bundles Git, dependencias, secretos, cachés y archivos ajenos. Verificá la apertura y los enlaces antes de presentarlos. Si falla un formato, no detengas el resto.
+
+En el mensaje final empezá por lo que debería probar yo en cinco minutos y decime qué decisión tomarías en el escenario de febrero, bajo qué supuestos y qué información podría cambiarla. Identificá los límites de la simulación. Presentá al final hasta tres preguntas comerciales que requieran mi criterio.
+
+Tenés autorización para completar todos los puntos de bajo riesgo anteriores dentro del laboratorio aislado. No esperes respuestas entre bloques. Cuando termines la entrega, detenete. No integres, no publiques, no modifiques el PMS ni comiences otra etapa.

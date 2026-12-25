@@ -1,0 +1,128 @@
+XENIA EXECUTIVE | ETAPA 2E.1
+Confiabilidad económica y explicación de las variaciones comerciales
+
+Quiero que implementes exclusivamente la etapa 2E.1 en una copia local aislada de la demostración, con datos ficticios. Acepto 2E como demostración de laboratorio con observaciones. El piloto y el uso de datos reales siguen bloqueados.
+
+Mi pregunta como propietario de un hotel de 66 habitaciones es muy concreta. Si ayer veía un importe y hoy veo otro, ¿cuánto corresponde a ventas, cuánto a modificaciones y cuánto a información que recién se completó? Quiero poder comprobarlo desde el tablero sin tener que consultar a un programador.
+
+1. PUNTO DE PARTIDA Y LÍMITES
+
+Repositorio de referencia
+https://github.com/marcesvetliza-ui/maran-pms
+
+Rama de referencia
+executive/etapa-2e
+
+Commit auditado
+f4424d6fb5945671be2cfcb01b0e2cb3dae3d09a
+
+Trabajá en una copia o rama local aparte basada en ese commit. Limitá los cambios a executive-2e/. Conservá la versión auditada y los trabajos locales existentes. Si tu versión difiere, documentá las diferencias relevantes antes de intervenir. No mezcles ramas ni reemplaces trabajo ajeno. Si falta la referencia exacta, informá qué falta y no sustituyas la base silenciosamente.
+
+Revisá app.js, generate.mjs, datos.json, check.mjs, build.mjs, verify.py, el HTML y la documentación. Consultá las funciones originales de Revenue, disponibilidad y captura solo en lectura. Reproducí primero los hallazgos. Si alguno no se confirma, mostrámelo con evidencia y ajustá el diagnóstico.
+
+Esta autorización se limita al prototipo local. No modifiques el PMS, main, Revenue, Planning, Reservas, Caja, facturación, disponibilidad, rutas, tareas, permisos, asistentes ni otros proyectos. Sin acceso a bases, respaldos o credenciales reales. Sin Railway, gastos, migraciones, pruebas de carga, publicación, push, PR, fusiones ni despliegues. No contactes otras ramas ni personas. Si una solución exige salir de este alcance, documentá la dependencia y continuá con lo que sí sea independiente.
+
+2. PRIMERA PRIORIDAD — EXPLICAR CADA VARIACIÓN
+
+Conservá las tres preguntas actuales y la identidad visual de Xenia. En Evolución incorporá una sección desplegable “¿Por qué cambió el ingreso?”. Desde la variación de ingresos en Ventas se debe poder llegar a la misma explicación, conservando período y cortes.
+
+Mostrá el importe registrado al inicio, las causas con signo y el importe al cierre. Separá cuando exista evidencia suficiente:
+
+• Altas nuevas y anulaciones explícitas.
+• Conversiones de provisionales a firmes y otras reclasificaciones.
+• Cambios de fecha, duración y categoría.
+• Cambios de tarifa o descuento acreditados sobre la misma prestación.
+• Traslados sin efecto económico.
+• Tarifas completadas, perdidas o sustituidas de estimadas a conocidas.
+• Correcciones administrativas identificadas.
+• Diferencia pendiente de explicación.
+
+Separá variación del importe registrado, efecto comercial acreditado y efecto de cambios en la información. Cuando la evidencia sea insuficiente, explicá qué falta. No infieras anulaciones de una caída neta, cambios tarifarios de una variación del ADR ni actividad intradiaria de dos fotografías. No dupliques el efecto de una modificación que cambia varias dimensiones. Documentá el criterio de atribución y dejá lo ambiguo pendiente.
+
+Conservá una identidad sintética estable de reserva y de cada noche o prestación, con valores y estados anteriores y posteriores. Una fecha o un número de habitación por sí solos no identifican una reserva. Un cambio de fecha dentro de un período puede modificar el importe sin alterar las noches. Si cruza el límite del período, identificá la entrada o salida por cambio de fecha.
+
+Si los agregados existentes no alcanzan, enriquecé el generador sintético y su registro de movimientos. Evitá duplicar el motor de valoración del PMS. Calculá importes en centavos enteros y redondeá para mostrar. La variación total debe igualar los componentes acreditados más el saldo pendiente. No uses ese saldo para dar por aprobadas pruebas que deberían cerrar exactamente.
+
+3. CASO CENTRAL DE ACEPTACIÓN
+
+Febrero de 2027 observado el 31/12/2026 frente al 24/12/2026, mismas fechas de estadía. Recalculá desde las fuentes sintéticas. Los siguientes valores son referencias de prueba y no deben estar escritos como resultados fijos en la interfaz.
+
+Importe anterior                       $118.558.000
+89 altas                                +$9.665.500
+6 anulaciones                             −$717.000
+Cambio de fecha                            +$20.500
+Cambio tarifario                            +$8.000
+Traslado                                         $0
+Efecto de completar información                  $0
+Pendiente de explicar                            $0
+Importe actual                         $127.535.000
+
+Diferencia neta de +$8.977.000 y +83 noches. Ocupación firme de 63,45% a 68,13%, incremento de 4,68 puntos porcentuales. Conservá los resultados del ejemplo original. Si detectás una discrepancia, investigala y mostrala antes de cambiar expectativas.
+
+Caso crítico adicional. Dos reservas firmes permanecen iguales. La primera vale $100.000 y la segunda pasa de tarifa desconocida a $100.000. Sin altas, bajas ni cambios reales de precio. La pantalla debe explicar “Se completó una tarifa por $100.000”. El importe registrado aumenta $100.000, el efecto comercial acreditado es $0 y el pickup de noches es 0. No muestres ese aumento como éxito de ventas. Probá también el caso inverso y otro con altas reales y regularizaciones simultáneas.
+
+4. CALIDAD DE LAS CIFRAS
+
+Mostrá junto a Ingresos los importes conocidos y estimados, las noches sin tarifa y la calidad de ambos cortes. Diferenciá porcentaje valorado de porcentaje conocido. Señalá los importes parciales tanto en Ventas como en Evolución, detalle diario y tablas. Si solo el corte anterior es parcial, la comparación también debe advertirlo. Igual cantidad de tarifas faltantes en ambos cortes no garantiza que sean las mismas noches.
+
+Para el ejemplo actual espero 1.208 noches firmes, 1.092 conocidas por $115.263.000, 112 estimadas por $12.272.000 y 4 desconocidas. Las 1.204 valoradas incluyen 7 cortesías y 3 descuentos completos, diferenciados por motivo. La cobertura valorada es 99,67% y la conocida es 90,40%.
+
+Usá totales compatibles para calcular ocupación, ADR y RevPAR. Mantené la convención de esta demo de ADR por noche firme valorada y RevPAR por noche vendible. Verificá ADR de $105.926,08 y RevPAR parcial de $71.931,75. Aclará en lenguaje sencillo que se trata de alojamiento comprometido en ARS, con IVA y descuentos aplicados, antes de comisiones, sin extras ni información de cobranza, facturación efectiva, rentabilidad o flujo de fondos.
+
+Probá estas diferencias:
+
+• Capacidad positiva, fotografía completa y cero ventas. Ocupación, ingresos y RevPAR en cero. ADR no aplicable.
+• Firmes con todas las tarifas desconocidas. Importes y ratios monetarios no disponibles, con motivo visible.
+• Noches valoradas legítimamente en cero. Conservar el cero y su motivo.
+• Capacidad vendible cero por bloqueo total. Identificar el cierre, sin dividir por cero ni confundirlo con una fotografía ausente.
+• Período mixto con días sin ventas, días bloqueados, noches desconocidas y noches estimadas. Validar agregación y advertencias.
+
+Preservá la distinción entre firmes, provisionales, pendientes y libres. “reserved” continúa pendiente de definición comercial. Nunca lo conviertas silenciosamente en firme. Verificá que 1.848 noches físicas menos 75 bloqueadas den 1.773 vendibles, repartidas entre 1.208 firmes, 85 provisionales, 28 pendientes y 452 libres. Leé la capacidad histórica del conjunto sintético en vez de asumir siempre 66.
+
+5. AJUSTES DE PRODUCTO ACOTADOS
+
+• Conservá Ventas, Evolución y Señales. Evitá un rediseño general. Mostrá una conclusión breve basada en hechos verificables y permití abrir su evidencia.
+• Mantené diferenciadas la fecha de observación y las fechas de estadía. Al cambiar el corte, mantené fijo el período elegido para comparar. Mostrá ambos años cuando corresponda.
+• No reemplaces el hueco del 18/12/2026. Permití elegir otro corte expresamente y mostrá la distancia efectiva entre ambos.
+• Unificá contador, listado y detalle de señales ante cobertura parcial. Si una regla no se pudo evaluar, explicá el motivo. No presentes ausencia de evidencia como ausencia de problemas.
+• Renombrá “Demanda acelerada” como “Pickup elevado” si solo se mide el incremento y el ritmo medio. Conservá los umbrales ilustrativos. No automatices decisiones comerciales.
+• Permití volver desde el detalle al mismo período, corte, filtro y vista. Revisá foco, botones sin nombre, legibilidad y selección táctil de fechas en períodos largos. Mantené visible DATOS SIMULADOS.
+• En un horizonte de 400 fechas, si el corte anterior cubre 393, bloqueá la comparación global incompleta y explicá la cobertura. No reduzcas silenciosamente el rango.
+
+6. PRUEBAS QUE DEBEN DETECTAR ERRORES
+
+Conservá el escenario original reproducible y agregá casos sintéticos separados. Probá estadías de varias noches con tarifas distintas, extensión y reducción, cambio de fecha dentro y fuera del período, traslado, conversión de provisional a firme, grupo con reservas vinculadas sin duplicar cupo y canal independiente del grupo. Incluí una variación del ADR por mezcla sin cambio de tarifa y dos cortes con igual cantidad de tarifas faltantes pero distintas reservas afectadas.
+
+Ampliá check.mjs o agregá un verificador independiente. Contrastá agregados con las reservas y movimientos fuente. No valides un cálculo llamando a la misma función que lo produjo. Comprobá identidad, clasificación, integridad de inventario, cobertura y conciliación monetaria. Distinguí las fechas comunes de las que entran o salen del horizonte.
+
+En copias descartables alterá tanto el JSON como su versión incorporada al HTML para que el control de coincidencia de archivos no sea la única defensa. El verificador debe terminar con error y explicar la causa cuando se introduzca cualquiera de estas alteraciones:
+
+1. Sumar $1.000.000 al importe del 01/02/2027 en el corte del 31/12/2026 sin respaldo en las reservas.
+2. Duplicar un traslado sin cambiar las noches netas.
+3. Pasar una provisional a pendiente manteniendo el total, sin cambiar la fuente sintética.
+4. Eliminar un movimiento necesario para explicar una variación.
+5. Contabilizar dos veces una misma noche de grupo.
+
+Repetí la generación y construcción local, node check.mjs, python3 verify.py y las pruebas adicionales. Conservá como referencia las 36 fotografías originales, 14.400 registros, 13.964 comparaciones consecutivas y 4.042 movimientos. Informá por separado los casos añadidos. Probá los filtros de 7, 15, 30, 60 y 90 días, mes, rango personalizado, 400 días y comparaciones de 1, 7, 15, 30 días y manual.
+
+Verificá la navegación a 1440 × 1000, 1024 × 768 y 768 × 1024. Probá apertura autónoma y ausencia de solicitudes externas. Diferenciá navegador real, emulación y pruebas de lógica. Si falta una dependencia, informá qué quedó sin verificar y seguí con las pruebas posibles. No declares aprobada una prueba que no se ejecutó.
+
+7. SOLO DOCUMENTAR PARA EL FUTURO
+
+Dejá una nota breve sobre las diferencias de clasificación entre Revenue y Executive, las cortesías frente a descuentos completos y el horizonte que empieza el día del corte o el día siguiente. No modifiques adaptadores operativos. Proponé qué datos mínimos convendría preservar para resolverlas después, sin iniciar capturas.
+
+Quedan para otra decisión los objetivos comerciales, comparación anual a igual anticipación, canales y comisiones, pronósticos, rentabilidad, IA, multihotel e infraestructura. No reabras la investigación de rendimiento. Sigue vigente el límite de degradación del p95 inferior al 5% por operación. El resultado de 66 habitaciones continúa inconcluso. Los perfiles de 150 y 300 siguen sin ensayo de 2D.4.
+
+8. ENTREGA Y CIERRE
+
+Entregame en privado y en castellano:
+
+A. Un resumen de una página para el propietario. Qué corregiste, qué decisiones permite tomar y qué cifras todavía requieren cautela.
+B. La demostración HTML autónoma actualizada y una guía breve para revisar febrero, el caso de los $100.000 y el horizonte incompleto. Adjuntá capturas comparativas cuando estén disponibles.
+C. Un cuadro antes y después de cada hallazgo con evidencia, resultado esperado y obtenido. Separá corregido, pendiente, no reproducido y fuera de alcance.
+D. Informe técnico con referencia inicial, cambios locales, archivos afectados, versiones, comandos, pruebas positivas y negativas, limitaciones y forma de reproducirlas. Incluí el diff local revisable.
+E. Un dictamen de aceptación para laboratorio. Si una diferencia carece de explicación, dejala visible e indicá qué dato falta. Si una prueba crítica falla, no declares completada la etapa.
+
+La pregunta final es si puedo distinguir en pocos segundos una mejora comercial de una corrección administrativa y, si tengo dudas, comprobarla hasta la reserva y la noche correspondiente.
+
+Al entregar 2E.1, detenete. Esperá mi autorización expresa antes de publicar, integrar o iniciar cualquier otra etapa.

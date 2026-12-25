@@ -1,0 +1,120 @@
+XENIA EXECUTIVE | Correcciones A2.2 y 2G.5
+Encargo de implementación y verificación en laboratorio privado
+
+Marcelo solicita corregir la entrega A2.1 y 2G.4. Las nuevas etiquetas A2.2 y 2G.5 son propuestas para identificar los resultados. Este encargo es independiente del análisis de consolidación. Ejecutá las correcciones en una copia local aislada, sin esperar la reorganización. Entregá resultados verificables para que otro revisor pueda decidir por separado sobre cada frente.
+
+1. Referencia y límites
+
+Repositorio https://github.com/marcesvetliza-ui/maran-pms
+Rama de origen executive/etapa-2g4
+Commit obligatorio 3b04363d9b4022477796e1ebba769c2e087ce70a
+Anterior 868212e0fa7334f8f0308ef9348c739f9ce8b7a2
+ZIP original reconstruido de las partes 00, 01 y 02 según README, SHA-256 735755bda19e9806edeb684f98e31feb636984ed2c13a787be39bebebc0b6a79
+Si usás la raíz del commit, verificá las entradas del manifiesto. El ZIP automático de GitHub tiene otra huella. Registrá la procedencia exacta y cualquier diferencia antes de modificar. Si no podés verificar la referencia, informá el bloqueo sin sustituirla por otra versión.
+
+Solo datos sintéticos. Conservá intacta la referencia. Sin cambios a main, PMS, ramas remotas, consolidado, Railway, permisos o recursos. Sin push, PR, publicación, captura real, integración ni piloto. No publiques este encargo privado. Entregá copia corregida, parche y evidencias privadas. No reescribas el producto ni agregues módulos comerciales.
+
+2. Orden de trabajo
+
+Primero reproducí la entrega siguiendo CONTINUAR.md en una copia descartable. Registrá versiones, comandos, salidas y limitaciones. Creá pruebas de regresión antes de corregir y mostrales a los revisores qué falla en la versión original. Conservá los casos originales y explicá cualquier cambio de contrato. Separá los cambios históricos y económicos en parches independientes. Si un frente se bloquea, completá el otro.
+
+3. Prioridad principal | A2.2
+
+A2.1 corrigió dos fallos previos pero la auditoría independiente la devolvió. Preservá el rechazo de vínculos contradictorios sin perder una segunda unidad legítima y la activación completa ante fallos de escritura, con reintentos idempotentes. Implementá H1–H6 detallados abajo. Ninguna validación esencial debe depender de assert. Ejecutá todas las pruebas en Python normal y con -O, incluyendo entradas inválidas. Ante continuidad incierta bloqueá la operación y explicá cómo recuperar desde una copia verificada sin alterar el historial.
+
+Para H2 diferenciá primer inicio legítimo de destino usado con referencia perdida. Probá también fallo entre preparación y activación. Para H5 adoptá conocimiento no decreciente en revisiones vigentes y conservá la revisión usada al decidir. Para H6 la autorización de origen debe provenir de configuración confiable externa al lote. Denegá por defecto y permití migraciones explícitamente autorizadas. Documentá los supuestos locales.
+
+4. Segunda prioridad | 2G.5
+
+La auditoría aceptó la demostración 2G.4 con observaciones y con inventario sintético completo. Corregí E1–E3 sin cambiar la fórmula económica validada. Si hay ventanas conocidas y otras incompletas, identificá la mejor opción comprobada y qué falta para afirmar un óptimo global. No conviertas datos ausentes en cero. Mantené coherencia entre titular, detalle, memoria de sesión, exportación e impresión.
+
+En la primera pantalla priorizá fechas y noches, cupo recomendado, aporte, diferencia frente al pedido original y condición que podría cambiar la decisión. Diferenciá el precio de equilibrio de una tarifa sugerida. Identificá la pestaña Grupos anterior como comparación ilustrativa de ingresos y dirigí a Mesa para decidir por contribución. Conservá el consentimiento explícito para mover fechas y la continuidad de habitación cuando se exija.
+
+5. Casos reproducibles extraídos de la auditoría independiente
+
+### H1 · Alta · Se pierden prestaciones o bloqueos con fechas compactas
+
+**Archivo.** A21/historia.py, key 17–20, journal 43–48, photo 62–71.
+
+**Caso y resultado.** En el primer alta de Faro cambiar solo la fecha de servicio a 20270201. Emitir el lote con ese único evento y recuperar. La identidad se normaliza, pero la comparación diaria usa el texto original. El 1 de febrero aparece con cero firmes y $0 en lugar de una firme y $100.000. En otro ensayo, un bloqueo con inicio 20270201 y fin 20270204 dejó 66 vendibles en vez de 65.
+
+**Riesgo y corrección.** Subestimar ingresos o vender una habitación bloqueada. Normalizar antes de agrupar y comparar, o rechazar formatos no canónicos antes de publicar. **Regresión:** repetir ambas formas para venta y bloqueo, con y sin mezcla entre revisiones. Exigir igualdad económica o rechazo explícito en Python normal y optimizado.
+
+### H2 · Alta · Perder la referencia activa elimina la protección contra retroceso y recorte
+
+**Archivo.** A21/historia.py, pointer 103–106, recover 107–136 y Reader.read 151–161.
+
+**Caso y resultado.** Activar series 1 y 2. Intentar serie 3 sin el alta y baja intradía de X. Se rechaza por historia recortada. Simular pérdida de activa en la copia y repetir. La serie 3 pasa, sin X. En otra prueba también se pudo reactivar la 1. La lectura inmediata sin puntero sí se bloquea. Las carpetas anteriores siguen físicamente presentes.
+
+**Riesgo y corrección.** La recuperación puede presentar como vigente una historia reducida sin que cambien los cierres. Distinguir instalación vacía de continuidad desconocida. Exigir una referencia de última activación independiente y confiable o detenerse para recuperación administrativa. No seleccionar por fecha ni por mayor serie, ya que puede haber generaciones preparadas sin activar. **Regresión:** puntero perdido, viejo, corrupto y válido, con versiones preparadas y activadas, serie inferior y superior recortada. Solo aceptar continuidad acreditada.
+
+### H3 · Alta · Dos originales para el mismo instante programado
+
+**Archivo.** A21/historia.py, ts 15–16 y check 86–98.
+
+**Caso y resultado.** Al calendario normal agregar otra revisión 1 programada 2026-12-28T09:00:00+00:00, equivalente a las 06:00 ART, con observación y conocimiento a las 13:00 ART. El lote aceptó simultáneamente una original con una firme y $100.000 y otra con dos firmes y $220.000. La clave de unicidad conserva la cadena de texto.
+
+**Riesgo y corrección.** Dos informes podrían atribuir resultados incompatibles al mismo corte original. Usar el instante normalizado con ámbito y revisión. Conservar el texto local como evidencia. **Regresión:** distintos desplazamientos horarios del mismo instante deben colisionar. Dos instantes realmente distintos deben coexistir.
+
+### H4 · Alta · El contrato admite datos contradictorios
+
+**Archivo.** A21/historia.py, journal 24–50, photo 67–71 y check 87–95.
+
+**Casos y resultados.** Un primer evento rotulado anular con estado posterior confirmado crea una firme. Un origen formado solo por un espacio pasa como procedencia. Una fila con moneda interna USD dentro del paquete ARS se totaliza en ARS, sin conversión. Un corte con estado faltante y observación presente pasa con sus días calculados. La moneda superior del evento sí se verifica. La moneda dentro de la prestación es un campo adicional ambiguo que el formato no debería aceptar silenciosamente.
+
+**Riesgo y corrección.** La lectura podría atribuir una operación incorrecta, mezclar bases o confiar en datos sin fuente. Definir campos admisibles, valores no vacíos y transiciones por operación. Exigir exclusión entre foto observada y faltante. **Regresión:** probar por separado los cuatro casos, además de una anulación válida, un hueco válido y un importe desconocido documentado.
+
+### H5 · Media · El conocimiento puede retroceder al subir de revisión
+
+**Archivo.** A21/historia.py, photo 53–59 y check 96–97.
+
+**Caso y resultado.** Tras la revisión 2 del día 28 conocida al 31, agregar revisión 3 con conocimiento al 28 a las 07:00. Se acepta y el importe pasa de $120.000 conocidos a $100.000 estimados. No sobrescribe la decisión antigua, pero la revisión con mayor número puede representar conocimiento anterior.
+
+**Corrección y regresión.** Si las revisiones representan sucesivos avances, exigir tiempo de conocimiento no decreciente. Si se admiten reconstrucciones retrospectivas, distinguirlas de la vigente. Probar consultas por instante y por revisión conservando los vínculos de decisiones.
+
+### H6 · Media · La autorización de lectura no comprueba por sí sola la instalación de origen
+
+**Archivo.** A21/historia.py, check 74–79, recover 113–116 y Reader 138–165.
+
+**Caso y resultado.** Un cambio de instalación choca con los metadatos previos de un destino ocupado. En otro destino vacío se admite el mismo nombre de hotel con instalación de origen distinta. El mismo lector autorizado para Faro, S2, directorF lee el segundo conjunto. Reader usa el primer elemento del permiso para elegir el hotel y no comprueba una correspondencia entre instalación lectora y origen.
+
+**Riesgo y corrección.** Una restauración mal encaminada puede asociar la historia equivocada a un permiso válido. No demuestra acceso cruzado entre Faro y Sur. Definir un mapa confiable de destinos y orígenes compatibles por cliente, hotel, instalación, conjunto y época. S2 puede ser destino legítimo de otro origen, por lo que no basta exigir cadenas iguales. **Regresión:** origen permitido, origen distinto con igual hotel, destino nuevo y migración expresamente vinculada.
+
+### E1 · Media · Falta de evidencia presentada como falta de cupo
+
+**Archivo.** G4/src/motor.js, capacityCheck 70–77. G4/src/mesa.js, ofertas 81–115 y deskGroup 143–155.
+
+**Caso y resultado.** En una ventana de tres fechas reemplazar la lista de habitaciones de una sola noche por null. La función reconoce la falta de evidencia, pero el titular dice «Rechazar o pedir otras condiciones» y el resumen «Sin cupo compatible». No propone una venta imposible. Tampoco diferencia en el titular un dato faltante de una negativa comprobada.
+
+**Riesgo y corrección.** Se podría perder una propuesta comercial. Usar «Verificar disponibilidad» y distinguir ventanas desconocidas de inviables. **Regresión:** inventario completo, cero plazas, fecha sin evidencia y combinación de fechas conocidas y desconocidas. Es una observación no bloqueante en la demo de inventario completo. Debe resolverse antes de usar datos parciales reales.
+
+### E2 · Baja · El cambio marginal puede quedar fuera de las condiciones del cliente
+
+**Archivo.** G4/src/mesa.js, ofertas 101–108.
+
+**Caso y resultado.** Con múltiplos de cinco y demanda 25, recomienda 10. Explica correctamente que 11 está fuera de condiciones y perdería $25.200. No calcula en ese mensaje el siguiente tamaño admisible, 15, que aporta $1.872.000 y reduce el resultado en $126.000. El salto del refuerzo tampoco se destaca cuando ningún par admisible es consecutivo.
+
+**Corrección y regresión.** Conservar el marginal de una habitación y agregar el siguiente cupo negociable y su salto de costos. Probar 10→15 y 25→30, mínimo igual al máximo y límite de capacidad. El óptimo hallado es correcto.
+
+### E3 · Baja · Hay pisos matemáticos que el formulario no permite negociar
+
+**Archivo.** G4/src/mesa.js, groupMargin 13–18, presentación 100 y validación 184–197.
+
+**Caso y resultado.** Con comisión de 99,99% y demanda 25, el piso de 30 es $988.888.888,34 por noche y el control admite hasta $10.000.000. El valor es matemáticamente consistente, pero no realizable con ese control.
+
+**Corrección y regresión.** Mostrar «sin solución dentro del rango de la demo» si el piso supera el límite. Probar justo por debajo, en el máximo y por encima. No modificar el cálculo de centavos.
+
+6. Criterios de aceptación y pruebas complementarias
+
+Historia. Repetí las 32 permutaciones y el cotejo de las 1.600 filas de referencia, reintentos, duplicados, huecos, fallos de escritura y lecturas durante restauración. Preservá las decisiones anteriores ante revisiones. Informá aparte el alcance de detección de una omisión inicial sin calendario independiente, pérdida de índice, recuperación desde copia válida y bajas de permiso entre lectores. Si no se resuelven, registralas como límites y pendientes antes de uso real. No atribuyas a archivos locales garantías de PostgreSQL o de producción.
+
+Economía. Repetí las 6.758 comparaciones con un cálculo independiente del motor y verificá las 62 alternativas de julio. Conservá los controles heredados de escenarios, metas, presupuestos, equilibrio y comparación A/B. En el ejercicio del 13 al 15 de julio de 2027, con tarifa de $120.000 y consentimiento para parciales, demanda 25 debe dar 10 habitaciones por noche, $1.998.000 de aporte contra $1.144.000 por 30, diferencia $854.000. Con demanda 30, cinco aportan $774.000 y 30 restan $206.000. Con demanda 30 y mínimo 27 corresponde rechazar o renegociar. Verificá redondeo a centavos, umbral 26 a 27, cero cupo, habitación común, falta de consentimiento y falta de evidencia.
+
+Experiencia. Reconstruí HTML autónomo. Probá interacción real en navegador local a 390×844, 768×1024, 1024×768 y 1440×1000. Verificá edición, cambios pendientes, navegación, resultados, impresión, desbordes y ausencia de solicitudes externas. Revisá los casos E1–E3 en pantalla e impresos. Informá navegador y dispositivo simulados o físicos. Si faltan herramientas, explicitá qué quedó sin ejecutar. No declares que se probó un iPad físico por simular su tamaño.
+
+7. Entrega privada
+
+Incluí resumen para Dirección en español, matriz H1–H6 y E1–E3 con entrada, esperado, antes, después, prueba y estado, código y parches separados, HTML ejecutable, capturas, impresos, comandos reproducibles, versiones, registros, manifiesto SHA-256 y un CONTINUAR.md actualizado. Verificá el paquete desde una extracción limpia. Separá lo comprobado por desarrollo de lo pendiente de auditoría independiente. Dejá por escrito qué riesgos impiden usar datos reales. No declares autorizado un piloto ni cierres 2D.4 con estas pruebas.
+
+No iniciar nuevas etapas. Si hay una interrupción, dejá el estado exacto, evidencias disponibles y próximo comando en CONTINUAR.md.
+

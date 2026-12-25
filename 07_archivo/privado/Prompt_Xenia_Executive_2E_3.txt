@@ -1,0 +1,140 @@
+XENIA EXECUTIVE | ENCARGO 2E.3
+Reconstrucción comercial, historia mínima, salida del espejo y simulador de objetivos
+Mandato exclusivamente documental. Cero cambios en el sistema.
+
+Quiero que aproveches esta sesión para completar seis trabajos relacionados. Soy el propietario de Maran, un hotel de 66 habitaciones. Necesito decidir qué información vale la pena conservar antes de dejar el trabajo en espejo con Grandí, qué parte ya puedo reconstruir con Xenia y qué decisiones económicas podré tomar con Executive.
+
+Al terminar quiero poder elegir una primera intervención futura bien delimitada, o decidir con fundamento que todavía no corresponde intervenir. No ejecutes ninguna intervención.
+
+AUTONOMÍA Y LÍMITES
+
+Avanzá por todos los bloques sin esperar mi respuesta entre ellos. No te detengas en un plan, en la primera dificultad ni en la primera reserva. Cuando falte una definición comercial, conservá las alternativas, calculá sus efectos y recomendá una. Dejá las preguntas juntas para el final. Ante una fuente inaccesible, registrá la limitación y seguí con todo lo independiente. No esperes el ZIP que estoy compartiendo con otra conversación.
+
+Autorizo únicamente lectura estática de código y documentación técnica ya accesibles, examen de evidencia sintética existente y cálculos independientes en memoria con datos ficticios. Los únicos archivos nuevos autorizados son los entregables privados y sus auxiliares temporales, en una carpeta nueva de salida fuera de todos los repositorios, instalaciones y carpetas sincronizadas. No sobrescribas archivos. Si no podés garantizar ese aislamiento, entregá el contenido en el chat.
+
+• No modifiques absolutamente nada del sistema. No cambies código, documentación del repositorio, configuración, permisos, visibilidad, variables, dependencias, datos, ramas ni historial. No toques trabajos locales en curso. Sin checkout, fetch, pull, push, commits, fusiones, PR, parches ni cambios de rama.
+• No ejecutes el PMS, Executive, sus scripts, generadores, pruebas, servidores, instaladores, compilaciones, migraciones ni ensayos de carga. No escribas implementaciones, SQL ejecutable ni prototipos. No invoques rutas de la aplicación, ni siquiera de lectura. Una consulta podría provocar una limpieza de datos.
+• Sin acceso a Railway, ARCA, Grandí, bases, respaldos, credenciales, registros operativos, datos reales de huéspedes, facturas, instalaciones de Maran, Xenia o Central. Sin verificaciones fiscales ni intervención alguna en homologación. Sin gastos, automatizaciones, publicaciones, mensajes, subagentes ni contacto con personas u otras ramas de trabajo. No subas nada a Drive o GitHub.
+• El piloto sigue bloqueado. La aceptación operativa exige que la degradación del p95 sea inferior al 5% por operación. En 2D.4, 66 habitaciones quedó inconcluso y 150 y 300 no fueron ensayados. No recalifiques resultados ni reabras la calibración.
+• Si algo requiere exceder estas condiciones, dejalo como pendiente. Mi ausencia no amplía el permiso. Al completar 2E.3 detenete.
+
+PUNTO DE PARTIDA Y MÉTODO
+
+Repositorio de referencia: marcesvetliza-ui/maran-pms
+PMS consultado en 2E.2: 922374f19e92fb947ffcdb64bc5270487f3499a3
+Executive 2E: f4424d6fb5945671be2cfcb01b0e2cb3dae3d09a
+Executive 2E.1 local informado: 6c3c0b7886376657770acb95ef22e9ecf5f3cd15
+
+Identificá las versiones que realmente podés leer sin cambiar el entorno. Distinguí estado del código, comportamiento inferido y despliegue efectivo, que queda fuera de alcance. Si tenés otra revisión disponible, separá sus conclusiones. No confundas lo ausente de tu copia con algo inexistente en el producto.
+
+Reutilizá los cinco entregables de 2E.2 si están disponibles, en particular la matriz de 61 hechos, los 37 escenarios y el documento 05. Evitá rehacer el inventario. Explicá qué averiguaste ahora, qué conclusión anterior corregirías y qué sigue abierto. Si no están disponibles, usá los casos de este encargo.
+
+Asigná un identificador a cada hallazgo y vinculalo con versión, archivo, función, líneas si son estables, flujo de entrada, escritura, rastro posterior y consumidor. Diferenciá evidencia directa, inferencia, supuesto comercial y pendiente. En cada conclusión importante buscá un contraejemplo. Si encontrás otra fuente histórica, comprobá si permite recuperar el valor, la identidad, el momento y el motivo con precisión suficiente.
+
+BLOQUE 1 | RECONSTRUIR UNA RESERVA DE PRINCIPIO A FIN
+
+Partí del ejemplo de 2E.2 de cinco noches que pasa de $540.000 a $520.000. Si no tenés el detalle original, usá esta variante ficticia, identificada como tal, para estadías del 10 al 14 de febrero de 2027 inclusive:
+
+C0. Alta firme de cinco noches a $100.000, $100.000, $110.000, $110.000 y $120.000.
+C1. Traslado de habitación desde la tercera noche sin modificar categoría ni tarifa.
+C2. Descuento de $20.000 sobre la cuarta noche.
+C3. Extensión por una sexta noche de $130.000.
+C4. Se quita exclusivamente esa sexta noche antes del siguiente corte diario.
+
+Controlá la secuencia de importes de $540.000, $540.000, $520.000, $650.000 y $520.000. Entre C2 y C4 las fotografías extremas son económicamente iguales. Explicá qué rastro permite demostrar la extensión y la reducción y cuándo habría que declarar que se desconoce lo sucedido.
+
+Entregá una tabla por prestación y operación con identidad de origen, fecha de estadía, habitación y categoría contratadas y asignadas, estado, importe anterior y posterior, calidad del valor, cambio de noches, efecto comercial y fuente recuperable. Distinguí los identificadores que realmente existen de los que propondrías. Probá conceptualmente cuándo deja de servir una clave basada en reserva más fecha, habitación o posición de la noche. Incluí división, fusión, eliminación y recreación sin inventar correspondencias.
+
+Contrastá los caminos que existan para edición general, Planning, cambios rápidos, importación o modificación OTA, grupos, cancelación y reapertura, modificaciones de tarifa y operaciones de recepción. Seguí cada ruta hasta la persistencia y su auditoría. No des por hecho que todas pasan por reservationChangelog.
+
+Agregá variantes que discriminen causas: cambio de fecha que cruza el fin de mes, modificación conjunta de categoría y tarifa, cancelación y recreación el mismo día, conversión de provisional a firme, corrección retroactiva, tarifa desconocida que se completa por $100.000, pérdida posterior de valoración y dos cortes con cuatro faltantes diferentes. Para cada una indicá qué vería el director, qué puede demostrar el PMS y qué evidencia falta. No imputes causas a un saldo residual.
+
+BLOQUE 2 | DICTAMEN SOBRE RESERVED Y LOS DEMÁS ESTADOS
+
+Buscá valores reales, constantes, alias históricos, estados por defecto, valores vacíos y estados generados por integraciones. Identificá quién puede crear reserved, desde qué acción, si vence, si admite garantía, seña o pago y cómo se transforma. Verificá qué se puede demostrar leyendo el código. No consultes reservas reales ni deduzcas firmeza de un pago por sí solo.
+
+Para cada estado indicá si retiene inventario, aparece en Planning, descuenta disponibilidad, cuenta en Revenue, se considera firme en Executive y participa en ingresos, ADR y RevPAR. Separá conducta actual y definición recomendada. Si depende del origen, dividí el análisis por origen.
+
+Cuantificá tres políticas hipotéticas sobre febrero. Hay 1.773 vendibles, 1.208 firmes, 85 provisionales, 28 pendientes y 452 libres. Solo para el ejercicio suponé que las 28 pendientes son reserved. Calculá el efecto de mantenerlas pendientes reteniendo inventario, confirmarlas o liberarlas. Mostrá disponibilidad, ocupación en puntos porcentuales y cobertura. No inventes tarifas. Explicá qué pasa con el ADR y el RevPAR si se confirman sin valoración.
+
+Cerrá con una recomendación provisional, los riesgos de adoptarla, la evidencia que podría cambiar tu criterio y hasta tres preguntas concretas para Recepción. No cambies ningún estado.
+
+BLOQUE 3 | VERIFICAR LAS CINCO POSIBLES PÉRDIDAS IRREVERSIBLES
+
+Tratá los siguientes puntos como hipótesis a confirmar o refutar:
+
+H1. Reasignar categorías puede modificar la categoría original contratada.
+H2. Liberar un bloqueo puede borrar la explicación histórica de la capacidad.
+H3. Consultar la lista de espera puede eliminar entradas vencidas.
+H4. Editar un presupuesto puede reemplazar sus ítems anteriores.
+H5. Algunas actualizaciones de reservas pueden omitir la auditoría general.
+
+Para cada hipótesis identificá acción y condición exacta, dato previo, escritura o eliminación, fuente alternativa, momento de pérdida, indicios de retención, alcance por establecimiento y consecuencia para dirección. Buscá rutas alternativas, auditorías, revisiones, bajas lógicas y mecanismos declarados en el esquema. No llames a ninguna ruta. Separá la pérdida de un registro del hecho de que su contenido sea irrecuperable.
+
+Cuantificá el efecto con un caso ficticio. Para H2 utilizá 66 físicas, 10 bloqueadas y 50 firmes. Al liberar los bloqueos, separá la variación por capacidad de la variación por ventas. Para H3 y H4 explicá qué oportunidad comercial se pierde, cómo evitar duplicar consultas y por qué una consulta vencida no demuestra una venta perdida.
+
+Clasificá cada hallazgo como confirmado en el código revisado, parcialmente mitigado, refutado o no verificable. Para los confirmados, describí la mínima medida futura, alternativa sin cambio de código si existe, riesgo operativo y prueba de aceptación. No implementes medidas.
+
+BLOQUE 4 | DISEÑAR LA CONSERVACIÓN MÍNIMA Y ELEGIR QUÉ POSTERGAR
+
+Consolidá los hallazgos en cuatro grupos: reutilizar, completar, preservar antes de que desaparezca y reconstruir cuando se necesite. Identificá qué directamente conviene excluir.
+
+Para cada pregunta prioritaria señalá la fuente mínima, cuándo se origina, quién la produce, qué día hotelero afecta, cuándo se conoció, cómo se identifica, qué versión económica aplica y si necesita fotografía diaria, evento, ambos o ninguno. Diferenciá la hora programada de la hora realmente observada. Resolvé documentalmente el inicio de las 400 fechas y sus límites. No permitas que una corrección de hoy reescriba lo que dirección sabía ayer.
+
+Diseñá un contrato conceptual breve. Incluí establecimiento, instalación y continuidad, reserva y prestación, versiones, cambios de identidad, origen, calidad del importe, moneda, unidades, fechas locales, reglas de redondeo, idempotencia, eventos tardíos, huecos, restauraciones y reautorización. Reutilizá el motor económico existente como referencia y explicitá las divergencias. Excluí nombres, contactos, documentos, tarjetas, datos fiscales personales y textos libres.
+
+Compará tres alternativas con el mismo criterio: reutilizar solo el historial existente, agregar fotografías diarias y sumar únicamente eventos selectivos a las fotografías. Indicá qué preguntas responde cada una, qué permanece imposible, costo relativo, mantenimiento, riesgo de doble contabilización y posible impacto sobre recepción. No inventes mediciones. Si estimás volumen, mostrá supuestos y calculá por separado filas y bytes para 66, 150 y 300 habitaciones.
+
+Prepará tres listas: imprescindible desde el primer corte, útil dentro de los primeros 90 días y postergable. Elegí como máximo tres prioridades inmediatas. Para cada una explicá qué perderíamos si esperamos 30 días. Si no hay evidencia para exigir un cambio, decilo.
+
+BLOQUE 5 | PREPARAR LA SALIDA DEL ESPEJO CON GRANDÍ
+
+Entregá un procedimiento documental que pueda usar con los responsables de Maran. Separá la decisión de operar exclusivamente con Xenia de la decisión de iniciar historia confiable en Executive. No presentes Executive como requisito para abandonar el espejo.
+
+Prepará una lista de control para siete días antes, día anterior, momento exacto del cambio, primeras 24 horas y revisión a siete días. Definí responsables por rol, sistema de referencia en cada momento, registro de operaciones durante la transición, evidencia necesaria, pendientes y criterio para detener el cambio si una diferencia compromete la operación. No fijes una fecha ni des por resuelta la homologación fiscal.
+
+Incluí una plantilla vacía para comparar categorías, habitaciones, bloqueos, reservas futuras, alojados, grupos, cupos, tarifas, pendientes, anticipos y saldos. Separá diferencias de calendario, identidad, definición y valor. Agregá tres discrepancias ficticias resueltas. No compenses importes distintos entre reservas porque el total coincida. Definí cómo tratar duplicados, cambios durante el corte y desconexiones.
+
+Diseñá una ficha para el primer corte analítico confiable con fecha y hora, zona, fuente, alcance, faltantes, reglas y aprobaciones. Explicá cómo declarar discontinuidades sin fabricar historia pasada. Si Grandí no pudiera exportar algún dato, indicá alternativas que habría que evaluar con autorización posterior.
+
+BLOQUE 6 | DEJAR LISTA LA ESPECIFICACIÓN DEL SIMULADOR COMERCIAL
+
+Diseñá en papel una experiencia para iPad que responda cuánto nos falta vender, a qué precio promedio, qué objetivos se cumplen y qué tendría que pasar para lograr los restantes. Conservá la identidad de Xenia y la navegación de 2E.1. Entregá dos bocetos estáticos legibles, uno de resumen y otro de comparación de escenarios. No desarrolles interfaz ni código.
+
+Usá como base sintética febrero de 2027 al 31/12/2026. Capacidad física de 1.848 habitaciones-noche, 75 bloqueadas, 1.773 vendibles, 1.208 firmes, 85 provisionales, 28 pendientes y 452 libres. Hay 1.204 firmes valoradas, 1.092 conocidas por $115.263.000, 112 estimadas por $12.272.000 y cuatro sin tarifa. Ingreso registrado parcial de $127.535.000. Objetivos mínimos de 80% de ocupación, $160.000.000 de ingresos y $112.000 de ADR.
+
+Definí las fórmulas en lenguaje comprensible. Para un volumen adicional dado, calculá el ingreso necesario por presupuesto y el exigido por el ADR. Usá la restricción más exigente, junto con la ocupación mínima, el inventario efectivamente libre y las noches valoradas. Redondeá hacia arriba las noches y el precio mínimo a la unidad monetaria elegida. Exponé las hipótesis sobre las cuatro noches sin tarifa. No confundas el promedio requerido con una tarifa recomendada ni con un pronóstico.
+
+Recalculá por separado y presentá una tabla con ocupación, noches libres, ingresos, ADR, objetivo cumplido o incumplido, restricción dominante y calidad de datos:
+
+• Sin nuevas ventas.
+• Venta del mínimo de noches para alcanzar el 80% y precio medio requerido.
+• 220 noches adicionales a $148.000.
+• 290 noches adicionales a $112.000.
+• Confirmación de 85 provisionales por $9.116.500 en total como supuesto ilustrativo. Mostrá sensibilidad si el precio fuera distinto. No las vuelvas a descontar del inventario libre.
+• Bloqueo adicional de 50 noches libres sin perder reservas.
+• Cancelación de 20 noches conocidas a $100.000 que vuelven a disponibilidad.
+• Completar cuatro tarifas desconocidas a $100.000 cada una, sin vender más noches.
+• Aumento o disminución del 10% de las estimaciones, sin modificar las ventas.
+• Un escenario combinado y uno imposible por falta de inventario en las fechas solicitadas aunque el total mensual alcance.
+
+Para el último caso, inventá una pequeña distribución diaria explícita. Diferenciá viabilidad aritmética mensual, disponibilidad real por fecha y probabilidad comercial. Mostrá qué ocurre si no quedan noches vendibles, si no se necesitan nuevas ventas o si el ADR carece de denominador. Explicá cómo conservar objetivos iniciales y revisados sin alterar evaluaciones pasadas.
+
+Incluí un resumen diario ficticio de lectura inferior a un minuto. Máximo tres recomendaciones, cada una con hecho observado, incertidumbre y evidencia a consultar. Sin IA ni acciones automáticas.
+
+CONTROL DE CALIDAD Y ENTREGA PRIVADA
+
+Antes de cerrar, reconciliá las cifras entre documentos. Verificá independientemente las sumas y los denominadores. Identificá cambios de ocupación sin ventas, cambios de ingresos sin movimiento comercial y situaciones con idéntico cierre pero historia diferente. Vinculá los 37 escenarios previos con hallazgos y criterios de aceptación cuando estén disponibles. Añadí solo los casos que faltan. Diferenciá cálculos realizados, revisión estática y pruebas futuras sin ejecutar.
+
+Quiero recibir, en este orden:
+
+01. Resumen del propietario, máximo dos páginas. Abrí con la decisión recomendada, los tres mayores riesgos, lo que podemos postergar, las consecuencias de esperar un mes y lo que cambió respecto de 2E.2.
+02. Matriz editable en Excel, o CSV si fuera necesario. Hojas de rutas, prestaciones, estados, pérdidas, fuentes mínimas, prioridades, pruebas y evidencias. Usá identificadores cruzados y filtros. Sin macros, enlaces externos ni conexiones.
+03. Informe técnico con el caso multinoches reconstruido, los cinco dictámenes, el contrato conceptual y las discrepancias que siguen abiertas.
+04. Cuaderno operativo de transición Maran–Grandí con lista de control, plantilla vacía y ejemplos ficticios claramente separados.
+05. Ficha del simulador con los dos bocetos, las fórmulas y una hoja editable de escenarios económicos sin macros, scripts ni conexiones. Si el formato no admite fórmulas, entregá tablas y reglas reproducibles.
+06. Una página de decisiones. Máximo cinco preguntas para mí, con recomendación, alternativa y consecuencias. Terminá con un único próximo encargo propuesto, alcance mínimo, exclusiones, dependencia, esfuerzo orientativo, criterios de aceptación y condición de parada. No lo ejecutes.
+
+Ofrecé archivos individuales y un ZIP privado si el entorno lo permite. Verificá apertura, hojas, legibilidad, fórmulas y contenido del paquete según las herramientas disponibles. No incluyas el repositorio, datos reales ni credenciales. Si falla un formato, entregá el contenido en otro y seguí. No inventes enlaces. En el chat dejá lo imprescindible para decidir desde el celular sin tener que abrir seis archivos.
+
+La etapa termina con la entrega. No inicies 2E.4, 2F, cambios de conservación ni conectores. Informá con precisión qué pudiste comprobar y qué queda sujeto a mi autorización.

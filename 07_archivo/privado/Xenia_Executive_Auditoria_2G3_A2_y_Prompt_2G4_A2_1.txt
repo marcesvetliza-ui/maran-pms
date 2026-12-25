@@ -1,0 +1,64 @@
+XENIA EXECUTIVE | AUDITORÍA INDEPENDIENTE Y ENCARGO PARA CODEX
+2G.3 y A2 → 2G.4 y A2.1 · Solo laboratorio privado · Datos sintéticos
+
+Usá este documento completo como encargo. Quiero corregir la recuperación histórica y mejorar la negociación de grupos en dos frentes independientes. La nueva entrega debe conservar por separado la referencia y los resultados nuevos.
+
+BASE Y EVIDENCIA
+
+Repositorio marcesvetliza-ui/maran-pms, rama executive/etapa-2g3.
+Referencia inmutable https://github.com/marcesvetliza-ui/maran-pms/tree/868212e0fa7334f8f0308ef9348c739f9ce8b7a2
+El SHA256SUMS tiene 70 entradas. La auditoría independiente cotejó las 70, reconstruyendo el HTML y reutilizando el conjunto de datos de idéntica huella de la etapa anterior. No se cotejó el ZIP completo ni se repitió la navegación en navegador. No confundas huellas de contenido con una auditoría de todos los objetos Git.
+
+Se reprodujo repetir.sh en copia aislada. Pasaron 250 comprobaciones, 500 escenarios, 200 presupuestos, 540 configuraciones de equilibrio sobre 241.515 cantidades, conciliación de 14.400 fechas y 4.042 movimientos, y reconstrucción A2 con salida idéntica a evidencias/a2.txt. Las poblaciones se superponen. No sumarlas. Se confirmó que con comisión del 7% sobre A, B aporta $99.200 más, pero solo A pasa el filtro con ADR obligatorio. Con ADR preferido ambas pasan. Sigue pendiente acreditar cupo por fecha. Conservar estas distinciones en todos los formatos.
+
+ALCANCE Y AUTONOMÍA
+
+Trabajá en copias privadas nuevas, fuera de repositorios y carpetas sincronizadas. Leé únicamente los archivos estáticos necesarios de esa revisión mediante la conexión permitida. Si no se puede descargar el ZIP, reconstruí desde los archivos del manifiesto. Verificá referencias, documentá faltantes y continuá lo independiente. Inspeccioná antes de ejecutar pruebas locales del laboratorio. Usá únicamente datos ficticios y herramientas locales, sin servicios externos ni dependencias remotas adicionales.
+
+Autorizo implementar, probar, buscar contraejemplos, corregir y volver a probar dentro del laboratorio sin consultas rutinarias. No modifiques el PMS, repositorios, ramas, configuración, respaldos reales, servicios del hotel, Railway, GitHub, ARCA ni producción. Sin push, PR, publicación de archivos, credenciales, gastos, mensajes, despliegues ni pruebas de carga. Ninguna integración con datos reales. No abrir 2H. Si se agota la sesión, dejá CONTINUAR.md con estado, evidencia y siguiente paso. Entregá en privado.
+
+A2.1 | PRIORIDAD DE INTEGRIDAD HISTÓRICA
+
+1. Identidad de la prestación y doble conteo.
+En A2/historia.py, tomá events('Faro'). Copiá en profundidad el primer evento de alta R. Conservá reserva R, unidad U1, fecha 2027-02-01, precio y ámbito. Cambiá id a R2-1, linea a R2 y despues.cuarto a Q4. Agregá el evento a la serie y calculá photo para el 27/12/2026. La foto actual presenta 2 noches y $200.000. La misma prestación aparece en Q1 y Q4 con un solo identificador económico. Es un ensayo nuevo a nivel del generador, no una afirmación sobre la base real ni sobre una restauración aprobada por el lector actual.
+
+Definí y documentá la identidad estable por ámbito, reserva, unidad y fecha de servicio. Diferenciá identidad, asignación física, revisión, línea de origen y operación. Los reintentos idénticos deben ser idempotentes. Si dos estados vigentes se contradicen, prohibí publicar hasta resolverlos. No escoger el primero ni el último sin evidencia. Probar traslado legítimo entre cuartos, dos unidades U1 y U2 de una misma reserva, varias noches, división y fusión o su rechazo explícito, dos hoteles con identificadores repetidos y dos bloqueos superpuestos. Una noche con dos bloqueos no resta dos habitaciones, pero el conflicto debe ser visible. Verificar importes, cobertura y procedencia además de totales.
+
+2. Restauración completa antes de habilitar lectura.
+En una carpeta temporal nueva, generar origen con capture, crear manifiesto y recuperar Faro. En la copia de ensayo simular un error de escritura al guardar 30.json en destino. Hoy quedan 27.json, 28.json y 29.json. El lector de prueba autorizado para Faro, S2, directorF lee el 28 antes de que termine la restauración. Un reintento normal completa los siete archivos. El problema es la visibilidad intermedia. También probar que un conflicto con un 31.json preexistente no deja una mezcla de lotes.
+
+Preparar una generación nueva fuera de la vista de lectores, conciliarla completa y activar una única referencia a esa generación por hotel. Si falla, la última generación válida debe seguir disponible. Sin generación previa, informar «restauración incompleta» sin permitir lectura parcial. El lector debe resolver una sola generación por consulta. Un hueco explícito del 29 forma parte de un conjunto completo y es diferente de perder un archivo. Probar fallos antes, durante y después de la activación, reintentos, destino con versión anterior válida, lectores simultáneos, doble intento y recuperación separada de Sur. Explicar qué garantías ofrece el sistema de archivos usado y qué queda sin demostrar frente a corte eléctrico o PostgreSQL.
+
+3. Recuperación generalizable.
+Separar lector y validador de las expectativas fijas del ejemplo. Evitar fechas, importes y ocupaciones de Faro codificados en el recuperador. Dejar esas expectativas en pruebas independientes. Usar validaciones explícitas para invariantes necesarias, sin depender de assert cuando Python opera con optimización. Probar dos unidades de una reserva que deban cambiar juntas. Si una falta, excluir todo el lote hasta contar con evidencia de completitud. Definir identidad de lote, unidades esperadas y cómo detectar omisión terminal. No afirmar detección si la fuente no suministra ese dato.
+
+Conservar el ejemplo original del 28 con $100.000 estimados y su revisión posterior de $120.000 conocidos. Mantener el 29 como corte faltante y las dos historias de igual cierre con y sin alta y baja intradía. Ejecutar casos permutados, correcciones tardías, reintentos y estados anteriores incoherentes. Verificar que las decisiones guardadas sigan apuntando a la revisión disponible cuando se tomaron.
+
+2G.4 | NEGOCIACIÓN DE GRUPOS
+
+4. Maximizar la contribución dentro de lo que acepta el cliente.
+La versión actual compara el pedido completo y el mayor parcial posible hasta 29. Ese alcance está documentado. Agregá la posibilidad de evaluar todos los tamaños admisibles. Si el cliente exige el grupo completo, no ofrecer una fracción. Si admite flexibilidad, pedir mínimo, máximo, múltiplos si corresponden, fechas autorizadas y continuidad. Preservar por defecto cero flexibilidad de fechas. No suponer que un grupo de febrero acepta julio. Incluir rechazo con aporte incremental cero. Si todas las alternativas son negativas, mostrar renegociación o rechazo. No elegir por ingreso bruto.
+
+Referencia sintética independiente. Fijar explícitamente 13 al 15 de julio de 2027 como noches de estadía, corte 31/12/2026. Hay 31, 34 y 35 libres, 31 comunes. Pedido de hasta 30 por noche durante tres noches. Tarifa $120.000, comisión del 7%, costo por noche $30.000, extra de $350.000 si se superan 80 habitaciones-noche, aporte alternativo $90.000 por noche. Comparar las 31 cantidades de 0 a 30, suponiendo para este ejercicio que todas son aceptables y el precio se mantiene.
+
+Demanda alternativa diaria 25
+• 30 habitaciones desplazan 65 noches y aportan $1.144.000.
+• 29 desplazan 62 y aportan $1.169.200.
+• 10 desplazan 5 y aportan $1.998.000, máximo del conjunto. Ventaja de $854.000 sobre el pedido completo.
+• 26 aportan $1.594.800 y 27 aportan $1.219.600 por el escalón y el desplazamiento.
+
+Demanda alternativa diaria 30
+• 30 desplazan 80 noches y dan −$206.000.
+• 29 dan −$180.800.
+• 5 desplazan 5 y aportan $774.000, máximo del conjunto. Si el mínimo del cliente es 27, preferir rechazo a cualquiera de 27–30 en esas condiciones.
+
+Contrastar cada alternativa con un cálculo independiente. En cada fecha calcular el aporte sin grupo y el aporte con el grupo más la demanda alternativa que todavía cabe. Restar ambos escenarios y descontar el refuerzo una sola vez. No volver a restar desplazamiento. Reconciliar centavos, comisión y umbrales. Mantener el piso de $106.332,14 para el grupo completo con demanda 25. Incluir sensibilidad a demanda, tarifa, comisión y refuerzo. No presentar probabilidades sin sustento.
+
+5. Experiencia de Dirección.
+Mostrar en una sola vista pedido, mejor alternativa permitida, rechazo y motivo económico de la diferencia. Identificar si el cliente ya acepta ese tamaño y esas fechas, si hay cupo y si el margen es estimado. Mostrar el costo de aceptar una habitación más y el salto de personal. Si se permite flexibilidad de fechas, distinguir la ventana más cercana de la de mayor aporte. No prometer disponibilidad real. Actualizar informe, memoria y texto compartible con los mismos supuestos. Mantener el resto de 2G.3 estable.
+
+ENTREGA Y CRITERIOS DE CIERRE
+
+Reproducí la base antes de modificar y probá la nueva versión en otra copia. Entregá demo autónoma 2G.4, resumen para el propietario, informe separado de A2.1, evidencia antes/después, pruebas, fuentes y paquete privado con manifiesto y guía de reproducción. Si hay navegador local, repetir las interacciones en 390, 768, 1024 y 1440 px, edición, navegación, recuperación e impresión. No declarar prueba en iPad real por usar emulación. Si falta navegador, probar lógica por separado y declararlo.
+
+Abrí la respuesta con lo comprobado, lo que sigue pendiente y una decisión concreta para cada frente. No presentar resultados sintéticos como datos de Maran ni como autorización para piloto. No publicar la entrega en GitHub.

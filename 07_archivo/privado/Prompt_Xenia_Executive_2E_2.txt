@@ -1,0 +1,112 @@
+XENIA EXECUTIVE | ETAPA 2E.2
+Auditoría de historia comercial y preparación de las próximas decisiones
+Autorización exclusivamente documental y de lectura
+
+Voy a estar varias horas sin el celular. Aprovechá esta sesión para completar todos los bloques de este encargo de forma autónoma. Avanzá hasta entregar resultados concretos. Si terminás un bloque, seguí con el siguiente sin esperar mi respuesta. No te detengas después del diagnóstico inicial ni me pidas que elija entre alternativas que podés evaluar por escrito.
+
+La pregunta central es qué necesitamos empezar a preservar para que, dentro de un año, yo pueda reconstruir cómo venía vendido el hotel en una fecha determinada, explicar cada variación y decidir qué hacer. Quiero distinguir lo que ya podemos saber, lo que estamos en riesgo de perder y lo que nunca podremos deducir de las reservas.
+
+1. LÍMITE ABSOLUTO DE LA AUTORIZACIÓN
+
+No modifiques absolutamente nada del sistema. Esta autorización permite leer código, esquemas y migraciones como texto, documentación técnica y evidencia sintética ya disponible. Podés hacer cálculos independientes en memoria con datos exclusivamente ficticios. El único material nuevo autorizado son los informes privados de esta entrega, en un espacio de salida separado de cualquier repositorio o instalación. Si no existe esa posibilidad, entregá el contenido en el chat.
+
+• No edites ni generes archivos dentro de repositorios, ramas, copias de trabajo o carpetas del PMS. Cuidá también cambios locales sin guardar. No crees ramas, commits, parches, scripts, migraciones, prototipos ejecutables ni solicitudes de cambios. No hagas checkout, fetch, pull, push, merge, rebase, reset ni limpieza.
+• No ejecutes la aplicación, generadores del proyecto, compilaciones, pruebas automatizadas, instaladores, servidores ni comandos que puedan escribir cachés, activar procesos o conectarse a servicios. Usá únicamente inspección estática de lectura y aritmética independiente.
+• No ingreses a Railway, bases de datos, respaldos reales, archivos de secretos, variables de entorno, registros operativos, cuentas de clientes, ARCA ni servicios externos del hotel. No consultes numeración, facturas, habitaciones reales ni expedientes. No intervengas en el incidente de homologación.
+• No cambies Maran, Xenia PMS, Central, Executive, Revenue, Planning, Reservas, Caja, facturación, disponibilidad, asistentes, seguimiento comercial, permisos ni visibilidad de GitHub. No generes costos, despliegues, capturas ni cargas. Sin mensajes, publicaciones, subagentes ni contacto con otras ramas o personas.
+• No habilites Executive. El piloto sigue bloqueado. No reabras 2D.4-R ni modifiques el requisito de degradación del p95 inferior al 5% por operación. En 2D.4 el perfil de 66 habitaciones quedó inconcluso y los de 150 y 300 no fueron ensayados.
+
+Si algo exigiría salir de estos límites, omití únicamente esa acción. Registrá la limitación y continuá con los demás bloques. Mi ausencia no amplía la autorización.
+
+2. FIJÁ LAS REFERENCIAS ANTES DE SACAR CONCLUSIONES
+
+Repositorio de referencia: marcesvetliza-ui/maran-pms
+2E publicado: f4424d6fb5945671be2cfcb01b0e2cb3dae3d09a
+2E.1 local informado: 6c3c0b7886376657770acb95ef22e9ecf5f3cd15
+Rama local informada: executive/etapa-2e.1
+
+Identificá qué versiones podés leer. Para el PMS, usá la referencia más reciente de main disponible en lectura y anotá su SHA y fecha. Para Executive, usá la referencia local de 2E.1 si está accesible. Compará sin cambiar de rama ni mezclar versiones. Diferenciá código local, publicado y efectivamente desplegado. No declares verificado el despliegue de Maran a partir de main.
+
+No esperes el ZIP ni confundas 2E con 2E.1. Si falta esta última, avanzá con la auditoría del PMS y tratá sus resultados informados como antecedentes sin verificar. Si falta el PMS, completá la especificación, los casos, las decisiones y los diseños documentales. Identificá qué parte de la matriz queda pendiente de contrastar.
+
+3. AUDITORÍA DE PUNTA A PUNTA DE LA HISTORIA DISPONIBLE
+
+Investigá cómo nace, se consulta, se modifica y eventualmente se pierde cada dato. Partí de los modelos y seguí rutas, servicios, procesos automáticos, importaciones, conciliaciones y pruebas existentes. Un campo en una tabla no demuestra que todos los flujos lo completen ni que retenga su valor anterior.
+
+Revisá especialmente estos circuitos cuando existan:
+
+A. Reservas y estadías. Identidad estable, alta original, fecha de ingreso al sistema, fechas contratadas y modificadas, titulares anonimizados cuando haga falta segmentar, cantidad de habitaciones, noches, huéspedes por cantidad, estado, confirmación, pre-reserva, no-show, cancelación y motivo, reapertura, división, fusión, extensión, reducción, entrada y salida anticipadas.
+
+B. Inventario. Habitación y categoría vendidas frente a asignadas, cambios durante la estadía, upgrades, habitaciones sin asignar, capacidad física y operativa histórica, bloqueos con vigencia, mantenimiento, cierres, reaperturas, sobreventa, cupos de grupos, liberaciones, reservas vinculadas y conversiones de cupo a reserva.
+
+C. Valor económico por prestación y noche. Tarifa inicial y vigente, plan y condición, precio ofrecido frente a contratado, descuentos y autorizaciones, cortesías, valores cero, importes faltantes, conocidos y estimados, cambios de valoración, impuestos, moneda, tipo de cambio y fecha, comisiones, costos del canal, modificaciones retroactivas, extras y paquetes. Diferenciá alojamiento comprometido, devengado, facturación, cobros y rentabilidad.
+
+D. Comercial. Canal original y actual, venta directa, OTA, agencia, empresa, segmento, grupo, convenio, campaña y procedencia. Separá grupo de canal. Revisá cotizaciones, consultas, rechazos, falta de disponibilidad, presupuestos vencidos, conversiones y oportunidades perdidas. Indicá qué nunca ingresa al PMS y cómo evitar contar varias veces la misma consulta.
+
+E. Historia y continuidad. Examiná reservationChangelog y mecanismos equivalentes, fechas de cambio, valores anteriores y posteriores, conservación, borrados, anulaciones, restauraciones, reimportaciones, ajustes manuales, deduplicación y alcance por establecimiento. Revisá en código si hay caminos de actualización que omiten el historial. No abras datos reales.
+
+Entregá una matriz editable con una fila por dato o hecho relevante. Incluí pregunta empresarial, módulo, entidad y campo, flujo que lo escribe, valor original y actual, historial disponible, precisión temporal, identidad para vincularlo, pérdida posible, evidencia con versión/ruta/función o líneas, certeza, prioridad, recomendación mínima y prueba futura.
+
+Clasificá por separado la disponibilidad y la confianza de la evidencia. Usá “historia suficiente”, “parcial”, “solo estado actual”, “no capturado” o “no verificable”. Para pérdidas distinguí sobrescritura comprobada, riesgo probable y ausencia de evidencia. No inventes porcentajes de cobertura. Explicá el denominador si usás recuentos.
+
+4. RECONSTRUCCIÓN INVERSA Y CONTRAEJEMPLOS
+
+Para cada pregunta importante indicá si se puede contestar hoy desde el estado actual, desde eventos, desde fotografías diarias o si hace falta una combinación. Mostrá evidencia y la mínima pieza faltante.
+
+Construí al menos tres pares de historias ficticias que terminen con los mismos datos visibles pero impliquen decisiones empresariales distintas. Por ejemplo, una noche que nunca se vendió frente a una venta y cancelación entre cortes. Mostrá qué información permite distinguirlas y qué seguiría siendo imposible observar con una fotografía diaria.
+
+Desarrollá además una reserva ficticia de cinco noches que cambia de habitación, tiene dos tarifas, recibe un descuento, se extiende y luego pierde una noche. Mostrá por fecha y por corte qué se conserva, qué cambió y cómo deberían conciliar noches e importes. Diferenciá movimientos de reservas y habitaciones-noche.
+
+5. CONTRASTE ENTRE PMS, REVENUE Y EXECUTIVE
+
+Prepará una tabla de correspondencia para cada estado encontrado, incluyendo reserved, pending, tentative, confirmed y los estados de ingreso, egreso, baja y no-show que efectivamente existan. Separá si ocupa inventario, si cuenta como firme, si suma ingreso y si integra el denominador del ADR. Identificá diferencias por flujo y por módulo. Para reserved proponé opciones, cuantificá su impacto en un ejemplo y recomendá una definición provisional. La decisión comercial queda pendiente de mi aprobación.
+
+Revisá también el inicio del horizonte de 400 fechas, fecha hotelera y zona horaria, hora programada y observada, tratamiento de cortesías frente a descuentos del 100%, capacidad cero, cero ventas y tarifas desconocidas. Indicá qué lógica ya puede compartirse y qué está duplicado. No cambies reglas.
+
+Usá como control el ejemplo de febrero de 2027 observado el 31/12/2026 frente al 24/12/2026. Se informaron 1.773 noches vendibles, 1.208 firmes, 85 provisionales, 28 pendientes y 452 libres. El importe pasó de $118.558.000 a $127.535.000 con +83 noches. El cierre incluye $115.263.000 conocidos y $12.272.000 estimados, con cuatro noches sin tarifa. Identificá qué datos operativos permitirían explicar las 89 altas, seis bajas, cambio de fecha, modificación tarifaria y traslado.
+
+Contrastá el caso de completar $100.000 de tarifa sin venta, su inverso, una venta simultánea y dos cortes con igual cantidad de faltantes pero diferentes reservas. Separá cuánto puede atribuirse y cuánto quedaría pendiente. No des por suficientes las 16.323 versiones de prestaciones ni los 21 casos informados en 2E.1 sin analizar qué hechos recibe ya valorados el prototipo.
+
+6. DISEÑO DOCUMENTAL MÍNIMO DE CONSERVACIÓN
+
+Entregá un diccionario conceptual reutilizable, sin código ni SQL. Para cada elemento prioritario definí finalidad, granularidad, identidad estable, origen, momento de captura, vigencia del hecho, momento en que fue conocido, valor anterior y posterior, unidad, moneda, calidad, procedencia y versión de la regla.
+
+Separá lo que conviene conservar al ocurrir el cambio, lo que basta fotografiar diariamente, lo reconstruible con seguridad y lo que directamente no hace falta copiar. Explicá cómo evitar que una corrección de hoy reescriba lo que dirección sabía ayer.
+
+Compará tres opciones documentales. Reutilizar historial existente, conservar fotografías mínimas en Executive y complementar con eventos puntuales solo donde haya pérdidas irreversibles. Para cada una estimá complejidad, impacto potencial, cobertura, mantenimiento, recuperación y riesgos. Respetá la dirección de extracción mínima, cierre efectivo de la lectura y procesamiento posterior independiente. No des por acreditado el rendimiento.
+
+Incluí tratamiento de huecos, duplicados, restauraciones, cambio de instalación, aislamiento multihotel, reautorización y minimización de datos. Evitá nombres, documentos, contactos, textos libres y medios de pago. Si proponés una referencia a un usuario o cliente, justificá por qué no alcanza un identificador seudónimo o una categoría. No uses un respaldo de recuperación como historia comercial garantizada.
+
+7. ADELANTÁ LA DEFINICIÓN DE PRODUCTO SIN IMPLEMENTARLA
+
+Una vez completado lo anterior, prepará tres fichas funcionales para decidir las etapas futuras. Son anexos de 2E.2, sin iniciar 2F, 2G ni 2H. Para cada una incluí pregunta, decisión, boceto textual de lo que vería en iPad, fórmulas, fuentes, datos faltantes, limitaciones y criterios de aceptación. Usá cifras ficticias identificadas como tales.
+
+A. Objetivos. Para febrero simulá 80% de ocupación, $160.000.000 de ingreso y ADR de $112.000. Calculá noches mínimas, brecha y precio medio necesario de las ventas restantes bajo supuestos explícitos. Verificá si esos tres objetivos son coherentes al alcanzarse exactamente y cómo tratarlos si son mínimos. No confundas 452 noches libres con 113 retenidas. Mostrá qué cambia si se confirman las provisionales o cambia la capacidad. Definí cómo conservar el presupuesto original y sus revisiones.
+
+B. Igual anticipación. Definí cómo alinear cada noche con su equivalente anterior, diferenciando calendario, día de semana y eventos móviles. Tratá bisiestos, cortes ausentes, inventario distinto, inflación y cambios de moneda. Proponé qué mostrar durante el primer año sin historia comparable. No inventes el pasado.
+
+C. Resumen diario para dirección. Redactá una pantalla de ejemplo de lectura en un minuto con tres prioridades como máximo, fundamento, impacto, incertidumbre y acceso a evidencia. Diferenciá pickup elevado de aceleración. No sugieras bajar tarifas únicamente por baja ocupación. Si una comparación no es confiable, explicá qué sí puede concluirse.
+
+8. PRUEBAS FUTURAS Y PRIORIZACIÓN
+
+Dejá preparada una matriz documental de al menos 20 escenarios sintéticos distintos, con estado inicial, cambio, evidencia requerida, resultados esperados en noches e importes cuando corresponda y error que deberían detectar. Incluí grupos, cambios de canal, bloqueo que modifica el denominador, conversión de provisional, doble registro, cambios intradiarios, reserva multinoches, valoración incompleta, traslado, moneda y restauración. No ejecutes ni programes esas pruebas.
+
+Priorizá por pérdida irreversible, utilidad para decidir, frecuencia estimada, costo, impacto operativo y dependencia del PMS. Identificá los cinco hechos más urgentes, o menos si no hay evidencia suficiente. Separá lo que habría que resolver antes de abandonar el trabajo en espejo con Grandí de lo que puede esperar. No supongas que Executive es requisito para operar el hotel.
+
+9. CÓMO QUIERO RECIBIR LA ENTREGA
+
+Entregá primero una síntesis que pueda leer desde el celular en dos minutos. Respondé qué sabemos hoy, qué información podría perderse mañana, qué podemos reconstruir dentro de un año y cuál sería la primera decisión que me pedirías.
+
+En archivos privados separados del sistema, si el entorno lo permite, prepará:
+
+01. Resumen para el propietario en PDF de hasta dos páginas.
+02. Matriz editable en XLSX con hojas de inventario, estados, brechas, prioridades y pruebas. Si no es viable, usá CSV separados.
+03. Informe técnico con referencias verificables, reconstrucciones y diccionario histórico.
+04. Tres fichas de producto con los ejemplos numéricos y bocetos textuales.
+05. Plan de acción ordenado y borrador de un único próximo encargo pequeño, reversible y verificable, sin ejecutarlo.
+
+Reuní los archivos en un ZIP privado si es posible. Verificá que los entregables abran, que no contengan datos sensibles y que los totales coincidan entre sí. Si no podés generar algún formato, entregá su contenido en texto. No publiques enlaces ficticios ni subas nada a GitHub o Drive.
+
+Antes de cerrar, buscá contradicciones entre tus propias conclusiones. Revisá especialmente cualquier afirmación de que un dato está preservado. Citá el mecanismo que permite recuperar su valor anterior y las rutas de modificación que pudiste verificar. Enumerá las limitaciones y concentrá al final hasta cinco decisiones para mí, cada una con tu recomendación y su consecuencia.
+
+No esperes respuestas entre bloques. Si la evidencia es incompleta, indicá el supuesto y avanzá en las partes independientes. Priorizá profundidad y resultados utilizables por encima de extensión o tiempo transcurrido. Al entregar, detenete. Este encargo no autoriza ninguna implementación ni cambio posterior.

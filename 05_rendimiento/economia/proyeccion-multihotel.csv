@@ -1,0 +1,5 @@
+hotels,resident_historical_GB_assumed,average_vCPU_assumed,sequential_worker_seconds_daily_assumed,storage_one_copy_year5_USD,worker_batch_USD,memory_USD,CPU_USD,monthly_marginal_total_USD_assumption,warning
+10,1,0.025,600,2.2201343999999996,0.20833333333333331,10,0.5,12.928467733333333,Planning scenario only; no multi-hotel capacity tested; taxes/plan minimums/PITR/redundancy/operations excluded.
+25,2,0.0625,1500,5.550336,0.5208333333333334,20,1.25,27.32116933333333,Planning scenario only; no multi-hotel capacity tested; taxes/plan minimums/PITR/redundancy/operations excluded.
+50,4,0.125,3000,11.100672,1.0416666666666667,40,2.5,54.64233866666666,Planning scenario only; no multi-hotel capacity tested; taxes/plan minimums/PITR/redundancy/operations excluded.
+100,8,0.25,6000,22.201344,2.0833333333333335,80,5.0,109.28467733333332,Planning scenario only; no multi-hotel capacity tested; taxes/plan minimums/PITR/redundancy/operations excluded.

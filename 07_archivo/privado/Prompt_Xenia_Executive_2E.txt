@@ -1,0 +1,88 @@
+XENIA EXECUTIVE | ETAPA 2E
+Cierre de 2D.4-R y primera versión navegable con datos sintéticos
+
+Trabajá exclusivamente en la rama de Executive. Autorizo avanzar ahora con los tres frentes de esta instrucción. Entregá una primera versión funcional que pueda recorrer como director de hotel. Si un frente queda bloqueado, completá los demás. No te detengas en un plan de trabajo.
+
+PUNTO DE PARTIDA
+
+Doy por cerrada la investigación estadística 2D.4-R. Conservá el protocolo, resultados y evidencias originales. Referencia local 8d55e90c7d63965234dd4847985b6bdb59b1138b. Verificá el estado del repositorio y preservá el trabajo preexistente. Si la referencia no está disponible, documentá qué versión utilizaste y sus límites.
+
+La validación offline del instrumento no acredita rendimiento operativo. Para 66 habitaciones sigue vigente D, inconcluso. Los perfiles de 150 y 300 no se ensayaron en 2D.4. No repitas el ensayo, no recalifiques los resultados y no habilites el piloto.
+
+1. CIERRE DEL LABORATORIO DE RAILWAY
+
+Verificá exclusivamente el workspace Xenia Executive Lab 2D4, ID b71ddfa2-6e98-43fa-9cbf-92d8f75c49a3. La última consulta mostró Hobby, cero proyectos, una factura abonada de USD 5 y período hasta el 23/01/2027. Corroborá el estado actual.
+
+Comprobá recursos facturables, saldo pendiente, facturas, renovación y fecha efectiva de finalización. Cero proyectos no demuestra que la renovación esté desactivada.
+
+Si la renovación sigue activa, rige la autorización anterior para cancelar únicamente la renovación del plan temporal de ese workspace. Actuá solo con identidad inequívoca, sin nuevos cargos, sin eliminar la cuenta, el workspace, datos ni evidencias. Si ya está cancelada, no repitas la acción. No toques el workspace operativo, sus límites ni sus servicios.
+
+Verificá después el estado final y adjuntá constancia sin credenciales ni datos de pago. Si la herramienta no acredita la cancelación, dejala como pendiente de verificación e indicame el paso exacto para comprobarla. Continuá con el producto.
+
+2. REVISIÓN DOCUMENTAL BREVE
+
+Limitá este frente a un documento de decisión de hasta tres páginas. No hagas ensayos de carga, nuevas simulaciones estadísticas ni cambios en los criterios vigentes.
+
+A. Rendimiento
+
+El objetivo es proteger la experiencia de Recepción, Planning, Reservas y Caja durante una captura diaria. Diferenciá la duración de consultas internas, operaciones completas del servidor y tiempos percibidos en la interfaz.
+
+Compará el criterio vigente del 5% sobre p95 por operación con una alternativa que admita el mayor entre 5% y un margen absoluto. Estudiá como hipótesis 10 ms para Planning, disponibilidad, creación y modificación de reservas, 5 ms para lecturas y escrituras de Caja y 15 ms para check-in y check-out. No los apliques como umbrales aprobados. Indicá dónde resultan demasiado permisivos, en especial para operaciones de pocos milisegundos. Evaluá límites complementarios de latencia total, p99, errores, bloqueos, rendimiento bajo concurrencia e integridad.
+
+Proponé un único ensayo futuro y acotado para Maran, con controles comparables, exposición comprobada, criterio previo de aceptación, rechazo o resultado inconcluso y condición de parada. Conservá la señal de interferencia observada en Planning. No ejecutes ese ensayo.
+
+B. Preservación de historia mediante respaldos
+
+A partir del código y la documentación disponibles, evaluá si una copia diaria ya existente permitiría reconstruir la situación comercial al momento de su corte. No accedas a respaldos reales ni generes otros. Contrastá esta opción con la extracción directa mínima y la réplica. Recomendá una vía principal y una alternativa si falla el supuesto clave.
+
+Revisá frecuencia, hora efectiva, zona horaria, consistencia, datos necesarios para 400 fechas, huecos, límites de tamaño, restauración aislada, costo, permisos, exposición de datos personales, eliminación de temporales y tratamiento de restauraciones del PMS. Identificá qué se sabe y qué falta comprobar. No des por hecho que una copia permite reconstruir fechas de observación anteriores a su corte.
+
+No alteres el circuito de respaldo operativo. Su función de recuperación tiene prioridad. Describí cómo preservar la hora real de observación, evitar duplicados y distinguir una fotografía faltante de un valor cero.
+
+3. PRIORIDAD PRINCIPAL. CONSTRUIR EXECUTIVE 2E
+
+Autorizo diseñar e implementar localmente un prototipo navegable y funcional, aislado, con datos exclusivamente ficticios. No quiero que esta etapa termine en otra propuesta documental. Quiero abrir el tablero, cambiar fechas y entender qué decisión tomaría con él.
+
+Usuario principal. Propietario o gerente de un hotel independiente de 66 habitaciones como Maran. Interfaz en español argentino, importes en ARS, fechas locales y diseño coherente con Xenia. Priorizá escritorio y una buena experiencia en iPad horizontal y vertical. Usá datos, gráficos y tablas claros. Identificá permanentemente la demostración como “Datos simulados”. No presentes cifras ficticias como resultados de Maran.
+
+Primera pantalla. ¿Cómo estamos vendiendo?
+
+- Selector de fecha de observación y período de estadía. Debe quedar clara la diferencia entre lo que sabíamos en una fecha y las noches que estamos analizando.
+- Accesos a próximos 7, 15, 30, 60 y 90 días, mes calendario y rango personalizado dentro de las 400 fechas disponibles.
+- Ocupación comprometida, habitaciones noche vendidas y disponibles, ingresos de alojamiento comprometidos, ADR y RevPAR. Separá ventas, cobranzas y proyecciones.
+- Curva diaria de ocupación con detalle por fecha. Al seleccionar un día, mostrar capacidad vendible, bloqueos, reservas, ingresos y calidad de datos.
+
+Segunda pantalla. ¿Cómo evolucionaron las ventas?
+
+- Para un mismo período de estadía, comparar la fotografía seleccionada con las de hace 1, 7, 15 y 30 días. Permitir elegir otro corte disponible. Fijar el período al cambiar el corte.
+- Mostrar pickup neto en noches e ingresos, evolución del ritmo de reservas, cambios de tarifa y variación de ocupación en puntos porcentuales.
+- Diferenciar altas, cancelaciones y modificaciones solo si los datos permiten atribuirlas. No inferir todas las cancelaciones de una caída neta ni presentar movimientos intradiarios invisibles como comprobados.
+- Incluir un ejemplo navegable de febrero de 2027 observado desde diciembre de 2026, con cortes comparables. Si falta una fotografía, mostrar el hueco y la fecha real de cualquier alternativa elegida por el usuario.
+
+Tercera pantalla. ¿Dónde tengo que intervenir?
+
+- Lista priorizada de fechas con ocupación baja, demanda acelerada, cancelaciones relevantes o datos tarifarios incompletos.
+- Cada señal debe mostrar fecha, regla aplicada, valores que la originan, comparación, motivo y acción sugerida. Al tocarla, abrir el detalle que permite comprobarla.
+- Umbrales ilustrativos identificados como tales. Ninguna modificación automática de precios, inventario o reservas. Sin IA ni servicios externos.
+
+DATOS Y REGLAS DE CÁLCULO
+
+Reutilizá las fotografías sintéticas disponibles si resultan suficientes. Si faltan, generá localmente un conjunto ficticio determinista para 66 habitaciones, con al menos 31 cortes diarios y hasta 400 fechas futuras por corte. Incluí altas, anulaciones, cambios de fechas, traslados, bloqueos, grupos, cortesías, tarifas faltantes y una fotografía ausente adicional o una variante de prueba con ese hueco.
+
+Mantené un único motor económico. Usá las reglas existentes de Revenue y los adaptadores validados cuando puedan ejecutarse de forma aislada. No modifiques componentes compartidos ni dupliques reglas de negocio. Si una dependencia impide utilizar el motor, consumí resultados sintéticos precalculados y distinguí claramente lo demostrado en interfaz de lo pendiente de integración.
+
+Documentá fórmulas y criterios de inclusión. Calculá ratios del período sobre totales compatibles, sin promediar porcentajes diarios. Tratá por separado cero, dato desconocido y denominador cero. Aclará el tratamiento de tarifas incompletas, moneda, impuestos, cortesías y bloqueos. Compará las mismas fechas en todos los cortes y advertí sobre cobertura parcial.
+
+PRUEBAS Y ENTREGA
+
+- Probá filtros, navegación, períodos comparables, consistencia del detalle con los totales, datos ausentes y reglas de alertas. Mostrá un ejemplo numérico que pueda comprobarse a mano.
+- Verificá que el prototipo abra sin credenciales del hotel, conexiones operativas, procesos automáticos del PMS ni solicitudes externas. Revisá visualmente escritorio e iPad.
+- Entregá una demostración que pueda abrir fácilmente. Preferí un HTML autónomo descargable si es viable. Si requiere servidor local, incluí el paquete y el comando exacto de arranque, más capturas o PDF para revisar desde el celular.
+- Incluí una guía de recorrido de cinco minutos, resumen para el propietario, informe documental, constancia de Railway o pendiente específico, resultados de pruebas y cambios locales revisables.
+- Cerrá con una recomendación concreta sobre el único paso siguiente. Diferenciá qué puedo evaluar ahora y qué falta para usar datos reales.
+
+LÍMITES
+
+Sin nuevos gastos, servicios, despliegues, acceso a datos reales, cargas contra el PMS, cambios de producción, modificaciones del núcleo compartido, push, PR ni fusiones. La única acción externa de administración permitida es el cierre de renovación del laboratorio ya autorizado en el punto 1. No subas las evidencias a carpetas públicas. El piloto y la comercialización de Executive siguen bloqueados.
+
+Avanzá sin pedirme autorizaciones adicionales dentro de este alcance. Terminado el prototipo y sus verificaciones, detenete para mi revisión.

@@ -1,0 +1,54 @@
+XENIA EXECUTIVE | FRENTE D | Simulador manual de grupos para Maran
+Encargo autónomo de Marcelo Svetliza para Codex
+
+Repositorio de referencia https://github.com/marcesvetliza-ui/maran-pms
+Base de lectura executive/etapa-2g4
+Commit fijo 3b04363d9b4022477796e1ebba769c2e087ce70a
+Rama local exclusiva executive/d-maran-manual
+
+Trabajá en un directorio de trabajo Git propio, separado de las otras tareas. Verificá el commit y creá la rama local desde ese SHA. Si ya existe, inspeccioná su procedencia y retomá solo trabajo compatible sin descartar cambios. Si el entorno no permite crear ramas, usá una copia privada verificable del mismo commit y entregá un parche. Si falta la referencia, identificá el faltante y avanzá únicamente con las partes independientes. No sustituyas la base por main ni por la punta móvil de otra rama.
+
+Realizá el trabajo y las pruebas ahora. Conservá los originales, limitá los cambios al frente asignado y entregá commits locales o parches reproducibles. No publiques ni hagas push, PR, merge, despliegues o cambios en otras ramas. Sin credenciales, datos reales, acceso a instalaciones de Maran, recursos externos de pago ni modificaciones del PMS. No inicies servicios de Railway. No esperes la consolidación ni el trabajo del otro frente. Los resultados son privados y experimentales.
+
+OBJETIVO
+
+Construí y entregá una primera herramienta manual que Marcelo pueda abrir en su computadora y probar desde el iPad. Debe permitir evaluar una consulta de grupo, comparar el pedido completo con alternativas admisibles y con rechazar, y explicar qué dato podría cambiar la decisión. El producto de esta tarea es una aplicación local utilizable, con una guía breve y pruebas. No alcanza con una maqueta ni un plan.
+
+1. Base y coordinación con 2G.5
+
+Leé README.md, CONTINUAR.md, Direccion.md, Auditoria.md, G4/src/mesa.js, motor.js, el armado de la demo y sus controles. Verificá la referencia y reproducí la lógica de grupos disponible. El ZIP original en tres partes tiene SHA-256 735755bda19e9806edeb684f98e31feb636984ed2c13a787be39bebebc0b6a79. La descarga automática de GitHub puede diferir. Registrá exactamente qué verificaste.
+
+2G.4 fue aceptada para demostración sintética completa. Otro frente corrige A2.1 y 2G.4. Creá una interfaz y adaptador independientes en laboratorio/frente-d-manual/ o equivalente. Reutilizá el motor verificado de 2G.4 mediante una interfaz con versión y pruebas de contrato. No edites G4/src, A21 ni los archivos de la otra tarea. No dupliques el motor completo ni lo reemplaces por fórmulas simplificadas. Separá las validaciones y avisos temporales del adaptador para poder sustituirlos al revisar 2G.5. Si el motor no admite un dato, informá la limitación y bloqueá las conclusiones que dependan de él. No incorpores automáticamente una versión posterior.
+
+2. Flujo para el propietario
+
+Entregá un HTML autónomo de uso local sin servidor, fuentes remotas, CDN, telemetría, cuentas ni instalación. Debe funcionar sin red tras su descarga en un navegador compatible. Priorizá iPad horizontal y vertical, escritorio y celular. No des por probado que la vista previa de Archivos de iOS ejecute JavaScript. Documentá los navegadores realmente usados y las limitaciones para abrirlo en iPad. Si un archivo local no funciona en ese dispositivo, explicá una alternativa privada de prueba sin publicar ni alojar nada.
+
+Ofrecé dos modos inequívocos y aislados.
+• Ejemplo guiado con el caso sintético de julio. Identificalo siempre como ficticio, también en exportaciones.
+• Nueva consulta Maran, vacía de cifras comerciales. Precargá solo hotel de 66 habitaciones físicas, ARS y zona America/Argentina/Cordoba. El desayuno está incluido. Evitá duplicar su costo. Ninguna tarifa, categoría, demanda, comisión, bloqueo o costo del ejemplo debe pasar silenciosamente al caso manual. No presupongas que las 66 habitaciones están disponibles. Sin datos personales de huéspedes ni necesidad de identificar al cliente.
+
+Organizá el trabajo en pasos cortos, editables y táctiles.
+• Pedido. Ingreso, salida exclusiva, cantidad solicitada, tarifa por habitación y noche, condiciones de categoría, mínimo, múltiplos, aceptación de parciales y consentimiento explícito para mover fechas y para cambios de habitación. Por defecto, respetá el pedido sin flexibilizaciones.
+• Disponibilidad. Carga por noche con opción de repetir y editar excepciones. Separá inventario vendible, ocupado, bloqueado y libre sin descontar dos veces. Si se carga directamente el cupo libre, explicá qué debe venir descontado. Validá cantidades enteras y compatibilidad con la capacidad física. Para continuidad exigí evidencia de habitaciones comunes compatibles en todas las noches, por ejemplo identificadores locales ficticios o una verificación manual de cupo común por ventana que el adaptador pueda representar fielmente. Nunca inventes habitaciones coincidentes a partir de totales diarios. Si no hay evidencia, pedí verificar. No sumes inventarios de categorías superpuestas.
+• Economía. Tarifa, comisión y base de cálculo, costo variable por habitación ocupada, desayuno incluido una sola vez, refuerzo fijo y umbral en las unidades reales del motor. Demanda alternativa adicional esperada por noche y aporte neto desplazable por habitación. Explicá cómo distinguir ventas futuras de reservas ya descontadas del cupo. Identificá la base impositiva y exigí importes comparables. No inventes impuestos ni conversiones. Mostrá si la demanda es hipótesis del usuario. Permitir cero explícito donde corresponda y diferenciarlo de vacío.
+• Decisión. Mostrar en la primera pantalla cantidad por noche, fechas, aporte incremental frente a rechazar, diferencia frente al pedido completo cuando sea comparable y condición que cambiaría la recomendación. Ofrecé comparar dos hipótesis de demanda ingresadas por el usuario sin sobrescribir la primera. Explicá el cálculo por noche y los costos totales, corrigiendo por redondeo según el motor. Separá facturación, contribución y utilidad neta. El aporte incremental no es utilidad final. El piso de equilibrio no es una tarifa aconsejada.
+
+3. Controles esenciales
+
+Nunca presentes una consulta sin datos suficientes como rechazo por falta de cupo. Separá “completar datos”, “verificar disponibilidad”, “sin cupo comprobado” y “no conviene bajo estas hipótesis”. Si quedan fechas sin verificar, cualquier resultado parcial debe mostrar su alcance y no llamarse óptimo global. Explicá el siguiente cupo realmente negociable, su diferencia y el salto de refuerzo. Marcá cualquier piso fuera del rango admitido. Evitá mostrar alternativas prohibidas como ofertas. No compares importes de propuestas inviables como si pudieran aceptarse.
+
+Al editar, invalidá el resultado previo o marcá inequívocamente que requiere recálculo y bloqueá exportar resultados obsoletos. Permití reiniciar, duplicar escenario y guardar y reabrir voluntariamente un archivo JSON local versionado y validado. Recalculá al importar, no confíes en resultados guardados. Nada se transmite. Indicá al usuario qué se conserva al cerrar y que las descargas contienen información comercial. Generá una ficha imprimible de una página con fecha, hipótesis, versión, resultado, advertencias y datos pendientes. Sin envío de ofertas ni escrituras en el PMS.
+
+4. Pruebas de aceptación
+
+• Reproducí el caso de las noches 13, 14 y 15 de julio de 2027, salida 16, con datos del ejemplo original, tarifa $120.000. Demanda 25 y parciales de 1 a 30 deben dar 10 habitaciones, aporte $1.998.000 frente a $1.144.000 por 30, diferencia $854.000. Con demanda 30, cinco aportan $774.000 y 30 restan $206.000. Con mínimo 27 y demanda 30, rechazar o renegociar.
+• Verificá entrada manual equivalente al ejemplo y paridad con el motor por cantidades. Con múltiplos de cinco y demanda 25, de 10 a 15 el aporte debe bajar $126.000. Comprobá el refuerzo entre 26 y 27, pedido indivisible, límite del formulario, redondeo a centavos y empate.
+• Probá cero real frente a vacío, dato faltante en una noche, ventanas mixtas, ausencia de habitaciones comunes, falta de permiso para mover fechas, conflictos de categoría, fechas inválidas, formato argentino de importes, límites físicos, archivo inválido, edición posterior y separación entre ejemplo y consulta nueva.
+• Probá el flujo completo y el impreso sin red, con datos sintéticos, en navegador real disponible a 390×844, 768×1024, 1024×768 y 1440×1000. Reportá errores y qué no pudiste comprobar. No equipares emulación a Safari en un iPad físico.
+
+5. Entrega privada
+
+Entregá HTML listo para abrir, fuentes reproducibles, ejemplo JSON sintético, guía de una página con un ejercicio de cinco minutos, capturas e impreso de ejemplo, matriz de pruebas y CONTINUAR.md. Agregá una lista breve de los datos que Ventas y Administración deben reunir para una primera consulta real y un contrato de entradas con unidades, evidencia, fecha de corte y datos faltantes para futura integración con C. No conectes las ramas.
+
+Cerrá indicando qué puede probar Marcelo hoy, qué debe verificar manualmente antes de cotizar, qué queda condicionado a 2G.5 y qué falta para uso operativo. Separá ensayos del desarrollador de aceptación independiente.

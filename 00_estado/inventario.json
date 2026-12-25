@@ -1,0 +1,424 @@
+{
+  "corte": "2026-12-24",
+  "repo": "marcesvetliza-ui/maran-pms",
+  "ramas": [
+    {
+      "branch": "executive/etapa-1a",
+      "sha": "8bb45e4a682ab5a2f3e9f7104a068c65c5c8ae63",
+      "title": "Executive 1A: validar estructura física y protección antes de consultar la fuente",
+      "path": "server/executive/README.md",
+      "local": "07_archivo/etapa-1a.md",
+      "blob": "368204053a91bc034466d9184642c6ab0da82da5",
+      "uso": "Protección de la fuente y validación de estructura.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/8bb45e4a682ab5a2f3e9f7104a068c65c5c8ae63/server/executive/README.md"
+    },
+    {
+      "branch": "executive/etapa-2a",
+      "sha": "392b8d12288e34096e7c888acd66f53d663d2766",
+      "title": "Executive 2A: acotar huecos, conciliar claves y conservar fallos y desconexiones",
+      "path": "server/executive/LAB-2A.md",
+      "local": "07_archivo/etapa-2a.md",
+      "blob": "9ee7eb8fb6447d9a7cb71a6a50fae1fe23ea046e",
+      "uso": "Reloj de captura, cortes perdidos y conciliación.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/392b8d12288e34096e7c888acd66f53d663d2766/server/executive/LAB-2A.md"
+    },
+    {
+      "branch": "executive/etapa-2b",
+      "sha": "fc625fbeddb6e38f8301e234725d36931d42be73",
+      "title": "Executive 2B: medir volumen sintético, recuperación, privilegios y latencia sin activar el PMS",
+      "path": "server/executive/RESULTADOS-2B.md",
+      "local": "07_archivo/etapa-2b.md",
+      "blob": "58833b4164669f332fd49876d46f6704a54e9021",
+      "uso": "Ensayos de volumen y recuperación.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/fc625fbeddb6e38f8301e234725d36931d42be73/server/executive/RESULTADOS-2B.md"
+    },
+    {
+      "branch": "executive/etapa-2c1",
+      "sha": "8efdbb370a5c050c36d4583d29e27cce137b2ea1",
+      "title": "Executive 2C.1: restringir la copia y reautorizar privilegios propios en laboratorio",
+      "path": "server/executive/RECOVERY-ACCESS.md",
+      "local": "07_archivo/etapa-2c1.md",
+      "blob": "0f52b3479a1c873f9b28b164044f9aaa14b5c275",
+      "uso": "Autorización y acceso a copias.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/8efdbb370a5c050c36d4583d29e27cce137b2ea1/server/executive/RECOVERY-ACCESS.md"
+    },
+    {
+      "branch": "executive/etapa-2c2",
+      "sha": "7ffc74feb70d72986807d8a6e01572155aee5786",
+      "title": "Executive 2C.2: comparar captura compartida y aislada con operaciones sintéticas del PMS",
+      "path": "server/executive/RESULTADOS-2C2.md",
+      "local": "07_archivo/etapa-2c2.md",
+      "blob": "59295dde524b3ef18f0adf9fe7f3940dd272690e",
+      "uso": "Captura compartida y aislada.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/7ffc74feb70d72986807d8a6e01572155aee5786/server/executive/RESULTADOS-2C2.md"
+    },
+    {
+      "branch": "executive/etapa-2c3",
+      "sha": "fd1c95ea5bfdd2e5bcb8c01a07e044b5451f1a74",
+      "title": "Executive 2C.3: perfilar capturas individuales y contrastar selección anticipada de estadías en laboratorio",
+      "path": "server/executive/RESULTADOS-2C3.md",
+      "local": "07_archivo/etapa-2c3.md",
+      "blob": "dd2fa586576df98769f436ae71a66d404b6dc2bd",
+      "uso": "Perfil individual y preselección.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/fd1c95ea5bfdd2e5bcb8c01a07e044b5451f1a74/server/executive/RESULTADOS-2C3.md"
+    },
+    {
+      "branch": "executive/etapa-2c4",
+      "sha": "b0b98e5a8f1870be3aa8b980cfaea8605e8a5f5d",
+      "title": "Executive 2C.4: ensayar espera acotada y cesión ante actividad del PMS en laboratorio",
+      "path": "server/executive/RESULTADOS-2C4.md",
+      "local": "07_archivo/etapa-2c4.md",
+      "blob": "a0d0af3065974c941e4d43845b558aefa8a109ca",
+      "uso": "Espera y actividad del PMS.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/b0b98e5a8f1870be3aa8b980cfaea8605e8a5f5d/server/executive/RESULTADOS-2C4.md"
+    },
+    {
+      "branch": "executive/etapa-2c5",
+      "sha": "5d217b8565af72ff52d33f1f65b018bcd5e03f34",
+      "title": "Executive 2C.5: medir detección, cesión y CPU con observador separado en laboratorio",
+      "path": "server/executive/RESULTADOS-2C5.md",
+      "local": "07_archivo/etapa-2c5.md",
+      "blob": "91401d02086a60cf877798825aa08d34aea51447",
+      "uso": "Cesión del proceso y observador separado.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/5d217b8565af72ff52d33f1f65b018bcd5e03f34/server/executive/RESULTADOS-2C5.md"
+    },
+    {
+      "branch": "executive/etapa-2d1",
+      "sha": "3783dc2c3202973690ae6c8f5e5b5326f5998f3d",
+      "title": "Executive 2D.1: adjuntar registros, resultados y verificación reproducible del ensayo e8b8cee",
+      "path": "docs/executive/auditoria-2d1/README.md",
+      "local": "07_archivo/etapa-2d1.md",
+      "blob": "a3a535b955bc19acd95fa68aa560e652b21a9da7",
+      "uso": "Paquete documental del ensayo 2D.1.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/3783dc2c3202973690ae6c8f5e5b5326f5998f3d/docs/executive/auditoria-2d1/README.md"
+    },
+    {
+      "branch": "executive/etapa-2d1-r",
+      "sha": "c73aea124cd84036c03181f2b14aaa0e20829dda",
+      "title": "Executive 2D.1-R: preservar semántica de motivos y aislar JSON inválido en hotel-input/2",
+      "path": "server/executive/COMPATIBILIDAD-2D1-R.md",
+      "local": "07_archivo/etapa-2d1-r.md",
+      "blob": "9878a536471c165c16090f7067d165cdd14c8163",
+      "uso": "Contrato y corrección del adaptador de entradas.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/c73aea124cd84036c03181f2b14aaa0e20829dda/server/executive/COMPATIBILIDAD-2D1-R.md"
+    },
+    {
+      "branch": "executive/etapa-2d3",
+      "sha": "a7a635aa01f52470645fa959d5848c2976f425eb",
+      "title": "Executive: agregar evidencias de 2D.3 e informe de verificación previa 2D.4",
+      "path": "docs/executive/auditoria-2d3/README.md",
+      "local": "07_archivo/etapa-2d3.md",
+      "blob": "b7cee1f2dee8295a73b58ea9fd58a47ed9b01486",
+      "uso": "Prueba de latencia y revisión previa.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/a7a635aa01f52470645fa959d5848c2976f425eb/docs/executive/auditoria-2d3/README.md"
+    },
+    {
+      "branch": "executive/etapa-2d4",
+      "sha": "77f81d5d2a1c54c5498afa849ccbf1597ccc2a32",
+      "title": "docs(executive): publish Railway 2D.4 audit and results",
+      "path": "docs/executive/auditoria-2d4/INFORME-PROPIETARIO.md",
+      "local": "07_archivo/etapa-2d4.md",
+      "blob": "226f99e1aff01bf7208f84ffa753c32d7eb5499c",
+      "uso": "Railway con 66 habitaciones. Calibración inconclusa.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/77f81d5d2a1c54c5498afa849ccbf1597ccc2a32/docs/executive/auditoria-2d4/INFORME-PROPIETARIO.md"
+    },
+    {
+      "branch": "executive/etapa-2e",
+      "sha": "f4424d6fb5945671be2cfcb01b0e2cb3dae3d09a",
+      "title": "Executive 2E: publicar demostración sintética, galería y guía de revisión",
+      "path": "executive-2e/DECISION.md",
+      "local": "07_archivo/etapa-2e.md",
+      "blob": "30baafaca480082d4dd5942a0a71ff708c510f7b",
+      "uso": "Demo inicial y criterios de dirección.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/f4424d6fb5945671be2cfcb01b0e2cb3dae3d09a/executive-2e/DECISION.md"
+    },
+    {
+      "branch": "executive/etapa-2e.1",
+      "sha": "6c3c0b7886376657770acb95ef22e9ecf5f3cd15",
+      "title": "Xenia Executive 2E.1: explicar variaciones por prestación, calidad y evidencia sintética",
+      "path": "executive-2e/HALLAZGOS.md",
+      "local": "07_archivo/etapa-2e.1.md",
+      "blob": "5cea592fa10de8258f695ddb31b8de7143bb16df",
+      "uso": "Atribución comercial, información y cobertura.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/6c3c0b7886376657770acb95ef22e9ecf5f3cd15/executive-2e/HALLAZGOS.md"
+    },
+    {
+      "branch": "executive/auditoria-2e1-2e2",
+      "sha": "f199af560818bf25855450ff06abc51935ad06e1",
+      "title": "Documentar auditoría conjunta de Executive 2E.1 y 2E.2 [skip ci]",
+      "path": "docs/executive/auditoria-2e1-2e2/README.md",
+      "local": "07_archivo/auditoria-2e1-2e2.md",
+      "blob": "40d76cb5f2b156568c65fd75b4aa9aaf33366481",
+      "uso": "Índice de auditorías conjuntas y anexos.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/f199af560818bf25855450ff06abc51935ad06e1/docs/executive/auditoria-2e1-2e2/README.md"
+    },
+    {
+      "branch": "executive/auditoria-2e3",
+      "sha": "bc1a2651b45f2872b32a449667b72d14e014f663",
+      "title": "Publicar documentación de auditoría 2E.3 y anexo de Xenia Executive [skip ci]",
+      "path": "docs/executive/auditoria-2e3/README.md",
+      "local": "07_archivo/auditoria-2e3.md",
+      "blob": "202ac3e239bd8ffaf21c4a85f5c027fb056988c1",
+      "uso": "Transición, bloqueos y bocetos económicos.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/bc1a2651b45f2872b32a449667b72d14e014f663/docs/executive/auditoria-2e3/README.md"
+    },
+    {
+      "branch": "executive/etapa-2f",
+      "sha": "c738b9d611fb939a11bb05dd388e774f6f83e18f",
+      "title": "Xenia Executive 2F | Demostración sintética y evidencias de auditoría [skip ci]",
+      "path": "README.md",
+      "local": "07_archivo/etapa-2f.md",
+      "blob": "90738a24b3883cf041cecbb4d4e004a47977c8b3",
+      "uso": "Simulador inicial y resumen diario.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/c738b9d611fb939a11bb05dd388e774f6f83e18f/README.md"
+    },
+    {
+      "branch": "executive/auditoria-2f1-2g2",
+      "sha": "7e2585dd0b4343907f8761d8e0d58fe16fb2ae59",
+      "title": "Ofrecer las mismas páginas de los cuatro PDF como imágenes para celular [skip ci]",
+      "path": "README.md",
+      "local": "07_archivo/auditoria-2f1-2g2.md",
+      "blob": "54c541397ce59b0c1ccf58ef1e73cbeecc84040e",
+      "uso": "Confiabilidad, A1, objetivos y escenarios.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/7e2585dd0b4343907f8761d8e0d58fe16fb2ae59/README.md"
+    },
+    {
+      "branch": "executive/etapa-2g3",
+      "sha": "868212e0fa7334f8f0308ef9348c739f9ce8b7a2",
+      "title": "Xenia Executive | Auditoría sintética de 2G.3 y A2 [skip ci]",
+      "path": "README.md",
+      "local": "07_archivo/etapa-2g3.md",
+      "blob": "ebdc889c1ce80355d61eeda2734aafd4c9b6b8cf",
+      "uso": "Comparador comercial e historia A2.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/868212e0fa7334f8f0308ef9348c739f9ce8b7a2/README.md"
+    },
+    {
+      "branch": "executive/etapa-2g4",
+      "sha": "3b04363d9b4022477796e1ebba769c2e087ce70a",
+      "title": "Xenia Executive | Auditoría sintética de 2G.4 y A2.1 [skip ci]",
+      "path": "README.md",
+      "local": "07_archivo/etapa-2g4.md",
+      "blob": "ac524aa2ffd202b996082dbb208069ed9541cec6",
+      "uso": "Referencia sintética. Grupos aceptados con observaciones e historia devuelta.",
+      "url": "https://github.com/marcesvetliza-ui/maran-pms/blob/3b04363d9b4022477796e1ebba769c2e087ce70a/README.md"
+    }
+  ],
+  "comparaciones": [
+    {
+      "desde": "executive/etapa-1a",
+      "hasta": "executive/etapa-2a",
+      "status": "ahead",
+      "adelante": 2,
+      "atras": 0,
+      "base": "8bb45e4a682ab5a2f3e9f7104a068c65c5c8ae63"
+    },
+    {
+      "desde": "executive/etapa-2a",
+      "hasta": "executive/etapa-2b",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "392b8d12288e34096e7c888acd66f53d663d2766"
+    },
+    {
+      "desde": "executive/etapa-2b",
+      "hasta": "executive/etapa-2c1",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "fc625fbeddb6e38f8301e234725d36931d42be73"
+    },
+    {
+      "desde": "executive/etapa-2c1",
+      "hasta": "executive/etapa-2c2",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "8efdbb370a5c050c36d4583d29e27cce137b2ea1"
+    },
+    {
+      "desde": "executive/etapa-2c2",
+      "hasta": "executive/etapa-2c3",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "7ffc74feb70d72986807d8a6e01572155aee5786"
+    },
+    {
+      "desde": "executive/etapa-2c3",
+      "hasta": "executive/etapa-2c4",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "fd1c95ea5bfdd2e5bcb8c01a07e044b5451f1a74"
+    },
+    {
+      "desde": "executive/etapa-2c4",
+      "hasta": "executive/etapa-2c5",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "b0b98e5a8f1870be3aa8b980cfaea8605e8a5f5d"
+    },
+    {
+      "desde": "executive/etapa-2c5",
+      "hasta": "executive/etapa-2d1",
+      "status": "ahead",
+      "adelante": 2,
+      "atras": 0,
+      "base": "5d217b8565af72ff52d33f1f65b018bcd5e03f34"
+    },
+    {
+      "desde": "executive/etapa-2d1",
+      "hasta": "executive/etapa-2d1-r",
+      "status": "diverged",
+      "adelante": 1,
+      "atras": 1,
+      "base": "e8b8ceecd3e0ba7cce73ba4b45abcaa7bfe50a58"
+    },
+    {
+      "desde": "executive/etapa-2d1-r",
+      "hasta": "executive/etapa-2d3",
+      "status": "ahead",
+      "adelante": 4,
+      "atras": 0,
+      "base": "c73aea124cd84036c03181f2b14aaa0e20829dda"
+    },
+    {
+      "desde": "executive/etapa-2d3",
+      "hasta": "executive/etapa-2d4",
+      "status": "ahead",
+      "adelante": 9,
+      "atras": 0,
+      "base": "a7a635aa01f52470645fa959d5848c2976f425eb"
+    },
+    {
+      "desde": "executive/etapa-2d4",
+      "hasta": "executive/etapa-2e",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "77f81d5d2a1c54c5498afa849ccbf1597ccc2a32"
+    },
+    {
+      "desde": "executive/etapa-2e",
+      "hasta": "executive/etapa-2e.1",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "f4424d6fb5945671be2cfcb01b0e2cb3dae3d09a"
+    },
+    {
+      "desde": "executive/etapa-2e.1",
+      "hasta": "executive/auditoria-2e1-2e2",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "6c3c0b7886376657770acb95ef22e9ecf5f3cd15"
+    },
+    {
+      "desde": "executive/auditoria-2e1-2e2",
+      "hasta": "executive/auditoria-2e3",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "f199af560818bf25855450ff06abc51935ad06e1"
+    },
+    {
+      "desde": "executive/auditoria-2e3",
+      "hasta": "executive/etapa-2f",
+      "status": "sin ancestro",
+      "adelante": null,
+      "atras": null,
+      "base": null
+    },
+    {
+      "desde": "executive/etapa-2f",
+      "hasta": "executive/auditoria-2f1-2g2",
+      "status": "sin ancestro",
+      "adelante": null,
+      "atras": null,
+      "base": null
+    },
+    {
+      "desde": "executive/auditoria-2f1-2g2",
+      "hasta": "executive/etapa-2g3",
+      "status": "diverged",
+      "adelante": 1,
+      "atras": 1,
+      "base": "0fe75361db2ce127c7525ddac66cb9eb2cd2bc58"
+    },
+    {
+      "desde": "executive/etapa-2g3",
+      "hasta": "executive/etapa-2g4",
+      "status": "ahead",
+      "adelante": 1,
+      "atras": 0,
+      "base": "868212e0fa7334f8f0308ef9348c739f9ce8b7a2"
+    },
+    {
+      "desde": "executive/auditoria-2e3",
+      "hasta": "executive/etapa-2g4",
+      "status": "sin ancestro",
+      "adelante": null,
+      "atras": null,
+      "base": null
+    },
+    {
+      "desde": "executive/etapa-2f",
+      "hasta": "executive/etapa-2g4",
+      "status": "sin ancestro",
+      "adelante": null,
+      "atras": null,
+      "base": null
+    },
+    {
+      "desde": "executive/auditoria-2f1-2g2",
+      "hasta": "executive/etapa-2g4",
+      "status": "diverged",
+      "adelante": 2,
+      "atras": 1,
+      "base": "0fe75361db2ce127c7525ddac66cb9eb2cd2bc58"
+    },
+    {
+      "desde": "executive/etapa-2d4",
+      "hasta": "executive/auditoria-2e3",
+      "status": "ahead",
+      "adelante": 4,
+      "atras": 0,
+      "base": "77f81d5d2a1c54c5498afa849ccbf1597ccc2a32"
+    },
+    {
+      "desde": "executive/etapa-2d1-r",
+      "hasta": "executive/etapa-2d4",
+      "status": "ahead",
+      "adelante": 13,
+      "atras": 0,
+      "base": "c73aea124cd84036c03181f2b14aaa0e20829dda"
+    },
+    {
+      "desde": "executive/auditoria-2e1-2e2",
+      "hasta": "executive/etapa-2e.1",
+      "status": "behind",
+      "adelante": 0,
+      "atras": 1,
+      "base": "6c3c0b7886376657770acb95ef22e9ecf5f3cd15"
+    },
+    {
+      "desde": "executive/etapa-2d1",
+      "hasta": "executive/etapa-2d4",
+      "status": "diverged",
+      "adelante": 14,
+      "atras": 1,
+      "base": "e8b8ceecd3e0ba7cce73ba4b45abcaa7bfe50a58"
+    },
+    {
+      "desde": "executive/auditoria-2e3",
+      "hasta": "executive/auditoria-2f1-2g2",
+      "status": "sin ancestro",
+      "adelante": null,
+      "atras": null,
+      "base": null
+    }
+  ]
+}

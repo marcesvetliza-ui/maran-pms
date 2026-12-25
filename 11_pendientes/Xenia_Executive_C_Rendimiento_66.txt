@@ -1,0 +1,51 @@
+XENIA EXECUTIVE | FRENTE C | Rendimiento e integración para 66 habitaciones
+Encargo autónomo de Marcelo Svetliza para Codex
+
+Repositorio de referencia https://github.com/marcesvetliza-ui/maran-pms
+Base de lectura executive/etapa-2d4
+Commit fijo 77f81d5d2a1c54c5498afa849ccbf1597ccc2a32
+Rama local exclusiva executive/c-rendimiento-66
+
+Trabajá en un directorio de trabajo Git propio, separado de las otras tareas. Verificá el commit y creá la rama local desde ese SHA. Si ya existe, inspeccioná su procedencia y retomá solo trabajo compatible sin descartar cambios. Si el entorno no permite crear ramas, usá una copia privada verificable del mismo commit y entregá un parche. Si falta la referencia, identificá el faltante y avanzá únicamente con las partes independientes. No sustituyas la base por main ni por la punta móvil de otra rama.
+
+Realizá el trabajo y las pruebas ahora. Conservá los originales, limitá los cambios al frente asignado y entregá commits locales o parches reproducibles. No publiques ni hagas push, PR, merge, despliegues o cambios en otras ramas. Sin credenciales, datos reales, acceso a instalaciones de Maran, recursos externos de pago ni modificaciones del PMS. No inicies servicios de Railway. No esperes la consolidación ni el trabajo del otro frente. Los resultados son privados y experimentales.
+
+OBJETIVO
+
+Resolver si hay una prueba finita y económicamente razonable para medir el impacto de Executive en el PMS de 66 habitaciones. Entregar un evaluador comprobado y un ensayo listo para revisión, junto con una prueba local de integración sintética. El ensayo remoto, la captura real y el piloto quedan fuera del encargo. No repitas calibraciones de infraestructura.
+
+1. Recuperar y reproducir 2D.4
+
+Leé docs/executive/auditoria-2d4/README.md, INFORME-PROPIETARIO.md, INFORME-TECNICO.md, ANALISIS-Y-CONTINUIDAD.md y REPRODUCIR.md. Distinguí el commit de publicación del código efectivamente ensayado 59a7b41b3239c37ef6ebb0684859e58198a40a66. Comprobá si hay revisiones posteriores accesibles del protocolo y documentá sus conclusiones antes de proponer cambios.
+
+Verificá manifiestos y archivos originales. Reproducí las instrucciones locales sobre una copia descartable con rutas temporales únicas. Conservá el origen intacto. Cotejá mensajes exportados, JSON reconstruidos, informe estadístico y resultados publicados. Informá versiones, comandos, tolerancias justificadas y cualquier evidencia inaccesible. No confundas reconstrucción JSON con restauración de base.
+
+El cierre informó 300 pares, 900 latencias por operación y brazo, nueve operaciones y 16.200 observaciones. En la calibración, el brazo llamado active fue un segundo control. No hubo medición de captura concurrente. Contrastá las nueve operaciones, el 0/9 de calibración, el límite superior de Planning de +8,73% y la potencia condicional máxima de 53,2%. Diferenciá variación de referencia e impacto real. No atribuyas ese 8,73% a Executive.
+
+2. Auditar y probar el evaluador
+
+Implementá una comprobación independiente del cálculo principal, sin reutilizar sus salidas como resultados esperados. Revisá definición y denominador del cambio relativo de p95, cuantiles, emparejamiento, unidad de remuestreo, orden temporal, dependencia, deriva, tamaño efectivo, simultaneidad entre operaciones, intervalos y potencia. Mostrá por operación qué criterio impidió decidir. Diferenciá fallas de instrumentación, imprecisión y errores del evaluador. Si el original es correcto, conservalo.
+
+Probá con semillas reproducibles controles idénticos, ruido, datos correlacionados, deriva, colas largas, efectos introducidos de 0%, 3%, 5% y 8%, pérdidas de muestras, errores y tiempos agotados. Medí falsas aprobaciones y sensibilidad. Distinguí detectar una degradación frente a cero de poder descartar una degradación del 5%. Explicá para qué hipótesis se calcula la potencia. No declares éxito por ausencia de significación. Conservá la evaluación original separada de cualquier propuesta nueva.
+
+3. Diseñar una única prueba posterior, sin ejecutarla en infraestructura
+
+Proponé un protocolo cerrado para 66 habitaciones. Definí previamente operaciones, alcance, controles A/A, comparación control/captura activa, orden y balance, calentamiento, carga comparable, concurrencia, ventana de medición, tiempos agotados, exclusiones, número de pares, precisión prevista, potencia de diseño de al menos 80% bajo hipótesis explícitas, costo, duración máxima y reglas de parada. Justificá los parámetros con los datos existentes y simulación local. Si no hay diseño viable, explicá la limitación y el cambio mínimo necesario. No sigas buscando hasta conseguir un resultado favorable.
+
+Mantené el requisito de que el límite superior ajustado del aumento relativo de p95 sea estrictamente menor a 5% por operación para aceptar. Igual a 5% no pasa. Conservá los demás criterios vigentes y señalá cualquier cambio propuesto para revisión previa. Incluí Planning, reservas y Caja, identificá las nueve operaciones previas y distinguí las sondas internas de los recorridos HTTP completos. No extrapoles entre operaciones ni perfiles. Registrá errores funcionales aunque la latencia mejore. Diferenciá aceptable, perjuicio demostrado e inconcluso.
+
+Entregá un plan ejecutable con límites de tiempo y presupuesto, ejecución remota deshabilitada por defecto y una prueba en seco local. Estimá el costo según evidencia disponible con supuestos, sin contratar nada. Omití perfiles de 150 y 300 habitaciones.
+
+4. Probar el recorrido de datos de Maran en laboratorio
+
+Usá la referencia sintética de 66 habitaciones, 12 categorías, 847 reservas y 400 fechas cuando esté disponible. Reutilizá los componentes de extracción, preservación y cálculo que puedan ejecutarse localmente con datos de prueba. Si falta la infraestructura, implementá un adaptador local de prueba y distinguí qué queda simulado. No afirmes integración real.
+
+Comprobá equivalencia con Revenue por fecha y categoría donde corresponda, inventario fuera de servicio, bloqueos, cancelaciones, reservas y significado de reserved. Documentá diferencias, redondeo, moneda y fecha de negocio argentina. Registrá tiempos separados de conexión, lectura, cierre efectivo del origen, persistencia y cálculo incluso si se interrumpe el flujo. Verificá duplicados, reintentos, falla de lectura, desconexión y recálculo con la fuente ya inaccesible. Probá que el proceso no escribe en la fuente sintética. Documentá qué equivalencias y garantías faltan.
+
+Prepará un mapa de la futura integración. Identificá para cada dato origen candidato, campo, transformación, frecuencia, identificador, conciliación y tratamiento si falta. Dejá por confirmar qué información proviene de Grandí y cuál de Xenia PMS cuando no haya evidencia. Incluí permisos mínimos, aislamiento por hotel, respaldo, recuperación, monitoreo y mecanismo de apagado. A2.1 sigue observada. No implementes sus correcciones ni declares resuelta la continuidad histórica.
+
+5. Entrega
+
+Guardá todo lo nuevo en laboratorio/frente-c-66/ o equivalente aislado. Incluí informe de una página para Marcelo, matriz por operación, evaluador, pruebas y datos sintéticos reproducibles, resultados antes y después, protocolo propuesto, mapa de integración y CONTINUAR.md. Dejá un ejemplo sintético de disponibilidad por noche para una futura comparación con el simulador D, sin modificarlo ni depender de él.
+
+Cerrá con una recomendación concreta sobre autorizar o rediseñar un único ensayo posterior, fundamento, costo y duración estimados, riesgos pendientes y siguiente decisión de Marcelo. Diferenciá lo medido de lo inferido. La aprobación del evaluador por sí sola no habilita el piloto.

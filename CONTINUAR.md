@@ -1,10 +1,13 @@
-# Xenia Executive 2G.4 y A2.1 · Entrega local
-DATOS SIMULADOS. Entrega cerrada para revisión. Nada programado ni publicado.
+# Próxima sesión | Coordinación de producto
 
-- Xenia_Executive_2G_4.html es autónomo. Abrir con navegador que admita JavaScript local. Si la vista previa lo bloquea, ver Guia.png, capturas/390-Optimo.png y Direccion.md.
-- Auditoria.md describe la comparación y A21/Informe.md la recuperación. Fuentes nuevas en G4 y A21. La referencia intacta va comprimida por separado en referencia. Los resultados originales están en logs/original.txt y logs/antes.txt.
-- En una copia extraída nueva, desde la raíz, usar sha256sum -c SHA256SUMS y sh repetir.sh. Se crea una carpeta auxiliar nueva. Se reconstruye la demo y se coteja byte a byte. Se usa el alias temporal heredado Xenia_Executive_2F_1.html solo para datos.py. Se comprueban los escenarios y se comparan CSV y salidas de A2.1 en Python normal y optimizado. Requiere Linux, Node 24, Python 3.12, zona argentina, openpyxl y xlsxwriter ya disponibles. Sin servicios.
-- Solo historia, sin dependencias de terceros, desde la raíz en Linux, TMPDIR="$PWD" python3 -B A21/pruebas.py y TMPDIR="$PWD" python3 -OB A21/pruebas.py. El generador crea sus carpetas locales temporales y las retira al salir.
-- Referencia previa opcional en extracción nueva, unzip -q referencia/Executive_2G3_A2.zip -d previo y luego (cd previo && sha256sum -c SHA256SUMS && sh repetir.sh). Para los dos fallos previos, TMPDIR="$PWD" python3 -IB antes.py desde la raíz.
-- Navegación opcional en otra extracción descartable con Playwright instalado y /usr/bin/chromium. Definir HOME, TMPDIR, XDG_CACHE_HOME y XDG_CONFIG_HOME en una carpeta privada temporal, ejecutar python3 -IB final.py y python3 -IB comercial.py. Regeneran capturas en esa copia. La verificación del manifiesto corresponde a la extracción intacta.
-- No hay conexión a Maran, captura, infraestructura, piloto, publicación ni trabajo de 2H. Esperar decisión del propietario.
+A quedó consolidado en esta edición privada. La próxima acción es comprobar si se recibieron nuevas entregas de B, C o D antes de repetir encargos. Ninguno de los siguientes documentos prueba por sí solo que se haya ejecutado una tarea.
+
+| Frente | Base y encargo | Qué aceptar en la próxima revisión |
+|---|---|---|
+| B · A2.2 y 2G.5 | [Correcciones](11_pendientes/Xenia_Executive_Prompt_A2_2_y_2G_5.txt), 3b04363d | Matriz H1–H6 y E1–E3 antes y después, dos modos Python, paridad económica y revisión independiente. Dictámenes separados. |
+| C · 66 habitaciones | [Rendimiento](11_pendientes/Xenia_Executive_C_Rendimiento_66.txt), 77f81d5d | Revisar primero el antecedente 2D.4-R mencionado en 2E. Reproducir controles, validar evaluador y estimar viabilidad de una prueba finita. Sin gasto automático. |
+| D · Manual | [Simulador](11_pendientes/Xenia_Executive_D_Maran_Manual.txt), 3b04363d | HTML local, separación de datos ficticios y consulta manual, paridad con motor, casos de disponibilidad faltante y pruebas de uso. |
+
+Si B y D llegan por separado, comparar la misma consulta y los mismos supuestos antes y después del cambio de motor. Si el resultado cambia, explicar la diferencia por fórmula, entrada o restricción. Si C propone un ensayo de Planning solamente, especificar qué resolvería y qué quedaría abierto en Reservas y Caja. Registrar cualquier decisión nueva con alcance y evidencia.
+
+Conservar los originales. No interpretar los encargos de laboratorio como permiso para publicar, activar infraestructura, acceder a datos reales o desplegar. Esta copia no sincroniza cambios futuros por sí sola.

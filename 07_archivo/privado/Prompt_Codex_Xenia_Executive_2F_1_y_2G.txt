@@ -1,0 +1,115 @@
+XENIA EXECUTIVE | ENCARGO AUTÓNOMO PARA CODEX
+2F.1 (también llamada 2F-R) + 2G.0 en paralelo | A1 documental | Extensión 2G.1 y 2G.2 en laboratorio
+
+Marcelo Svetliza · Dirección de producto · Maran, hotel independiente de 66 habitaciones
+Trabajá como responsable de producto hotelero, ingeniero sénior, analista de gestión y responsable de pruebas. Ejecutá el trabajo en esta sesión. Un plan inicial es útil, pero la entrega debe incluir software corregido, evidencia y documentos utilizables. Este encargo es autocontenido.
+
+OBJETIVO DE NEGOCIO
+
+A la mañana tengo un minuto para decidir dónde intervenir. En una reunión con Ventas quiero poder preguntar «¿qué alternativa deja más dinero, qué tendría que ocurrir para que cambie la decisión y qué dato nos falta comprobar?». Quiero tocar una cifra en el iPad y llegar al cálculo, al período, al grado de certeza y a sus fuentes. En Maran el desayuno está incluido y normalmente se cobra al ingreso. Eso no convierte el desayuno en gratuito ni hace coincidir cobro y prestación.
+
+1 | AUTONOMÍA, ORDEN Y LÍMITES
+
+Tenés autonomía durante toda la sesión disponible, aunque requiera varias horas. No pidas confirmación entre bloques, por elecciones de interfaz, nombres, organización interna, datos ficticios, correcciones reversibles o pruebas locales. Mantené un registro breve de decisiones, supuestos, avances y próximos pasos tras cada hito. Si falta un insumo, registrá la limitación, usá una alternativa segura y continuá lo independiente. No esperes por tiempo artificial ni prometas tareas en segundo plano. Si se acerca un límite de sesión, priorizá una entrega reproducible y dejá un archivo CONTINUAR.md que permita retomar sin este chat.
+
+Organizá tres frentes independientes con directorios separados. Podés intercalar tareas si tu entorno no admite ejecución concurrente. No hace falta esperar otro dictamen.
+• B1 obligatorio. Reproducir y corregir 2F en una copia, entregar 2F.1 autónoma y estable.
+• B2 obligatorio desde el comienzo. 2G.0, auditoría estática de fuentes y diseño económico exclusivamente documental, sin ejecutar el PMS. No esperes el cierre de B1.
+• A1 prioritario y documental. Contrato mínimo de historia comercial y económica, sin instalar capturas. Aprovechá la investigación de fuentes de B2.
+• Extensiones preautorizadas. Cuando haya una base estable y el modelo económico tenga pruebas de referencia, avanzá por iniciativa propia a 2G.1 y luego 2G.2. Conservá siempre la entrega 2F.1 por separado. Si un defecto impide integrar, probá el motor económico aisladamente y explicá qué bloquea la unión. No sacrifiques las entregas obligatorias por estas extensiones.
+
+Trabajá en un directorio privado nuevo fuera de instalaciones, repositorios y carpetas sincronizadas. Mantené una referencia intacta y copias de trabajo distintas. Usá únicamente datos sintéticos. No modifiques el PMS, originales, documentación publicada, ramas, commits, main ni configuración. Sin push, PR, merge, despliegue, publicaciones, mensajes, gastos, instalaciones globales, nuevas dependencias remotas, telemetría ni servicios externos. Sin acceso a datos reales, secretos, .env, bases, respaldos, producción, Railway, ARCA, Grandí, integraciones ni APIs operativas. No ejecutes servidor, pruebas, scripts, migraciones o generadores del PMS. No lances pruebas de carga, procesos programados ni acciones comerciales reales. Sin IA externa. No envíes archivos a otros servicios.
+
+Se permiten lecturas puntuales del código y documentos autorizados en GitHub por el acceso existente, sin alterar nada. Se permiten herramientas locales y pruebas propias o del prototipo estático previamente inspeccionadas en la copia descartable. Si hace falta servir la demo, solo loopback temporal sobre una carpeta exclusiva de archivos sintéticos, cerrar al terminar. Ninguna conexión remota desde la demo. Si algo requiere ampliar permisos, dejalo como pendiente y seguí con los demás bloques. La integración, el piloto, la compra de infraestructura y la comercialización quedan fuera de alcance.
+
+2 | BASE EXACTA Y REPRODUCCIÓN
+
+Repositorio https://github.com/marcesvetliza-ui/maran-pms
+Rama de referencia executive/etapa-2f
+Commit inmutable c738b9d611fb939a11bb05dd388e774f6f83e18f
+https://github.com/marcesvetliza-ui/maran-pms/tree/c738b9d611fb939a11bb05dd388e774f6f83e18f
+
+Leé README.md, 05-Tecnico.md, SHA256SUMS, src/ y pruebas/. Preferí archivos locales coincidentes. Si el ZIP falla, leé por archivo y verificá las huellas individuales. No sustituyas este commit por la punta de otra rama. Para A1 y 2G.0, identificá aparte el SHA accesible de main del PMS y registrá fecha, cobertura y diferencias entre Maran y Xenia. La rama de la demo puede contener solo la demo. Si main no está accesible, entregá el diseño, el mapa de incógnitas y las consultas estáticas pendientes. No inventes tablas ni des por ausente algo que no pudiste revisar. Si falta el código de 2F, avanzá con los casos de referencia independientes sin declarar una corrección de esa versión.
+
+Antes de cambiar nada, reconstruí HTML en copia y cotejá su huella. Revisá y ejecutá, si están disponibles, src/armar.py, pruebas/logica.cjs, pruebas/datos.py, pruebas/referencia.cjs y pruebas/planilla.py respetando rutas y orden. Separá la salida nueva de la referencia. La auditoría anterior informó 250 controles, 14.400 fechas conciliadas, 4.042 movimientos, cinco alteraciones rechazadas y 14 contrastes económicos. Son antecedentes a reproducir. Un valor precalculado en XLSX no demuestra que Excel haya recalculado. No cambies las expectativas para ocultar fallos. Documentá las diferencias intencionales de la nueva versión.
+
+3 | 2F.1 — REPRODUCIR, CORREGIR Y VOLVER A INTENTAR ROMPER
+
+Para cada hallazgo guardá caso mínimo, resultado previo, riesgo para el propietario, resultado esperado, cambio realizado y prueba automatizada posterior. Si no se reproduce, explicá con evidencia. Revisá motor, interfaz, comparación, sensibilidad, resumen, informe imprimible, texto para compartir, memoria y planilla. Usá una sola definición de estados y cálculos. Pistas de revisión en src/motor.js, sim.js, direccion.js, extras.js, bridge.js y pruebas/planilla.py.
+
+F1. Bajas e importes imposibles. Reproducí drop=1 y lost=11526300000 centavos en febrero. La base permite retirar $115.263.000 por una noche aunque el máximo individual observado es $134.000. Validá contra prestaciones disponibles al corte, período, hotel y categoría, con identidad y precio original. Para una cancelación concreta, seleccionar noches y calcular automáticamente el importe. Para una hipótesis agregada, calcular límites con las k menores y mayores elegibles y distinguir una combinación acreditada de un valor meramente comprendido entre límites. No lo declares verificado por pasar el rango. Si faltan identidades, mostrar hipótesis sin validar, nunca una baja comprobada. No permitir reutilizar noches canceladas, descuentos sobre importes ya retirados ni completar la misma tarifa dos veces. Probar cero, cortesías, faltantes, estimadas, anulaciones parciales, todos los registros y reventa. No codifiques $134.000 como máximo universal.
+
+F2. Metas por período. Seleccionando solo 01/02/2027 el objetivo mensual de $160 millones produjo 11 ventas a $14.195.909,10. Vinculá cada presupuesto a hotel, moneda, base, versión, período de estadía y vigencia. Cargar la meta mensual únicamente en su ámbito. Para otros rangos ofrecer objetivo explícito, suma de metas diarias aprobadas o «sin presupuesto aplicable». Sin prorrateo silencioso. No arrastrar metas de febrero a enero, otra temporada, una fecha o 400 días. Distinguir metas originales, revisadas y del escenario. Preservar los supuestos al cambiar y volver de período sin contaminación entre cortes.
+
+F3. Cumplimiento ficticio. Con las tres metas desactivadas el informe mostraba «Cumple en papel». Corregir todos los canales, incluyendo colores, curva, textos inversos y sensibilidad. Cero metas activas implica «Sin metas activas». Con solo ocupación al 65% indicar «Cumple ocupación 65%» y mostrar las otras inactivas. No mezclar meta original y personalizada. Un dato faltante no equivale a cero. Distinguir no evaluable, parcial, estimado, cumplido bajo supuestos e incumplido. Que una sola meta incumplida sea visible aunque otra no pueda calcularse.
+
+F4. Factibilidad y comparación. La versión original ya advierte cupo insuficiente para 220 noches a $148.000 concentradas el 06/02/2027 con dos libres. Preservá esa detección. Los objetivos aritméticos pueden cumplirse y el pedido ser imposible. Separar estado económico, disponibilidad y calidad de evidencia. Una alternativa imposible nunca puede ser ganadora ni sugerencia automática. Clasificar cupo verificado, compatible solo en volumen, inviable y sin evidencia. Verificar por fecha, categoría y continuidad de habitación cuando se exija. Distinguir restricciones imposibles de ajustes agregados aún sin asignación. Revisar el pedido de grupo, cupo parcial cero, cambio de fechas, bloqueos, reaperturas y provisionales. No recomendar una alternativa de cero habitaciones como si fuera venta.
+
+F5. Atribución y calidad. Verificar que la corrección heredada de 2E.3 funciona fuera del ejemplo ilustrativo, incluso con entradas permutadas. Caso de control con +$20.000 por información, +$30.000 comercial, $0 pendiente y +$50.000 registrados. Orden causal por identidad y secuencia válida de cada prestación, independiente del orden del archivo. Cuando falten vínculos o haya contradicciones, marcar pendiente y mostrar magnitud bruta aunque el neto sea cero. Probar duplicados, tarifas, traslados, extensiones, reducciones y movimientos opuestos. No contar una tarifa completada como venta ni un cierre de inventario como mejora de demanda.
+
+F6. Usabilidad y coherencia. Hacé visible cuándo una edición está pendiente de calcular. Evitá perderla en silencio al navegar. Impedí compartir resultados desactualizados. Los informes deben conservar corte, comparación, estadías, metas activas y valores, moneda, hipótesis, cobertura, cupo y advertencias. Revisá el Excel editable con blancos, negativos, decimales de habitaciones, conversiones sin importe, límites de inventario y fórmulas alteradas. Si no alcanza la misma seguridad, acotá su función a consulta y explicá sus límites. Conservá el acceso a «Cómo se calculó».
+
+4 | CONTROLES ECONÓMICOS INNEGOCIABLES
+
+Datos ficticios. Corte 31/12/2026 vs 24/12/2026. Estadías de febrero de 2027. ARS con IVA y descuentos incluidos, antes de comisiones. 66 habitaciones, 1.848 noches físicas, 75 bloqueadas, 1.773 vendibles, 1.208 firmes, 85 provisionales, 28 pendientes y 452 libres. Las 113 retenidas no son libres. 1.092 conocidas por $115.263.000, 112 estimadas por $12.272.000 y 4 sin tarifa. Registro parcial $127.535.000. ADR sobre 1.204 valoradas, con cobertura visible. No reclasificar estados ambiguos sin evidencia.
+
+Metas de febrero completo de 80%, $160.000.000 y ADR $112.000. Comprobá por cálculo independiente, sin importar el motor bajo prueba.
+• 1.419 firmes requeridas, 211 nuevas, brecha $32.465.000 y piso de $153.862,56 para 211. Un centavo menos por noche debe fallar.
+• 220 a $148.000 alcanzan los tres objetivos en volumen. 290 a $112.000 incumplen ADR. Verificá también el cambio de restricción entre 224 y 225 y el piso de $136.376,67 para 300.
+• Con 50 libres bloqueadas quedan 1.723 vendibles y 402 libres. Se requieren 171. A $189.853,80 faltan $0,20 en total. A $189.853,81 se supera el umbral.
+• Convertir 85 provisionales por $9.116.500 mantiene 452 libres y deja 126 nuevas por ocupación. Estimaciones ±10% mueven $1.227.200 sin crear ventas. Probar el efecto sobre las dos estrategias y sobre cada meta.
+• Probar cero vendibles, cero libres, cero valoradas, precios faltantes, metas incompatibles, descuentos, ARS con coma decimal, límites de precisión y redondeo. Usar centavos enteros o decimal exacto, techo para pisos, comparar sin redondear los indicadores mostrados. Separar precio bruto ofrecido y precio después del descuento.
+• Generá pruebas adicionales reproducibles con semilla y un cálculo de referencia independiente. Buscar invariantes de inventario, valoración, partición por canal, corte temporal y redondeo. Para cada defecto nuevo importante, corregir en copia y añadir regresión.
+
+5 | 2G.0 — AUDITORÍA ECONÓMICA Y DISEÑO EN PARALELO
+
+Entregá un documento legible por Dirección y un anexo técnico. Para cada concepto trazá origen, carga, entidad y campo, transformación, histórico disponible, fechas, unidad, moneda, impuestos, granularidad, alcance por hotel, actualización y prueba. Citá ruta, símbolo y SHA. Diferenciá registrado, calculable, parcialmente reconstruible, dato del propietario, ausente verificado y no verificado. Una pantalla o una tabla vacía no prueban disponibilidad. No leas registros reales.
+
+Relevá alojamiento, precios por noche, huéspedes, cortesías, descuentos, categorías, canales, comisiones, medios de pago, devoluciones, facturas, anticipos, cuentas corrientes, compras, depósitos, recetas y equivalencias, desayunos incluidos, lavandería, limpieza, amenities, energía, mantenimiento, personal, restaurante, SPA, eventos y Living. Para cada dato crítico indicá qué se perdería en 30 días, cómo conservarlo y quién podría actualizarlo sin agregar carga cotidiana a Recepción.
+
+Diseñá dos vistas conciliables. Una de contribución incremental para decidir una venta y otra de resultado operativo del período completo. Separá venta comprometida, prestación devengada, facturación, cobro y resultado. Mostrá el recorrido de una reserva con anticipo, saldo al ingreso, dos noches cruzando un mes y una devolución. Evitá contar compras, movimientos de stock, consumo, costo de receta y pago como gastos simultáneos. Separá costo estándar de consumo real, IVA incluido de base económica comparable, comisiones de retenciones y el desayuno incluido de una venta adicional. No inventes tasas fiscales. Si falta la base comparable, identificá el ejercicio como ilustrativo y bloqueá conclusiones definitivas.
+
+Definí fórmulas, signos, unidades y bases de cálculo para ingresos netos de descuentos, comisión sobre base contractual, costo de cobranza, costos por huésped, habitación ocupada, estadía, salida, turno y escalón de capacidad. Distinguir costos evitables, fijos y semifijos según horizonte. Una habitación adicional no siempre causa otra jornada laboral. Si una alternativa activa un turno extra, computar el salto una sola vez. No deducir dos veces comisiones, desayuno, costos comunes o demanda desplazada. Explicar cuándo el punto de equilibrio no existe o cambia por tramos. Sin costos suficientes, no mostrar utilidad completa.
+
+Presupuestos avanzados. Diseñar distribución por día de semana, feriado, evento, categoría, canal, estacionalidad y capacidad disponible. Separar presupuesto, pronóstico y escenario. Conservar totales al centavo y redondear noches enteras sin sobrepasar capacidad. Recalcular ADR y ocupación con sus denominadores, nunca promediar porcentajes diarios. Definir qué ocurre con días sin cobertura, rangos parciales y metas incompatibles. Separar ritmo de reservas que se necesita captar en siete días de estadías de los próximos siete días. Documentar qué requiere criterio del propietario.
+
+6 | A1 — QUÉ DEBEMOS CONSERVAR DESDE EL PRIMER CORTE
+
+Generá una propuesta de contrato histórico versionado, matriz de prioridad y ejemplos JSON sintéticos válidos. Separá mínimo imprescindible, primeros 90 días y postergable. Destacá tres intervenciones urgentes y justificá el costo de esperar. Incluí identidad de hotel, reserva y prestación por noche, historial de versiones, fecha efectiva y fecha de conocimiento, corte y zona horaria, moneda, importes y procedencia, canal y condiciones originales, categorías comercial y asignada, estados, altas, cancelaciones, cambios, bloqueos y capacidad. Evaluá consultas y presupuestos con identidad mínima y deduplicación. Identificá qué datos departamentales y costos con vigencia podrían perderse antes de construir sus pantallas. Evitá datos personales innecesarios.
+
+Separá fotografía diaria de hasta 400 fechas futuras y movimientos acreditados. Una foto no prueba todos los cambios intradía. Definí cómo representar huecos, correcciones tardías, duplicados, eventos fuera de orden, cambios de habitación y conflictos del último día de bloqueo. Proponé una prueba de recuperación A2 solo en papel. No rellenes historia desconocida ni reescribas lo que se sabía al decidir.
+
+Conservá la arquitectura de lectura mínima consistente del PostgreSQL operativo, worker separado, desconexión efectiva antes del cálculo y almacenamiento histórico propio. Reconocé que leer el primario todavía consume recursos. Sin contratar infraestructura ni reabrir pruebas de rendimiento. Mantené el límite previo del 5% como condición pendiente. Recuperá métrica y protocolo si hay evidencia, de lo contrario dejalos por definir. Toda prueba futura necesita hipótesis, criterio y decisión. Executive no condiciona la salida del espejo con Grandí ni el lanzamiento del PMS.
+
+7 | 2G.1 — EXTENSIÓN AUTORIZADA. CONSTRUIR LA PRIMERA DEMO ECONÓMICA
+
+Si completaste lo esencial, seguí sin consultarme. En una segunda copia independiente, incorporá «Resultado económico» al simulador. Si el relevamiento de main quedó incompleto, usá un contrato sintético explícito sin afirmar integración. Primero una comparación A/B legible en iPad, luego el detalle. Reutilizá escenarios, períodos y controles de 2F.1. Mostrá noches, huéspedes, ingreso incremental, descuentos, comisiones, cobranza, costos variables, escalonados, contribución incremental, contribución por noche, inventario remanente, restricciones e incertidumbre. Permitir modificar supuestos y restablecer valores. Cada costo debe tener unidad, fuente, vigencia y calidad. Ofrecé costo agregado o desglose, nunca ambos sumados. Dato desconocido no equivale a costo cero.
+
+Caso obligatorio de comparación simplificada en base homogénea, sin diferencias impositivas, comisiones, desplazamiento ni escalones. Usar $30.000 por noche como hipótesis ficticia, sin descontar otra vez componentes incluidos.
+A. 220 × $148.000 = $32.560.000. Costo $6.600.000. Contribución $25.960.000. Quedan 232 libres.
+B. 290 × $112.000 = $32.480.000. Costo $8.700.000. Contribución $23.780.000. Quedan 162 libres.
+Diferencia A − B = $2.180.000, compuesta por $80.000 de ingreso y $2.100.000 de costo evitado. No es utilidad neta. Las 70 noches libres adicionales son una opción, no una venta futura asegurada.
+
+Obligatorio buscar cuándo se invierte la preferencia. Con comisión exclusiva de A sobre su ingreso nuevo, B sin comisión y todo lo demás igual, calcular y probar el umbral de indiferencia y ambos lados. Al 7% la comisión de A es $2.279.200 y B supera a A por $99.200. B sigue incumpliendo el ADR original. Presentá ese conflicto sin decidir por el propietario si la meta es obligatoria. Diferenciá objetivo rígido de preferencia. Mostrá cómo cambian las conclusiones con mezcla de canales, personas por habitación, costos escalonados y estimaciones. No asumas que bajar precios crea demanda.
+
+8 | 2G.2 — SI LA BASE ES ESTABLE, AVANZAR MÁS
+
+En este orden, con pruebas y sin perder versiones validadas.
+1. Grupo de 30 habitaciones durante tres noches. Comparar rechazar, aceptar, aceptar parcialmente y mover fechas. Usar una ventana realizable y otra imposible. Verificar cuartos, categoría y continuidad. Calcular contribución del grupo menos contribución desplazada y costos adicionales. Si hay ventas complementarias, incluir solo contribución incremental sustentada. Resolver tarifa de equilibrio con comisiones y escalones, probar un centavo por debajo y por encima. No contar dos veces el desplazamiento.
+2. Prototipo de distribución presupuestaria para un mes sintético con evento, sábados, martes y cierres. Permitir ajustar pesos y conciliar total. Mostrar inviabilidad cuando no haya capacidad.
+3. Resultado operativo ilustrativo con fijos y semifijos, sensibilidad y punto de equilibrio por tramos. Separar del margen de una nueva venta.
+4. Resumen de dirección determinístico con hasta tres decisiones priorizadas, vínculo a evidencia y registro local en memoria de alternativas, supuestos, fecha y resultado esperado. Mostrar qué información cambiaría la elección. Sin IA, causalidad inventada ni persistencia externa.
+5. Si queda capacidad, bosquejo documental de 2H con flujo de fondos a 90 días, saldos iniciales, cobros previstos, anticipos, vencimientos y conciliación. Sin conectores ni implementación financiera. No abrir otras etapas.
+
+9 | PRUEBAS, ENTREGA PRIVADA Y CIERRE
+
+Probá interacción completa con las herramientas locales disponibles en 390, 768, 1024 y 1440 px, ambas orientaciones relevantes, navegación táctil, cambio de fechas, edición, volver, escenarios, informe e impresión. Verificá ausencia de solicitudes externas, errores y desbordes. Emulación no equivale a iPad físico. Si falta navegador o motor de planilla, continuá las pruebas de lógica y reportá el límite. No fabriques capturas, ejecución ni aprobación.
+
+Entregá archivos con enlaces privados accesibles en el entorno. Nada publicado.
+• Xenia_Executive_2F_1.html autónomo y, si avanzaste, Xenia_Executive_2G_Demo.html separado. Datos simulados visibles en todas las vistas.
+• Resumen_Direccion.pdf o Markdown de hasta dos páginas con cinco minutos de recorrido, hallazgos, decisiones y límites. Guía visual con capturas reales cuando sea posible y alternativa de lectura para iPad.
+• Auditoria_2F_1.md con matriz antes/después, nuevos defectos, pruebas ejecutadas y pendientes. Informe e instrumento de cálculo coherentes con la demo.
+• Modelo_Economico_2G_0.md, mapa de fuentes en CSV o planilla y contrato A1 con ejemplos. Identificá qué ya está en Xenia y qué requiere nueva carga.
+• ZIP privado reproducible con fuentes, datos sintéticos, pruebas, instrucciones, resultados, manifiesto SHA-256 y CONTINUAR.md. Sin código del PMS, secretos, repositorios, dependencias ni cachés. Extraelo en carpeta limpia, verificá huellas y repetí una comprobación mínima. Si no se puede generar un formato, entregá los demás.
+
+Terminá con un dictamen independiente por frente. Distinguir implementado y probado, implementado sin verificar, diseñado y bloqueado. Abrí la respuesta con enlaces y qué probaría yo en cinco minutos. Explicá qué estrategia de febrero elegirías, qué puede invertirla y qué dato deberíamos empezar a preservar primero. Cerrá con un máximo de tres decisiones que realmente requieran al propietario y un breve encargo de auditoría independiente para otra conversación. No esperes esas respuestas para terminar lo autorizado. Una demo aprobada no habilita producción.

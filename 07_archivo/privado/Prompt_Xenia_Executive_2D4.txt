@@ -1,0 +1,54 @@
+XENIA EXECUTIVE — AUTORIZACIÓN DE LA ETAPA 2D.4
+Ensayo temporal e independiente en Railway
+
+Autorizo exclusivamente la ejecución de 2D.4 en la rama de Executive, bajo las siguientes condiciones.
+
+1. Presupuesto y contratación
+
+Primera opción, workspace independiente con Hobby hasta USD 15 totales. Si Hobby no es viable, autorizo Pro hasta USD 20 totales por única vez, sin nueva consulta. Son alternativas excluyentes. El gasto acumulado de toda la prueba nunca debe superar USD 20.
+
+Antes de contratar, verificá facturación, crédito incluido, consumos adicionales, impuestos, límites efectivos, cancelación y renovación. Aprovechá el crédito incluido sin duplicar su costo. Configurá el corte de cómputo de USD 10 si está disponible y es compatible. Distinguí ese corte del presupuesto total. Si no podés asegurar el tope total o evitar una renovación, detenete antes de contratar y avisame.
+
+2. Aislamiento y alcance
+
+Creá únicamente un workspace experimental independiente, con servicios descartables, credenciales propias y datos sintéticos. No modifiques el workspace operativo, sus servicios, límites, bases ni configuraciones. No uses datos reales ni credenciales operativas. No toques producción, componentes compartidos ni main. No hagas push, PR ni fusiones. Se permiten cambios experimentales locales en la rama de Executive y el despliegue exclusivo del ensayo en el entorno descartable. Sin réplicas, IA ni recursos permanentes.
+
+3. Duración y control
+
+Tomá seis horas como referencia. Antes de iniciar, fijá duración máxima, límites por servicio, control de gasto, apagado supervisado, procedimiento de emergencia y cierre de facturación. Terminá antes si ya hay evidencia suficiente o si peligra el presupuesto.
+
+4. Arquitectura y prioridades
+
+Usá PMS sintético, PostgreSQL operativo, Executive Worker y PostgreSQL histórico como servicios separados. Extraé una fotografía consistente de 400 fechas con permisos mínimos. Cerrá la conexión al origen antes de calcular y procesá exclusivamente las entradas históricas. Documentá qué recursos siguen compartidos.
+
+Priorizá 66 habitaciones, equivalentes a Maran, y luego 150 y 300. Informá los resultados por separado. Excluí 500 habitaciones.
+
+5. Rendimiento
+
+Aplicá la calibración de 2D.3. Mantené el criterio de degradación inferior al 5% del p95 por operación. Investigá especialmente Planning, además de reservas y Caja. Compará controles sin Executive, Executive inactivo, extracción, escritura histórica, procesamiento desconectado y ciclo completo. Registrá coincidencia temporal, variación de controles, muestras e incertidumbre.
+
+Informá p50, p95, p99, diferencias en milisegundos y porcentajes, errores y operaciones por segundo. Distinguí aceptación demostrada, degradación comprobada y resultado inconcluso. Conservá los resultados desfavorables.
+
+6. Integridad y recuperación
+
+Verificá equivalencia económica, integridad de las 400 fechas, ausencia de escrituras operativas, idempotencia, detección de capturas incompletas y procesamiento desconectado. Comprobá que el PMS pueda operar ante una caída de Executive. Se aceptan bases efímeras únicamente para el ensayo. Quedan pendientes la conservación permanente, los respaldos, la recuperación y la continuidad segura entre servidores.
+
+7. Costos
+
+Registrá por servicio CPU, RAM, transferencia, tiempo activo, consumo en reposo, tamaño de cada fotografía y costo efectivo. Separá el costo total del laboratorio del costo adicional atribuible a Executive. Estimá el costo mensual para 66, 150 y 300 habitaciones. Incluí una proyección orientativa de infraestructura compartida para 10, 25, 50 y 100 hoteles sin implementarla. Separá mediciones de supuestos.
+
+8. Cierre obligatorio
+
+Conservá las evidencias antes de eliminar recursos. Autorizo eliminar exclusivamente los servicios, bases, volúmenes y recursos descartables creados para 2D.4 y cancelar la suscripción experimental para evitar renovaciones. Verificá y documentá el cierre, recursos facturables restantes, importe consumido y cargos pendientes. Si hace falta mi intervención, indicame el paso exacto.
+
+9. Decisión y entregables
+
+Entregá un informe ejecutivo sobre viabilidad para Maran y otros tamaños, resultados, limitaciones, gasto real, costo mensual proyectado y pasos pendientes para la primera versión utilizable. Adjuntá un informe técnico con configuración, metodología, resultados completos, registros, evidencias, código, diferencias y comprobantes de cierre.
+
+Recomendá una decisión concreta por perfil.
+A. Continuar con la arquitectura independiente.
+B. Continuar con ajustes específicos y medibles.
+C. Revisar la extracción por interferencia comprobada.
+D. Resultado inconcluso. Explicar qué impide decidir, cómo resolverlo y a qué costo.
+
+Podés avanzar sin volver a consultarme dentro de estas condiciones. Al terminar, detenete. No autorizo nuevas etapas, captura real, piloto, contratación permanente ni gastos adicionales.
